@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A web dashboard for the Gideon honeypot (based on [beelzebub](https://github.com/mariocandela/beelzebub)). It provides:
+A web dashboard for the Gideon honeypot. It provides:
 
 - Attack analytics and event search
 - A visual editor for service configs

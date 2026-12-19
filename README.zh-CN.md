@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Gideon 蜜罐（基于 [beelzebub](https://github.com/mariocandela/beelzebub)）的 Web 仪表盘：攻击数据可视化、服务配置可视化编辑、规则告警与统一 LLM 配置。
+Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化编辑、规则告警与统一 LLM 配置。
 
 基于 Next.js 16 + React 19 + [shadcn/ui](https://ui.shadcn.com) + Recharts。界面支持中文和英文（在侧边栏底部切换，默认跟随浏览器语言），以及亮色 / 暗色主题。
 
