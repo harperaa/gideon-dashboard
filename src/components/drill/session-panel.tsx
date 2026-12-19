@@ -1,0 +1,107 @@
+"use client"
+
+import { useMemo } from "react"
+import Link from "next/link"
+import { ArrowUpRightIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { ProtocolBadge } from "@/components/protocol-badge"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useLocale, useT } from "@/components/i18n"
+import { eventsHref } from "@/lib/filters"
+import { dateTime, duration } from "@/lib/format"
+import { useApi } from "@/lib/fetcher"
+import type { SessionDetail } from "@/lib/types"
+import { useDrill } from "./drill"
+import { Fact, GeoLine, Section } from "./parts"
+
+const offset = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `+${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`
+}
+
+/** Ordered replay of one session: login, every command with its output, logout. */
+export function SessionPanel({ id }: { id: string }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const { data, error } = useApi<SessionDetail>(`/api/insights/session?${new URLSearchParams({ id })}`)
+  const dt = useMemo(() => dateTime(locale), [locale])
+
+  if (error) return <p className="p-4 text-sm text-destructive">{t("加载失败：{error}", { error })}</p>
+  if (!data)
+    return (
+      <div className="space-y-3 p-4">
+        <Skeleton className="h-16" />
+        {[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-10" />)}
+      </div>
+    )
+
+  const start = Date.parse(data.start)
+  const commands = data.events.filter((e) => e.Command).length
+  return (
+    <div className="divide-y">
+      <div className="space-y-3 px-4 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <ProtocolBadge protocol={data.protocol} />
+          <span className="text-sm font-medium">{data.service}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(data.start))}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => drill.openIp(data.ip)}>
+            <UserSearchIcon /> <span className="font-mono">{data.ip}</span>
+          </Button>
+          <Button size="sm" variant="ghost" nativeButton={false} render={<Link href={eventsHref({ session: data.id, range: "all" })} onClick={drill.close} />}>
+            {t("在事件日志中查看")} <ArrowUpRightIcon />
+          </Button>
+        </div>
+        <GeoLine geo={data.geo} />
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Fact label={t("用户名")} value={data.user || "—"} mono />
+          <Fact label={t("密码")} value={data.password || "—"} mono />
+          <Fact label={t("执行命令")} value={commands.toLocaleString(locale)} />
+          <Fact label={t("时长")} value={duration(Date.parse(data.end) - start)} />
+        </div>
+        {data.client && <p className="font-mono text-xs text-muted-foreground">{data.client}</p>}
+      </div>
+
+      <Section title={t("会话时间线")}>
+        <ol className="relative space-y-3 border-l pl-5">
+          {data.events.map((e, i) => {
+            const Icon = e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
+            return (
+              <li key={`${e.DateTime}-${i}`} className="relative">
+                <span className="absolute top-0.5 -left-[27px] flex size-5 items-center justify-center rounded-full border bg-background">
+                  <Icon className="size-3 text-muted-foreground" />
+                </span>
+                <button type="button" onClick={() => drill.openEvent(e)} className="block w-full text-left">
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
+                    <span>{e.Msg}</span>
+                  </div>
+                  {e.Command ? (
+                    <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
+                      <div className="px-3 py-1.5 break-all whitespace-pre-wrap">
+                        <span className="text-emerald-400 select-none">$ </span>
+                        {e.Command}
+                      </div>
+                      {e.CommandOutput && (
+                        <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">{e.CommandOutput}</div>
+                      )}
+                    </div>
+                  ) : (
+                    e.Status !== "End" &&
+                    (e.User || e.Password) && (
+                      <div className="mt-1 font-mono text-xs">
+                        {e.User} / {e.Password}
+                      </div>
+                    )
+                  )}
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </Section>
+    </div>
+  )
+}

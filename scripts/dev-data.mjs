@@ -541,7 +541,7 @@ function campaigns() {
   const wormAt = NOW - 6.6 * 86400_000
   for (const a of worm) for (let i = 0; i < 5; i++) telnetVisit(a, wormAt + rand() * 90 * 60_000)
   // Something happening right now, so the live feed and "1h" view have data.
-  for (let i = 0; i < 60; i++) visit(pickActor(), NOW - rand() * 55 * 60_000)
+  for (let i = 0; i < 12; i++) visit(pickActor(), NOW - rand() * 55 * 60_000)
 }
 
 // Own test traffic, matched by the dev purge identifiers.

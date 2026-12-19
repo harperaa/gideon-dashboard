@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google"
 import { headers } from "next/headers"
 import { ThemeProvider } from "next-themes"
 import { AppSidebar } from "@/components/app-sidebar"
+import { DrillProvider } from "@/components/drill/drill"
 import { LangSync } from "@/components/i18n"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -32,7 +33,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
           <TooltipProvider>
             <SidebarProvider>
               <AppSidebar />
-              <SidebarInset>{children}</SidebarInset>
+              <SidebarInset>
+                <DrillProvider>{children}</DrillProvider>
+              </SidebarInset>
             </SidebarProvider>
             <Toaster richColors />
             <LangSync />

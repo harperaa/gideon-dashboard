@@ -1,4 +1,5 @@
 import type { GideonEvent, Counted, Stats } from "@/lib/types"
+import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
 import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
 import { gideonEnv } from "./paths"
 
@@ -114,40 +115,66 @@ export async function lokiStats(range: RangeKey): Promise<Stats> {
   }
 }
 
-function lineFilters(opts: { protocol?: string; status?: string; q?: string }) {
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/**
+ * Exact `"Field":"value"` line filter. The value is JSON-encoded the way it appears
+ * in the log line, then written as a regex inside a backtick string (backticks dropped).
+ */
+function exactField(field: string, value: string) {
+  const encoded = JSON.stringify(value).slice(1, -1).replace(/`/g, "")
+  return ` |~ \`"${field}":"${reEscape(encoded)}"\``
+}
+
+function lineFilters(opts: LokiFilter) {
   let f = ""
   if (opts.protocol) f += ` |= \`"Protocol":"${opts.protocol.replace(/[`"\\]/g, "")}"\``
   if (opts.status) f += ` |= \`"Status":"${opts.status.replace(/[`"\\]/g, "")}"\``
+  for (const [k, v] of Object.entries(opts.fields ?? {})) {
+    if (v === undefined) continue
+    f += exactField(FIELD_FILTERS[k as FieldFilterKey].field, v)
+  }
+  if (opts.ips) {
+    const alt = [...opts.ips].slice(0, 300).map((ip) => reEscape(ip.replace(/[`"\\]/g, ""))).join("|")
+    f += alt ? ` |~ \`"SourceIp":"(${alt})"\`` : ` |= \`"SourceIp":"-none-"\``
+  }
   if (opts.q) {
-    const escaped = opts.q.replace(/`/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const escaped = reEscape(opts.q.replace(/`/g, ""))
     f += ` |~ \`(?i)${escaped}\``
   }
   return f
 }
 
-export async function lokiEvents(opts: {
-  range: RangeKey | "all"
-  protocol?: string
-  status?: string
-  q?: string
-  limit: number
-  cursor?: string // nanosecond timestamp: return events strictly older than this
-}) {
+type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to"> & {
+  fields?: EventFilter["fields"]
+  /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
+  ips?: Set<string> | null
+}
+
+export async function lokiEvents(
+  opts: LokiFilter & {
+    range: RangeKey | "all"
+    limit: number
+    cursor?: string // nanosecond timestamp: return events strictly older than this
+  },
+) {
   const ms = opts.range === "all" ? 30 * 24 * 3600_000 : RANGES[opts.range].ms
-  const rangeStr = opts.range === "all" ? "30d" : opts.range
   const now = Date.now()
+  const startMs = Math.max(now - ms, opts.from ?? 0)
+  const endMs = Math.min(now, opts.to ?? now)
+  const rangeStr = opts.from || opts.to ? `${Math.max(1, Math.ceil((endMs - startMs) / 1000))}s` : opts.range === "all" ? "30d" : opts.range
   const query = `${SEL}${lineFilters(opts)}`
-  const end = opts.cursor ?? String(now * 1e6)
+  const end = opts.cursor ?? String(endMs * 1e6)
 
   const [streams, total] = await Promise.all([
     loki<Streams>("/loki/api/v1/query_range", {
       query,
-      start: String((now - ms) * 1e6),
+      start: String(startMs * 1e6),
       end,
       limit: String(opts.limit),
       direction: "backward",
     }),
-    opts.cursor ? Promise.resolve(-1) : instant(`sum(count_over_time(${query} [${rangeStr}]))`).then(num),
+    opts.cursor ? Promise.resolve(-1) : loki<Vector>("/loki/api/v1/query", { query: `sum(count_over_time(${query} [${rangeStr}]))`, time: String(endMs / 1000) }).then(num),
   ])
 
   const rows: { ns: string; event: GideonEvent }[] = []

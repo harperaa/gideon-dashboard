@@ -133,6 +133,99 @@ export interface GideonEvent {
 export interface Counted {
   key: string
   count: number
+  /** Optional display label (e.g. a country name for a country code). */
+  label?: string
+}
+
+/** Optional IP enrichment from DASHBOARD_GEO_FILE. */
+export interface GeoInfo {
+  country: string
+  countryName: string
+  city: string
+  lat?: number
+  lon?: number
+  asn: string
+  org: string
+}
+
+export interface MapPoint {
+  ip: string
+  lat: number
+  lon: number
+  count: number
+  country: string
+  countryName: string
+  city: string
+}
+
+export interface CredentialCount {
+  user: string
+  password: string
+  count: number
+}
+
+export type TotalsKey = "events" | "uniqueIps" | "sessions" | "credentials" | "commands"
+
+/** Overview extras computed from the log file; absent with the Loki source. */
+export interface StatsExtra {
+  prevTotals: Record<TotalsKey, number>
+  /** One value per timeline bucket, for KPI sparklines. */
+  spark: Record<TotalsKey, number[]>
+  statuses: Counted[]
+  countries: Counted[]
+  asns: Counted[]
+  mapPoints: MapPoint[]
+  credentials: CredentialCount[]
+  /** Hourly event counts for the last 7 days, oldest first, starting at `hourlyStart` (ms). */
+  hourly: number[]
+  hourlyStart: number
+  geo: Record<string, GeoInfo>
+}
+
+export interface IpSession {
+  id: string
+  protocol: string
+  service: string
+  user: string
+  start: string
+  end: string
+  events: number
+  commands: number
+}
+
+export interface IpProfile {
+  ip: string
+  geo: GeoInfo | null
+  total: number
+  firstSeen: string | null
+  lastSeen: string | null
+  truncated: boolean
+  protocols: Counted[]
+  services: Counted[]
+  credentials: CredentialCount[]
+  commands: Counted[]
+  uris: Counted[]
+  userAgents: Counted[]
+  clients: Counted[]
+  sessions: IpSession[]
+  /** Daily event counts across the profile window, oldest first. */
+  daily: { t: number; count: number }[]
+  recent: GideonEvent[]
+}
+
+export interface SessionDetail {
+  id: string
+  ip: string
+  geo: GeoInfo | null
+  protocol: string
+  service: string
+  user: string
+  password: string
+  client: string
+  start: string
+  end: string
+  /** Oldest first. */
+  events: GideonEvent[]
 }
 
 export interface Stats {
@@ -155,4 +248,5 @@ export interface Stats {
   topUris: Counted[]
   topUserAgents: Counted[]
   services: Counted[]
+  extra?: StatsExtra
 }

@@ -1,4 +1,5 @@
-import type { GideonEvent, Counted, Stats } from "@/lib/types"
+import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
+import { topCredentials } from "./insights-core"
 
 export const RANGES = {
   "1h": { ms: 3600_000, bucket: 5 * 60_000 },
@@ -9,6 +10,8 @@ export const RANGES = {
 export type RangeKey = keyof typeof RANGES
 
 export const TIMELINE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET"] as const
+
+const HOUR = 3600_000
 
 export function filterByRange(events: GideonEvent[], range: RangeKey, now = Date.now()) {
   const since = now - RANGES[range].ms
@@ -24,10 +27,136 @@ function top(values: Iterable<string>, n = 10): Counted[] {
     .map(([key, count]) => ({ key, count }))
 }
 
+const isCredential = (e: GideonEvent) => !!(e.Password || (e.User && e.Protocol !== "HTTP" && !e.Command))
+const isCommand = (e: GideonEvent) => !!(e.Command && e.Protocol !== "HTTP")
+const isSessionEvent = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction"
+
+function totalsOf(events: GideonEvent[]): Record<TotalsKey, number> {
+  const ips = new Set<string>()
+  const sessions = new Set<string>()
+  let credentials = 0
+  let commands = 0
+  for (const e of events) {
+    ips.add(e.SourceIp)
+    if (isSessionEvent(e)) sessions.add(e.ID)
+    if (isCredential(e)) credentials++
+    if (isCommand(e)) commands++
+  }
+  return { events: events.length, uniqueIps: ips.size, sessions: sessions.size, credentials, commands }
+}
+
+function extraStats(
+  all: GideonEvent[],
+  events: GideonEvent[],
+  range: RangeKey,
+  now: number,
+  start: number,
+  buckets: number,
+  geo: Map<string, GeoInfo> | null,
+  topIps: Counted[],
+): StatsExtra {
+  const { ms, bucket } = RANGES[range]
+
+  // Previous period of the same length, for KPI deltas.
+  const prevFrom = now - 2 * ms
+  const prevTo = now - ms
+  const prevTotals = totalsOf(
+    all.filter((e) => {
+      const t = Date.parse(e.DateTime)
+      return t >= prevFrom && t < prevTo
+    }),
+  )
+
+  // Per-bucket KPI series.
+  const spark: StatsExtra["spark"] = { events: [], uniqueIps: [], sessions: [], credentials: [], commands: [] }
+  const ipSets: Set<string>[] = []
+  const sessionSets: Set<string>[] = []
+  for (let i = 0; i < buckets; i++) {
+    for (const k of Object.keys(spark) as TotalsKey[]) spark[k].push(0)
+    ipSets.push(new Set())
+    sessionSets.push(new Set())
+  }
+  const countries = new Map<string, { count: number; label: string }>()
+  const asns = new Map<string, { count: number; label: string }>()
+  const perIp = new Map<string, number>()
+  for (const e of events) {
+    const i = Math.floor((Date.parse(e.DateTime) - start) / bucket)
+    if (i >= 0 && i < buckets) {
+      spark.events[i]++
+      ipSets[i].add(e.SourceIp)
+      if (isSessionEvent(e)) sessionSets[i].add(e.ID)
+      if (isCredential(e)) spark.credentials[i]++
+      if (isCommand(e)) spark.commands[i]++
+    }
+    perIp.set(e.SourceIp, (perIp.get(e.SourceIp) ?? 0) + 1)
+    const g = geo?.get(e.SourceIp)
+    if (g) {
+      if (g.country) {
+        const c = countries.get(g.country) ?? { count: 0, label: g.countryName }
+        c.count++
+        countries.set(g.country, c)
+      }
+      if (g.asn) {
+        const a = asns.get(g.asn) ?? { count: 0, label: g.org }
+        a.count++
+        asns.set(g.asn, a)
+      }
+    }
+  }
+  for (let i = 0; i < buckets; i++) {
+    spark.uniqueIps[i] = ipSets[i].size
+    spark.sessions[i] = sessionSets[i].size
+  }
+  const ranked = (m: Map<string, { count: number; label: string }>, n: number): Counted[] =>
+    [...m.entries()]
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, n)
+      .map(([key, v]) => ({ key, count: v.count, label: v.label }))
+
+  const mapPoints: MapPoint[] = []
+  if (geo) {
+    for (const [ip, count] of [...perIp.entries()].sort((a, b) => b[1] - a[1]).slice(0, 400)) {
+      const g = geo.get(ip)
+      if (g?.lat === undefined || g.lon === undefined) continue
+      mapPoints.push({ ip, lat: g.lat, lon: g.lon, count, country: g.country, countryName: g.countryName, city: g.city })
+    }
+  }
+
+  // Hour-by-hour activity of the last 7 days (independent of the selected range).
+  const hourlyStart = Math.floor((now - 7 * 24 * HOUR) / HOUR) * HOUR
+  const hourly = new Array<number>(Math.floor((now - hourlyStart) / HOUR) + 1).fill(0)
+  for (const e of all) {
+    const t = Date.parse(e.DateTime)
+    if (t < hourlyStart) break // newest first
+    const i = Math.floor((t - hourlyStart) / HOUR)
+    if (i < hourly.length) hourly[i]++
+  }
+
+  const geoOut: Record<string, GeoInfo> = {}
+  if (geo) for (const { key } of topIps) {
+    const g = geo.get(key)
+    if (g) geoOut[key] = g
+  }
+
+  return {
+    prevTotals,
+    spark,
+    statuses: top(events.map((e) => e.Status), 6),
+    countries: ranked(countries, 10),
+    asns: ranked(asns, 10),
+    mapPoints,
+    credentials: topCredentials(events, 10),
+    hourly,
+    hourlyStart,
+    geo: geoOut,
+  }
+}
+
 export function computeStats(
   all: GideonEvent[],
   range: RangeKey,
   meta: { source: "log" | "demo"; logFile: string },
+  geo: Map<string, GeoInfo> | null = null,
 ): Stats {
   const now = Date.now()
   const events = filterByRange(all, range, now)
@@ -48,28 +177,20 @@ export function computeStats(
     if (p in row) row[p] = (row[p] as number) + 1
   }
 
-  const sessions = new Set(
-    events.filter((e) => e.Status === "Start" || e.Status === "Interaction").map((e) => e.ID),
-  )
-
+  const topIps = top(events.map((e) => e.SourceIp))
   return {
     ...meta,
     range,
-    totals: {
-      events: events.length,
-      uniqueIps: new Set(events.map((e) => e.SourceIp)).size,
-      sessions: sessions.size,
-      credentials: events.filter((e) => e.Password || (e.User && e.Protocol !== "HTTP" && !e.Command)).length,
-      commands: events.filter((e) => e.Command && e.Protocol !== "HTTP").length,
-    },
+    totals: totalsOf(events),
     timeline,
     protocols: top(events.map((e) => e.Protocol.toUpperCase()), 10),
-    topIps: top(events.map((e) => e.SourceIp)),
+    topIps,
     topUsers: top(events.map((e) => e.User)),
     topPasswords: top(events.map((e) => e.Password)),
     topCommands: top(events.filter((e) => e.Protocol !== "HTTP").map((e) => e.Command.trim())),
     topUris: top(events.filter((e) => e.Protocol === "HTTP").map((e) => e.RequestURI)),
     topUserAgents: top(events.map((e) => e.UserAgent), 8),
     services: top(events.map((e) => e.Description), 10),
+    extra: extraStats(all, events, range, now, start, timeline.length, geo, topIps),
   }
 }

@@ -1,18 +1,24 @@
 "use client"
 
 import { Suspense, useEffect, useMemo, useState } from "react"
-import { useSearchParams } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, SearchIcon } from "lucide-react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { eventSummary } from "@/components/drill/ip-panel"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
+import { RangeTabs } from "@/components/range-tabs"
 import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { FIELD_FILTER_KEYS, FIELD_FILTERS, GEO_FILTERS, type FieldFilterKey, type GeoFilterKey } from "@/lib/filters"
+import { relTime } from "@/lib/format"
+import { protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 
 interface EventsResponse {
@@ -41,42 +47,109 @@ const RANGES = [
   { value: "30d", label: "30 天" },
   { value: "all", label: "全部" },
 ]
+/** Chips for exact-match filters coming from drill-down links. */
+const CHIP_KEYS = [...FIELD_FILTER_KEYS, "country", "asn", "from", "to"] as const
+type ChipKey = (typeof CHIP_KEYS)[number]
+const chipLabel = (k: ChipKey) =>
+  k === "from" ? "开始时间" : k === "to" ? "结束时间" : k in FIELD_FILTERS ? FIELD_FILTERS[k as FieldFilterKey].label : GEO_FILTERS[k as GeoFilterKey].label
 
 /** The single most informative field for the "详情" column. */
-function summary(e: GideonEvent) {
-  if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
-  if (e.Command) return `$ ${e.Command}`
-  if (e.User || e.Password) return `${e.User} / ${e.Password}`
-  return e.Msg
+const summary = eventSummary
+
+interface Filters {
+  q: string
+  protocol: string
+  status: string
+  range: string
+  chips: Partial<Record<ChipKey, string>>
 }
+
+function filtersFrom(params: URLSearchParams): Filters {
+  const chips: Filters["chips"] = {}
+  for (const k of CHIP_KEYS) {
+    const v = params.get(k)
+    if (v) chips[k] = v
+  }
+  return {
+    q: params.get("q") ?? "",
+    protocol: params.get("protocol")?.toUpperCase() || "all",
+    status: params.get("status") ?? "all",
+    range: params.get("range") ?? "7d",
+    chips,
+  }
+}
+
+/** The query string this page last wrote to the URL itself (vs. a link from elsewhere). */
+let lastWritten = ""
 
 function EventsView() {
   const t = useT()
   const locale = useLocale()
+  const drill = useDrill()
+  const router = useRouter()
+  const pathname = usePathname()
   const dt = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }), [locale])
   const tr = (opts: { value: string; label: string }[]) => opts.map((o) => ({ ...o, label: t(o.label) }))
   const params = useSearchParams()
-  const [q, setQ] = useState(params.get("q") ?? "")
-  const [protocol, setProtocol] = useState(params.get("protocol") ?? "all")
-  const [status, setStatus] = useState("all")
-  const [range, setRange] = useState(params.get("range") ?? "7d")
+  const [f, setF] = useState(() => filtersFrom(params))
+  const { q, protocol, status, range, chips } = f
   // cursors[i] is the cursor that loads page i (page 0 has none).
   const [cursors, setCursors] = useState<string[]>([""])
   const page = cursors.length - 1
-  const [selected, setSelected] = useState<GideonEvent | null>(null)
   const dq = useDebounced(q)
-  // Any filter change returns to the first page.
-  const filter = <T,>(set: (v: T) => void) => (v: T) => {
-    set(v)
-    setCursors([""])
+
+  // A link to /events from elsewhere (e.g. a drill-down) replaces the filters.
+  const paramStr = params.toString()
+  const [seenParams, setSeenParams] = useState(paramStr)
+  if (paramStr !== seenParams) {
+    setSeenParams(paramStr)
+    if (paramStr !== lastWritten) {
+      setF(filtersFrom(params))
+      setCursors([""])
+    }
   }
 
-  const url = `/api/events?${new URLSearchParams({ q: dq, protocol, status, range, cursor: cursors[page], pageSize: "50" })}`
+  // Any filter change returns to the first page.
+  const update = (patch: Partial<Filters>) => {
+    setF((cur) => ({ ...cur, ...patch }))
+    setCursors([""])
+  }
+  const filter = (k: "q" | "protocol" | "status" | "range") => (v: string) => update({ [k]: v })
+  const removeChip = (k: ChipKey) => {
+    const next = { ...chips }
+    delete next[k]
+    update({ chips: next })
+  }
+  const clearAll = () => update({ q: "", protocol: "all", status: "all", chips: {} })
+
+  const query = useMemo(() => {
+    const p: Record<string, string> = { range }
+    if (dq) p.q = dq
+    if (protocol !== "all") p.protocol = protocol
+    if (status !== "all") p.status = status
+    for (const [k, v] of Object.entries(chips)) if (v) p[k] = v
+    return p
+  }, [dq, protocol, status, range, chips])
+
+  // Keep the URL in step with the filters so views can be shared and bookmarked.
+  const queryString = new URLSearchParams(query).toString()
+  useEffect(() => {
+    if (queryString !== new URLSearchParams(window.location.search).toString()) {
+      lastWritten = queryString
+      router.replace(`${pathname}?${queryString}`, { scroll: false })
+    }
+  }, [queryString, pathname, router])
+
+  const url = `/api/events?${new URLSearchParams({ ...query, cursor: cursors[page], pageSize: "50" })}`
   // Only the first page live-refreshes; later pages would shift under the reader.
   const { data, error, loading, reload } = useApi<EventsResponse>(url, page === 0 ? 15_000 : 0)
   // Later pages report total=-1; keep the first page's count (state adjusted during render).
   const [total, setTotal] = useState(0)
   if (data && data.total >= 0 && data.total !== total) setTotal(data.total)
+
+  const chipValue = (k: ChipKey, v: string) => (k === "from" || k === "to" ? dt.format(new Date(Number(v))) : v)
+  const activeChips = Object.entries(chips).filter(([, v]) => v) as [ChipKey, string][]
+  const filtered = activeChips.length > 0 || !!q || protocol !== "all" || status !== "all"
 
   return (
     <>
@@ -90,28 +163,45 @@ function EventsView() {
         </Button>
       </PageHeader>
 
-      <div className="flex flex-col gap-4 p-4 md:p-6">
+      <div className="flex flex-col gap-3 p-4 md:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-56 flex-1">
             <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={q}
-              onChange={(e) => filter(setQ)(e.target.value)}
+              onChange={(e) => filter("q")(e.target.value)}
               placeholder={t("搜索 IP、用户名、密码、命令、URI、UA…")}
               className="pl-8"
             />
           </div>
-          <SimpleSelect value={range} onChange={filter(setRange)} options={tr(RANGES)} className="w-28" />
-          <SimpleSelect value={protocol} onChange={filter(setProtocol)} options={tr(PROTOCOLS)} className="w-36" />
-          <SimpleSelect value={status} onChange={filter(setStatus)} options={tr(STATUSES)} className="w-36" />
+          <RangeTabs value={range} onChange={filter("range")} options={RANGES} />
+          <SimpleSelect value={protocol} onChange={filter("protocol")} options={tr(PROTOCOLS)} className="w-36" />
+          <SimpleSelect value={status} onChange={filter("status")} options={tr(STATUSES)} className="w-36" />
         </div>
 
+        {filtered && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {activeChips.map(([k, v]) => (
+              <span key={k} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-muted/40 pr-1 pl-2.5 text-xs">
+                <span className="text-muted-foreground">{t(chipLabel(k))}</span>
+                <span className="truncate font-mono" title={v}>{chipValue(k, v)}</span>
+                <button type="button" onClick={() => removeChip(k)} className="rounded-full p-0.5 hover:bg-muted" aria-label={t("移除筛选")}>
+                  <XIcon className="size-3" />
+                </button>
+              </span>
+            ))}
+            <Button variant="ghost" size="xs" onClick={clearAll}>
+              {t("清除全部筛选")}
+            </Button>
+          </div>
+        )}
+
         {error && <p className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
-        <div className="overflow-hidden rounded-lg border">
+        <div className="overflow-hidden rounded-xl border bg-card">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead className="w-44">{t("时间")}</TableHead>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                <TableHead className="w-36">{t("时间")}</TableHead>
                 <TableHead className="w-24">{t("协议")}</TableHead>
                 <TableHead className="w-40">{t("来源")}</TableHead>
                 <TableHead className="w-28">{t("状态")}</TableHead>
@@ -120,6 +210,14 @@ function EventsView() {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {!data &&
+                Array.from({ length: 12 }, (_, i) => (
+                  <TableRow key={`sk-${i}`}>
+                    <TableCell colSpan={6}>
+                      <Skeleton className="h-5" />
+                    </TableCell>
+                  </TableRow>
+                ))}
               {data?.items.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
@@ -127,16 +225,51 @@ function EventsView() {
                   </TableCell>
                 </TableRow>
               )}
-              {data?.items.map((e, i) => (
-                <TableRow key={`${e.ID}-${e.DateTime}-${i}`} className="cursor-pointer" onClick={() => setSelected(e)}>
-                  <TableCell className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(e.DateTime))}</TableCell>
-                  <TableCell><ProtocolBadge protocol={e.Protocol} /></TableCell>
-                  <TableCell className="font-mono text-xs">{e.SourceIp}</TableCell>
-                  <TableCell><Badge variant="outline" className="text-[11px]">{e.Status}</Badge></TableCell>
-                  <TableCell className="max-w-0 truncate font-mono text-xs" title={summary(e)}>{summary(e)}</TableCell>
-                  <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>
-                </TableRow>
-              ))}
+              {data?.items.map((e, i) => {
+                const inSession = e.Status === "Start" || e.Status === "Interaction" || e.Status === "End"
+                return (
+                  <TableRow key={`${e.ID}-${e.DateTime}-${i}`} className="group cursor-pointer" onClick={() => drill.openEvent(e)}>
+                    <TableCell className="relative text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
+                      <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(e.Protocol) }} aria-hidden />
+                      {relTime(e.DateTime, locale)}
+                    </TableCell>
+                    <TableCell><ProtocolBadge protocol={e.Protocol} /></TableCell>
+                    <TableCell className="font-mono text-xs">
+                      <button
+                        type="button"
+                        className="hover:text-chart-1 hover:underline"
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          drill.openIp(e.SourceIp)
+                        }}
+                      >
+                        {e.SourceIp}
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      {inSession && e.ID ? (
+                        <button
+                          type="button"
+                          onClick={(ev) => {
+                            ev.stopPropagation()
+                            drill.openSession(e.ID)
+                          }}
+                          title={t("会话回放")}
+                        >
+                          <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
+                            <PlayIcon className="size-2.5" />
+                            {e.Status}
+                          </Badge>
+                        </button>
+                      ) : (
+                        <Badge variant="outline" className="text-[11px]">{e.Status}</Badge>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-0 truncate font-mono text-xs" title={summary(e)}>{summary(e)}</TableCell>
+                    <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>
+                  </TableRow>
+                )
+              })}
             </TableBody>
           </Table>
         </div>
@@ -157,45 +290,16 @@ function EventsView() {
           </Button>
         </div>
       </div>
-
-      <EventSheet event={selected} onClose={() => setSelected(null)} />
     </>
-  )
-}
-
-function EventSheet({ event, onClose }: { event: GideonEvent | null; onClose: () => void }) {
-  const t = useT()
-  const fields = event
-    ? Object.entries(event).filter(([, v]) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v).length === 0))
-    : []
-  return (
-    <Sheet open={!!event} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full sm:max-w-xl">
-        <SheetHeader>
-          <SheetTitle>{t("事件详情")}</SheetTitle>
-          <SheetDescription>{event?.Msg}</SheetDescription>
-        </SheetHeader>
-        <div className="flex-1 overflow-y-auto px-4 pb-4">
-          <dl className="divide-y text-sm">
-            {fields.map(([k, v]) => (
-              <div key={k} className="grid grid-cols-[9rem_1fr] gap-3 py-2">
-                <dt className="font-mono text-xs text-muted-foreground">{k}</dt>
-                <dd className="font-mono text-xs break-all whitespace-pre-wrap">
-                  {typeof v === "object" ? JSON.stringify(v, null, 2) : String(v)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </SheetContent>
-    </Sheet>
   )
 }
 
 export default function EventsPage() {
   return (
-    <Suspense>
-      <EventsView />
-    </Suspense>
+    <DrillProvider>
+      <Suspense>
+        <EventsView />
+      </Suspense>
+    </DrillProvider>
   )
 }

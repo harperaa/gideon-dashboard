@@ -1,0 +1,94 @@
+import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
+import { loadGeo } from "./geo"
+import { topCounts, topCredentials } from "./insights-core"
+import { collectEvents } from "./query"
+
+const DAY = 86400_000
+/** Drill-downs summarise at most this many events (newest first). */
+const MAX_EVENTS = 20_000
+
+const isSession = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction" || e.Status === "End"
+
+export async function ipProfile(ip: string): Promise<IpProfile> {
+  const [{ events, total, truncated }, geo] = await Promise.all([
+    collectEvents({ fields: { ip } }, "all", MAX_EVENTS),
+    loadGeo(),
+  ])
+  // events are newest first
+  const sessions = new Map<string, IpSession>()
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (!isSession(e) || !e.ID) continue
+    let s = sessions.get(e.ID)
+    if (!s) {
+      s = { id: e.ID, protocol: e.Protocol, service: e.Description, user: e.User, start: e.DateTime, end: e.DateTime, events: 0, commands: 0 }
+      sessions.set(e.ID, s)
+    }
+    s.events++
+    if (e.Command) s.commands++
+    if (e.DateTime > s.end) s.end = e.DateTime
+    if (!s.user && e.User) s.user = e.User
+  }
+
+  const daily: IpProfile["daily"] = []
+  if (events.length) {
+    const first = Math.floor(Date.parse(events[events.length - 1].DateTime) / DAY) * DAY
+    const last = Math.floor(Date.parse(events[0].DateTime) / DAY) * DAY
+    const idx = new Map<number, { t: number; count: number }>()
+    for (let t = first; t <= last; t += DAY) {
+      const row = { t, count: 0 }
+      daily.push(row)
+      idx.set(t, row)
+    }
+    for (const e of events) {
+      const row = idx.get(Math.floor(Date.parse(e.DateTime) / DAY) * DAY)
+      if (row) row.count++
+    }
+  }
+
+  return {
+    ip,
+    geo: geo?.get(ip) ?? null,
+    total,
+    firstSeen: events.at(-1)?.DateTime ?? null,
+    lastSeen: events[0]?.DateTime ?? null,
+    truncated,
+    protocols: topCounts(events.map((e) => e.Protocol.toUpperCase())),
+    services: topCounts(events.map((e) => e.Description)),
+    credentials: topCredentials(events, 25),
+    commands: topCounts(
+      events.filter((e) => e.Protocol !== "HTTP").map((e) => e.Command.trim()),
+      25,
+    ),
+    uris: topCounts(
+      events.filter((e) => e.Protocol === "HTTP").map((e) => e.RequestURI),
+      25,
+    ),
+    userAgents: topCounts(events.map((e) => e.UserAgent), 8),
+    clients: topCounts(events.map((e) => e.Client), 8),
+    sessions: [...sessions.values()].sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 50),
+    daily,
+    recent: events.slice(0, 40),
+  }
+}
+
+export async function sessionDetail(id: string): Promise<SessionDetail | null> {
+  const [{ events }, geo] = await Promise.all([collectEvents({ fields: { session: id } }, "all", 2000), loadGeo()])
+  if (!events.length) return null
+  const ordered = [...events].reverse()
+  const first = ordered[0]
+  const pick = (k: "User" | "Password" | "Client") => ordered.find((e) => e[k])?.[k] ?? ""
+  return {
+    id,
+    ip: first.SourceIp,
+    geo: geo?.get(first.SourceIp) ?? null,
+    protocol: first.Protocol,
+    service: first.Description,
+    user: pick("User"),
+    password: pick("Password"),
+    client: pick("Client"),
+    start: first.DateTime,
+    end: ordered[ordered.length - 1].DateTime,
+    events: ordered,
+  }
+}

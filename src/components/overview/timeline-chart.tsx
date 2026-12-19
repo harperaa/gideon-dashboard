@@ -1,8 +1,10 @@
 "use client"
 
 import { useMemo } from "react"
+import { useRouter } from "next/navigation"
+import { MousePointerClickIcon } from "lucide-react"
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   ChartContainer,
   ChartLegend,
@@ -11,6 +13,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart"
 import { useLocale, useT } from "@/components/i18n"
+import { eventsHref } from "@/lib/filters"
 import { PROTOCOL_CHART } from "@/lib/protocols"
 import type { Stats } from "@/lib/types"
 
@@ -27,22 +30,45 @@ function fmt(range: string, locale: string) {
   return (t: number) => f.format(new Date(t))
 }
 
+/** Stacked events per protocol over time. Clicking a bucket opens its events. */
 export function TimelineChart({ stats }: { stats: Stats }) {
   // Only draw protocols that actually appear, in fixed order (colours stay put).
   const present = Object.keys(PROTOCOL_CHART).filter((p) => stats.timeline.some((r) => (r[p] as number) > 0))
   const t = useT()
   const locale = useLocale()
+  const router = useRouter()
   const format = useMemo(() => fmt(stats.range, locale), [stats.range, locale])
+  const bucket = stats.timeline.length > 1 ? Number(stats.timeline[1].t) - Number(stats.timeline[0].t) : 3600_000
   return (
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle>{t("攻击趋势")}</CardTitle>
         <CardDescription>{t("按协议堆叠的事件数")}</CardDescription>
+        <CardAction className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
+          <MousePointerClickIcon className="size-3.5" />
+          {t("点击时间段查看事件")}
+        </CardAction>
       </CardHeader>
       <CardContent>
-        <ChartContainer config={PROTOCOL_CHART} className="aspect-auto h-[280px] w-full">
-          <AreaChart data={stats.timeline} margin={{ left: -12, right: 8, top: 8 }}>
-            <CartesianGrid vertical={false} strokeOpacity={0.5} />
+        <ChartContainer config={PROTOCOL_CHART} className="aspect-auto h-[300px] w-full [&_.recharts-surface]:cursor-pointer">
+          <AreaChart
+            data={stats.timeline}
+            margin={{ left: -12, right: 8, top: 8 }}
+            onClick={(state) => {
+              const at = Number(state?.activeLabel)
+              if (!Number.isFinite(at) || at <= 0) return
+              router.push(eventsHref({ from: at, to: at + bucket, range: "all" }))
+            }}
+          >
+            <defs>
+              {present.map((p) => (
+                <linearGradient key={p} id={`fill-${p}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={`var(--color-${p})`} stopOpacity={0.35} />
+                  <stop offset="100%" stopColor={`var(--color-${p})`} stopOpacity={0.04} />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid vertical={false} strokeOpacity={0.4} />
             <XAxis
               dataKey="t"
               type="number"
@@ -65,10 +91,10 @@ export function TimelineChart({ stats }: { stats: Stats }) {
                 type="monotone"
                 stackId="a"
                 stroke={`var(--color-${p})`}
-                strokeWidth={2}
-                fill={`var(--color-${p})`}
-                fillOpacity={0.18}
+                strokeWidth={1.5}
+                fill={`url(#fill-${p})`}
                 isAnimationActive={false}
+                activeDot={{ r: 3, strokeWidth: 2, stroke: "var(--card)" }}
               />
             ))}
             {present.length > 1 && <ChartLegend content={<ChartLegendContent />} />}

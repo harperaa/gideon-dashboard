@@ -1,0 +1,106 @@
+// Event filters shared by the events page (URL search params) and /api/events.
+// Field filters are exact matches on one event field; `q` is a substring search.
+import type { GideonEvent } from "@/lib/types"
+
+/** URL param -> event field it matches exactly, with its (Chinese key) label. */
+export const FIELD_FILTERS = {
+  ip: { field: "SourceIp", label: "来源 IP" },
+  user: { field: "User", label: "用户名" },
+  password: { field: "Password", label: "密码" },
+  command: { field: "Command", label: "命令" },
+  uri: { field: "RequestURI", label: "请求路径" },
+  method: { field: "HTTPMethod", label: "HTTP 方法" },
+  ua: { field: "UserAgent", label: "User-Agent" },
+  service: { field: "Description", label: "服务" },
+  session: { field: "ID", label: "会话" },
+} as const satisfies Record<string, { field: keyof GideonEvent; label: string }>
+export type FieldFilterKey = keyof typeof FIELD_FILTERS
+export const FIELD_FILTER_KEYS = Object.keys(FIELD_FILTERS) as FieldFilterKey[]
+
+/** Filters resolved through the optional geo file rather than an event field. */
+export const GEO_FILTERS = {
+  country: { label: "国家/地区" },
+  asn: { label: "ASN" },
+} as const
+export type GeoFilterKey = keyof typeof GEO_FILTERS
+
+export interface EventFilter {
+  protocol?: string
+  status?: string
+  q?: string
+  fields: Partial<Record<FieldFilterKey, string>>
+  country?: string
+  asn?: string
+  /** Epoch ms, inclusive. */
+  from?: number
+  /** Epoch ms, exclusive. */
+  to?: number
+}
+
+const MAX_VALUE = 2000
+
+function clip(v: string | null): string | undefined {
+  if (v == null || v === "") return undefined
+  return v.slice(0, MAX_VALUE)
+}
+
+export function parseFilter(sp: URLSearchParams): EventFilter {
+  const protocol = sp.get("protocol")?.toUpperCase()
+  const status = sp.get("status")
+  const fields: EventFilter["fields"] = {}
+  for (const k of FIELD_FILTER_KEYS) {
+    const v = clip(sp.get(k))
+    if (v !== undefined) fields[k] = v
+  }
+  const time = (k: string) => {
+    const n = Number(sp.get(k))
+    return sp.get(k) && Number.isFinite(n) && n > 0 ? n : undefined
+  }
+  return {
+    protocol: protocol && protocol !== "ALL" ? protocol : undefined,
+    status: status && status !== "all" ? status : undefined,
+    q: sp.get("q")?.trim().slice(0, MAX_VALUE) || undefined,
+    fields,
+    country: clip(sp.get("country")),
+    asn: clip(sp.get("asn")),
+    from: time("from"),
+    to: time("to"),
+  }
+}
+
+/** Builds an events-page URL for the given filter params (values are encoded, never interpreted). */
+export function eventsHref(params: Record<string, string | number | undefined | null>): string {
+  const sp = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") sp.set(k, String(v))
+  const s = sp.toString()
+  return s ? `/events?${s}` : "/events"
+}
+
+/** In-memory matcher for the log-file source. `ipsInGeo` resolves country/asn filters. */
+export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null): (e: GideonEvent) => boolean {
+  const needle = f.q?.toLowerCase()
+  const fieldChecks = Object.entries(f.fields).map(([k, v]) => {
+    const field = FIELD_FILTERS[k as FieldFilterKey].field
+    return k === "command"
+      ? (e: GideonEvent) => String(e[field] ?? "").trim() === v.trim()
+      : (e: GideonEvent) => String(e[field] ?? "") === v
+  })
+  return (e) => {
+    if (f.protocol && e.Protocol.toUpperCase() !== f.protocol) return false
+    if (f.status && e.Status !== f.status) return false
+    if (f.from || f.to) {
+      const t = Date.parse(e.DateTime)
+      if (f.from && t < f.from) return false
+      if (f.to && t >= f.to) return false
+    }
+    for (const check of fieldChecks) if (!check(e)) return false
+    if (ipsInGeo && !ipsInGeo.has(e.SourceIp)) return false
+    if (needle) {
+      const hit = [e.SourceIp, e.User, e.Password, e.Command, e.RequestURI, e.UserAgent, e.Msg, e.Description, e.Body].some((v) =>
+        v?.toLowerCase().includes(needle),
+      )
+      if (!hit) return false
+    }
+    return true
+  }
+}
