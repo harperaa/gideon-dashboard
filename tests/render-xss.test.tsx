@@ -9,6 +9,8 @@ import { BarList } from "@/components/overview/bar-list"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { protocolColor } from "@/lib/protocols"
 import type { HistoryEntry } from "@/lib/alerts/types"
+import type { IpProfile, SessionDetail, Stats } from "@/lib/types"
+import { useDrill, type DrillApi } from "@/components/drill/drill"
 import { ATTR_BREAK, CSV_FORMULA, JS_URL, PAYLOADS, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
 
 vi.mock("next/navigation", () => ({
@@ -137,6 +139,193 @@ describe("overview bar lists", () => {
     const { container } = render(<ProtocolBadge protocol={ATTR_BREAK} />)
     expectEscapedText(container, [ATTR_BREAK])
     expect(container.querySelector("[style]")?.getAttribute("style")).toBe("background: var(--muted-foreground);")
+  })
+})
+
+// ---- drill-down drawers, replay, overview panels and tooltips ---------------------
+
+const EVIL_GEO = { country: ATTR_BREAK.slice(0, 8), countryName: SCRIPT, city: ATTR_BREAK, lat: 10, lon: 20, asn: SCRIPT.slice(0, 16), org: JS_URL }
+
+/** Opens one drill-down from a button inside the provider (as the pages do). */
+function DrillOpener({ open }: { open: (d: DrillApi) => void }) {
+  const d = useDrill()
+  return (
+    <button type="button" onClick={() => open(d)}>
+      open
+    </button>
+  )
+}
+async function openDrill(open: (d: DrillApi) => void) {
+  const { DrillProvider } = await import("@/components/drill/drill")
+  renderPage(
+    <DrillProvider>
+      <DrillOpener open={open} />
+    </DrillProvider>,
+  )
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "open" }))
+  })
+  return screen.findByRole("dialog")
+}
+
+describe("IP drawer", () => {
+  it("renders the attacker profile (geo, sessions, credentials, commands, paths, UAs) as text", async () => {
+    const profile: IpProfile = {
+      ip: ATTR_BREAK,
+      geo: EVIL_GEO,
+      total: 4,
+      firstSeen: "2026-12-18T10:00:00Z",
+      lastSeen: "2026-12-19T10:00:00Z",
+      truncated: false,
+      protocols: [{ key: ATTR_BREAK, count: 2 }, { key: "SSH-LLM", count: 2 }],
+      services: [{ key: SCRIPT, count: 4 }],
+      serviceKinds: { [SCRIPT]: ATTR_BREAK },
+      credentials: [{ user: ATTR_BREAK, password: CSV_FORMULA, count: 2 }],
+      commands: [{ key: SCRIPT, count: 2 }],
+      uris: [{ key: JS_URL, count: 1 }],
+      userAgents: [{ key: SCRIPT, count: 1 }],
+      clients: [{ key: ATTR_BREAK, count: 1 }],
+      sessions: [{ id: SCRIPT, protocol: ATTR_BREAK, service: SCRIPT, user: CSV_FORMULA, start: "2026-12-19T09:00:00Z", end: "2026-12-19T09:05:00Z", events: 3, commands: 1 }],
+      daily: [{ t: Date.parse("2026-12-19T00:00:00Z"), count: 4 }],
+      recent: [evilEvent(), evilEvent({ ID: "2", Protocol: "HTTP", Command: "" })],
+    }
+    mockApi({ "/api/insights/ip": profile })
+    const dialog = await openDrill((d) => d.openIp(ATTR_BREAK))
+    await waitFor(() => expect(dialog.textContent).toContain(CSV_FORMULA))
+    expectEscapedText(dialog)
+    // Links only ever go to the events page, with the value in the query string.
+    for (const a of dialog.querySelectorAll("a")) {
+      const url = new URL(a.href)
+      expect(url.protocol).toBe("http:")
+      expect(url.pathname).toBe("/events")
+    }
+    assertNoLiveMarkup(document.body)
+  })
+})
+
+describe("session replay", () => {
+  it("replays commands, outputs and credentials as inert text", async () => {
+    const events = [
+      evilEvent({ Status: "Start", Command: "", CommandOutput: "" }),
+      evilEvent(),
+      evilEvent({ Command: `${ATTR_BREAK}; ${JS_URL}`, CommandOutput: CSV_FORMULA }),
+      evilEvent({ Status: "End", Command: "", CommandOutput: "" }),
+    ]
+    const detail: SessionDetail = {
+      id: SCRIPT,
+      ip: ATTR_BREAK,
+      geo: EVIL_GEO,
+      protocol: "SSH-LLM",
+      service: SCRIPT,
+      user: ATTR_BREAK,
+      password: CSV_FORMULA,
+      client: SCRIPT,
+      start: events[0].DateTime,
+      end: events[3].DateTime,
+      events,
+    }
+    mockApi({ "/api/insights/session": detail })
+    const dialog = await openDrill((d) => d.openSession(SCRIPT))
+    await waitFor(() => expect(dialog.textContent).toContain(`${ATTR_BREAK}; ${JS_URL}`))
+    expectEscapedText(dialog)
+    for (const a of dialog.querySelectorAll("a")) expect(new URL(a.href).pathname).toBe("/events")
+    assertNoLiveMarkup(document.body)
+  })
+})
+
+describe("event drawer", () => {
+  it("shows every field of one event as text, with no links", async () => {
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ Kind: ATTR_BREAK })))
+    expectEscapedText(dialog)
+    expect(dialog.querySelectorAll("a")).toHaveLength(0)
+    // The derived kind is not presented as a log field.
+    expect([...dialog.querySelectorAll("dt")].map((e) => e.textContent)).not.toContain("Kind")
+  })
+})
+
+describe("overview page", () => {
+  it("renders every top-N panel, the map tooltip and the live feed as text", async () => {
+    const { default: Overview } = await import("@/app/page")
+    const top = PAYLOADS.map((key, i) => ({ key, count: 10 - i, label: SCRIPT }))
+    const now = Date.now()
+    const stats: Stats = {
+      source: "log",
+      logFile: SCRIPT,
+      range: "24h",
+      totals: { events: 10, uniqueIps: 4, sessions: 1, credentials: 3, commands: 2 },
+      timeline: [{ t: now - 3600_000, SSH: 3, "SSH-LLM": 2 }, { t: now, SSH: 1 }],
+      protocols: [{ key: ATTR_BREAK, count: 3 }, { key: "SSH-LLM", count: 2 }],
+      topIps: top,
+      topUsers: top,
+      topPasswords: top,
+      topCommands: top,
+      topUris: top,
+      topUserAgents: top,
+      services: top,
+      extra: {
+        prevTotals: { events: 5, uniqueIps: 2, sessions: 1, credentials: 1, commands: 1 },
+        spark: { events: [1, 2], uniqueIps: [1, 1], sessions: [0, 1], credentials: [1, 2], commands: [0, 2] },
+        llmTotals: { events: 2, uniqueIps: 1, sessions: 1, credentials: 0, commands: 1 },
+        statuses: [{ key: SCRIPT, count: 1 }],
+        countries: top,
+        asns: top,
+        mapPoints: [{ ip: ATTR_BREAK, count: 9, lat: 10, lon: 20, country: ATTR_BREAK.slice(0, 8), countryName: SCRIPT, city: JS_URL }],
+        credentials: [{ user: ATTR_BREAK, password: SCRIPT, count: 2 }],
+        hourly: new Array(168).fill(1),
+        hourlyStart: now - 168 * 3600_000,
+        geo: Object.fromEntries(PAYLOADS.map((p) => [p, EVIL_GEO])),
+        serviceActivity: PAYLOADS.map((key) => ({ key, kind: ATTR_BREAK, count: 1, ips: 1, lastSeen: "2026-12-19T10:00:00Z", spark: [1] })),
+      },
+    }
+    mockApi({
+      "/api/stats": stats,
+      "/api/events": { source: "log", total: 2, items: [evilEvent(), evilEvent({ ID: "2", Protocol: "HTTP", Command: "" })], nextCursor: null },
+    })
+    const { DrillProvider } = await import("@/components/drill/drill")
+    renderPage(
+      <DrillProvider>
+        <Overview />
+      </DrillProvider>,
+    )
+    await screen.findByText(/Top credential pairs/i)
+    await waitFor(() => expect(document.body.textContent).toContain(`$ ${SCRIPT}`)) // live feed row
+
+    // Hover the map bubble: the tooltip shows IP, country name and city as text.
+    const bubble = document.querySelector("svg[role=img] circle.cursor-pointer")
+    expect(bubble).not.toBeNull()
+    await act(async () => {
+      fireEvent.mouseEnter(bubble!)
+    })
+    expect(document.body.textContent).toContain(`${SCRIPT} · ${JS_URL}`)
+
+    expectEscapedText(document.body)
+    for (const a of document.querySelectorAll("a")) {
+      const url = new URL(a.href)
+      expect(url.protocol).toBe("http:")
+      expect(["/events", "/alerts", "/services", "/llm", "/settings", "/"]).toContain(url.pathname)
+    }
+  })
+})
+
+describe("chart tooltips", () => {
+  it("render series names, labels and values as text (no HTML)", async () => {
+    const { ChartContainer, ChartTooltip, ChartTooltipContent } = await import("@/components/ui/chart")
+    const { Bar, BarChart } = await import("recharts")
+    const config = { evil: { label: SCRIPT, color: "var(--chart-1)" } }
+    const data = [{ name: ATTR_BREAK, evil: 3 }]
+    const { container } = render(
+      <ChartContainer config={config} initialDimension={{ width: 400, height: 200 }}>
+        <BarChart data={data} width={400} height={200}>
+          <ChartTooltip defaultIndex={0} active content={<ChartTooltipContent labelFormatter={() => JS_URL} />} />
+          <Bar dataKey="evil" />
+        </BarChart>
+      </ChartContainer>,
+    )
+    await waitFor(() => expect(container.textContent).toContain(SCRIPT))
+    expectEscapedText(container, [SCRIPT, JS_URL])
+    // Series colours are custom properties on the container, not generated <style> markup.
+    expect(container.querySelector("style")).toBeNull()
+    expect((container.querySelector("[data-slot=chart]") as HTMLElement).style.getPropertyValue("--color-evil")).toBe("var(--chart-1)")
   })
 })
 

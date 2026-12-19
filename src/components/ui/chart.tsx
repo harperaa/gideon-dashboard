@@ -68,8 +68,8 @@ function ChartContainer({
           className
         )}
         {...props}
+        style={{ ...chartVars(config), ...props.style }}
       >
-        <ChartStyle id={chartId} config={config} />
         <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
         >
@@ -80,37 +80,18 @@ function ChartContainer({
   )
 }
 
-const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme ?? config.color
-  )
-
-  if (!colorConfig.length) {
-    return null
+/**
+ * The series colours as `--color-<key>` custom properties on the chart container
+ * (a React style object, so no generated <style> markup). Themed entries use
+ * light-dark(), resolved from the page's color-scheme.
+ */
+function chartVars(config: ChartConfig): React.CSSProperties {
+  const vars: Record<string, string> = {}
+  for (const [key, item] of Object.entries(config)) {
+    const color = item.theme ? `light-dark(${item.theme.light}, ${item.theme.dark})` : item.color
+    if (color) vars[`--color-${key}`] = color
   }
-
-  return (
-    <style
-      dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ??
-      itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
-  })
-  .join("\n")}
-}
-`
-          )
-          .join("\n"),
-      }}
-    />
-  )
+  return vars as React.CSSProperties
 }
 
 const ChartTooltip = RechartsPrimitive.Tooltip
@@ -368,5 +349,4 @@ export {
   ChartTooltipContent,
   ChartLegend,
   ChartLegendContent,
-  ChartStyle,
 }
