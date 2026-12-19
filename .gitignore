@@ -50,6 +50,9 @@ next-env.d.ts
 # scratch space for local tooling
 /.tmp
 
+# synthetic local dataset (scripts/dev-data.mjs)
+/dev-data
+
 # purge identifiers (your own IPs/usernames); only purge.example.yaml is committed
 purge.yaml
 *.purge.yaml

