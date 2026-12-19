@@ -33,8 +33,43 @@ function summary(e: GideonEvent) {
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s)
 
-/** Platform-neutral rendering: a title and plain-text lines (markdown-safe enough for every target). */
-function render(n: Notification) {
+/**
+ * Event fields are attacker-controlled. Before they go into a notification they are
+ * flattened to one line (no fake extra lines such as a phishing "View: https://…"),
+ * stripped of control and bidi-override characters, and escaped for the target's
+ * markup so they cannot add links, images, mentions or formatting.
+ */
+const isBidiControl = (cp: number) => cp === 0x200e || cp === 0x200f || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)
+
+export function oneLine(s: unknown): string {
+  return [...String(s ?? "")]
+    .filter((ch) => !isBidiControl(ch.codePointAt(0)!))
+    .join("")
+    .replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .trim()
+}
+
+type Escape = (s: string) => string
+const plain: Escape = (s) => s
+// Fullwidth lookalikes for renderers without a reliable escape syntax (DingTalk/WeCom
+// markdown, Feishu text): no <tag>, <@mention>, <autolink>, [link](…) or ![image](…).
+// U+FF01..U+FF5E are the fullwidth forms of ASCII 0x21..0x7E, offset by 0xFEE0.
+const fullwidth: Escape = (s) => s.replace(/[<>[\]]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
+export const ESCAPERS: Record<Channel["type"], Escape> = {
+  webhook: plain, // JSON: the receiver must treat text/samples as untrusted data
+  telegram: plain, // sent without parse_mode, so shown as plain text
+  feishu: fullwidth,
+  dingtalk: fullwidth,
+  wecom: fullwidth,
+  // Slack mrkdwn: escaping & < > is the documented way to disable links and mentions.
+  slack: (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+  // Discord markdown honours backslash escapes; mentions are also disabled per message.
+  discord: (s) => s.replace(/[\\*_~\x60|<>[\]()#]/g, "\\$&"), // \x60 = backtick
+}
+
+/** Platform-neutral rendering: a title and lines; untrusted values go through `esc`. */
+function render(n: Notification, esc: Escape = plain) {
+  const u = (s: unknown, max: number) => esc(clip(oneLine(s), max))
   const { rule } = n
   const sevLabel = SEVERITIES.find((s) => s.value === rule.severity)?.label
   const sev = sevLabel ? t(sevLabel) : rule.severity
@@ -54,7 +89,7 @@ function render(n: Notification) {
       }),
     )
     for (const g of n.firing.slice(0, MAX_GROUPS))
-      lines.push(t("• {key}：{count} 次", { key: clip(g.key || t("(空)"), 80), count: g.count }))
+      lines.push(t("• {key}：{count} 次", { key: g.key ? u(g.key, 80) : t("(空)"), count: g.count }))
     if (n.firing.length > MAX_GROUPS) lines.push(t("… 另有 {n} 个", { n: n.firing.length - MAX_GROUPS }))
   } else {
     lines.push(t("{window}内计数 {count}（阈值 {op} {threshold}）", { window: win, count: n.firing[0]?.count ?? 0, op, threshold: rule.threshold }))
@@ -63,7 +98,7 @@ function render(n: Notification) {
   if (n.samples.length) {
     lines.push("", t("示例事件："))
     for (const e of n.samples) {
-      lines.push(`• ${e.DateTime} ${e.Protocol} ${e.SourceIp || "-"} ${clip(summary(e).replace(/\s+/g, " "), 100)}`)
+      lines.push(`• ${u(e.DateTime, 40)} ${u(e.Protocol, 16)} ${e.SourceIp ? u(e.SourceIp, 64) : "-"} ${u(summary(e), 100)}`)
     }
   }
 
@@ -80,8 +115,8 @@ function render(n: Notification) {
 const hmacB64 = (key: string, msg: string) => crypto.createHmac("sha256", key).update(msg).digest("base64")
 
 /** Builds the request for one channel. Returns url/body/headers plus a response checker. */
-function buildRequest(ch: Channel, n: Notification) {
-  const r = render(n)
+export function buildRequest(ch: Channel, n: Notification) {
+  const r = render(n, ESCAPERS[ch.type] ?? plain)
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   let url = ch.url
   let body: unknown
@@ -149,10 +184,11 @@ function buildRequest(ch: Channel, n: Notification) {
       break
     }
     case "slack":
-      body = { text: `*${r.title}*\n${r.lines.join("\n")}` }
+      body = { text: `*${r.title}*\n${r.lines.join("\n")}`, unfurl_links: false, unfurl_media: false }
       break
     case "discord":
-      body = { content: clip(`**${r.title}**\n${r.lines.join("\n")}`, 1990) }
+      // No @everyone/@here/role/user pings, and no link previews (flags: SUPPRESS_EMBEDS).
+      body = { content: clip(`**${r.title}**\n${r.lines.join("\n")}`, 1990), allowed_mentions: { parse: [] }, flags: 4 }
       break
     case "telegram": {
       body = { chat_id: ch.chatId, text: clip(r.text, 4000), disable_web_page_preview: true }

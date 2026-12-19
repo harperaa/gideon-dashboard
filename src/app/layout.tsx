@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
+import { headers } from "next/headers"
 import { ThemeProvider } from "next-themes"
 import { AppSidebar } from "@/components/app-sidebar"
 import { LangSync } from "@/components/i18n"
@@ -16,11 +17,18 @@ export const metadata: Metadata = {
   description: "Honeypot analytics and configuration",
 }
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+// The CSP (src/proxy.ts) uses a per-request script nonce, which a build-time static
+// shell cannot carry. Reading the request headers here renders every page per request,
+// so Next.js stamps the nonce on its own scripts; `instant = false` allows that
+// blocking render under Cache Components.
+export const instant = false
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined
   return (
     <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable} antialiased`}>
       <body>
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange nonce={nonce}>
           <TooltipProvider>
             <SidebarProvider>
               <AppSidebar />

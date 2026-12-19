@@ -9,6 +9,8 @@ export const PROTOCOL_CHART: ChartConfig = {
   TELNET: { label: "TELNET", color: "var(--chart-5)" },
 }
 
+/** Protocol comes from (attacker-written) log events: only known keys map to a colour. */
 export function protocolColor(p: string) {
-  return (PROTOCOL_CHART[p.toUpperCase()] as { color?: string } | undefined)?.color ?? "var(--muted-foreground)"
+  const key = String(p ?? "").toUpperCase()
+  return Object.hasOwn(PROTOCOL_CHART, key) ? (PROTOCOL_CHART[key].color ?? "var(--muted-foreground)") : "var(--muted-foreground)"
 }

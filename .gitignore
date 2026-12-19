@@ -46,3 +46,6 @@ next-env.d.ts
 
 # dashboard runtime data (alert rules/history)
 /data
+
+# scratch space for local tooling
+/.tmp
