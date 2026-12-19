@@ -18,6 +18,16 @@ export function limiter(limit: number, windowMs = 60_000) {
 }
 
 /**
+ * CSRF guard for a mutating request without a rate limit: same origin (403) and,
+ * when the route reads a body, a JSON content type (415). Null when it may proceed.
+ */
+export function guardOrigin(req: Request, { json = true }: { json?: boolean } = {}): NextResponse | null {
+  if (!isSameOrigin(req)) return fail(st("拒绝跨站请求"), 403)
+  if (json && !isJson(req)) return fail(st("请求必须是 JSON"), 415)
+  return null
+}
+
+/**
  * Checks for a mutating API request (behind the proxy's Basic auth): same origin
  * (403), a JSON body (415) and the route's rate limit (429). Returns the error
  * response, or null when the request may proceed.

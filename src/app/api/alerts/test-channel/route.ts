@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
 import type { Channel } from "@/lib/alerts/types"
 import { send } from "@/lib/server/alerts/notify"
+import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 
 /** Sends a sample notification to an (unsaved) channel. */
 export async function POST(req: NextRequest) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   const channel = (await req.json()) as Channel
   if (!channel.url || !/^https?:\/\//.test(channel.url)) {
     return NextResponse.json({ ok: false, error: st("URL 无效") }, { status: 400 })

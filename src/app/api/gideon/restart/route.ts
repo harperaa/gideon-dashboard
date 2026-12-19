@@ -1,5 +1,6 @@
 import fs from "node:fs/promises"
 import { connection, NextResponse } from "next/server"
+import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 import { gideonEnv } from "@/lib/server/paths"
 
@@ -16,7 +17,9 @@ export async function GET() {
   return NextResponse.json({ available: !!TRIGGER, requestedAt: at?.trim() || null })
 }
 
-export async function POST() {
+export async function POST(req: Request) {
+  const denied = guardOrigin(req, { json: false }) // no body
+  if (denied) return denied
   if (!TRIGGER) return NextResponse.json({ error: st("未配置 GIDEON_RESTART_TRIGGER") }, { status: 400 })
   const at = new Date().toISOString()
   await fs.writeFile(TRIGGER, at + "\n")

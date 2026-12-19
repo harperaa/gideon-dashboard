@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { st } from "@/lib/server/lang"
+import { guardOrigin } from "@/lib/server/guard"
 import { deleteService, readService, setServiceEnabled, writeService } from "@/lib/server/config"
 
 type Ctx = { params: Promise<{ file: string }> }
@@ -19,6 +20,8 @@ export async function GET(_: NextRequest, { params }: Ctx) {
 }
 
 export async function PUT(req: NextRequest, { params }: Ctx) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   try {
     const { file } = await params
     const { config, raw } = await req.json()
@@ -30,6 +33,8 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   try {
     const { enabled } = await req.json()
     await setServiceEnabled((await params).file, Boolean(enabled))
@@ -39,7 +44,9 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   }
 }
 
-export async function DELETE(_: NextRequest, { params }: Ctx) {
+export async function DELETE(req: NextRequest, { params }: Ctx) {
+  const denied = guardOrigin(req, { json: false }) // no body
+  if (denied) return denied
   try {
     await deleteService((await params).file)
     return NextResponse.json({ ok: true })

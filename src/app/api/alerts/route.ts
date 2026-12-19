@@ -3,6 +3,7 @@ import type { AlertsConfig } from "@/lib/alerts/types"
 import { ruleStatuses } from "@/lib/server/alerts/engine"
 import { validateRule } from "@/lib/server/alerts/evaluate"
 import { readAlertsConfig, writeAlertsConfig } from "@/lib/server/alerts/store"
+import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 
 export async function GET() {
@@ -11,6 +12,8 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   try {
     const body = (await req.json()) as AlertsConfig
     for (const r of body.rules ?? []) {

@@ -1,5 +1,6 @@
 import { connection, NextRequest, NextResponse } from "next/server"
 import { listServices, writeService } from "@/lib/server/config"
+import { guardOrigin } from "@/lib/server/guard"
 import { SERVICES_DIR } from "@/lib/server/paths"
 
 export async function GET() {
@@ -8,6 +9,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   try {
     const { file, config, raw } = await req.json()
     await writeService(file, { config, raw }, { create: true })
