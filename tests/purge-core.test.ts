@@ -53,7 +53,7 @@ describe("matcher", () => {
   it("matches IPv4 and IPv6 CIDR ranges and unwraps mapped / bracketed forms", () => {
     const m = buildMatcher(ids({ ips: ["203.0.113.0/24", "2001:db8::/32"] }))
     expect(m.match(ev({ SourceIp: "203.0.113.200" }))).toEqual(["ips"])
-    expect(m.match(ev({ SourceIp: "203.0.114.1", RemoteAddr: "203.0.114.1:2" }))).toEqual([])
+    expect(m.match(ev({ SourceIp: "198.51.100.1", RemoteAddr: "198.51.100.1:2" }))).toEqual([])
     expect(m.match(ev({ SourceIp: "::ffff:203.0.113.9" }))).toEqual(["ips"])
     expect(m.match(ev({ SourceIp: "", RemoteAddr: "203.0.113.5:5555" }))).toEqual(["ips"])
     expect(m.match(ev({ SourceIp: "2001:db8:ffff::9" }))).toEqual(["ips"])

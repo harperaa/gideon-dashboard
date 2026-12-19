@@ -105,6 +105,34 @@ describe("events API filters", () => {
     expect(body.histogram?.counts.reduce((a, b) => a + b, 0)).toBe(EVENTS.length)
   })
 
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "nope"])(
+    "treats an unknown or inherited range name (%s) as all time",
+    async (r) => {
+      const { events } = await setup()
+      const { status, body } = await json<Page>(events.GET(get(`/api/events?range=${r}`)))
+      expect(status).toBe(200)
+      expect(body.total).toBe(EVENTS.length)
+    },
+  )
+
+  it.each(["constructor", "toString", "__proto__", "valueOf"])("stats falls back to 24h for an inherited range name (%s)", async (r) => {
+    await setup()
+    const stats = await import("@/app/api/stats/route") // sets the compute hook; replace it after
+    const g = globalThis as { __statsCompute?: (range: string) => Promise<unknown>; __statsCache?: Map<string, unknown> }
+    const prev = g.__statsCompute
+    const seen: string[] = []
+    g.__statsCache?.clear()
+    g.__statsCompute = async (range) => (seen.push(range), { range })
+    try {
+      const res = await stats.GET(get(`/api/stats?range=${r}`))
+      expect(res.status).toBe(200)
+      expect(seen).toEqual(["24h"])
+    } finally {
+      g.__statsCompute = prev
+      g.__statsCache?.clear()
+    }
+  })
+
   it.each([
     ["ip", `ip=${B}`, 3],
     ["user", "user=admin", 2],

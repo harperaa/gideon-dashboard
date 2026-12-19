@@ -62,13 +62,16 @@ commands:
 `,
 }
 
-async function setup(opts: { legacy?: object; store?: object; env?: string; keyVar?: string } = {}) {
+async function setup(opts: { legacy?: object; store?: object; env?: string | null; envMode?: number; keyVar?: string } = {}) {
   const d = await fs.mkdtemp(path.join(dir, "case-"))
   const svcDir = path.join(d, "services")
   await fs.mkdir(svcDir)
   for (const [f, y] of Object.entries(SERVICES)) await fs.writeFile(path.join(svcDir, f), y)
   const envFile = path.join(d, ".env")
-  await fs.writeFile(envFile, opts.env ?? "OTHER_SETTING=1\n", { mode: 0o600 })
+  if (opts.env !== null) {
+    await fs.writeFile(envFile, opts.env ?? "OTHER_SETTING=1\n")
+    await fs.chmod(envFile, opts.envMode ?? 0o600)
+  }
   if (opts.legacy || opts.store) await fs.writeFile(path.join(d, "llm.json"), JSON.stringify(opts.legacy ?? opts.store))
   vi.resetModules()
   vi.stubEnv("DASHBOARD_DATA_DIR", d)
@@ -207,6 +210,34 @@ describe("LLM provider profiles", () => {
     expect((await fs.stat(t.envFile)).mode & 0o777).toBe(0o600)
   })
 
+  it.each([
+    ["an existing 0600 file", 0o600 as number | null],
+    ["an existing 0644 file", 0o644],
+    ["a new file", null],
+  ])("a key write never leaves the .env wider than 0600, not even mid-write (%s)", async (_, envMode) => {
+    const t = await setup(envMode === null ? { env: null } : { envMode })
+    const oldUmask = process.umask(0)
+    const atRename: number[] = []
+    const rename = fs.rename
+    const spy = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+      if (String(to) === t.envFile) atRename.push((await fs.stat(from)).mode & 0o777)
+      return rename(from, to)
+    })
+    try {
+      const a = await body(t.profiles.POST(req("", "POST", { name: "A", provider: "openai", model: "m", host: HOST_A, apiKey: KEY_A })))
+      expect(a.profiles.find((p) => p.id === a.id)?.keySet).toBe(true)
+      expect(atRename).toHaveLength(1)
+      for (const mode of [...atRename, (await fs.stat(t.envFile)).mode & 0o777]) {
+        expect(mode & 0o177).toBe(0) // nothing for group/other, no execute
+      }
+      expect((await fs.stat(t.envFile)).mode & 0o777).toBe(0o600)
+      expect((await fs.readdir(t.d)).filter((f) => f.endsWith(".tmp"))).toEqual([])
+    } finally {
+      spy.mockRestore()
+      process.umask(oldUmask)
+    }
+  })
+
   it("keeps a .env line that another profile still uses", async () => {
     const shared = "EXAMPLE_SHARED_API_KEY"
     const t = await setup({
@@ -339,6 +370,35 @@ describe("test connection", () => {
       { url: HOST_A, auth: `Bearer ${KEY_A}` },
       { url: HOST_B, auth: null },
     ])
+  })
+
+  it("masks the key in whatever the provider sends back", async () => {
+    const t = await setup()
+    const a = await body(t.profiles.POST(req("", "POST", { name: "A", provider: "openai", model: "m", host: HOST_A, apiKey: KEY_A })))
+    // The provider echoes the key it got: twice up front, and once straddling the
+    // 300-character cut-off, where a mask-after-cut would leak a fragment.
+    const echo = (key: string, pad: number) => `{"error":"invalid key ${key}","hint":"${key}","pad":"${"x".repeat(pad)}${key}"}`
+    const cases = [
+      { key: KEY_A, status: 401, send: { profileId: a.id } }, // saved key
+      { key: KEY_B, status: 403, send: { settings: { provider: "openai", model: "m", host: HOST_B }, apiKey: KEY_B } }, // typed key
+    ]
+    for (const c of cases) {
+      const head = echo(c.key, 0).indexOf('"pad"')
+      for (const pad of [0, 300 - head - 15, 300 - head - 5]) {
+        vi.stubGlobal("fetch", vi.fn(async () => new Response(echo(c.key, pad), { status: c.status })))
+        const text = await (await t.test.POST(req("/api/llm/test", "POST", c.send))).text()
+        expect(text).not.toContain(c.key)
+        expect(text).not.toMatch(/aaaa1|bbbb2|1111|2222/) // no fragment of a key's distinctive tail
+        const r = JSON.parse(text) as { ok: boolean; error: string }
+        expect(r.ok).toBe(false)
+        expect(r.error).toContain(`HTTP ${c.status}: {"error":"invalid key ••••","hint":"••••"`)
+      }
+    }
+    // A successful reply that echoes the key is masked too.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ model: KEY_A, choices: [{ message: { content: `OK ${KEY_A}` } }] }), { status: 200 })))
+    const ok = await (await t.test.POST(req("/api/llm/test", "POST", { profileId: a.id }))).text()
+    expect(ok).not.toContain(KEY_A)
+    expect(JSON.parse(ok)).toMatchObject({ ok: true, reply: "OK ••••" })
   })
 
   it("uses a typed key for an edited endpoint", async () => {

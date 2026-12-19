@@ -152,9 +152,11 @@ async function readEnvKey(name: string): Promise<string> {
 
 async function writeEnvLines(lines: string[]) {
   if (!ENV_FILE) throw new Error(st("未配置 GIDEON_ENV_FILE"))
+  // Keep the existing file's mode, capped at 0600 (0600 for a new file). It is set on
+  // the temp file before the rename, so the keys are never readable by others, even
+  // for a moment or after a crash mid-write.
   const mode = (await fs.stat(ENV_FILE).catch(() => null))?.mode ?? 0o600
-  await atomicWrite(ENV_FILE, lines.join("\n"))
-  await fs.chmod(ENV_FILE, mode & 0o777)
+  await atomicWrite(ENV_FILE, lines.join("\n"), mode & 0o600)
 }
 
 async function writeEnvKey(name: string, key: string) {
@@ -363,6 +365,11 @@ export async function deleteProfile(id: string) {
  * key is only sent to the profile's saved endpoint; testing an edited endpoint needs
  * the key to be typed again.
  */
+/** Masks every occurrence of the key in text that came back from the provider. */
+function redactKey(text: string, key: string): string {
+  return key ? text.split(key).join("••••") : text
+}
+
 export async function testLlm(input: {
   profileId?: string
   settings?: Partial<Pick<LlmProfile, "provider" | "model" | "host">>
@@ -392,11 +399,16 @@ export async function testLlm(input: {
       redirect: "error",
     })
     const text = await res.text()
-    if (!res.ok) return { ok: false, latencyMs: Date.now() - started, error: `HTTP ${res.status}: ${text.slice(0, 300)}` }
+    if (!res.ok) return { ok: false, latencyMs: Date.now() - started, error: `HTTP ${res.status}: ${redactKey(text, key).slice(0, 300)}` }
     const j = JSON.parse(text)
     const reply = s.provider === "ollama" ? j.message?.content : j.choices?.[0]?.message?.content
-    return { ok: true, latencyMs: Date.now() - started, reply: String(reply ?? "").slice(0, 200), model: j.model ?? s.model }
+    return {
+      ok: true,
+      latencyMs: Date.now() - started,
+      reply: redactKey(String(reply ?? ""), key).slice(0, 200),
+      model: redactKey(String(j.model ?? s.model), key),
+    }
   } catch (e) {
-    return { ok: false, latencyMs: Date.now() - started, error: (e as Error).message }
+    return { ok: false, latencyMs: Date.now() - started, error: redactKey((e as Error).message, key) }
   }
 }

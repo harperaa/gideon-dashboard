@@ -10,7 +10,7 @@ import { RANGES, type RangeKey } from "@/lib/server/stats"
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
   const r = sp.get("range") ?? "7d"
-  const range = (r in RANGES ? r : "all") as RangeKey | "all"
+  const range = (Object.hasOwn(RANGES, r) ? r : "all") as RangeKey | "all"
   const cursor = sp.get("cursor") || undefined
   const limit = Math.min(200, Math.max(10, Number(sp.get("pageSize") ?? 50) || 50))
   try {

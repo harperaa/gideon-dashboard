@@ -253,7 +253,7 @@ const REGIONS = [
 ]
 const ORGS = [
   "Fakenet Hosting", "Nullroute Cloud", "Placeholder Telecom", "Demo Datacenter", "Sample Broadband",
-  "Testbed Networks", "Mock VPS Co", "Dummy ISP", "Example Transit", "Lorem Ipsum Hosting",
+  "Testbed Networks", "Example Hosting Co", "Dummy ISP", "Example Transit", "Lorem Ipsum Hosting",
   "Sandbox Servers", "Fixture Online", "Stub Mobile", "Prototype Fiber", "Mockup Colo", "Draft Wireless",
 ]
 const ASNS = ORGS.map((org, i) => ({ asn: `AS${64496 + i}`, org }))
