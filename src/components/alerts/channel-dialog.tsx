@@ -13,12 +13,12 @@ import { useT } from "@/components/i18n"
 
 const HINTS: Record<ChannelType, { url: string; secret?: string; secretHint?: string }> = {
   webhook: {
-    url: "https://example.com/hooks/beelzebub",
+    url: "https://example.com/hooks/gideon",
     secret: "签名密钥（可选）",
-    secretHint: "设置后请求头带 X-Beelzebub-Signature: sha256=<HMAC-SHA256(body)>",
+    secretHint: "设置后请求头带 X-Gideon-Signature: sha256=<HMAC-SHA256(body)>",
   },
   feishu: { url: "https://open.feishu.cn/open-apis/bot/v2/hook/…", secret: "签名校验密钥（可选）", secretHint: "机器人安全设置中的「签名校验」" },
-  dingtalk: { url: "https://oapi.dingtalk.com/robot/send?access_token=…", secret: "加签密钥（可选）", secretHint: "以 SEC 开头；若使用「自定义关键词」请包含 Beelzebub" },
+  dingtalk: { url: "https://oapi.dingtalk.com/robot/send?access_token=…", secret: "加签密钥（可选）", secretHint: "以 SEC 开头；若使用「自定义关键词」请包含 Gideon" },
   wecom: { url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…" },
   slack: { url: "https://hooks.slack.com/services/…" },
   discord: { url: "https://discord.com/api/webhooks/…" },

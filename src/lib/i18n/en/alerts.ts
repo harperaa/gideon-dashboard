@@ -102,7 +102,7 @@ const d: Record<string, string> = {
   "MCP 工具被调用": "MCP tool called",
   "AI Agent 调用 MCP 工具": "AI agent called an MCP tool",
   "蜜罐无事件（疑似停摆）": "No honeypot events (possibly down)",
-  "beelzebub 无事件": "No beelzebub events",
+  "gideon 无事件": "No gideon events",
 
   // Channels
   "通用 Webhook (JSON)": "Generic webhook (JSON)",
@@ -110,12 +110,12 @@ const d: Record<string, string> = {
   "钉钉机器人": "DingTalk bot",
   "企业微信机器人": "WeCom bot",
   "签名密钥（可选）": "Signing key (optional)",
-  "设置后请求头带 X-Beelzebub-Signature: sha256=<HMAC-SHA256(body)>":
-    "When set, requests carry X-Beelzebub-Signature: sha256=<HMAC-SHA256(body)>",
+  "设置后请求头带 X-Gideon-Signature: sha256=<HMAC-SHA256(body)>":
+    "When set, requests carry X-Gideon-Signature: sha256=<HMAC-SHA256(body)>",
   "签名校验密钥（可选）": "Signature secret (optional)",
   "机器人安全设置中的「签名校验」": "The “signature verification” secret from the bot's security settings",
   "加签密钥（可选）": "Signing secret (optional)",
-  "以 SEC 开头；若使用「自定义关键词」请包含 Beelzebub": "Starts with SEC; if you use custom keywords, include “Beelzebub”",
+  "以 SEC 开头；若使用「自定义关键词」请包含 Gideon": "Starts with SEC; if you use custom keywords, include “Gideon”",
   "测试消息已发送": "Test message sent",
   "发送失败": "Send failed",
   "编辑通知渠道": "Edit channel",

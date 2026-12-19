@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch gideon-dashboard restart trigger
+
+[Path]
+PathModified=/opt/gideon-dashboard/trigger/restart
+
+[Install]
+WantedBy=multi-user.target

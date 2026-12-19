@@ -6,7 +6,7 @@ export type LlmProvider = "openai" | "ollama"
 export interface LlmSettings {
   provider: LlmProvider
   model: string
-  /** Full chat endpoint URL; empty = beelzebub's built-in default for the provider. */
+  /** Full chat endpoint URL; empty = gideon's built-in default for the provider. */
   host: string
   rateLimitEnabled: boolean
   rateLimitRequests: number
@@ -57,7 +57,7 @@ export interface LlmServiceInfo {
 
 export interface LlmResponse {
   settings: LlmSettings
-  /** Where the API key lives: beelzebub's .env (OPEN_AI_SECRET_KEY) or inline in each YAML. */
+  /** Where the API key lives: gideon's .env (OPEN_AI_SECRET_KEY) or inline in each YAML. */
   keyStore: "env" | "yaml"
   keySet: boolean
   keyHint: string | null

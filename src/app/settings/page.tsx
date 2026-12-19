@@ -60,7 +60,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title={t("核心配置")} description={data?.path ?? "beelzebub.yaml"}>
+      <PageHeader title={t("核心配置")} description={data?.path ?? "gideon.yaml"}>
         <RestartButton />
         <Button onClick={save} disabled={!dirty || saving}>
           <SaveIcon /> {t("保存")}
@@ -85,7 +85,7 @@ export default function SettingsPage() {
                   value={c.logging.logsPath}
                   onChange={(v) => update("logging", { logsPath: v })}
                   placeholder="./logs"
-                  hint={t("相对路径以 BEELZEBUB_DIR 为基准；也可用 BEELZEBUB_LOG_FILE 环境变量覆盖")}
+                  hint={t("相对路径以 GIDEON_DIR 为基准；也可用 GIDEON_LOG_FILE 环境变量覆盖")}
                 />
                 <div className="grid gap-3 md:grid-cols-3">
                   <SwitchField label={t("调试日志")} yamlKey="debug" checked={c.logging.debug} onChange={(v) => update("logging", { debug: v })} />

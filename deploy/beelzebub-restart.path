@@ -1,8 +1,0 @@
-[Unit]
-Description=Watch beelzebub-dashboard restart trigger
-
-[Path]
-PathModified=/opt/beelzebub-dashboard/trigger/restart
-
-[Install]
-WantedBy=multi-user.target

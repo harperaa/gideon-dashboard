@@ -59,7 +59,7 @@ function LlmForm({ data, onSaved }: { data: LlmResponse; onSaved: (d: LlmRespons
         body: JSON.stringify({ settings: s, apiKey: apiKey || null }),
       })
       toast.success(t("已保存，更新了 {n} 个服务配置", { n: r.applied.length }), {
-        description: r.keyChanged || r.applied.length ? t("点击「应用并重启」让 beelzebub 加载新配置") : undefined,
+        description: r.keyChanged || r.applied.length ? t("点击「应用并重启」让 gideon 加载新配置") : undefined,
       })
       setApiKey("")
       setDirty(false)
@@ -136,7 +136,7 @@ function LlmForm({ data, onSaved }: { data: LlmResponse; onSaved: (d: LlmRespons
               value={s.host}
               onChange={(v) => set("host", v ?? "")}
               placeholder={t("留空使用默认：{url}", { url: DEFAULT_ENDPOINTS[s.provider] })}
-              hint={s.provider === "ollama" ? t("注意：地址是从 beelzebub 容器内访问的，localhost 指容器自身") : t("完整的 chat/completions 地址")}
+              hint={s.provider === "ollama" ? t("注意：地址是从 gideon 容器内访问的，localhost 指容器自身") : t("完整的 chat/completions 地址")}
             />
             {s.provider === "openai" && (
               <TextField
@@ -150,7 +150,7 @@ function LlmForm({ data, onSaved }: { data: LlmResponse; onSaved: (d: LlmRespons
                 placeholder={data.keySet ? t("已设置 {hint}（留空保持不变）", { hint: data.keyHint ?? "" }) : "sk-..."}
                 hint={
                   data.keyStore === "env"
-                    ? t("保存在 beelzebub 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件")
+                    ? t("保存在 gideon 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件")
                     : t("写入每个跟随全局的服务配置（openAISecretKey）")
                 }
               />

@@ -41,8 +41,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local beelzebub data (default BEELZEBUB_DIR)
-/beelzebub
+# local gideon data (default GIDEON_DIR)
+/gideon
 
 # dashboard runtime data (alert rules/history)
 /data

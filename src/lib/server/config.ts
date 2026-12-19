@@ -4,7 +4,7 @@ import YAML from "yaml"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
 import { serviceToYaml, stringifyOpts } from "@/lib/yaml"
 import { st } from "./lang"
-import { CORE_CONFIG_PATH, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
+import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
 
 const DEFAULT_CORE: CoreConfig = {
   core: {
@@ -22,7 +22,7 @@ async function exists(p: string) {
   )
 }
 
-/** Writes via a temp file + rename so beelzebub never reads a half-written file. */
+/** Writes via a temp file + rename so gideon never reads a half-written file. */
 export async function atomicWrite(file: string, content: string) {
   await fs.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
@@ -44,14 +44,15 @@ function mergeCore(raw: Partial<CoreConfig> | null): CoreConfig {
 }
 
 export async function readCore(): Promise<{ config: CoreConfig; raw: string; path: string }> {
-  const raw = (await exists(CORE_CONFIG_PATH)) ? await fs.readFile(CORE_CONFIG_PATH, "utf8") : ""
-  return { config: mergeCore(YAML.parse(raw) ?? null), raw, path: CORE_CONFIG_PATH }
+  const file = coreConfigPath()
+  const raw = (await exists(file)) ? await fs.readFile(file, "utf8") : ""
+  return { config: mergeCore(YAML.parse(raw) ?? null), raw, path: file }
 }
 
 export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
   const content = input.raw ?? YAML.stringify(mergeCore(input.config ?? null), stringifyOpts)
   YAML.parse(content) // validate
-  await atomicWrite(CORE_CONFIG_PATH, content)
+  await atomicWrite(coreConfigPath(), content)
 }
 
 function parseService(raw: string): { config: ServiceConfig | null; error?: string } {

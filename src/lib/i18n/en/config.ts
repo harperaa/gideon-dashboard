@@ -25,19 +25,19 @@ const d: Record<string, string> = {
   // restart
   "应用并重启": "Apply & restart",
   "重启": "Restart",
-  "重启 beelzebub？": "Restart beelzebub?",
+  "重启 gideon？": "Restart gideon?",
   "重新加载所有已保存的配置。重启期间（几秒）蜜罐端口不可用，进行中的会话会断开。":
     "Reloads all saved configuration. Honeypot ports are unavailable for a few seconds and active sessions are dropped.",
-  "已请求重启 beelzebub": "Restart of beelzebub requested",
+  "已请求重启 gideon": "Restart of gideon requested",
   "几秒后新配置生效": "The new configuration takes effect in a few seconds",
   "点击「应用并重启」使其生效": "Click “Apply & restart” to put it into effect",
-  "未配置 BEELZEBUB_RESTART_TRIGGER": "BEELZEBUB_RESTART_TRIGGER is not configured",
+  "未配置 GIDEON_RESTART_TRIGGER": "GIDEON_RESTART_TRIGGER is not configured",
 
   // services list
   "新建服务": "New service",
   "还没有服务配置": "No services configured yet",
-  "目录 {dir} 中没有 YAML 文件。设置 BEELZEBUB_SERVICES_DIR 指向已有配置，或新建一个服务。":
-    "There are no YAML files in {dir}. Point BEELZEBUB_SERVICES_DIR at existing configs, or create a new service.",
+  "目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。":
+    "There are no YAML files in {dir}. Point GIDEON_SERVICES_DIR at existing configs, or create a new service.",
   "解析失败": "Parse error",
   "启用服务": "Enable service",
   "{n} 个工具": "{n} tool(s)",
@@ -142,7 +142,7 @@ const d: Record<string, string> = {
   "API 地址": "API endpoint",
   "留空使用 OpenAI 官方地址": "Leave empty for the official OpenAI endpoint",
   "自定义系统提示词": "Custom system prompt",
-  "留空使用 beelzebub 内置的系统模拟提示词": "Leave empty for beelzebub's built-in system emulation prompt",
+  "留空使用 gideon 内置的系统模拟提示词": "Leave empty for gideon's built-in system emulation prompt",
   "输入校验": "Input validation",
   "用 LLM 检测针对蜜罐的提示词注入": "Use the LLM to detect prompt injection against the honeypot",
   "输入校验提示词": "Input validation prompt",
@@ -172,8 +172,8 @@ const d: Record<string, string> = {
   "事件以 JSON 行写入日志文件，本仪表盘也从这里读取数据":
     "Events are written to the log file as JSON lines; this dashboard reads them from there too",
   "日志文件路径": "Log file path",
-  "相对路径以 BEELZEBUB_DIR 为基准；也可用 BEELZEBUB_LOG_FILE 环境变量覆盖":
-    "Relative to BEELZEBUB_DIR; can be overridden with the BEELZEBUB_LOG_FILE environment variable",
+  "相对路径以 GIDEON_DIR 为基准；也可用 GIDEON_LOG_FILE 环境变量覆盖":
+    "Relative to GIDEON_DIR; can be overridden with the GIDEON_LOG_FILE environment variable",
   "调试日志": "Debug logging",
   "记录调用位置": "Report caller",
   "禁用时间戳": "Disable timestamps",

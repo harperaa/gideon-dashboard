@@ -56,7 +56,7 @@ export function PluginEditor({
       </div>
       </>
       )}
-      <TextAreaField label={t("自定义系统提示词")} yamlKey="prompt" rows={4} value={plugin.prompt} onChange={(v) => set("prompt", v)} hint={t("留空使用 beelzebub 内置的系统模拟提示词")} />
+      <TextAreaField label={t("自定义系统提示词")} yamlKey="prompt" rows={4} value={plugin.prompt} onChange={(v) => set("prompt", v)} hint={t("留空使用 gideon 内置的系统模拟提示词")} />
 
       <SwitchField label={t("输入校验")} yamlKey="inputValidationEnabled" hint={t("用 LLM 检测针对蜜罐的提示词注入")} checked={plugin.inputValidationEnabled} onChange={(v) => set("inputValidationEnabled", v || undefined)} />
       {plugin.inputValidationEnabled && (

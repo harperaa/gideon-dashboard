@@ -50,7 +50,7 @@ const d: Record<string, string> = {
   // LLM
   "统一配置所有 LLM 蜜罐服务使用的大模型": "One model configuration for every LLM honeypot service",
   "已保存，更新了 {n} 个服务配置": "Saved; {n} service config(s) updated",
-  "点击「应用并重启」让 beelzebub 加载新配置": "Click “Apply & restart” to load the new config into beelzebub",
+  "点击「应用并重启」让 gideon 加载新配置": "Click “Apply & restart” to load the new config into gideon",
   "保存失败": "Save failed",
   "保存并应用": "Save & apply",
   "模型与接口": "Model & endpoint",
@@ -62,12 +62,12 @@ const d: Record<string, string> = {
   "模型": "Model",
   "接口地址": "Endpoint",
   "留空使用默认：{url}": "Leave empty for the default: {url}",
-  "注意：地址是从 beelzebub 容器内访问的，localhost 指容器自身":
-    "Note: the URL is reached from inside the beelzebub container; localhost means the container itself",
+  "注意：地址是从 gideon 容器内访问的，localhost 指容器自身":
+    "Note: the URL is reached from inside the gideon container; localhost means the container itself",
   "完整的 chat/completions 地址": "Full chat/completions URL",
   "已设置 {hint}（留空保持不变）": "Set {hint} (leave empty to keep)",
-  "保存在 beelzebub 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件":
-    "Stored in beelzebub's .env (OPEN_AI_SECRET_KEY) for all services, never in service config files",
+  "保存在 gideon 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件":
+    "Stored in gideon's .env (OPEN_AI_SECRET_KEY) for all services, never in service config files",
   "写入每个跟随全局的服务配置（openAISecretKey）": "Written into every service that follows the global settings (openAISecretKey)",
   "测试中…": "Testing…",
   "测试连接": "Test connection",
@@ -87,7 +87,7 @@ const d: Record<string, string> = {
   "当前配置": "Current config",
   "（已停用）": " (disabled)",
   "文件内 Key 将被移除（由 .env 统一提供）": "Inline key will be removed (provided by .env)",
-  "未配置 BEELZEBUB_ENV_FILE": "BEELZEBUB_ENV_FILE is not set",
+  "未配置 GIDEON_ENV_FILE": "GIDEON_ENV_FILE is not set",
   "API Key 不能包含换行": "API key must not contain line breaks",
   "接口地址需以 http:// 或 https:// 开头": "Endpoint must start with http:// or https://",
   "请填写模型名称": "Model name is required",

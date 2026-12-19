@@ -1,6 +1,6 @@
 import type { ServiceConfig } from "@/lib/types"
 
-/** Starting points for new services, modelled on beelzebub's bundled examples. */
+/** Starting points for new services, modelled on gideon's bundled examples. */
 export const TEMPLATES: Record<string, { label: string; file: string; config: ServiceConfig }> = {
   "ssh-llm": {
     label: "SSH · LLM 交互",

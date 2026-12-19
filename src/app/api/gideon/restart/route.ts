@@ -1,13 +1,14 @@
 import fs from "node:fs/promises"
 import { connection, NextResponse } from "next/server"
 import { st } from "@/lib/server/lang"
+import { gideonEnv } from "@/lib/server/paths"
 
 /**
  * Restart is requested by touching a trigger file; a host-side watcher (see
- * deploy/beelzebub-restart.path) recreates the beelzebub container. This keeps
+ * deploy/gideon-restart.path) recreates the gideon container. This keeps
  * the Docker socket out of the internet-facing dashboard container.
  */
-const TRIGGER = process.env.BEELZEBUB_RESTART_TRIGGER
+const TRIGGER = gideonEnv("RESTART_TRIGGER")
 
 export async function GET() {
   await connection()
@@ -16,7 +17,7 @@ export async function GET() {
 }
 
 export async function POST() {
-  if (!TRIGGER) return NextResponse.json({ error: st("未配置 BEELZEBUB_RESTART_TRIGGER") }, { status: 400 })
+  if (!TRIGGER) return NextResponse.json({ error: st("未配置 GIDEON_RESTART_TRIGGER") }, { status: 400 })
   const at = new Date().toISOString()
   await fs.writeFile(TRIGGER, at + "\n")
   return NextResponse.json({ ok: true, requestedAt: at })

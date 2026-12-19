@@ -6,7 +6,7 @@ import {
   type Evaluation,
   type GroupCount,
 } from "@/lib/alerts/types"
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 import { loadEvents } from "../events"
 import { instant, loki, LOKI_URL, SEL, type Streams } from "../loki"
 import { st } from "@/lib/server/lang"
@@ -83,7 +83,7 @@ async function evaluateLoki(rule: AlertRule, preview: boolean): Promise<Evaluati
   return { query, groups, firing: groups.filter((g) => ok(g.count, rule.threshold)) }
 }
 
-function matches(e: BeelzebubEvent, c: Condition): boolean {
+function matches(e: GideonEvent, c: Condition): boolean {
   const v = String((e as unknown as Record<string, unknown>)[c.field] ?? "")
   switch (c.op) {
     case "eq":
@@ -136,7 +136,7 @@ export async function evaluateRule(rule: AlertRule, preview = false): Promise<Ev
 }
 
 /** A few matching events to give the notification context. */
-export async function sampleEvents(rule: AlertRule, firing: GroupCount[], limit = 5): Promise<BeelzebubEvent[]> {
+export async function sampleEvents(rule: AlertRule, firing: GroupCount[], limit = 5): Promise<GideonEvent[]> {
   const keys = rule.groupBy ? firing.slice(0, 10).map((g) => g.key) : []
   try {
     if (LOKI_URL) {
@@ -156,7 +156,7 @@ export async function sampleEvents(rule: AlertRule, firing: GroupCount[], limit 
         .slice(0, limit)
         .flatMap(([, line]) => {
           try {
-            return [JSON.parse(line).event as BeelzebubEvent]
+            return [JSON.parse(line).event as GideonEvent]
           } catch {
             return []
           }

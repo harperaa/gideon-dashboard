@@ -1,22 +1,39 @@
+import fs from "node:fs"
 import path from "node:path"
 import { st } from "./lang"
 
-const root = process.env.BEELZEBUB_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "beelzebub")
+/**
+ * Reads a GIDEON_<name> environment variable, falling back to the legacy
+ * BEELZEBUB_<name> spelling so existing deployments keep working.
+ */
+export function gideonEnv(name: string): string | undefined {
+  return process.env[`GIDEON_${name}`] ?? process.env[`BEELZEBUB_${name}`]
+}
 
-/** Path of beelzebub.yaml (core configuration). */
-export const CORE_CONFIG_PATH =
-  process.env.BEELZEBUB_CORE_CONFIG ?? path.join(/*turbopackIgnore: true*/ root, "configurations", "beelzebub.yaml")
-
-/** Directory holding one YAML file per honeypot service. */
-export const SERVICES_DIR =
-  process.env.BEELZEBUB_SERVICES_DIR ?? path.join(/*turbopackIgnore: true*/ root, "configurations", "services")
+const root = gideonEnv("DIR") ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "gideon")
 
 /**
- * JSON log file written by beelzebub (core.logging.logsPath). When unset we
- * resolve logsPath from beelzebub.yaml relative to BEELZEBUB_DIR.
+ * Path of the core configuration: GIDEON_CORE_CONFIG if set, otherwise
+ * configurations/gideon.yaml, or the legacy beelzebub.yaml when only that exists.
  */
-export const LOG_FILE_OVERRIDE = process.env.BEELZEBUB_LOG_FILE
-export const BEELZEBUB_ROOT = root
+export function coreConfigPath(): string {
+  const override = gideonEnv("CORE_CONFIG")
+  if (override) return override
+  const dir = path.join(/*turbopackIgnore: true*/ root, "configurations")
+  const current = path.join(/*turbopackIgnore: true*/ dir, "gideon.yaml")
+  const legacy = path.join(/*turbopackIgnore: true*/ dir, "beelzebub.yaml")
+  return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current
+}
+
+/** Directory holding one YAML file per honeypot service. */
+export const SERVICES_DIR = gideonEnv("SERVICES_DIR") ?? path.join(/*turbopackIgnore: true*/ root, "configurations", "services")
+
+/**
+ * JSON log file written by gideon (core.logging.logsPath). When unset we
+ * resolve logsPath from gideon.yaml relative to GIDEON_DIR.
+ */
+export const LOG_FILE_OVERRIDE = gideonEnv("LOG_FILE")
+export const GIDEON_ROOT = root
 
 export const DISABLED_SUFFIX = ".disabled"
 

@@ -1,4 +1,4 @@
-import type { BeelzebubEvent, Counted, Stats } from "@/lib/types"
+import type { GideonEvent, Counted, Stats } from "@/lib/types"
 
 export const RANGES = {
   "1h": { ms: 3600_000, bucket: 5 * 60_000 },
@@ -10,7 +10,7 @@ export type RangeKey = keyof typeof RANGES
 
 export const TIMELINE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET"] as const
 
-export function filterByRange(events: BeelzebubEvent[], range: RangeKey, now = Date.now()) {
+export function filterByRange(events: GideonEvent[], range: RangeKey, now = Date.now()) {
   const since = now - RANGES[range].ms
   return events.filter((e) => Date.parse(e.DateTime) >= since)
 }
@@ -25,7 +25,7 @@ function top(values: Iterable<string>, n = 10): Counted[] {
 }
 
 export function computeStats(
-  all: BeelzebubEvent[],
+  all: GideonEvent[],
   range: RangeKey,
   meta: { source: "log" | "demo"; logFile: string },
 ): Stats {

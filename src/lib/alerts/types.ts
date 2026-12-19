@@ -250,7 +250,7 @@ export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channe
   {
     label: "蜜罐无事件（疑似停摆）",
     rule: {
-      name: "beelzebub 无事件",
+      name: "gideon 无事件",
       enabled: true,
       severity: "critical",
       conditions: [],

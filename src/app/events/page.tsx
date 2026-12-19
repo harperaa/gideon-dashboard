@@ -13,12 +13,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 
 interface EventsResponse {
   source: "log" | "demo"
   total: number // -1 on pages after the first
-  items: BeelzebubEvent[]
+  items: GideonEvent[]
   nextCursor: string | null
 }
 
@@ -43,7 +43,7 @@ const RANGES = [
 ]
 
 /** The single most informative field for the "详情" column. */
-function summary(e: BeelzebubEvent) {
+function summary(e: GideonEvent) {
   if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if (e.User || e.Password) return `${e.User} / ${e.Password}`
@@ -63,7 +63,7 @@ function EventsView() {
   // cursors[i] is the cursor that loads page i (page 0 has none).
   const [cursors, setCursors] = useState<string[]>([""])
   const page = cursors.length - 1
-  const [selected, setSelected] = useState<BeelzebubEvent | null>(null)
+  const [selected, setSelected] = useState<GideonEvent | null>(null)
   const dq = useDebounced(q)
   // Any filter change returns to the first page.
   const filter = <T,>(set: (v: T) => void) => (v: T) => {
@@ -163,7 +163,7 @@ function EventsView() {
   )
 }
 
-function EventSheet({ event, onClose }: { event: BeelzebubEvent | null; onClose: () => void }) {
+function EventSheet({ event, onClose }: { event: GideonEvent | null; onClose: () => void }) {
   const t = useT()
   const fields = event
     ? Object.entries(event).filter(([, v]) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v).length === 0))

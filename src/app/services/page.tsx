@@ -72,7 +72,7 @@ export default function ServicesPage() {
     }
   }
 
-  // Two enabled services on the same port will make beelzebub fail to bind.
+  // Two enabled services on the same port will make gideon fail to bind.
   const portCount = new Map<string, number>()
   for (const s of data?.services ?? []) {
     if (s.enabled && s.config?.address) {
@@ -97,7 +97,7 @@ export default function ServicesPage() {
             <CardHeader>
               <CardTitle>{t("还没有服务配置")}</CardTitle>
               <CardDescription>
-                {t("目录 {dir} 中没有 YAML 文件。设置 BEELZEBUB_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: data.dir })}
+                {t("目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: data.dir })}
               </CardDescription>
             </CardHeader>
           </Card>

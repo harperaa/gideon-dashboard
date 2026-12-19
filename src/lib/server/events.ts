@@ -1,20 +1,20 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 import { readCore } from "./config"
-import { BEELZEBUB_ROOT, LOG_FILE_OVERRIDE } from "./paths"
+import { GIDEON_ROOT, gideonEnv, LOG_FILE_OVERRIDE } from "./paths"
 import { demoEvents } from "./demo"
 
-/** Only the tail of the log is parsed; beelzebub log files grow without bound. */
-const MAX_BYTES = Number(process.env.BEELZEBUB_LOG_MAX_BYTES ?? 64 * 1024 * 1024)
+/** Only the tail of the log is parsed; gideon log files grow without bound. */
+const MAX_BYTES = Number(gideonEnv("LOG_MAX_BYTES") ?? 64 * 1024 * 1024)
 
-let cache: { file: string; mtimeMs: number; size: number; events: BeelzebubEvent[] } | null = null
+let cache: { file: string; mtimeMs: number; size: number; events: GideonEvent[] } | null = null
 
 export async function resolveLogFile(): Promise<string> {
   if (LOG_FILE_OVERRIDE) return LOG_FILE_OVERRIDE
   const { config } = await readCore()
   const p = config.core.logging.logsPath || "./logs"
-  return path.isAbsolute(p) ? p : path.join(/*turbopackIgnore: true*/ BEELZEBUB_ROOT, p)
+  return path.isAbsolute(p) ? p : path.join(/*turbopackIgnore: true*/ GIDEON_ROOT, p)
 }
 
 async function readTail(file: string, size: number): Promise<string> {
@@ -31,15 +31,15 @@ async function readTail(file: string, size: number): Promise<string> {
   }
 }
 
-function parseLines(text: string): BeelzebubEvent[] {
-  const events: BeelzebubEvent[] = []
+function parseLines(text: string): GideonEvent[] {
+  const events: GideonEvent[] = []
   for (const line of text.split("\n")) {
     if (!line.startsWith("{")) continue
     try {
       const entry = JSON.parse(line)
       // Debug-level "Event published" lines repeat the same event; keep one copy.
       if (entry.msg !== "New Event" || !entry.event) continue
-      events.push(entry.event as BeelzebubEvent)
+      events.push(entry.event as GideonEvent)
     } catch {
       // ignore non-JSON / truncated lines
     }
@@ -48,11 +48,11 @@ function parseLines(text: string): BeelzebubEvent[] {
 }
 
 /** Events, newest first. Falls back to generated demo data when no log exists. */
-export async function loadEvents(): Promise<{ events: BeelzebubEvent[]; source: "log" | "demo"; file: string }> {
+export async function loadEvents(): Promise<{ events: GideonEvent[]; source: "log" | "demo"; file: string }> {
   const file = await resolveLogFile()
   const stat = await fs.stat(file).catch(() => null)
   if (!stat || !stat.isFile()) {
-    if (process.env.BEELZEBUB_DEMO === "false") return { events: [], source: "log", file }
+    if (gideonEnv("DEMO") === "false") return { events: [], source: "log", file }
     return { events: demoEvents(), source: "demo", file }
   }
   if (cache && cache.file === file && cache.mtimeMs === stat.mtimeMs && cache.size === stat.size) {

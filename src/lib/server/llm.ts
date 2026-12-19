@@ -5,14 +5,15 @@ import { DEFAULT_ENDPOINTS, DEFAULT_LLM, usesLlm, type LlmResponse, type LlmSett
 import type { ServiceConfig } from "@/lib/types"
 import { st } from "./lang"
 import { atomicWrite, listServices, readService, writeService } from "./config"
+import { gideonEnv } from "./paths"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const SETTINGS_FILE = path.join(/*turbopackIgnore: true*/ DIR, "llm.json")
 /**
- * beelzebub's .env. When set, the API key is kept there as OPEN_AI_SECRET_KEY,
- * which beelzebub prefers over (and which overrides) inline openAISecretKey.
+ * gideon's .env. When set, the API key is kept there as OPEN_AI_SECRET_KEY,
+ * which gideon prefers over (and which overrides) inline openAISecretKey.
  */
-const ENV_FILE = process.env.BEELZEBUB_ENV_FILE
+const ENV_FILE = gideonEnv("ENV_FILE")
 const ENV_KEY = "OPEN_AI_SECRET_KEY"
 
 type Stored = LlmSettings & { apiKey?: string } // apiKey only used without ENV_FILE
@@ -41,7 +42,7 @@ async function readEnvKey(): Promise<string> {
 }
 
 async function writeEnvKey(key: string) {
-  if (!ENV_FILE) throw new Error(st("未配置 BEELZEBUB_ENV_FILE"))
+  if (!ENV_FILE) throw new Error(st("未配置 GIDEON_ENV_FILE"))
   if (/[\r\n]/.test(key)) throw new Error(st("API Key 不能包含换行"))
   const text = await fs.readFile(ENV_FILE, "utf8").catch(() => "")
   const value = /^[A-Za-z0-9_\-.:/+=]+$/.test(key) ? key : `'${key.replace(/'/g, "")}'`

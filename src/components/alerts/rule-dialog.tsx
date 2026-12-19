@@ -22,7 +22,7 @@ import {
   type Evaluation,
 } from "@/lib/alerts/types"
 import { api } from "@/lib/fetcher"
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useT } from "@/components/i18n"
 import type { T } from "@/lib/i18n"
@@ -47,7 +47,7 @@ export function blankRule(channels: Channel[]): AlertRule {
   }
 }
 
-type DryRun = Evaluation & { samples: BeelzebubEvent[] }
+type DryRun = Evaluation & { samples: GideonEvent[] }
 
 export function RuleDialog({
   initial,

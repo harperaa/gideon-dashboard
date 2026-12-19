@@ -1,8 +1,0 @@
-[Unit]
-Description=Restart beelzebub honeypot (requested from dashboard)
-
-[Service]
-Type=oneshot
-# Recreate (not just restart) so changes to /opt/beelzebub/.env, such as the
-# unified OPEN_AI_SECRET_KEY, are picked up. --no-build reuses the existing image.
-ExecStart=/usr/bin/docker compose -f /opt/beelzebub/docker-compose.yml up -d --no-build --force-recreate beelzebub

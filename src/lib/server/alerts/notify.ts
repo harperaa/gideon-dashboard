@@ -10,7 +10,7 @@ import {
   type Delivery,
   type GroupCount,
 } from "@/lib/alerts/types"
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 import { st as t } from "@/lib/server/lang"
 
 const PUBLIC_URL = process.env.DASHBOARD_PUBLIC_URL?.replace(/\/$/, "")
@@ -19,12 +19,12 @@ const MAX_GROUPS = 15
 export interface Notification {
   rule: AlertRule
   firing: GroupCount[]
-  samples: BeelzebubEvent[]
+  samples: GideonEvent[]
   at: Date
   test?: boolean
 }
 
-function summary(e: BeelzebubEvent) {
+function summary(e: GideonEvent) {
   if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if (e.User || e.Password) return `${e.User} / ${e.Password}`
@@ -40,7 +40,7 @@ function render(n: Notification) {
   const sev = sevLabel ? t(sevLabel) : rule.severity
   const win = windowLabel(rule.window, t)
   const op = THRESHOLD_OPS.find((o) => o.value === rule.thresholdOp)?.label ?? rule.thresholdOp
-  const title = (n.test ? t("[测试] ") : "") + `[Beelzebub ${sev}] ${rule.name}`
+  const title = (n.test ? t("[测试] ") : "") + `[Gideon ${sev}] ${rule.name}`
   const lines: string[] = [t("规则：{rule}", { rule: describeRule(rule, t) })]
 
   if (rule.groupBy) {
@@ -166,7 +166,7 @@ function buildRequest(ch: Channel, n: Notification) {
 
   const payload = JSON.stringify(body)
   if (ch.type === "webhook" && ch.secret) {
-    headers["X-Beelzebub-Signature"] = "sha256=" + crypto.createHmac("sha256", ch.secret).update(payload).digest("hex")
+    headers["X-Gideon-Signature"] = "sha256=" + crypto.createHmac("sha256", ch.secret).update(payload).digest("hex")
   }
   return { url, payload, headers, check }
 }

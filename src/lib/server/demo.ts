@@ -1,4 +1,4 @@
-import type { BeelzebubEvent } from "@/lib/types"
+import type { GideonEvent } from "@/lib/types"
 
 // Deterministic pseudo-random generator so demo charts are stable between refreshes.
 function rng(seed: number) {
@@ -30,21 +30,21 @@ const UAS = [
 ]
 const CLIENTS = ["SSH-2.0-Go", "SSH-2.0-libssh_0.9.6", "SSH-2.0-OpenSSH_8.9p1", "SSH-2.0-PUTTY"]
 
-const empty: BeelzebubEvent = {
+const empty: GideonEvent = {
   DateTime: "", RemoteAddr: "", Protocol: "", Command: "", CommandOutput: "", Status: "",
   Msg: "", ID: "", Environ: "", User: "", Password: "", Client: "", Headers: "", Cookies: "",
   UserAgent: "", HostHTTPRequest: "", Body: "", HTTPMethod: "", RequestURI: "", Description: "",
   SourceIp: "", SourcePort: "", TLSServerName: "", Handler: "",
 }
 
-let memo: { at: number; events: BeelzebubEvent[] } | null = null
+let memo: { at: number; events: GideonEvent[] } | null = null
 
-export function demoEvents(): BeelzebubEvent[] {
+export function demoEvents(): GideonEvent[] {
   const now = Date.now()
   if (memo && now - memo.at < 60_000) return memo.events
   const r = rng(42)
   const pick = <T,>(a: T[]) => a[Math.floor(Math.pow(r(), 1.6) * a.length)]
-  const out: BeelzebubEvent[] = []
+  const out: GideonEvent[] = []
   const span = 7 * 24 * 3600_000
   for (let i = 0; i < 2400; i++) {
     const t = new Date(now - Math.floor(Math.pow(r(), 1.3) * span))

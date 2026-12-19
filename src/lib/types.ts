@@ -1,4 +1,4 @@
-// Types mirror beelzebub's internal/parser/configurations_parser.go and
+// Types mirror gideon's internal/parser/configurations_parser.go and
 // internal/tracer/tracer.go so the YAML we write is read back unchanged.
 
 export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet"] as const
@@ -95,7 +95,7 @@ export interface ServiceFile {
   error?: string
 }
 
-export interface BeelzebubEvent {
+export interface GideonEvent {
   DateTime: string
   RemoteAddr: string
   Protocol: string

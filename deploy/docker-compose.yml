@@ -1,26 +1,26 @@
-# Production deployment next to beelzebub + the observability stack (Loki/Alloy).
-# Lives at /opt/beelzebub-dashboard; secrets in /opt/beelzebub-dashboard/.env.
+# Production deployment next to gideon + the observability stack (Loki/Alloy).
+# Lives at /opt/gideon-dashboard; secrets in /opt/gideon-dashboard/.env.
 services:
   dashboard:
     build: .
-    image: beelzebub-dashboard:latest
-    container_name: beelzebub-dashboard
+    image: gideon-dashboard:latest
+    container_name: gideon-dashboard
     restart: always
     ports: ["3000:3000"]
     env_file: .env # DASHBOARD_USER / DASHBOARD_PASSWORD
     environment:
-      BEELZEBUB_DIR: /beelzebub
-      BEELZEBUB_LOKI_URL: http://loki:3100
-      BEELZEBUB_LOKI_SELECTOR: '{container="beelzebub"}'
-      BEELZEBUB_RESTART_TRIGGER: /trigger/restart
-      # Unified LLM API key lives in beelzebub's .env as OPEN_AI_SECRET_KEY
-      BEELZEBUB_ENV_FILE: /beelzebub/.env
+      GIDEON_DIR: /gideon
+      GIDEON_LOKI_URL: http://loki:3100
+      GIDEON_LOKI_SELECTOR: '{container="gideon"}'
+      GIDEON_RESTART_TRIGGER: /trigger/restart
+      # Unified LLM API key lives in gideon's .env as OPEN_AI_SECRET_KEY
+      GIDEON_ENV_FILE: /gideon/.env
       # Alert rules/history and LLM settings
       DASHBOARD_DATA_DIR: /app/data
       # Used for links in alert notifications
       DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
     volumes:
-      - /opt/beelzebub:/beelzebub
+      - /opt/gideon:/gideon
       - ./data:/app/data
       - ./trigger:/trigger
     mem_limit: 512m

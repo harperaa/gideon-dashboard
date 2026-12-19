@@ -1,13 +1,14 @@
-import type { BeelzebubEvent, Counted, Stats } from "@/lib/types"
+import type { GideonEvent, Counted, Stats } from "@/lib/types"
 import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
+import { gideonEnv } from "./paths"
 
 /**
- * Loki data source. beelzebub logs every event as a logrus JSON line on stdout;
+ * Loki data source. gideon logs every event as a logrus JSON line on stdout;
  * a collector (e.g. Grafana Alloy) ships those to Loki. For busy honeypots this
  * scales far beyond tailing a local file, and keeps Loki's retention window.
  */
-export const LOKI_URL = process.env.BEELZEBUB_LOKI_URL?.replace(/\/$/, "")
-const STREAM = process.env.BEELZEBUB_LOKI_SELECTOR ?? '{container="beelzebub"}'
+export const LOKI_URL = gideonEnv("LOKI_URL")?.replace(/\/$/, "")
+const STREAM = gideonEnv("LOKI_SELECTOR") ?? '{container="gideon"}'
 export const SEL = `${STREAM} |= "New Event"`
 
 export type Vector = { metric: Record<string, string>; value: [number, string] }[]
@@ -149,7 +150,7 @@ export async function lokiEvents(opts: {
     opts.cursor ? Promise.resolve(-1) : instant(`sum(count_over_time(${query} [${rangeStr}]))`).then(num),
   ])
 
-  const rows: { ns: string; event: BeelzebubEvent }[] = []
+  const rows: { ns: string; event: GideonEvent }[] = []
   for (const s of streams) {
     for (const [ns, line] of s.values) {
       try {
