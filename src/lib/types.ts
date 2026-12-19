@@ -128,6 +128,11 @@ export interface GideonEvent {
   TLSServerName: string
   Handler: string
   Metadata?: Record<string, string>
+  /**
+   * Derived by the dashboard, never in the log: the protocol kind, e.g. "SSH" or
+   * "SSH-LLM" when the event's service is backed by the LLM plugin.
+   */
+  Kind?: string
 }
 
 export interface Counted {
@@ -180,6 +185,10 @@ export interface StatsExtra {
   hourly: number[]
   hourlyStart: number
   geo: Record<string, GeoInfo>
+  /** Per service (by description): events, distinct IPs, last hit and per-bucket counts. */
+  /** Totals for LLM-backed services only (SSH-LLM, …), the part of each KPI they answered. */
+  llmTotals?: Record<TotalsKey, number>
+  serviceActivity: { key: string; kind: string; count: number; ips: number; lastSeen: string; spark: number[] }[]
 }
 
 export interface IpSession {
@@ -202,6 +211,8 @@ export interface IpProfile {
   truncated: boolean
   protocols: Counted[]
   services: Counted[]
+  /** Service description → protocol kind (SSH, SSH-LLM, …). */
+  serviceKinds: Record<string, string>
   credentials: CredentialCount[]
   commands: Counted[]
   uris: Counted[]

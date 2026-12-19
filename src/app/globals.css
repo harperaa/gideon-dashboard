@@ -74,6 +74,12 @@
   --chart-4: #eda100;
   --chart-5: #e87ba4;
   --chart-8: #ec4647;
+  /* LLM-backed variants (SSH-LLM, …; see src/lib/protocols.ts): same hue as the base protocol, a clearly darker step. */
+  --chart-llm-http: #174a8c;
+  --chart-llm-ssh: #a3401a;
+  --chart-llm-tcp: #0f6e4c;
+  --chart-llm-mcp: #9a6800;
+  --chart-llm-telnet: #a8406a;
   --radius: 0.625rem;
   --sidebar: oklch(0.975 0.003 255);
   --sidebar-foreground: oklch(0.145 0 0);
@@ -110,6 +116,12 @@
   --chart-4: #c98500;
   --chart-5: #d55181;
   --chart-8: #eb6263;
+  /* LLM-backed variants: a clearly lighter step of the base hue on the dark surface. */
+  --chart-llm-http: #9cc4f5;
+  --chart-llm-ssh: #f4a07a;
+  --chart-llm-tcp: #7fd8b5;
+  --chart-llm-mcp: #f2c766;
+  --chart-llm-telnet: #f0a8c4;
   --sidebar: oklch(0.155 0.009 260);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
 import { ProtocolBadge } from "@/components/protocol-badge"
+import { kindOf } from "@/lib/protocols"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
@@ -27,7 +28,11 @@ const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object"
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
 
 /** Every field of one event, grouped, with pivots to the IP, the session and similar events. */
-export function EventPanel({ event }: { event: GideonEvent }) {
+export function EventPanel({ event: annotated }: { event: GideonEvent }) {
+  // Fields below are the raw log event; the derived kind (SSH-LLM, …) shows as the badge.
+  const event: GideonEvent = { ...annotated }
+  delete event.Kind
+  const kind = kindOf(annotated)
   const t = useT()
   const locale = useLocale()
   const router = useRouter()
@@ -56,7 +61,7 @@ export function EventPanel({ event }: { event: GideonEvent }) {
     <div className="divide-y">
       <div className="space-y-3 px-4 py-4">
         <div className="flex flex-wrap items-center gap-2">
-          <ProtocolBadge protocol={event.Protocol} />
+          <ProtocolBadge protocol={kind} />
           <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
         </div>

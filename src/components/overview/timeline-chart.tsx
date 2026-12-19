@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/chart"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
-import { PROTOCOL_CHART } from "@/lib/protocols"
+import { isLlmKind, PROTOCOL_CHART } from "@/lib/protocols"
 import type { Stats } from "@/lib/types"
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 })
@@ -92,12 +92,14 @@ export function TimelineChart({ stats }: { stats: Stats }) {
                 stackId="a"
                 stroke={`var(--color-${p})`}
                 strokeWidth={1.5}
+                // LLM-backed variants share their base hue: a dashed edge tells them apart.
+                strokeDasharray={isLlmKind(p) ? "4 2" : undefined}
                 fill={`url(#fill-${p})`}
                 isAnimationActive={false}
                 activeDot={{ r: 3, strokeWidth: 2, stroke: "var(--card)" }}
               />
             ))}
-            {present.length > 1 && <ChartLegend content={<ChartLegendContent />} />}
+            {present.length > 1 && <ChartLegend content={<ChartLegendContent className="flex-wrap gap-x-3 gap-y-1 whitespace-nowrap" />} />}
           </AreaChart>
         </ChartContainer>
       </CardContent>

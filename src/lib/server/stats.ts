@@ -1,4 +1,5 @@
 import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
+import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 import { topCredentials } from "./insights-core"
 
 export const RANGES = {
@@ -9,7 +10,8 @@ export const RANGES = {
 } as const
 export type RangeKey = keyof typeof RANGES
 
-export const TIMELINE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET"] as const
+/** Timeline series: every protocol kind, LLM-backed variants (SSH-LLM, …) as their own series. */
+export const TIMELINE_PROTOCOLS = PROTOCOL_KINDS
 
 const HOUR = 3600_000
 
@@ -79,8 +81,17 @@ function extraStats(
   const countries = new Map<string, { count: number; label: string }>()
   const asns = new Map<string, { count: number; label: string }>()
   const perIp = new Map<string, number>()
+  const perService = new Map<string, { kind: string; count: number; ips: Set<string>; lastSeen: string; spark: number[] }>()
   for (const e of events) {
     const i = Math.floor((Date.parse(e.DateTime) - start) / bucket)
+    if (e.Description) {
+      let s = perService.get(e.Description)
+      if (!s) perService.set(e.Description, (s = { kind: kindOf(e), count: 0, ips: new Set(), lastSeen: e.DateTime, spark: new Array(buckets).fill(0) }))
+      s.count++
+      s.ips.add(e.SourceIp)
+      if (e.DateTime > s.lastSeen) s.lastSeen = e.DateTime
+      if (i >= 0 && i < buckets) s.spark[i]++
+    }
     if (i >= 0 && i < buckets) {
       spark.events[i]++
       ipSets[i].add(e.SourceIp)
@@ -149,6 +160,11 @@ function extraStats(
     hourly,
     hourlyStart,
     geo: geoOut,
+    llmTotals: totalsOf(events.filter((e) => isLlmKind(kindOf(e)))),
+    serviceActivity: [...perService.entries()]
+      .sort((a, b) => b[1].count - a[1].count)
+      .slice(0, 50)
+      .map(([key, s]) => ({ key, kind: s.kind, count: s.count, ips: s.ips.size, lastSeen: s.lastSeen, spark: s.spark })),
   }
 }
 
@@ -173,7 +189,7 @@ export function computeStats(
     const idx = Math.floor((Date.parse(e.DateTime) - start) / bucket)
     const row = timeline[idx]
     if (!row) continue
-    const p = (e.Protocol || "").toUpperCase()
+    const p = kindOf(e)
     if (p in row) row[p] = (row[p] as number) + 1
   }
 
@@ -183,7 +199,7 @@ export function computeStats(
     range,
     totals: totalsOf(events),
     timeline,
-    protocols: top(events.map((e) => e.Protocol.toUpperCase()), 10),
+    protocols: top(events.map(kindOf), 12),
     topIps,
     topUsers: top(events.map((e) => e.User)),
     topPasswords: top(events.map((e) => e.Password)),

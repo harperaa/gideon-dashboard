@@ -50,6 +50,13 @@ const d: Record<string, string> = {
   "事件分布": "Event distribution",
   "点击柱形缩小时间范围": "Click a bar to zoom into that time",
 
+  "LLM 驱动的服务": "Answered by LLM-backed services",
+
+  // Services
+  "事件 · 24 小时": "events · 24 h",
+  "{n} 个 IP": "{n} IPs",
+  "最近 24 小时没有流量": "No traffic in the last 24 hours",
+
   // Alerts
   "启用的规则": "Enabled rules",
   "告警趋势": "Alert trend",

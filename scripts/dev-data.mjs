@@ -53,13 +53,15 @@ const uuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-${pick(["8", "9", "a", "b"])}
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z")
 
 // ---------------------------------------------------------------------------
-// Services: the 7 decoys the dev gideon is configured with.
+// Services: the 8 decoys the dev gideon is configured with. Two are LLM-backed
+// (LLMHoneypot plugin): ssh-2222 and http-8081, shown as SSH-LLM / HTTP-LLM.
 // ---------------------------------------------------------------------------
 const SERVICES = {
   ssh22: { file: "ssh-22.yaml", protocol: "ssh", address: ":22", description: "SSH interactive" },
   ssh2222: { file: "ssh-2222.yaml", protocol: "ssh", address: ":2222", description: "SSH interactive LLM" },
   http80: { file: "http-80.yaml", protocol: "http", address: ":80", description: "WordPress 6.9.4" },
   http8080: { file: "http-8080.yaml", protocol: "http", address: ":8080", description: "Apache 401" },
+  http8081: { file: "http-8081.yaml", protocol: "http", address: ":8081", description: "REST API LLM" },
   mysql: { file: "tcp-3306.yaml", protocol: "tcp", address: ":3306", description: "MySQL 8.0.29" },
   telnet: { file: "telnet-23.yaml", protocol: "telnet", address: ":23", description: "TELNET interactive" },
   mcp: { file: "mcp-8000.yaml", protocol: "mcp", address: ":8000", description: "MCP Honeypot" },
@@ -123,6 +125,17 @@ commands:
   - regex: .*
     handler: "<html><body>It works</body></html>"
     statusCode: 200
+`,
+  http8081: `apiVersion: v1
+protocol: http
+address: ":8081"
+description: REST API LLM
+commands:
+  - regex: ^(.+)$
+    plugin: LLMHoneypot
+plugin:
+  llmProvider: openai
+  llmModel: example-model
 `,
   http8080: `apiVersion: v1
 protocol: http
@@ -443,7 +456,9 @@ function sshVisit(a, t, interactive) {
 }
 
 function httpVisit(a, t, count) {
-  const svc = chance(0.7) ? SERVICES.http80 : SERVICES.http8080
+  const r = rand()
+  const svc = r < 0.6 ? SERVICES.http80 : r < 0.82 ? SERVICES.http8080 : SERVICES.http8081
+  const llm = svc === SERVICES.http8081
   const host = pick(["192.0.2.5", "192.0.2.5:8080", "www.example.com", "example.net"])
   const n = count ?? int(2, 28)
   for (let i = 0; i < n; i++) {
@@ -464,6 +479,7 @@ function httpVisit(a, t, count) {
       HeadersMap: headersMap,
       Cookies: chance(0.1) ? "PHPSESSID=" + hex(26) : "",
       Body: post ? (uri.includes("xmlrpc") ? "<?xml version=\"1.0\"?><methodCall><methodName>system.listMethods</methodName></methodCall>" : `log=${skew(SSH_USERS)}&pwd=${skew(SSH_PASSWORDS)}&wp-submit=Log+In`) : "",
+      Handler: llm ? "LLMHoneypot" : "",
     })
   }
 }

@@ -20,6 +20,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { eventsHref } from "@/lib/filters"
+import { protocolColor } from "@/lib/protocols"
+import { KindLabel } from "@/components/protocol-badge"
 import type { Stats } from "@/lib/types"
 
 const RANGE_OPTIONS = [
@@ -54,6 +56,7 @@ export default function OverviewPage() {
   const { data, error, loading, reload } = useApi<Stats>(`/api/stats?range=${range}`, 15_000)
   const href = (param: string) => (k: string) => eventsHref({ [param]: k, range })
   const geo = data?.extra?.geo ?? {}
+  const serviceKinds = new Map((data?.extra?.serviceActivity ?? []).map((s) => [s.key, s.kind]))
 
   return (
     <>
@@ -112,7 +115,14 @@ export default function OverviewPage() {
               )}
               <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} hrefFor={href("command")} color="var(--chart-2)" />
               <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} hrefFor={href("uri")} />
-              <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services} hrefFor={href("service")} mono={false} color="var(--chart-3)" showShare />
+              <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services}
+                hrefFor={href("service")}
+                mono={false}
+                color="var(--chart-3)"
+                colorFor={(k) => (serviceKinds.has(k) ? protocolColor(serviceKinds.get(k) ?? "") : "var(--chart-3)")}
+                prefixFor={(k) => (serviceKinds.has(k) ? <KindLabel kind={serviceKinds.get(k) ?? ""} className="w-16 shrink-0 font-mono text-[10px] text-muted-foreground" /> : null)}
+                showShare
+              />
               {data.extra ? (
                 <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} />
               ) : (

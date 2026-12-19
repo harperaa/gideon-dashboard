@@ -34,10 +34,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { useT } from "@/components/i18n"
+import { Sparkline } from "@/components/overview/kpi-cards"
+import { useLocale, useT } from "@/components/i18n"
 import { api, useApi } from "@/lib/fetcher"
+import { eventsHref } from "@/lib/filters"
+import { relTime } from "@/lib/format"
+import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
 import { TEMPLATES } from "@/lib/templates"
-import type { ServiceFile } from "@/lib/types"
+import type { ServiceFile, Stats } from "@/lib/types"
+import { cn } from "cn"
 
 interface ListResponse {
   dir: string
@@ -46,9 +51,13 @@ interface ListResponse {
 
 export default function ServicesPage() {
   const { data, reload } = useApi<ListResponse>("/api/config/services")
+  // Live traffic per service (matched by description) for the last 24 h.
+  const { data: stats } = useApi<Stats>("/api/stats?range=24h", 30_000)
+  const activity = new Map((stats?.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const t = useT()
+  const locale = useLocale()
 
   const toggle = async (file: string, enabled: boolean) => {
     try {
@@ -106,12 +115,16 @@ export default function ServicesPage() {
           const port = s.config?.address?.split(":").pop()
           const conflict = s.enabled && port && (portCount.get(port) ?? 0) > 1
           const rules = s.config?.protocol === "mcp" ? s.config?.tools?.length ?? 0 : s.config?.commands?.length ?? 0
-          const llm = s.config?.commands?.some((c) => c.plugin === "LLMHoneypot")
+          const llm = serviceUsesLlm(s.config)
+          const kind = serviceKind(s.config)
+          const act = s.config?.description ? activity.get(s.config.description) : undefined
+          const color = protocolColor(kind)
           return (
-            <Card key={s.file} className={s.enabled ? "" : "opacity-60"}>
+            <Card key={s.file} className={cn("relative transition-shadow hover:ring-foreground/20", !s.enabled && "opacity-60")}>
+              <span className="absolute inset-x-0 top-0 h-0.5" style={{ background: color }} aria-hidden />
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  {s.config ? <ProtocolBadge protocol={String(s.config.protocol)} /> : <Badge variant="destructive">{t("解析失败")}</Badge>}
+                  {s.config ? <ProtocolBadge protocol={kind} /> : <Badge variant="destructive">{t("解析失败")}</Badge>}
                   <span className="font-mono text-base">{s.config?.address}</span>
                 </CardTitle>
                 <CardDescription className="truncate">{s.config?.description || "—"}</CardDescription>
@@ -119,6 +132,30 @@ export default function ServicesPage() {
                   <Switch checked={s.enabled} onCheckedChange={(v) => toggle(s.file, v)} aria-label={t("启用服务")} />
                 </CardAction>
               </CardHeader>
+              {s.config?.description && (
+                <CardContent>
+                  <Link
+                    href={eventsHref({ service: s.config.description, range: "24h" })}
+                    className="group block rounded-lg border bg-muted/30 px-3 py-2 transition-colors hover:bg-muted/60"
+                  >
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <span>
+                        <span className="text-lg font-semibold tabular-nums">{(act?.count ?? 0).toLocaleString(locale)}</span>{" "}
+                        <span className="text-muted-foreground">{t("事件 · 24 小时")}</span>
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {t("{n} 个 IP", { n: (act?.ips ?? 0).toLocaleString(locale) })}
+                        {act && ` · ${relTime(act.lastSeen, locale)}`}
+                      </span>
+                    </div>
+                    {act ? (
+                      <Sparkline values={act.spark} color={color} className="mt-1 h-7" />
+                    ) : (
+                      <p className="mt-1 text-xs text-muted-foreground">{t("最近 24 小时没有流量")}</p>
+                    )}
+                  </Link>
+                </CardContent>
+              )}
               <CardContent className="flex flex-wrap gap-1.5 text-xs">
                 <Badge variant="outline">{t(s.config?.protocol === "mcp" ? "{n} 个工具" : "{n} 条规则", { n: rules })}</Badge>
                 {llm && <Badge variant="secondary">LLM · {s.config?.plugin?.llmModel ?? t("未配置模型")}</Badge>}
@@ -134,7 +171,7 @@ export default function ServicesPage() {
                   <Button variant="ghost" size="icon-sm" onClick={() => setDeleting(s.file)} aria-label={t("删除")}>
                     <Trash2Icon />
                   </Button>
-                  <Button variant="outline" size="sm" render={<Link href={`/services/${s.file}`} />}>
+                  <Button variant="outline" size="sm" nativeButton={false} render={<Link href={`/services/${s.file}`} />}>
                     <PencilIcon /> {t("编辑")}
                   </Button>
                 </div>

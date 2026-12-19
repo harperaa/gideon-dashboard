@@ -4,14 +4,14 @@ import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon, PlayIcon } from "lucide-react"
 import { RankList } from "@/components/overview/bar-list"
-import { ProtocolBadge } from "@/components/protocol-badge"
+import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime, duration, relTime } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
-import { protocolColor } from "@/lib/protocols"
+import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent, IpProfile } from "@/lib/types"
 import { useDrill } from "./drill"
 import { CodeBlock, Fact, GeoLine, Section } from "./parts"
@@ -96,7 +96,14 @@ export function IpPanel({ ip }: { ip: string }) {
       )}
 
       <Section title={t("命中服务")}>
-        <RankList items={data.services} mono={false} hrefFor={(k) => href({ service: k })} onNavigate={drill.close} />
+        <RankList
+          items={data.services}
+          mono={false}
+          hrefFor={(k) => href({ service: k })}
+          onNavigate={drill.close}
+          colorFor={(k) => protocolColor(data.serviceKinds?.[k] ?? "")}
+          prefixFor={(k) => (data.serviceKinds?.[k] ? <KindLabel kind={data.serviceKinds[k]} className="w-16 shrink-0 font-mono text-[10px] text-muted-foreground" /> : null)}
+        />
       </Section>
 
       {data.sessions.length > 0 && (
@@ -181,7 +188,7 @@ export function IpPanel({ ip }: { ip: string }) {
                 onClick={() => drill.openEvent(e)}
                 className="flex w-full items-center gap-3 px-3 py-1.5 text-left text-xs hover:bg-muted/50"
               >
-                <span className="size-2 shrink-0 rounded-full" style={{ background: protocolColor(e.Protocol) }} aria-hidden />
+                <span className="size-2 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
                 <span className="min-w-0 flex-1 truncate font-mono">{eventSummary(e)}</span>
               </button>

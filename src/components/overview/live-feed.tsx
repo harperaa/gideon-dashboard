@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
-import { protocolColor } from "@/lib/protocols"
+import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 import { cn } from "cn"
 
@@ -59,7 +59,7 @@ export function LiveFeed({ className }: { className?: string }) {
                 key={key(e)}
                 className={cn("group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-xs hover:bg-muted/60", fresh.has(key(e)) && "feed-flash")}
               >
-                <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(e.Protocol) }} aria-hidden />
+                <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <div className="min-w-0 flex-1">
                   <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={eventSummary(e)}>
                     {eventSummary(e)}

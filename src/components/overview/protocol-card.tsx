@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLocale, useT } from "@/components/i18n"
+import { KindLabel } from "@/components/protocol-badge"
 import { eventsHref } from "@/lib/filters"
 import { protocolColor } from "@/lib/protocols"
 import type { Counted } from "@/lib/types"
@@ -35,7 +36,7 @@ export function ProtocolCard({ protocols, statuses, range }: { protocols: Counte
             <li key={p.key}>
               <Link href={eventsHref({ protocol: p.key, range })} className="flex h-8 items-center gap-2.5 rounded-md px-2 text-sm hover:bg-muted/70">
                 <span className="size-2.5 rounded-[3px]" style={{ background: protocolColor(p.key) }} aria-hidden />
-                <span className="flex-1 font-mono text-xs">{p.key}</span>
+                <KindLabel kind={p.key} className="flex-1 font-mono text-xs" />
                 <span className="text-xs text-muted-foreground tabular-nums">{Math.round((p.count / total) * 100)}%</span>
                 <span className="w-14 text-right text-xs font-medium tabular-nums">{p.count.toLocaleString(locale)}</span>
               </Link>

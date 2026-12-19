@@ -19,8 +19,8 @@ import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { FIELD_FILTER_KEYS, FIELD_FILTERS, GEO_FILTERS, type FieldFilterKey, type GeoFilterKey } from "@/lib/filters"
 import { relTime } from "@/lib/format"
-import { protocolColor } from "@/lib/protocols"
-import type { GideonEvent } from "@/lib/types"
+import { BASE_PROTOCOLS, kindOf, PROTOCOL_KINDS, protocolColor, serviceKind } from "@/lib/protocols"
+import type { GideonEvent, ServiceFile } from "@/lib/types"
 
 interface EventsResponse {
   source: "log" | "demo"
@@ -40,7 +40,6 @@ function useDebounced<T>(value: T, ms = 300) {
   return v
 }
 
-const PROTOCOLS = ["all", "HTTP", "SSH", "TCP", "MCP", "TELNET"].map((v) => ({ value: v, label: v === "all" ? "全部协议" : v }))
 const STATUSES = ["all", "Start", "Interaction", "End", "Stateless"].map((v) => ({ value: v, label: v === "all" ? "全部状态" : v }))
 const RANGES = [
   { value: "1h", label: "1 小时" },
@@ -95,6 +94,15 @@ function EventsView() {
   const params = useSearchParams()
   const [f, setF] = useState(() => filtersFrom(params))
   const { q, protocol, status, range, chips } = f
+  // Protocol options: the base protocols plus the LLM-backed kinds (SSH-LLM, …) the configured services define.
+  const { data: svc } = useApi<{ services: ServiceFile[] }>("/api/config/services")
+  const protocolOptions = useMemo(() => {
+    const kinds = new Set<string>(BASE_PROTOCOLS)
+    for (const s of svc?.services ?? []) if (s.config) kinds.add(serviceKind(s.config))
+    if (protocol !== "all") kinds.add(protocol)
+    const ordered = PROTOCOL_KINDS.filter((k) => kinds.has(k))
+    return [{ value: "all", label: t("全部协议") }, ...ordered.map((k) => ({ value: k, label: k }))]
+  }, [svc, protocol, t])
   // cursors[i] is the cursor that loads page i (page 0 has none).
   const [cursors, setCursors] = useState<string[]>([""])
   const page = cursors.length - 1
@@ -181,7 +189,7 @@ function EventsView() {
             />
           </div>
           <RangeTabs value={range} onChange={filter("range")} options={RANGES} />
-          <SimpleSelect value={protocol} onChange={filter("protocol")} options={tr(PROTOCOLS)} className="w-36" />
+          <SimpleSelect value={protocol} onChange={filter("protocol")} options={protocolOptions} className="w-36" />
           <SimpleSelect value={status} onChange={filter("status")} options={tr(STATUSES)} className="w-36" />
         </div>
 
@@ -237,10 +245,10 @@ function EventsView() {
                 return (
                   <TableRow key={`${e.ID}-${e.DateTime}-${i}`} className="group cursor-pointer" onClick={() => drill.openEvent(e)}>
                     <TableCell className="relative text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
-                      <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(e.Protocol) }} aria-hidden />
+                      <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                       {relTime(e.DateTime, locale)}
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={e.Protocol} /></TableCell>
+                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={kindOf(e)} /></TableCell>
                     <TableCell className="font-mono text-xs">
                       <button
                         type="button"

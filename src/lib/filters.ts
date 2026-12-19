@@ -1,6 +1,7 @@
 // Event filters shared by the events page (URL search params) and /api/events.
 // Field filters are exact matches on one event field; `q` is a substring search.
 import type { GideonEvent } from "@/lib/types"
+import { kindOf } from "@/lib/protocols"
 
 /** URL param -> event field it matches exactly, with its (Chinese key) label. */
 export const FIELD_FILTERS = {
@@ -86,7 +87,8 @@ export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null): (e:
       : (e: GideonEvent) => String(e[field] ?? "") === v
   })
   return (e) => {
-    if (f.protocol && e.Protocol.toUpperCase() !== f.protocol) return false
+    // Kind, not raw Protocol: SSH and SSH-LLM (LLM-backed services) are separate.
+    if (f.protocol && kindOf(e) !== f.protocol) return false
     if (f.status && e.Status !== f.status) return false
     if (f.from || f.to) {
       const t = Date.parse(e.DateTime)

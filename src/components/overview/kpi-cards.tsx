@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { ActivityIcon, ArrowDownRightIcon, ArrowUpRightIcon, GlobeIcon, KeyRoundIcon, TerminalIcon, UsersIcon } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n"
+import { LlmTag } from "@/components/protocol-badge"
 import { compact, delta } from "@/lib/format"
 import type { Stats, TotalsKey } from "@/lib/types"
 import { cn } from "cn"
@@ -72,6 +73,14 @@ export function KpiCards({ stats }: { stats: Stats }) {
                 </span>
               )}
             </div>
+            {!!extra?.llmTotals?.[i.key] && (
+              <div className="-mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground" title={t("LLM 驱动的服务")}>
+                <LlmTag />
+                <span className="tabular-nums">
+                  {extra.llmTotals[i.key].toLocaleString(locale)} · {Math.round((extra.llmTotals[i.key] / (value || 1)) * 100)}%
+                </span>
+              </div>
+            )}
             {extra && <Sparkline values={extra.spark[i.key]} className="-mx-1 -mb-1" />}
           </Link>
         )

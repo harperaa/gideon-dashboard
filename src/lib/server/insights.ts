@@ -1,4 +1,5 @@
 import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
+import { kindOf } from "@/lib/protocols"
 import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
 import { collectEvents } from "./query"
@@ -21,7 +22,7 @@ export async function ipProfile(ip: string): Promise<IpProfile> {
     if (!isSession(e) || !e.ID) continue
     let s = sessions.get(e.ID)
     if (!s) {
-      s = { id: e.ID, protocol: e.Protocol, service: e.Description, user: e.User, start: e.DateTime, end: e.DateTime, events: 0, commands: 0 }
+      s = { id: e.ID, protocol: kindOf(e), service: e.Description, user: e.User, start: e.DateTime, end: e.DateTime, events: 0, commands: 0 }
       sessions.set(e.ID, s)
     }
     s.events++
@@ -53,8 +54,9 @@ export async function ipProfile(ip: string): Promise<IpProfile> {
     firstSeen: events.at(-1)?.DateTime ?? null,
     lastSeen: events[0]?.DateTime ?? null,
     truncated,
-    protocols: topCounts(events.map((e) => e.Protocol.toUpperCase())),
+    protocols: topCounts(events.map(kindOf)),
     services: topCounts(events.map((e) => e.Description)),
+    serviceKinds: Object.fromEntries(events.filter((e) => e.Description).map((e) => [e.Description, kindOf(e)])),
     credentials: topCredentials(events, 25),
     commands: topCounts(
       events.filter((e) => e.Protocol !== "HTTP").map((e) => e.Command.trim()),
@@ -82,7 +84,7 @@ export async function sessionDetail(id: string): Promise<SessionDetail | null> {
     id,
     ip: first.SourceIp,
     geo: geo?.get(first.SourceIp) ?? null,
-    protocol: first.Protocol,
+    protocol: kindOf(first),
     service: first.Description,
     user: pick("User"),
     password: pick("Password"),
