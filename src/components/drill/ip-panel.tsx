@@ -19,7 +19,7 @@ import { CodeBlock, Fact, GeoLine, Section } from "./parts"
 export function eventSummary(e: GideonEvent) {
   if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
-  if (e.User || e.Password) return `${e.User} / ${e.Password}`
+  if ((e.User || e.Password) && e.Status !== "End") return `${e.User} / ${e.Password}`
   return e.Msg
 }
 

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
+import { EventsHistogram, type Histogram } from "@/components/events-histogram"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { RangeTabs } from "@/components/range-tabs"
@@ -26,6 +27,7 @@ interface EventsResponse {
   total: number // -1 on pages after the first
   items: GideonEvent[]
   nextCursor: string | null
+  histogram?: Histogram
 }
 
 /** Debounce so typing in the search box doesn't fire a Loki query per keystroke. */
@@ -146,6 +148,10 @@ function EventsView() {
   // Later pages report total=-1; keep the first page's count (state adjusted during render).
   const [total, setTotal] = useState(0)
   if (data && data.total >= 0 && data.total !== total) setTotal(data.total)
+  // Likewise the histogram, which only comes with the first page.
+  const [hist, setHist] = useState<Histogram | null>(null)
+  if (data && data.total >= 0 && (data.histogram ?? null) !== hist) setHist(data.histogram ?? null)
+  const pickSlice = (from: number, to: number) => update({ range: "all", chips: { ...chips, from: String(from), to: String(to) } })
 
   const chipValue = (k: ChipKey, v: string) => (k === "from" || k === "to" ? dt.format(new Date(Number(v))) : v)
   const activeChips = Object.entries(chips).filter(([, v]) => v) as [ChipKey, string][]
@@ -197,14 +203,15 @@ function EventsView() {
         )}
 
         {error && <p className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
+        {hist && hist.counts.length > 1 && <EventsHistogram hist={hist} onPick={pickSlice} />}
         <div className="overflow-hidden rounded-xl border bg-card">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="w-36">{t("时间")}</TableHead>
-                <TableHead className="w-24">{t("协议")}</TableHead>
-                <TableHead className="w-40">{t("来源")}</TableHead>
-                <TableHead className="w-28">{t("状态")}</TableHead>
+                <TableHead className="w-28">{t("时间")}</TableHead>
+                <TableHead className="hidden w-24 sm:table-cell">{t("协议")}</TableHead>
+                <TableHead className="w-36">{t("来源")}</TableHead>
+                <TableHead className="hidden w-28 md:table-cell">{t("状态")}</TableHead>
                 <TableHead>{t("详情")}</TableHead>
                 <TableHead className="hidden w-48 xl:table-cell">{t("服务")}</TableHead>
               </TableRow>
@@ -233,7 +240,7 @@ function EventsView() {
                       <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(e.Protocol) }} aria-hidden />
                       {relTime(e.DateTime, locale)}
                     </TableCell>
-                    <TableCell><ProtocolBadge protocol={e.Protocol} /></TableCell>
+                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={e.Protocol} /></TableCell>
                     <TableCell className="font-mono text-xs">
                       <button
                         type="button"
@@ -246,7 +253,7 @@ function EventsView() {
                         {e.SourceIp}
                       </button>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden md:table-cell">
                       {inSession && e.ID ? (
                         <button
                           type="button"

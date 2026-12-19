@@ -22,7 +22,6 @@ const d: Record<string, string> = {
   "会话回放": "Session replay",
   "查看全部事件": "View all events",
   "事件": "Events",
-  "会话": "Session",
   "首次出现": "First seen",
   "最近出现": "Last seen",
   "活跃 {d}": "active for {d}",
@@ -43,10 +42,13 @@ const d: Record<string, string> = {
   "复制 JSON": "Copy JSON",
 
   // Event filters
+  "会话": "Session",
   "开始时间": "From",
   "结束时间": "Until",
   "移除筛选": "Remove filter",
   "清除全部筛选": "Clear all filters",
+  "事件分布": "Event distribution",
+  "点击柱形缩小时间范围": "Click a bar to zoom into that time",
 }
 
 export default d

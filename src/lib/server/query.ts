@@ -10,6 +10,8 @@ export interface EventPage {
   total: number // -1 on pages after the first
   items: GideonEvent[]
   nextCursor: string | null
+  /** Log-file source, first page only. */
+  histogram?: { start: number; bucket: number; counts: number[] }
 }
 
 /** Source IPs matching the country / ASN filter, or null when neither is set. */
@@ -45,7 +47,25 @@ export async function findEvents(
     total: opts.cursor ? -1 : list.length,
     items: list.slice(offset, offset + opts.limit),
     nextCursor: offset + opts.limit < list.length ? String(offset + opts.limit) : null,
+    histogram: opts.cursor ? undefined : histogram(list, f.to),
   }
+}
+
+const NICE_BUCKETS = [60_000, 5 * 60_000, 15 * 60_000, 3600_000, 3 * 3600_000, 6 * 3600_000, 12 * 3600_000, 86400_000]
+
+/** Matching events per time bucket (about 60 buckets) for the events-page histogram. */
+function histogram(list: GideonEvent[], to?: number): EventPage["histogram"] {
+  if (!list.length) return undefined
+  const end = Math.min(Date.now(), to ?? Date.now())
+  const oldest = Date.parse(list[list.length - 1].DateTime)
+  const bucket = NICE_BUCKETS.find((b) => (end - oldest) / b <= 60) ?? 86400_000
+  const start = Math.floor(oldest / bucket) * bucket
+  const counts = new Array<number>(Math.floor((end - start) / bucket) + 1).fill(0)
+  for (const e of list) {
+    const i = Math.floor((Date.parse(e.DateTime) - start) / bucket)
+    if (i >= 0 && i < counts.length) counts[i]++
+  }
+  return { start, bucket, counts }
 }
 
 /** Up to `max` matching events (newest first) for drill-down summaries. */
