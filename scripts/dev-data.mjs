@@ -2,11 +2,14 @@
 // Generates a synthetic gideon dataset for local UI work (node built-ins only).
 //
 //   node scripts/dev-data.mjs [--out dev-data] [--days 14] [--events 40000] [--seed 7]
+//                             [--mock-llm http://127.0.0.1:3000/api/dev/mock-llm]
 //
 // Output (git-ignored) under --out:
-//   gideon/configurations/gideon.yaml + services/*.yaml   7 decoy services
+//   gideon/configurations/gideon.yaml + services/*.yaml   8 decoy services (2 LLM-backed)
+//   gideon/.env                                           fake API keys of the dev LLM profiles
 //   gideon/logs/gideon.log, gideon.log.1, gideon.log.2.gz JSON-lines event log + rotated files
 //   data/alerts.json, data/alert-history.json             sample rules and alert history
+//   data/llm.json                                         2 LLM provider profiles ("Provider A" active)
 //   geo.json                                              fake geo/ASN enrichment per source IP
 //   purge.yaml                                            dev "own test data" identifiers
 //
@@ -24,8 +27,19 @@ const { values: args } = parseArgs({
     days: { type: "string", default: "14" },
     events: { type: "string", default: "40000" },
     seed: { type: "string", default: "7" },
+    // The dev server's own mock chat endpoint: "Test connection" never reaches a real model.
+    "mock-llm": { type: "string", default: "http://127.0.0.1:3000/api/dev/mock-llm" },
   },
 })
+const MOCK_LLM = args["mock-llm"]
+// Dev LLM provider profiles: neutral names, the mock endpoint, fake keys. A is active.
+const LLM_PROFILES = [
+  { id: "0000000a", name: "Provider A", provider: "openai", model: "example-model-a", host: MOCK_LLM, keyVar: "LLM_PROFILE_0000000A_API_KEY" },
+  { id: "0000000b", name: "Provider B", provider: "openai", model: "example-model-b", host: MOCK_LLM, keyVar: "LLM_PROFILE_0000000B_API_KEY" },
+]
+const ACTIVE_LLM = LLM_PROFILES[0]
+/** Fake keys: only Provider A has one, so the page also shows the "no key" state. */
+const DEV_ENV = `# Dev-only gideon .env (fake values).\n${ACTIVE_LLM.keyVar}=dev-fake-key-0000aaaa\n`
 const OUT = path.resolve(args.out)
 const DAYS = Number(args.days)
 const TARGET = Number(args.events)
@@ -100,8 +114,13 @@ serverName: build-01
 passwordRegex: ^(root|qwerty|123456|admin|password|ubuntu)$
 deadlineTimeoutSeconds: 120
 plugin:
-  llmProvider: openai
-  llmModel: example-model
+  llmProvider: ${ACTIVE_LLM.provider}
+  llmModel: ${ACTIVE_LLM.model}
+  host: ${MOCK_LLM}
+  openAISecretKey: "\${${ACTIVE_LLM.keyVar}}"
+  rateLimitEnabled: true
+  rateLimitRequests: 10
+  rateLimitWindowSeconds: 60
 `,
   http80: `apiVersion: v1
 protocol: http
@@ -134,8 +153,14 @@ commands:
   - regex: ^(.+)$
     plugin: LLMHoneypot
 plugin:
-  llmProvider: openai
-  llmModel: example-model
+  llmProvider: ${ACTIVE_LLM.provider}
+  # Environment-managed model: profile switches keep it (the LLM page warns about this).
+  llmModel: "\${DEV_HTTP_LLM_MODEL:-example-model-a}"
+  host: ${MOCK_LLM}
+  openAISecretKey: "\${${ACTIVE_LLM.keyVar}}"
+  rateLimitEnabled: true
+  rateLimitRequests: 10
+  rateLimitWindowSeconds: 60
 `,
   http8080: `apiVersion: v1
 protocol: http
@@ -683,6 +708,16 @@ for (const rule of RULES) {
 }
 history.sort((x, y) => (x.at < y.at ? 1 : -1))
 writeFile("data/alerts.json", JSON.stringify({ rules: RULES, channels: [] }, null, 2))
+writeFile("gideon/.env", DEV_ENV)
+fs.chmodSync(path.join(OUT, "gideon/.env"), 0o600)
+writeFile(
+  "data/llm.json",
+  JSON.stringify(
+    { activeProfile: ACTIVE_LLM.id, profiles: LLM_PROFILES, rateLimitEnabled: true, rateLimitRequests: 10, rateLimitWindowSeconds: 60, excluded: [] },
+    null,
+    2,
+  ) + "\n",
+)
 writeFile("data/alert-history.json", JSON.stringify(history.slice(0, 500)))
 
 const perService = {}
