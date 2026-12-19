@@ -1,5 +1,6 @@
 import { connection, NextRequest, NextResponse } from "next/server"
 import { readCore, writeCore } from "@/lib/server/config"
+import { guardOrigin } from "@/lib/server/guard"
 
 export async function GET() {
   await connection() // always read the files at request time
@@ -7,6 +8,8 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
+  const denied = guardOrigin(req)
+  if (denied) return denied
   try {
     await writeCore(await req.json())
     return NextResponse.json(await readCore())

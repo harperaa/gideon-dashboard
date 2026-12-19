@@ -1,0 +1,112 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
+import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
+import { ProtocolBadge } from "@/components/protocol-badge"
+import { kindOf } from "@/lib/protocols"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { useLocale, useT } from "@/components/i18n"
+import { eventsHref } from "@/lib/filters"
+import { dateTime } from "@/lib/format"
+import type { GideonEvent } from "@/lib/types"
+import { useDrill } from "./drill"
+import { CodeBlock, Section } from "./parts"
+
+/** Field groups shown in order; anything not listed lands in "Other". */
+const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
+  { title: "基本信息", fields: ["DateTime", "Protocol", "Status", "Msg", "Description", "Handler"] },
+  { title: "来源", fields: ["SourceIp", "SourcePort", "RemoteAddr"] },
+  { title: "认证", fields: ["User", "Password", "Client"] },
+  { title: "命令", fields: ["Command", "CommandOutput"] },
+  { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
+]
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers"])
+
+const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
+const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
+
+/** Every field of one event, grouped, with pivots to the IP, the session and similar events. */
+export function EventPanel({ event: annotated }: { event: GideonEvent }) {
+  // Fields below are the raw log event; the derived kind (SSH-LLM, …) shows as the badge.
+  const event: GideonEvent = { ...annotated }
+  delete event.Kind
+  const kind = kindOf(annotated)
+  const t = useT()
+  const locale = useLocale()
+  const router = useRouter()
+  const drill = useDrill()
+  const [copied, setCopied] = useState(false)
+  const dt = useMemo(() => dateTime(locale), [locale])
+
+  const listed = new Set(GROUPS.flatMap((g) => g.fields as string[]))
+  const groups = [
+    ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
+    { title: "其他", entries: Object.entries(event).filter(([k, v]) => !listed.has(k) && present(v)) },
+  ].filter((g) => g.entries.length)
+
+  const inSession = event.Status === "Start" || event.Status === "Interaction" || event.Status === "End"
+  const go = (params: Record<string, string>) => {
+    drill.close()
+    router.push(eventsHref({ ...params, range: "all" }))
+  }
+  const copy = async () => {
+    await navigator.clipboard?.writeText(JSON.stringify(event, null, 2)).catch(() => {})
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <div className="divide-y">
+      <div className="space-y-3 px-4 py-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <ProtocolBadge protocol={kind} />
+          <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
+          <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {event.SourceIp && (
+            <Button size="sm" variant="outline" onClick={() => drill.openIp(event.SourceIp)}>
+              <UserSearchIcon /> {t("攻击者画像")}
+            </Button>
+          )}
+          {inSession && event.ID && (
+            <Button size="sm" variant="outline" onClick={() => drill.openSession(event.ID)}>
+              <PlayIcon /> {t("会话回放")}
+            </Button>
+          )}
+          {event.SourceIp && (
+            <Button size="sm" variant="ghost" onClick={() => go({ ip: event.SourceIp })}>
+              <FilterIcon /> {t("该 IP 的全部事件")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={copy}>
+            {copied ? <CheckIcon /> : <CopyIcon />} {t("复制 JSON")}
+          </Button>
+        </div>
+      </div>
+      {groups.map((g) => (
+        <Section key={g.title} title={t(g.title)}>
+          <dl className="space-y-2 text-sm">
+            {g.entries.map(([k, v]) =>
+              BLOCK_FIELDS.has(k) ? (
+                <div key={k} className="space-y-1">
+                  <dt className="font-mono text-[11px] text-muted-foreground">{k}</dt>
+                  <dd>
+                    <CodeBlock>{show(v)}</CodeBlock>
+                  </dd>
+                </div>
+              ) : (
+                <div key={k} className="grid grid-cols-[8.5rem_1fr] gap-3">
+                  <dt className="font-mono text-[11px] leading-5 text-muted-foreground">{k}</dt>
+                  <dd className="font-mono text-xs leading-5 break-all whitespace-pre-wrap">{show(v)}</dd>
+                </div>
+              ),
+            )}
+          </dl>
+        </Section>
+      ))}
+    </div>
+  )
+}

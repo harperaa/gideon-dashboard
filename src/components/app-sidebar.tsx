@@ -17,6 +17,7 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar"
 import { useT } from "@/components/i18n"
+import { PurgeButton } from "@/components/purge-button"
 import { ThemeToggle } from "@/components/theme-toggle"
 
 const nav = [
@@ -80,6 +81,7 @@ export function AppSidebar() {
         </Suspense>
       </SidebarContent>
       <SidebarFooter>
+        <PurgeButton />
         <ThemeToggle />
       </SidebarFooter>
       <SidebarRail />

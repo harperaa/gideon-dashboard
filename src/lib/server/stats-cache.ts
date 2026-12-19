@@ -1,5 +1,6 @@
 import type { Stats } from "@/lib/types"
 import { loadEvents } from "./events"
+import { loadGeo } from "./geo"
 import { LOKI_URL, lokiStats } from "./loki"
 import { computeStats, RANGES, type RangeKey } from "./stats"
 
@@ -15,14 +16,24 @@ const MAX_STALE = 10 * 60_000
 const IDLE = 10 * 60_000
 
 type Entry = { at: number; data?: Stats; inflight?: Promise<Stats>; lastAsked: number }
-const g = globalThis as unknown as { __statsCache?: Map<RangeKey, Entry>; __statsWarmer?: NodeJS.Timeout }
+const g = globalThis as unknown as {
+  __statsCache?: Map<RangeKey, Entry>
+  __statsWarmer?: NodeJS.Timeout
+  __statsCompute?: (range: RangeKey) => Promise<Stats>
+}
 const cache = (g.__statsCache ??= new Map())
 
-async function compute(range: RangeKey): Promise<Stats> {
+async function computeNow(range: RangeKey): Promise<Stats> {
   if (LOKI_URL) return lokiStats(range)
-  const { events, source, file } = await loadEvents()
-  return computeStats(events, range, { source, logFile: file })
+  const [{ events, source, file }, geo] = await Promise.all([loadEvents(), loadGeo()])
+  return computeStats(events, range, { source, logFile: file }, geo)
 }
+
+// The cache and warmer live on globalThis (they survive dev hot reloads); always call the
+// latest compute, and in dev drop numbers computed by the previous version of this code.
+g.__statsCompute = computeNow
+if (process.env.NODE_ENV === "development") for (const e of cache.values()) e.at = 0
+const compute = (range: RangeKey) => (g.__statsCompute ?? computeNow)(range)
 
 function entry(range: RangeKey) {
   let e = cache.get(range)
@@ -42,6 +53,17 @@ function refresh(range: RangeKey): Promise<Stats> {
       e.inflight = undefined
     })
   return e.inflight
+}
+
+/**
+ * Forgets cached stats (used after a purge) so the next request recomputes them.
+ * Entries keep their lastAsked so the warmer goes on refreshing viewed ranges.
+ */
+export function invalidateStatsCache() {
+  for (const e of cache.values()) {
+    e.data = undefined
+    e.at = 0
+  }
 }
 
 export async function getStats(range: RangeKey): Promise<Stats> {

@@ -3,3 +3,17 @@ node_modules
 .env*
 !.env.example
 gideon
+
+# Local-only data and tooling: never part of the image or its build context.
+.git
+.github
+.tmp
+dev-data
+data
+purge.yaml
+*.purge.yaml
+scripts/dev-data.mjs
+coverage
+tests
+vitest.config.mts
+*.tsbuildinfo

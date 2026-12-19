@@ -4,7 +4,7 @@ import { RANGES, type RangeKey } from "@/lib/server/stats"
 
 export async function GET(req: NextRequest) {
   const r = req.nextUrl.searchParams.get("range") ?? "24h"
-  const range: RangeKey = r in RANGES ? (r as RangeKey) : "24h"
+  const range: RangeKey = Object.hasOwn(RANGES, r) ? (r as RangeKey) : "24h"
   try {
     return NextResponse.json(await getStats(range))
   } catch (e) {

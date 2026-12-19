@@ -2,31 +2,61 @@
 
 import { useState } from "react"
 import { RefreshCwIcon } from "lucide-react"
+import { useDrill } from "@/components/drill/drill"
+import { CountryTag } from "@/components/drill/parts"
 import { PageHeader } from "@/components/page-header"
-import { SimpleSelect } from "@/components/simple-select"
+import { RangeTabs } from "@/components/range-tabs"
+import { AttackMap } from "@/components/overview/attack-map"
 import { BarList } from "@/components/overview/bar-list"
+import { CredentialsCard } from "@/components/overview/credentials-card"
+import { HourHeatmap } from "@/components/overview/hour-heatmap"
 import { KpiCards } from "@/components/overview/kpi-cards"
+import { LiveFeed } from "@/components/overview/live-feed"
+import { ProtocolCard } from "@/components/overview/protocol-card"
 import { TimelineChart } from "@/components/overview/timeline-chart"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { eventsHref } from "@/lib/filters"
 import { protocolColor } from "@/lib/protocols"
+import { KindLabel } from "@/components/protocol-badge"
 import type { Stats } from "@/lib/types"
 
 const RANGE_OPTIONS = [
-  { value: "1h", label: "最近 1 小时" },
-  { value: "24h", label: "最近 24 小时" },
-  { value: "7d", label: "最近 7 天" },
-  { value: "30d", label: "最近 30 天" },
+  { value: "1h", label: "1 小时" },
+  { value: "24h", label: "24 小时" },
+  { value: "7d", label: "7 天" },
+  { value: "30d", label: "30 天" },
 ]
+
+function OverviewSkeleton() {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-[118px] rounded-xl" />)}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Skeleton className="h-[390px] rounded-xl lg:col-span-2" />
+        <Skeleton className="h-[390px] rounded-xl" />
+      </div>
+      <div className="grid gap-4 xl:grid-cols-3">
+        <Skeleton className="h-[360px] rounded-xl xl:col-span-2" />
+        <Skeleton className="h-[360px] rounded-xl" />
+      </div>
+    </div>
+  )
+}
 
 export default function OverviewPage() {
   const t = useT()
+  const drill = useDrill()
   const [range, setRange] = useState("24h")
   const { data, error, loading, reload } = useApi<Stats>(`/api/stats?range=${range}`, 15_000)
-  const q = (k: string) => `/events?q=${encodeURIComponent(k)}&range=${range}`
+  const href = (param: string) => (k: string) => eventsHref({ [param]: k, range })
+  const geo = data?.extra?.geo ?? {}
+  const serviceKinds = new Map((data?.extra?.serviceActivity ?? []).map((s) => [s.key, s.kind]))
 
   return (
     <>
@@ -36,47 +66,72 @@ export default function OverviewPage() {
             {t("演示数据")}
           </Badge>
         )}
-        <SimpleSelect
-          value={range}
-          onChange={setRange}
-          options={RANGE_OPTIONS.map((o) => ({ ...o, label: t(o.label) }))}
-          className="w-40"
-        />
+        <RangeTabs value={range} onChange={setRange} options={RANGE_OPTIONS} className="hidden sm:inline-flex" />
         <Button variant="outline" size="icon" onClick={reload} aria-label={t("刷新")}>
           <RefreshCwIcon className={loading ? "animate-spin" : ""} />
         </Button>
       </PageHeader>
 
       <div className="flex flex-col gap-4 p-4 md:p-6">
+        <RangeTabs value={range} onChange={setRange} options={RANGE_OPTIONS} className="self-start sm:hidden" />
         {error && <p className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
         {!data ? (
-          <div className="grid gap-4">
-            <Skeleton className="h-24" />
-            <Skeleton className="h-80" />
-          </div>
+          <OverviewSkeleton />
         ) : (
           <>
-            <KpiCards totals={data.totals} />
+            <KpiCards stats={data} />
+
             <div className="grid gap-4 lg:grid-cols-3">
-              <div className="lg:col-span-2">
+              <div className="min-w-0 lg:col-span-2">
                 <TimelineChart stats={data} />
               </div>
-              <BarList
-                title={t("协议分布")}
-                description={t("各协议事件数")}
-                items={data.protocols}
-                colorFor={protocolColor}
-              />
+              <ProtocolCard protocols={data.protocols} statuses={data.extra?.statuses} range={range} />
             </div>
+
+            <div className="grid gap-4 xl:grid-cols-3">
+              <div className="min-w-0 xl:col-span-2">
+                <AttackMap stats={data} />
+              </div>
+              {/* The feed scrolls inside the map's height instead of stretching the row. */}
+              <div className="relative min-h-[420px]">
+                <LiveFeed className="xl:absolute xl:inset-0" />
+              </div>
+            </div>
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <BarList title={t("Top 来源 IP")} items={data.topIps} hrefFor={q} />
-              <BarList title={t("Top 用户名")} items={data.topUsers} hrefFor={q} />
-              <BarList title={t("Top 密码")} items={data.topPasswords} hrefFor={q} />
-              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} hrefFor={q} />
-              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} hrefFor={q} />
-              <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services} />
+              <BarList
+                title={t("Top 攻击者")}
+                description={t("点击查看攻击者画像")}
+                items={data.topIps}
+                onSelect={drill.openIp}
+                prefixFor={(ip) => <CountryTag code={geo[ip]?.country} title={geo[ip]?.countryName} />}
+                color="var(--chart-8)"
+                showShare
+              />
+              {data.extra ? (
+                <CredentialsCard items={data.extra.credentials} range={range} />
+              ) : (
+                <BarList title={t("Top 密码")} items={data.topPasswords} hrefFor={href("password")} color="var(--chart-4)" />
+              )}
+              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} hrefFor={href("command")} color="var(--chart-2)" />
+              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} hrefFor={href("uri")} />
+              <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services}
+                hrefFor={href("service")}
+                mono={false}
+                color="var(--chart-3)"
+                colorFor={(k) => (serviceKinds.has(k) ? protocolColor(serviceKinds.get(k) ?? "") : "var(--chart-3)")}
+                prefixFor={(k) => (serviceKinds.has(k) ? <KindLabel kind={serviceKinds.get(k) ?? ""} className="w-16 shrink-0 font-mono text-[10px] text-muted-foreground" /> : null)}
+                showShare
+              />
+              {data.extra ? (
+                <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} />
+              ) : (
+                <BarList title="Top User-Agent" items={data.topUserAgents} hrefFor={href("ua")} />
+              )}
+              <BarList title={t("Top 用户名")} items={data.topUsers} hrefFor={href("user")} color="var(--chart-4)" />
+              <BarList title={t("Top 密码")} items={data.topPasswords} hrefFor={href("password")} color="var(--chart-4)" />
+              {data.extra && <BarList title="Top User-Agent" items={data.topUserAgents} hrefFor={href("ua")} />}
             </div>
-            <BarList title="Top User-Agent" items={data.topUserAgents} hrefFor={q} />
           </>
         )}
       </div>

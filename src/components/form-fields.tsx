@@ -103,12 +103,14 @@ export function TextAreaField(props: {
   placeholder?: string
   rows?: number
   className?: string
+  disabled?: boolean
 }) {
   return (
     <Field {...props}>
       {(id) => (
         <Textarea
           id={id}
+          disabled={props.disabled}
           rows={props.rows ?? 4}
           value={props.value ?? ""}
           placeholder={props.placeholder}

@@ -54,10 +54,6 @@ const d: Record<string, string> = {
   "保存失败": "Save failed",
   "保存并应用": "Save & apply",
   "模型与接口": "Model & endpoint",
-  "OpenAI 兼容的服务（DeepSeek、通义千问、Kimi 等）选择 OpenAI 协议并填写接口地址即可。":
-    "For OpenAI-compatible services (DeepSeek, Qwen, Kimi, …) choose the OpenAI protocol and set the endpoint.",
-  "通义千问（百炼）": "Qwen (DashScope)",
-  "Ollama（自托管）": "Ollama (self-hosted)",
   "OpenAI 兼容": "OpenAI-compatible",
   "模型": "Model",
   "接口地址": "Endpoint",

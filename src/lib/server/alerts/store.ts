@@ -77,6 +77,20 @@ export function readHistory(): Promise<HistoryEntry[]> {
   return readJson<HistoryEntry[]>(HISTORY_FILE, [])
 }
 
+/**
+ * Replaces the history with `fn(current)` under the same lock as appendHistory,
+ * so a purge cannot race a rule firing. Returns whatever `fn` reports.
+ */
+export function rewriteHistory<R>(fn: (list: HistoryEntry[]) => { list: HistoryEntry[] | null; result: R }): Promise<R> {
+  const run = historyLock.then(async () => {
+    const { list, result } = fn(await readHistory())
+    if (list) await atomicWrite(HISTORY_FILE, JSON.stringify(list))
+    return result
+  })
+  historyLock = run.catch(() => {})
+  return run
+}
+
 export function appendHistory(entry: HistoryEntry) {
   const run = historyLock.then(async () => {
     const list = await readHistory()

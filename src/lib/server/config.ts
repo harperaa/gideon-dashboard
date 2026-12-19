@@ -24,12 +24,22 @@ async function exists(p: string) {
   )
 }
 
-/** Writes via a temp file + rename so gideon never reads a half-written file. */
-export async function atomicWrite(file: string, content: string) {
+/**
+ * Writes via a temp file + rename so gideon never reads a half-written file.
+ * With `mode`, the temp file is created with it and chmodded (umask can't widen
+ * it) before the rename, so the target never exists with looser permissions.
+ */
+export async function atomicWrite(file: string, content: string, mode?: number) {
   await fs.mkdir(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-  await fs.writeFile(tmp, content, "utf8")
-  await fs.rename(tmp, file)
+  try {
+    await fs.writeFile(tmp, content, { encoding: "utf8", mode, flag: "wx" })
+    if (mode !== undefined) await fs.chmod(tmp, mode)
+    await fs.rename(tmp, file)
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  }
 }
 
 /**

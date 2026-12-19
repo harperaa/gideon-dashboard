@@ -1,6 +1,9 @@
 import type { GideonEvent, Counted, Stats } from "@/lib/types"
+import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
 import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
 import { gideonEnv } from "./paths"
+import { annotateKinds, llmServiceDescriptions } from "./kinds"
+import { isLlmKind, LLM_PLUGIN, LLM_SUFFIX } from "@/lib/protocols"
 
 /**
  * Loki data source. gideon logs every event as a logrus JSON line on stdout;
@@ -46,7 +49,37 @@ async function topk(key: string, range: string, n = 10, extra = ""): Promise<Cou
   }
 }
 
+/** Protocol, service and handler labels: enough to tell SSH from SSH-LLM (see kinds.ts). */
+const KIND_FIELDS = `| json p="event.Protocol", d="event.Description", h="event.Handler"`
+
+/** Maps a (protocol, description, handler) series to its kind, LLM-backed services split out. */
+function kindFolder(configured: Set<string>, series: { metric: Record<string, string> }[]) {
+  const llm = new Set(configured)
+  for (const s of series) if (s.metric.h === LLM_PLUGIN && s.metric.d) llm.add(s.metric.d)
+  return (m: Record<string, string>) => {
+    const base = (m.p ?? "").toUpperCase()
+    return base && llm.has(m.d ?? "") ? base + LLM_SUFFIX : base
+  }
+}
+
+async function kindCounts(range: string, configured: Set<string>): Promise<Counted[]> {
+  try {
+    const v = await instant(`sum by (p, d, h) (count_over_time(${SEL} ${KIND_FIELDS} [${range}]))`)
+    const kind = kindFolder(configured, v)
+    const m = new Map<string, number>()
+    for (const r of v) {
+      const k = kind(r.metric)
+      if (k) m.set(k, (m.get(k) ?? 0) + Number(r.value[1]))
+    }
+    return [...m].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, 12)
+  } catch (e) {
+    console.error("protocol kinds failed:", (e as Error).message)
+    return []
+  }
+}
+
 export async function lokiStats(range: RangeKey): Promise<Stats> {
+  const configured = await llmServiceDescriptions()
   const { ms, bucket } = RANGES[range]
   const now = Date.now()
   const step = bucket / 1000
@@ -63,13 +96,13 @@ export async function lokiStats(range: RangeKey): Promise<Stats> {
       instant(`sum(count_over_time(${SEL} !~ \`"Protocol":"HTTP"\` ${field("f", "Command")} | f!="" [${r}]))`).then(num),
       instant(`count(sum by (f) (count_over_time(${SEL} |~ \`"Status":"(Start|Interaction)"\` ${field("f", "ID")} [${r}])))`).then(num).catch(() => 0),
       loki<Matrix>("/loki/api/v1/query_range", {
-        query: `sum by (p) (count_over_time(${SEL} ${field("p", "Protocol")} [${step}s]))`,
+        query: `sum by (p, d, h) (count_over_time(${SEL} ${KIND_FIELDS} [${step}s]))`,
         // Each point counts the window that ends at it: point t+bucket ⇒ bucket [t, t+bucket).
         start: String((start + bucket) * 1e6),
         end: String((last + bucket) * 1e6),
         step: `${step}s`,
       }),
-      topk("Protocol", r, 10),
+      kindCounts(r, configured),
       topk("SourceIp", r),
       topk("User", r),
       topk("Password", r),
@@ -88,12 +121,13 @@ export async function lokiStats(range: RangeKey): Promise<Stats> {
     timeline.push(row)
     index.set(t, row)
   }
+  const kindOfSeries = kindFolder(configured, timelineRaw)
   for (const series of timelineRaw) {
-    const p = (series.metric.p ?? "").toUpperCase()
+    const p = kindOfSeries(series.metric)
     for (const [ts, v] of series.values) {
       const t = Math.round(ts * 1000) - bucket
       const row = index.get(t)
-      if (row && p in row) row[p] = Number(v)
+      if (row && p in row) row[p] = (row[p] as number) + Number(v)
     }
   }
 
@@ -114,40 +148,76 @@ export async function lokiStats(range: RangeKey): Promise<Stats> {
   }
 }
 
-function lineFilters(opts: { protocol?: string; status?: string; q?: string }) {
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/**
+ * Exact `"Field":"value"` line filter. The value is JSON-encoded the way it appears
+ * in the log line, then written as a regex inside a backtick string (backticks dropped).
+ */
+function exactField(field: string, value: string) {
+  const encoded = JSON.stringify(value).slice(1, -1).replace(/`/g, "")
+  return ` |~ \`"${field}":"${reEscape(encoded)}"\``
+}
+
+function lineFilters(opts: LokiFilter, llm: Set<string>) {
   let f = ""
-  if (opts.protocol) f += ` |= \`"Protocol":"${opts.protocol.replace(/[`"\\]/g, "")}"\``
+  if (opts.protocol) {
+    // A kind is its base protocol plus, for SSH-LLM etc., one of the LLM-backed services;
+    // plain SSH excludes those services so the two never merge.
+    const wantLlm = isLlmKind(opts.protocol)
+    const base = wantLlm ? opts.protocol.slice(0, -LLM_SUFFIX.length) : opts.protocol
+    f += ` |= \`"Protocol":"${base.replace(/[`"\\]/g, "")}"\``
+    const alt = [...llm].map((d) => reEscape(JSON.stringify(d).slice(1, -1).replace(/`/g, ""))).join("|")
+    if (wantLlm) f += alt ? ` |~ \`"Description":"(${alt})"\`` : ` |= \`"Handler":"${LLM_PLUGIN}"\``
+    else if (alt) f += ` !~ \`"Description":"(${alt})"\``
+  }
   if (opts.status) f += ` |= \`"Status":"${opts.status.replace(/[`"\\]/g, "")}"\``
+  for (const [k, v] of Object.entries(opts.fields ?? {})) {
+    if (v === undefined) continue
+    f += exactField(FIELD_FILTERS[k as FieldFilterKey].field, v)
+  }
+  if (opts.ips) {
+    const alt = [...opts.ips].slice(0, 300).map((ip) => reEscape(ip.replace(/[`"\\]/g, ""))).join("|")
+    f += alt ? ` |~ \`"SourceIp":"(${alt})"\`` : ` |= \`"SourceIp":"-none-"\``
+  }
   if (opts.q) {
-    const escaped = opts.q.replace(/`/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const escaped = reEscape(opts.q.replace(/`/g, ""))
     f += ` |~ \`(?i)${escaped}\``
   }
   return f
 }
 
-export async function lokiEvents(opts: {
-  range: RangeKey | "all"
-  protocol?: string
-  status?: string
-  q?: string
-  limit: number
-  cursor?: string // nanosecond timestamp: return events strictly older than this
-}) {
+type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to"> & {
+  fields?: EventFilter["fields"]
+  /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
+  ips?: Set<string> | null
+}
+
+export async function lokiEvents(
+  opts: LokiFilter & {
+    range: RangeKey | "all"
+    limit: number
+    cursor?: string // nanosecond timestamp: return events strictly older than this
+  },
+) {
   const ms = opts.range === "all" ? 30 * 24 * 3600_000 : RANGES[opts.range].ms
-  const rangeStr = opts.range === "all" ? "30d" : opts.range
   const now = Date.now()
-  const query = `${SEL}${lineFilters(opts)}`
-  const end = opts.cursor ?? String(now * 1e6)
+  const startMs = Math.max(now - ms, opts.from ?? 0)
+  const endMs = Math.min(now, opts.to ?? now)
+  const rangeStr = opts.from || opts.to ? `${Math.max(1, Math.ceil((endMs - startMs) / 1000))}s` : opts.range === "all" ? "30d" : opts.range
+  const configured = await llmServiceDescriptions()
+  const query = `${SEL}${lineFilters(opts, configured)}`
+  const end = opts.cursor ?? String(endMs * 1e6)
 
   const [streams, total] = await Promise.all([
     loki<Streams>("/loki/api/v1/query_range", {
       query,
-      start: String((now - ms) * 1e6),
+      start: String(startMs * 1e6),
       end,
       limit: String(opts.limit),
       direction: "backward",
     }),
-    opts.cursor ? Promise.resolve(-1) : instant(`sum(count_over_time(${query} [${rangeStr}]))`).then(num),
+    opts.cursor ? Promise.resolve(-1) : loki<Vector>("/loki/api/v1/query", { query: `sum(count_over_time(${query} [${rangeStr}]))`, time: String(endMs / 1000) }).then(num),
   ])
 
   const rows: { ns: string; event: GideonEvent }[] = []
@@ -163,9 +233,11 @@ export async function lokiEvents(opts: {
   }
   rows.sort((a, b) => (BigInt(b.ns) > BigInt(a.ns) ? 1 : BigInt(b.ns) < BigInt(a.ns) ? -1 : 0))
   const last = rows.at(-1)
+  const items = rows.map((r) => r.event)
+  annotateKinds(items, configured)
   return {
     total,
-    items: rows.map((r) => r.event),
+    items,
     nextCursor: rows.length >= opts.limit && last ? String(BigInt(last.ns) - BigInt(1)) : null,
   }
 }

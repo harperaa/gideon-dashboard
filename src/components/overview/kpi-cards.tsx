@@ -1,33 +1,90 @@
 "use client"
 
-import { ActivityIcon, GlobeIcon, KeyRoundIcon, TerminalIcon, UsersIcon } from "lucide-react"
-import { Card, CardDescription, CardHeader } from "@/components/ui/card"
+import Link from "next/link"
+import { ActivityIcon, ArrowDownRightIcon, ArrowUpRightIcon, GlobeIcon, KeyRoundIcon, TerminalIcon, UsersIcon } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n"
-import type { Stats } from "@/lib/types"
+import { LlmTag } from "@/components/protocol-badge"
+import { compact, delta } from "@/lib/format"
+import type { Stats, TotalsKey } from "@/lib/types"
+import { cn } from "cn"
 
-export function KpiCards({ totals }: { totals: Stats["totals"] }) {
+/** Tiny area sparkline (one series, no axes); purely decorative next to the number. */
+export function Sparkline({ values, color = "var(--chart-1)", className }: { values: number[]; color?: string; className?: string }) {
+  if (values.length < 2) return null
+  const w = 120
+  const h = 32
+  const max = Math.max(1, ...values)
+  const x = (i: number) => (i / (values.length - 1)) * w
+  const y = (v: number) => h - 2 - (v / max) * (h - 4)
+  const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={cn("h-8 w-full overflow-visible", className)} aria-hidden>
+      <path d={`${line}L${w},${h}L0,${h}Z`} fill={color} opacity={0.12} />
+      <path d={line} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+const ITEMS: { key: TotalsKey; label: string; icon: typeof ActivityIcon; params?: Record<string, string> }[] = [
+  { key: "events", label: "事件总数", icon: ActivityIcon },
+  { key: "uniqueIps", label: "攻击来源 IP", icon: GlobeIcon },
+  { key: "credentials", label: "登录尝试", icon: KeyRoundIcon, params: { q: "Login Attempt" } },
+  { key: "commands", label: "执行命令", icon: TerminalIcon, params: { status: "Interaction" } },
+  { key: "sessions", label: "交互会话", icon: UsersIcon, params: { status: "Start" } },
+]
+
+export function KpiCards({ stats }: { stats: Stats }) {
   const t = useT()
   const locale = useLocale()
-  const items = [
-    { label: "事件总数", value: totals.events, icon: ActivityIcon },
-    { label: "攻击来源 IP", value: totals.uniqueIps, icon: GlobeIcon },
-    { label: "登录尝试", value: totals.credentials, icon: KeyRoundIcon },
-    { label: "执行命令", value: totals.commands, icon: TerminalIcon },
-    { label: "交互会话", value: totals.sessions, icon: UsersIcon },
-  ]
+  const extra = stats.extra
   return (
-    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
-      {items.map((i) => (
-        <Card key={i.label} size="sm">
-          <CardHeader>
-            <CardDescription className="flex items-center gap-1.5">
-              <i.icon className="size-3.5" />
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {ITEMS.map((i) => {
+        const value = stats.totals[i.key]
+        const d = delta(value, extra?.prevTotals[i.key])
+        const up = d !== null && d > 0
+        const href = `/events?${new URLSearchParams({ ...i.params, range: stats.range })}`
+        return (
+          <Link
+            key={i.key}
+            href={href}
+            className="group relative flex flex-col gap-2 overflow-hidden rounded-xl bg-card p-4 ring-1 ring-foreground/10 transition-all hover:-translate-y-px hover:ring-foreground/25 hover:shadow-sm"
+          >
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="flex size-6 items-center justify-center rounded-md bg-muted text-foreground/70">
+                <i.icon className="size-3.5" />
+              </span>
               {t(i.label)}
-            </CardDescription>
-            <div className="text-2xl font-semibold tabular-nums">{i.value.toLocaleString(locale)}</div>
-          </CardHeader>
-        </Card>
-      ))}
+            </div>
+            <div className="flex items-end justify-between gap-2">
+              <div className="text-2xl font-semibold tracking-tight tabular-nums" title={value.toLocaleString(locale)}>
+                {value >= 100_000 ? compact(value, locale) : value.toLocaleString(locale)}
+              </div>
+              {d !== null && (
+                <span
+                  className={cn(
+                    "mb-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
+                    up ? "bg-chart-2/12 text-chart-2" : "bg-chart-1/12 text-chart-1",
+                  )}
+                  title={t("对比上一周期：{n}", { n: (extra?.prevTotals[i.key] ?? 0).toLocaleString(locale) })}
+                >
+                  {up ? <ArrowUpRightIcon className="size-3" /> : <ArrowDownRightIcon className="size-3" />}
+                  {Math.abs(d * 100) >= 1000 ? ">999" : Math.abs(d * 100).toFixed(0)}%
+                </span>
+              )}
+            </div>
+            {!!extra?.llmTotals?.[i.key] && (
+              <div className="-mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground" title={t("LLM 驱动的服务")}>
+                <LlmTag />
+                <span className="tabular-nums">
+                  {extra.llmTotals[i.key].toLocaleString(locale)} · {Math.round((extra.llmTotals[i.key] / (value || 1)) * 100)}%
+                </span>
+              </div>
+            )}
+            {extra && <Sparkline values={extra.spark[i.key]} className="-mx-1 -mb-1" />}
+          </Link>
+        )
+      })}
     </div>
   )
 }

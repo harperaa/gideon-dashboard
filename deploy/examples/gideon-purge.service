@@ -1,0 +1,16 @@
+# EXAMPLE ONLY: adapt paths and names to your host before installing.
+# Removes your own test traffic from gideon's raw log: stop gideon so nothing
+# appends to the log, run the purge CLI, then start gideon again (ExecStopPost
+# runs even when the purge fails, so gideon is never left stopped).
+#
+# The CLI runs inside the dashboard container, which already mounts gideon's
+# directory and has GIDEON_PURGE_FILE set. It rewrites each log file through a
+# temp file + fsync + rename and appends one line to the purge audit log.
+[Unit]
+Description=Purge own test data from gideon's log (requested from dashboard)
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml stop gideon
+ExecStart=/usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+ExecStopPost=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml start gideon

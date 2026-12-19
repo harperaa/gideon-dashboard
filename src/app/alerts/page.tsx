@@ -1,11 +1,14 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { CheckIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { blankChannel, ChannelDialog } from "@/components/alerts/channel-dialog"
 import { blankRule, RuleDialog } from "@/components/alerts/rule-dialog"
+import { AlertsSummary, SEV_COLOR } from "@/components/alerts/alerts-summary"
 import { SeverityBadge } from "@/components/alerts/severity-badge"
+import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { PageHeader } from "@/components/page-header"
 import {
   AlertDialog,
@@ -27,6 +30,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   CHANNEL_TYPES,
   THRESHOLD_OPS,
+  WINDOWS,
   describeRule,
   fieldLabel,
   windowLabel,
@@ -34,8 +38,10 @@ import {
   type AlertsConfig,
   type Channel,
   type HistoryEntry,
+  type Severity,
 } from "@/lib/alerts/types"
 import { api, useApi } from "@/lib/fetcher"
+import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
 import type { T } from "@/lib/i18n"
 
@@ -56,10 +62,21 @@ function useFmt() {
 }
 
 export default function AlertsPage() {
+  return (
+    <DrillProvider>
+      <AlertsView />
+    </DrillProvider>
+  )
+}
+
+function AlertsView() {
   const t = useT()
   const fmt = useFmt()
   const { data, setData, reload } = useApi<ConfigResponse>("/api/alerts", 30_000)
   const history = useApi<HistoryEntry[]>("/api/alerts/history", 30_000)
+  const [severity, setSeverity] = useState<Severity | null>(null)
+  const [tab, setTab] = useState("history")
+  const firing = data ? Object.values(data.status ?? {}).filter((s) => s.firing).length : 0
   const [editingRule, setEditingRule] = useState<AlertRule | null>(null)
   const [editingChannel, setEditingChannel] = useState<Channel | null>(null)
   const [deleting, setDeleting] = useState<{ kind: "rule" | "channel"; id: string; name: string } | null>(null)
@@ -114,15 +131,35 @@ export default function AlertsPage() {
         </Button>
       </PageHeader>
 
-      <div className="p-4 md:p-6">
+      <div className="flex flex-col gap-4 p-4 md:p-6">
+        {data && history.data && (
+          <AlertsSummary
+            history={history.data}
+            config={data}
+            firing={firing}
+            severity={severity}
+            onSeverity={(s) => {
+              setSeverity(s)
+              setTab("history")
+            }}
+          />
+        )}
         {!data ? (
-          <Skeleton className="h-96" />
+          <div className="grid gap-4">
+            <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
+              <Skeleton className="h-48 rounded-xl" />
+              <Skeleton className="h-48 rounded-xl" />
+            </div>
+            <Skeleton className="h-96 rounded-xl" />
+          </div>
         ) : (
-          <Tabs defaultValue="rules" className="gap-4">
+          <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="gap-4">
             <TabsList>
+              <TabsTrigger value="history">
+                {t("告警历史")} {history.data && history.data.length > 0 && <Badge variant="secondary">{history.data.length}</Badge>}
+              </TabsTrigger>
               <TabsTrigger value="rules">{t("规则")} {data.rules.length > 0 && <Badge variant="secondary">{data.rules.length}</Badge>}</TabsTrigger>
               <TabsTrigger value="channels">{t("通知渠道")} {data.channels.length > 0 && <Badge variant="secondary">{data.channels.length}</Badge>}</TabsTrigger>
-              <TabsTrigger value="history">{t("告警历史")}</TabsTrigger>
             </TabsList>
 
             <TabsContent value="rules" className="grid gap-4">
@@ -263,8 +300,17 @@ export default function AlertsPage() {
               )}
             </TabsContent>
 
-            <TabsContent value="history">
-              <HistoryTable entries={history.data} t={t} fmt={fmt} />
+            <TabsContent value="history" className="grid gap-3">
+              {severity && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">{t("级别")}:</span>
+                  <SeverityBadge severity={severity} />
+                  <Button variant="ghost" size="xs" onClick={() => setSeverity(null)}>
+                    <XIcon /> {t("清除全部筛选")}
+                  </Button>
+                </div>
+              )}
+              <HistoryTable entries={history.data?.filter((h) => !severity || h.severity === severity) ?? null} t={t} fmt={fmt} />
             </TabsContent>
           </Tabs>
         )}
@@ -304,23 +350,53 @@ function EmptyCard({ title, text }: { title: string; text: string }) {
   )
 }
 
+/** Alert field -> events-page filter param, for jumping from a fired group to its events. */
+const FIELD_PARAM: Record<string, string> = {
+  SourceIp: "ip",
+  User: "user",
+  Password: "password",
+  Command: "command",
+  RequestURI: "uri",
+  HTTPMethod: "method",
+  UserAgent: "ua",
+  Description: "service",
+  Protocol: "protocol",
+  Status: "status",
+}
+
+const PAGE = 100
+
 function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: T; fmt: (s?: string) => string }) {
+  const drill = useDrill()
+  const router = useRouter()
+  const [shown, setShown] = useState(PAGE)
   if (!entries) return <Skeleton className="h-64" />
   if (!entries.length) return <EmptyCard title={t("暂无告警记录")} text={t("规则触发后会在这里留下记录（最多保留 500 条）。")} />
+
+  /** Events that made this alert fire: its window, ending at the firing time. */
+  const openGroup = (h: HistoryEntry, key: string | null) => {
+    if (key !== null && h.groupBy === "SourceIp") return drill.openIp(key)
+    const at = Date.parse(h.at)
+    const ms = WINDOWS.find((w) => w.value === h.window)?.ms ?? 3600_000
+    const params: Record<string, string | number> = { from: at - ms, to: at + 60_000, range: "all" }
+    if (key !== null && h.groupBy) params[FIELD_PARAM[h.groupBy] ?? "q"] = key
+    router.push(eventsHref(params))
+  }
+
   return (
-    <div className="overflow-hidden rounded-lg border">
+    <div className="overflow-hidden rounded-xl border bg-card">
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-44">{t("时间")}</TableHead>
-            <TableHead className="w-48">{t("规则")}</TableHead>
-            <TableHead className="w-24">{t("级别")}</TableHead>
+            <TableHead className="w-36">{t("时间")}</TableHead>
+            <TableHead className="w-44">{t("规则")}</TableHead>
+            <TableHead className="hidden w-24 sm:table-cell">{t("级别")}</TableHead>
             <TableHead>{t("触发内容")}</TableHead>
-            <TableHead className="w-56">{t("推送")}</TableHead>
+            <TableHead className="hidden w-48 lg:table-cell">{t("推送")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {entries.map((h) => {
+          {entries.slice(0, shown).map((h) => {
             const win = windowLabel(h.window, t)
             const op = THRESHOLD_OPS.find((o) => o.value === h.thresholdOp)?.label
             const what = h.groupBy
@@ -332,13 +408,35 @@ function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: 
             return (
               <TableRow key={h.id}>
                 <TableCell className="text-xs tabular-nums text-muted-foreground">{fmt(h.at)}</TableCell>
-                <TableCell className="max-w-0 truncate font-medium">{h.ruleName}</TableCell>
-                <TableCell>
+                <TableCell className="max-w-0 truncate font-medium">
+                  <span className="mr-1.5 inline-block size-2 rounded-full sm:hidden" style={{ background: SEV_COLOR[h.severity] }} aria-hidden />
+                  {h.ruleName}
+                </TableCell>
+                <TableCell className="hidden sm:table-cell">
                   <SeverityBadge severity={h.severity} />
                 </TableCell>
                 <TableCell className="max-w-0 text-xs">
-                  <div className="truncate font-mono" title={what}>
-                    {what}
+                  <div className="flex min-w-0 flex-wrap gap-1" title={what}>
+                    {h.groupBy ? (
+                      <>
+                        {h.groups.slice(0, 5).map((g, i) => (
+                          <button
+                            key={`${g.key}-${i}`}
+                            type="button"
+                            onClick={() => openGroup(h, g.key)}
+                            className="inline-flex max-w-full items-center gap-1 truncate rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-muted"
+                          >
+                            <span className="truncate">{g.key || t("(空)")}</span>
+                            <span className="text-muted-foreground">×{g.count}</span>
+                          </button>
+                        ))}
+                        {h.groups.length > 5 && <span className="self-center text-muted-foreground">{t(" 等 {n} 个", { n: h.groups.length })}</span>}
+                      </>
+                    ) : (
+                      <button type="button" onClick={() => openGroup(h, null)} className="rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-muted">
+                        {what}
+                      </button>
+                    )}
                   </div>
                   <div className="text-muted-foreground">
                     {h.groupBy
@@ -346,7 +444,7 @@ function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: 
                       : t("{window}内 {op} {threshold}", { window: win, op: op ?? "", threshold: h.threshold })}
                   </div>
                 </TableCell>
-                <TableCell className="text-xs">
+                <TableCell className="hidden text-xs lg:table-cell">
                   {h.deliveries.length === 0 ? (
                     <span className="text-muted-foreground">{t("未配置渠道")}</span>
                   ) : (
@@ -364,6 +462,13 @@ function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: 
           })}
         </TableBody>
       </Table>
+      {entries.length > shown && (
+        <div className="border-t p-2 text-center">
+          <Button variant="ghost" size="sm" onClick={() => setShown((n) => n + PAGE)}>
+            {t("显示更多（剩余 {n} 条）", { n: entries.length - shown })}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }
