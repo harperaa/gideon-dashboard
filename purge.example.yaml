@@ -1,0 +1,26 @@
+# Identifiers of your own test traffic, for "Purge own test data".
+# Copy to purge.yaml (git-ignored), keep it outside the repository on servers,
+# and point GIDEON_PURGE_FILE at it. Every key is optional; matching events are
+# deleted entirely. Matching is literal: no wildcards or regular expressions.
+
+# Exact IPv4/IPv6 addresses or CIDR ranges (broadest accepted: /8 for IPv4, /16 for IPv6).
+# Matched against the event's source IP and remote address.
+ips:
+  - 203.0.113.0/24
+  - 198.51.100.7
+  - 2001:db8::/32
+
+# Exact usernames (the User field). Quote values YAML would read as numbers.
+usernames:
+  - "example-user"
+
+# Literal, case-sensitive substrings of the User-Agent (at least 3 characters).
+userAgents:
+  - "ExampleAgent/1.0"
+
+# Literal, case-sensitive substrings (at least 3 characters) searched in the command,
+# request path/URI, body, headers, cookies, host, TLS server name, environment,
+# client, user agent, username, password, message and metadata fields.
+strings:
+  - "example-marker-1234"
+  - "/example-test-path"

@@ -13,5 +13,8 @@ COPY --from=build /app/package.json /app/next.config.ts ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/public ./public
+# Purge CLI (scripts/purge-own-data.mjs) and the shared core it runs from source.
+COPY --from=build /app/scripts/purge-own-data.mjs ./scripts/
+COPY --from=build /app/src/lib/purge ./src/lib/purge
 EXPOSE 3000
 CMD ["node_modules/.bin/next", "start"]

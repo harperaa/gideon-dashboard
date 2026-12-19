@@ -44,6 +44,17 @@ function refresh(range: RangeKey): Promise<Stats> {
   return e.inflight
 }
 
+/**
+ * Forgets cached stats (used after a purge) so the next request recomputes them.
+ * Entries keep their lastAsked so the warmer goes on refreshing viewed ranges.
+ */
+export function invalidateStatsCache() {
+  for (const e of cache.values()) {
+    e.data = undefined
+    e.at = 0
+  }
+}
+
 export async function getStats(range: RangeKey): Promise<Stats> {
   const e = entry(range)
   e.lastAsked = Date.now()

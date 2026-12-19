@@ -49,3 +49,7 @@ next-env.d.ts
 
 # scratch space for local tooling
 /.tmp
+
+# purge identifiers (your own IPs/usernames); only purge.example.yaml is committed
+purge.yaml
+*.purge.yaml

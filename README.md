@@ -146,6 +146,46 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 
 Change the paths in both units to match your deployment.
 
+## Purging your own test data
+
+Testing the honeypot yourself leaves your own traffic in the data. **Purge own test data** (sidebar footer) and the CLI `scripts/purge-own-data.mjs` remove it. Both use the same code (`src/lib/purge/core.ts`) and the same identifiers file.
+
+**Identifiers file.** Copy [`purge.example.yaml`](purge.example.yaml), list your identifiers and set `GIDEON_PURGE_FILE` to its path. Keep the real file out of the repository (`purge.yaml` and `*.purge.yaml` are git-ignored). All keys are optional:
+
+| Key | Matches |
+| --- | --- |
+| `ips` | Exact IPv4/IPv6 addresses or CIDR ranges, against the source IP and remote address (broadest: `/8` IPv4, `/16` IPv6) |
+| `usernames` | Exact usernames |
+| `userAgents` | Literal substrings of the User-Agent |
+| `strings` | Literal substrings of the command, path/URI, body, headers, cookies and other text fields |
+
+The file is validated strictly: unknown keys, non-string values, bad addresses and substrings shorter than 3 characters are rejected. Matching is literal and case-sensitive, with no wildcards or regular expressions. Matching events are **deleted entirely**, not scrubbed.
+
+**What is covered:**
+
+| Data | How it is purged |
+| --- | --- |
+| Raw event log (gideon's JSON-lines file) | By the CLI on the host, with gideon stopped |
+| Rotated logs (`<log>.1`, `<log>.2.gz`, `<log>-<date>.gz`, …) | Same as the raw log; `.gz` files are decompressed, filtered and recompressed. Other compression formats and symlinks are skipped and counted |
+| Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted |
+| Events and stats caches | Cleared by the dashboard |
+| Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
+
+**From the dashboard.** The dialog first shows a preview: match counts per category for the live log, rotated logs and alert history (counts only, never values). The browser never sends identifiers; the server reads them from the file. Confirming deletes the alert-history matches, clears the caches and, if `GIDEON_PURGE_TRIGGER` is set, writes a fixed token to that trigger file so the host can purge the raw log. The confirm request must carry the token issued by the preview; it expires after 5 minutes, works once and is bound to the file's hash, so editing the file needs a new preview. The endpoint (`POST /api/purge`) sits behind Basic auth, refuses cross-site requests and allows 5 previews/confirms per minute. If `GIDEON_PURGE_FILE` is unset or invalid, the button is disabled and shows why.
+
+**Raw log (host).** gideon appends to its log continuously, so the dashboard never rewrites it. The CLI does, and only while gideon is stopped:
+
+```bash
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs                 # dry run: counts only (default)
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+```
+
+`--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that changes during the rewrite is left alone and the run fails. `--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
+
+[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them.
+
+**Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
+
 ## Environment variables
 
 | Variable | Description | Default |
@@ -163,6 +203,9 @@ Change the paths in both units to match your deployment.
 | `ALERTS_DISABLED` | Set to `true` to turn off the alert engine | — |
 | `GIDEON_ENV_FILE` | gideon's `.env`; when set, the LLM API key is written there as `OPEN_AI_SECRET_KEY` | — |
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
+| `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
+| `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log | — |
+| `GIDEON_PURGE_AUDIT` | Purge audit log (time, source, counts) | `<DASHBOARD_DATA_DIR>/purge-audit.log` |
 
 See [`.env.example`](.env.example) for a complete example.
 

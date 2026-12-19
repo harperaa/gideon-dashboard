@@ -115,6 +115,46 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 
 两个单元里的路径按实际部署位置调整。
 
+## 清除自己的测试数据
+
+自己测试蜜罐时产生的流量会混入数据。侧边栏底部的 **清除自己的测试数据** 和命令行工具 `scripts/purge-own-data.mjs` 用来删除这些数据。两者使用同一份实现（`src/lib/purge/core.ts`）和同一个标识符文件。
+
+**标识符文件。** 复制 [`purge.example.yaml`](purge.example.yaml)，填入自己的标识符，并把 `GIDEON_PURGE_FILE` 指向它。真实文件不要放进仓库（`purge.yaml` 与 `*.purge.yaml` 已被 git 忽略）。所有键都是可选的：
+
+| 键 | 匹配 |
+| --- | --- |
+| `ips` | 精确的 IPv4/IPv6 地址或 CIDR 网段，匹配来源 IP 和远端地址（最大范围：IPv4 `/8`，IPv6 `/16`） |
+| `usernames` | 精确的用户名 |
+| `userAgents` | User-Agent 中的字面子串 |
+| `strings` | 命令、路径/URI、请求体、请求头、Cookie 等文本字段中的字面子串 |
+
+文件会被严格校验：未知键、非字符串值、无效地址以及短于 3 个字符的子串都会被拒绝。匹配是字面、区分大小写的，不支持通配符或正则表达式。匹配到的事件会被**整条删除**，而不是部分抹除。
+
+**覆盖范围：**
+
+| 数据 | 清除方式 |
+| --- | --- |
+| 原始事件日志（gideon 的 JSON 行日志） | 在宿主机上停止 gideon 后由命令行工具清除 |
+| 轮转日志（`<日志>.1`、`<日志>.2.gz`、`<日志>-<日期>.gz` 等） | 同原始日志；`.gz` 文件会解压、过滤后重新压缩。其他压缩格式和符号链接会被跳过并计数 |
+| 告警历史 | 由仪表盘直接删除：移除匹配的告警分组，分组全部被移除的记录整条删除 |
+| 事件与统计缓存 | 由仪表盘清空 |
+| Loki | **不清除。** 需要使用 Loki 的删除 API 并配置保留策略，本功能不处理 |
+
+**在仪表盘中。** 对话框先显示预览：当前日志、轮转日志和告警历史中各类别的匹配数量（只有数量，不显示值）。浏览器从不发送标识符，服务器从文件中读取。确认后删除告警历史中的匹配项、清空缓存；如果设置了 `GIDEON_PURGE_TRIGGER`，再向该触发文件写入固定内容，由宿主机清除原始日志。确认请求必须带上预览返回的令牌：令牌 5 分钟内有效、只能使用一次，并与文件的哈希绑定，修改文件后需要重新预览。接口（`POST /api/purge`）受 Basic 认证保护，拒绝跨站请求，每分钟最多 5 次预览/确认。未设置 `GIDEON_PURGE_FILE` 或文件无效时，按钮不可用并显示原因。
+
+**原始日志（宿主机）。** gideon 会持续追加日志，所以仪表盘从不改写它。命令行工具负责改写，而且只在 gideon 停止时进行：
+
+```bash
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs                 # 试运行：只统计（默认）
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+```
+
+没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间文件发生变化时，该文件保持不变并以失败退出。`--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
+
+[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。
+
+**审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量，从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
+
 ## 环境变量
 
 | 变量 | 说明 | 默认值 |
@@ -132,6 +172,9 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 | `ALERTS_DISABLED` | 设为 `true` 时关闭告警引擎 | — |
 | `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中的 `OPEN_AI_SECRET_KEY` | — |
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
+| `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）；未设置时按钮不可用 | — |
+| `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志 | — |
+| `GIDEON_PURGE_AUDIT` | 清除审计日志（时间、来源、数量） | `<DASHBOARD_DATA_DIR>/purge-audit.log` |
 
 完整示例见 [`.env.example`](.env.example)。
 

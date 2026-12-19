@@ -1,0 +1,51 @@
+import { NextResponse } from "next/server"
+import { PurgeFileError } from "@/lib/purge/core"
+import { st } from "@/lib/server/lang"
+import {
+  describeFileError,
+  purgeConfirm,
+  purgePreview,
+  purgeStatus,
+  PurgeTokenError,
+  rateLimit,
+  type TokenProblem,
+} from "@/lib/server/purge"
+import { isJson, isSameOrigin } from "@/lib/server/same-origin"
+
+const TOKEN_ERRORS: Record<TokenProblem, string> = {
+  invalid: "预览令牌无效，请重新预览",
+  expired: "预览已过期，请重新预览",
+  file_changed: "标识符文件已更改，请重新预览",
+  used: "该预览已确认过，请重新预览",
+}
+
+const fail = (error: string, status: number) => NextResponse.json({ error }, { status })
+
+/**
+ * Purge own test data. POST only (other methods get 405), behind the proxy's
+ * Basic auth and a same-origin check. The browser never sends identifier values:
+ * the server reads them from GIDEON_PURGE_FILE.
+ *   {action:"status"}                  whether the purge is configured
+ *   {action:"preview"}                 counts per category + a preview token
+ *   {action:"confirm", previewToken}   delete dashboard-owned data, request the raw-log purge
+ */
+export async function POST(req: Request) {
+  if (!isSameOrigin(req)) return fail(st("拒绝跨站请求"), 403)
+  if (!isJson(req)) return fail(st("请求必须是 JSON"), 415)
+  const body = (await req.json().catch(() => null)) as { action?: unknown; previewToken?: unknown } | null
+  const action = body?.action
+
+  if (action === "status") return NextResponse.json(await purgeStatus())
+  if (action !== "preview" && action !== "confirm") return fail(st("未知操作"), 400)
+  if (!rateLimit()) return fail(st("请求过于频繁，请稍后再试"), 429)
+
+  try {
+    if (action === "preview") return NextResponse.json(await purgePreview())
+    return NextResponse.json(await purgeConfirm(body?.previewToken))
+  } catch (e) {
+    if (e instanceof PurgeFileError) return fail(describeFileError(e), 400)
+    if (e instanceof PurgeTokenError) return fail(st(TOKEN_ERRORS[e.problem]), 409)
+    console.error("purge:", (e as Error).message)
+    return fail(st("清除失败"), 500)
+  }
+}

@@ -10,6 +10,11 @@ const MAX_BYTES = Number(gideonEnv("LOG_MAX_BYTES") ?? 64 * 1024 * 1024)
 
 let cache: { file: string; mtimeMs: number; size: number; events: GideonEvent[] } | null = null
 
+/** Drops the parsed-log cache so the next read goes back to disk (used after a purge). */
+export function invalidateEventsCache() {
+  cache = null
+}
+
 export async function resolveLogFile(): Promise<string> {
   if (LOG_FILE_OVERRIDE) return LOG_FILE_OVERRIDE
   const { config } = await readCore()

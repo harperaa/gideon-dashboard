@@ -1,0 +1,13 @@
+# EXAMPLE ONLY: adapt paths and names to your host before installing.
+# Watches the purge trigger the dashboard writes (GIDEON_PURGE_TRIGGER, here
+# mounted from /opt/gideon-dashboard/trigger) and runs gideon-purge.service.
+#   sudo cp gideon-purge.path gideon-purge.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now gideon-purge.path
+[Unit]
+Description=Watch gideon-dashboard purge trigger
+
+[Path]
+PathModified=/opt/gideon-dashboard/trigger/purge
+
+[Install]
+WantedBy=multi-user.target
