@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
 import { api } from "@/lib/fetcher"
-import type { CoreConfig } from "@/lib/types"
+import type { CoreConfig, CoreSections } from "@/lib/types"
 
 interface CoreResponse {
   config: CoreConfig
@@ -33,9 +33,9 @@ export default function SettingsPage() {
     })
   }, [])
 
-  /** Immutable update of a nested section of `core`. */
-  function update<S extends keyof CoreConfig["core"]>(section: S, patch: Partial<CoreConfig["core"][S]>) {
-    setCfg((c) => c && { core: { ...c.core, [section]: { ...c.core[section], ...patch } } })
+  /** Immutable update of a nested section of `core`; other keys are kept. */
+  function update<S extends keyof CoreSections>(section: S, patch: Partial<CoreSections[S]>) {
+    setCfg((c) => c && { ...c, core: { ...c.core, [section]: { ...c.core[section], ...patch } } })
     setDirty(true)
   }
 
@@ -56,7 +56,6 @@ export default function SettingsPage() {
 
   const c = cfg?.core
   const rabbit = c?.tracings["rabbit-mq"]
-  const cloud = c?.["beelzebub-cloud"]
 
   return (
     <>
@@ -120,22 +119,6 @@ export default function SettingsPage() {
                 <SwitchField label={t("启用")} yamlKey="tracings.rabbit-mq.enabled" checked={rabbit?.enabled} onChange={(v) => update("tracings", { "rabbit-mq": { ...rabbit!, enabled: v } })} />
                 {rabbit?.enabled && (
                   <TextField label={t("连接 URI")} yamlKey="uri" mono type="password" value={rabbit.uri} onChange={(v) => update("tracings", { "rabbit-mq": { ...rabbit, uri: v ?? "" } })} placeholder="amqp://guest:guest@localhost:5672/" />
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Beelzebub Cloud</CardTitle>
-                <CardDescription>{t("上报事件到 Beelzebub Cloud")}</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3">
-                <SwitchField label={t("启用")} yamlKey="beelzebub-cloud.enabled" checked={cloud?.enabled} onChange={(v) => update("beelzebub-cloud", { enabled: v })} />
-                {cloud?.enabled && (
-                  <div className="grid gap-3 md:grid-cols-2">
-                    <TextField label="URI" yamlKey="uri" mono value={cloud.uri} onChange={(v) => update("beelzebub-cloud", { uri: v ?? "" })} />
-                    <TextField label="Auth Token" yamlKey="auth-token" mono type="password" value={cloud["auth-token"]} onChange={(v) => update("beelzebub-cloud", { "auth-token": v ?? "" })} />
-                  </div>
                 )}
               </CardContent>
             </Card>

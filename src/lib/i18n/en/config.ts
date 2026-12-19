@@ -181,7 +181,6 @@ const d: Record<string, string> = {
   "监听端口": "Listen port",
   "把每个事件以 JSON 发布到 “event” 队列": "Publish every event as JSON to the “event” queue",
   "连接 URI": "Connection URI",
-  "上报事件到 Beelzebub Cloud": "Send events to Beelzebub Cloud",
 
   // server errors
   "空文件": "Empty file",

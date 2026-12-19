@@ -4,6 +4,8 @@
 
 Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化编辑、规则告警与统一 LLM 配置。
 
+基于 haradakashiwa 的 [beelzebub-dashboard](https://github.com/haradakashiwa/beelzebub-dashboard)。
+
 基于 Next.js 16 + React 19 + [shadcn/ui](https://ui.shadcn.com) + Recharts。界面支持中文和英文（在侧边栏底部切换，默认跟随浏览器语言），以及亮色 / 暗色主题。
 
 ![概览](docs/screenshots/zh/overview.png)
@@ -37,7 +39,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 统一配置所有 LLMHoneypot 服务的 provider、模型、接口地址和限流，内置 OpenAI、DeepSeek、通义千问、Kimi、OpenRouter、Ollama 预设，可测试连接。
   - 保存时原地改写各服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。
   - API Key 可以统一写入 gideon 的 `.env`（`OPEN_AI_SECRET_KEY`），不出现在服务配置文件里。
-- **核心配置**：`gideon.yaml` 中的日志、Prometheus、RabbitMQ、Beelzebub Cloud。
+- **核心配置**：`gideon.yaml` 中的日志、Prometheus、RabbitMQ。保存时文件中的其他配置项保持不变。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。
 
 ## 截图
@@ -58,7 +60,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 | 内容 | 默认路径 |
 | --- | --- |
-| 核心配置 | `$GIDEON_DIR/configurations/gideon.yaml`（不存在时回退到 `beelzebub.yaml`） |
+| 核心配置 | `$GIDEON_DIR/configurations/gideon.yaml` |
 | 服务配置 | `$GIDEON_DIR/configurations/services/` |
 | 事件日志 | `core.logging.logsPath`（相对于 `$GIDEON_DIR`） |
 
@@ -130,8 +132,6 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 | `ALERTS_DISABLED` | 设为 `true` 时关闭告警引擎 | — |
 | `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中的 `OPEN_AI_SECRET_KEY` | — |
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
-
-这些变量原名为 `BEELZEBUB_*`。旧名称仍可作为回退使用：优先读取 `GIDEON_*`，未设置时再读取对应的 `BEELZEBUB_*`。
 
 完整示例见 [`.env.example`](.env.example)。
 

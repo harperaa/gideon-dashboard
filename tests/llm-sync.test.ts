@@ -45,7 +45,7 @@ describe("LLM settings sync into service YAML", () => {
   })
 
   it("never writes a key into YAML without an env file", async () => {
-    const { applyGlobalLlm } = await load({ GIDEON_ENV_FILE: undefined, BEELZEBUB_ENV_FILE: undefined })
+    const { applyGlobalLlm } = await load({ GIDEON_ENV_FILE: undefined })
     const legacy = { ...settings, apiKey: "sk-legacy-0000" } as LlmSettings
     const out = await applyGlobalLlm("a.yaml", service({}), legacy)
     expect(out).not.toContain("sk-legacy-0000")
@@ -53,7 +53,7 @@ describe("LLM settings sync into service YAML", () => {
   })
 
   it("refuses to save a key without an env file", async () => {
-    const { saveLlm } = await load({ GIDEON_ENV_FILE: undefined, BEELZEBUB_ENV_FILE: undefined })
+    const { saveLlm } = await load({ GIDEON_ENV_FILE: undefined })
     await expect(saveLlm({ settings, apiKey: "sk-new-0000" })).rejects.toThrow()
   })
 

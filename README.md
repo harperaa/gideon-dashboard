@@ -9,6 +9,8 @@ A web dashboard for the Gideon honeypot. It provides:
 - Rule-based alerting
 - One place to set the LLM for every LLM-backed service
 
+Based on [beelzebub-dashboard](https://github.com/haradakashiwa/beelzebub-dashboard) by haradakashiwa.
+
 Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts. The UI is available in English and Chinese (switch at the bottom of the sidebar; the browser language is used by default), with light and dark themes.
 
 ![Overview](docs/screenshots/en/overview.png)
@@ -59,7 +61,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.
   - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
   - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
-- **Core config**: the logging, Prometheus, RabbitMQ and Beelzebub Cloud sections of `gideon.yaml`.
+- **Core config**: the logging, Prometheus and RabbitMQ sections of `gideon.yaml`. Other keys in the file are kept as they are when you save.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)).
 
 ## Screenshots
@@ -80,7 +82,7 @@ The dashboard reads and writes gideon's files directly:
 
 | What | Default path |
 | --- | --- |
-| Core config | `$GIDEON_DIR/configurations/gideon.yaml` (falls back to `beelzebub.yaml` if only that exists) |
+| Core config | `$GIDEON_DIR/configurations/gideon.yaml` |
 | Service configs | `$GIDEON_DIR/configurations/services/` |
 | Event log | `core.logging.logsPath` (relative to `$GIDEON_DIR`) |
 
@@ -163,8 +165,6 @@ Change the paths in both units to match your deployment.
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 
 See [`.env.example`](.env.example) for a complete example.
-
-The variables used to be named `BEELZEBUB_*`. The old names still work as a fallback: each `GIDEON_*` variable is read first, then its `BEELZEBUB_*` counterpart.
 
 ## Alert webhook payload
 

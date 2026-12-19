@@ -1,28 +1,19 @@
-import fs from "node:fs"
 import path from "node:path"
 import { st } from "./lang"
 
-/**
- * Reads a GIDEON_<name> environment variable, falling back to the legacy
- * BEELZEBUB_<name> spelling so existing deployments keep working.
- */
+/** Reads the GIDEON_<name> environment variable. */
 export function gideonEnv(name: string): string | undefined {
-  return process.env[`GIDEON_${name}`] ?? process.env[`BEELZEBUB_${name}`]
+  return process.env[`GIDEON_${name}`]
 }
 
 const root = gideonEnv("DIR") ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "gideon")
 
 /**
  * Path of the core configuration: GIDEON_CORE_CONFIG if set, otherwise
- * configurations/gideon.yaml, or the legacy beelzebub.yaml when only that exists.
+ * configurations/gideon.yaml.
  */
 export function coreConfigPath(): string {
-  const override = gideonEnv("CORE_CONFIG")
-  if (override) return override
-  const dir = path.join(/*turbopackIgnore: true*/ root, "configurations")
-  const current = path.join(/*turbopackIgnore: true*/ dir, "gideon.yaml")
-  const legacy = path.join(/*turbopackIgnore: true*/ dir, "beelzebub.yaml")
-  return !fs.existsSync(current) && fs.existsSync(legacy) ? legacy : current
+  return gideonEnv("CORE_CONFIG") || path.join(/*turbopackIgnore: true*/ root, "configurations", "gideon.yaml")
 }
 
 /** Directory holding one YAML file per honeypot service. */

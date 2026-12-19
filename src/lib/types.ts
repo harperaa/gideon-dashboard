@@ -4,20 +4,26 @@
 export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet"] as const
 export type Protocol = (typeof PROTOCOLS)[number]
 
-export interface CoreConfig {
-  core: {
-    logging: {
-      debug: boolean
-      debugReportCaller: boolean
-      logDisableTimestamp: boolean
-      logsPath?: string
-    }
-    tracings: {
-      "rabbit-mq": { enabled: boolean; uri: string }
-    }
-    prometheus: { enabled: boolean; path: string; port: string }
-    "beelzebub-cloud": { enabled: boolean; uri: string; "auth-token": string }
+/** The core sections the dashboard edits through its form. */
+export interface CoreSections {
+  logging: {
+    debug: boolean
+    debugReportCaller: boolean
+    logDisableTimestamp: boolean
+    logsPath?: string
   }
+  tracings: {
+    "rabbit-mq": { enabled: boolean; uri: string }
+  }
+  prometheus: { enabled: boolean; path: string; port: string }
+}
+
+/**
+ * Core configuration. Any other keys found in the YAML (other core sections,
+ * other tracings, other top-level keys) are carried through unchanged on save.
+ */
+export type CoreConfig = Record<string, unknown> & {
+  core: CoreSections & Record<string, unknown>
 }
 
 export interface PluginConfig {

@@ -11,9 +11,11 @@ const DEFAULT_CORE: CoreConfig = {
     logging: { debug: false, debugReportCaller: false, logDisableTimestamp: true, logsPath: "./logs" },
     tracings: { "rabbit-mq": { enabled: false, uri: "" } },
     prometheus: { enabled: false, path: "/metrics", port: ":2112" },
-    "beelzebub-cloud": { enabled: false, uri: "", "auth-token": "" },
   },
 }
+
+type Obj = Record<string, unknown>
+const asObj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {})
 
 async function exists(p: string) {
   return fs.access(p).then(
@@ -30,29 +32,60 @@ export async function atomicWrite(file: string, content: string) {
   await fs.rename(tmp, file)
 }
 
-function mergeCore(raw: Partial<CoreConfig> | null): CoreConfig {
-  const c = raw?.core ?? ({} as Partial<CoreConfig["core"]>)
+/**
+ * Fills the sections the dashboard edits with defaults. Keys the dashboard does
+ * not know about (other core sections, other tracings, other top-level keys) are
+ * kept as they are, taken from `input` first and then from `keep` (the file on
+ * disk), so saving the form never drops settings gideon reads.
+ */
+export function mergeCore(input: unknown, keep: unknown = null): CoreConfig {
+  const src = asObj(input)
+  const base = asObj(keep)
+  const c = asObj(src.core)
+  const baseCore = asObj(base.core)
+  const tracings = asObj(c.tracings)
   const d = DEFAULT_CORE.core
   return {
+    ...base,
+    ...src,
     core: {
-      logging: { ...d.logging, ...c.logging },
-      tracings: { "rabbit-mq": { ...d.tracings["rabbit-mq"], ...c.tracings?.["rabbit-mq"] } },
-      prometheus: { ...d.prometheus, ...c.prometheus },
-      "beelzebub-cloud": { ...d["beelzebub-cloud"], ...c["beelzebub-cloud"] },
+      ...baseCore,
+      ...c,
+      logging: { ...d.logging, ...asObj(c.logging) },
+      tracings: {
+        ...asObj(baseCore.tracings),
+        ...tracings,
+        "rabbit-mq": { ...d.tracings["rabbit-mq"], ...asObj(tracings["rabbit-mq"]) },
+      },
+      prometheus: { ...d.prometheus, ...asObj(c.prometheus) },
     },
   }
 }
 
+async function readRaw(file: string) {
+  return (await exists(file)) ? await fs.readFile(file, "utf8") : ""
+}
+
 export async function readCore(): Promise<{ config: CoreConfig; raw: string; path: string }> {
   const file = coreConfigPath()
-  const raw = (await exists(file)) ? await fs.readFile(file, "utf8") : ""
-  return { config: mergeCore(YAML.parse(raw) ?? null), raw, path: file }
+  const raw = await readRaw(file)
+  return { config: mergeCore(YAML.parse(raw)), raw, path: file }
 }
 
 export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
-  const content = input.raw ?? YAML.stringify(mergeCore(input.config ?? null), stringifyOpts)
+  const file = coreConfigPath()
+  let content = input.raw
+  if (content === undefined) {
+    let onDisk: unknown = null
+    try {
+      onDisk = YAML.parse(await readRaw(file))
+    } catch {
+      // An unparsable file has nothing to keep.
+    }
+    content = YAML.stringify(mergeCore(input.config ?? null, onDisk), stringifyOpts)
+  }
   YAML.parse(content) // validate
-  await atomicWrite(coreConfigPath(), content)
+  await atomicWrite(file, content)
 }
 
 function parseService(raw: string): { config: ServiceConfig | null; error?: string } {
