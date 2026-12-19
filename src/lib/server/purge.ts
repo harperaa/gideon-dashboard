@@ -4,12 +4,15 @@ import {
   appendAudit,
   auditFile,
   buildMatcher,
+  countIdentifiers,
   filterHistory,
   loadIdentifiersFile,
   processLogs,
   PurgeFileError,
   TRIGGER_TOKEN,
+  writeIdentifiersFile,
   type Counts,
+  type Identifiers,
   type LogReport,
   type PurgeErrorCode,
 } from "@/lib/purge/core"
@@ -91,16 +94,24 @@ export function verifyToken(token: unknown, fileHash: string, now = Date.now()):
 // ---------------------------------------------------------------------------
 
 export const RATE_LIMIT = 5
+export const SAVE_RATE_LIMIT = 10
 export const RATE_WINDOW_MS = 60_000
-let hits: number[] = []
 
-/** Records an attempt; false when the limit is exceeded. */
-export function rateLimit(now = Date.now()): boolean {
-  hits = hits.filter((t) => now - t < RATE_WINDOW_MS)
-  if (hits.length >= RATE_LIMIT) return false
-  hits.push(now)
-  return true
+/** Sliding-window limiter: records an attempt, false when the limit is exceeded. */
+function limiter(limit: number) {
+  let hits: number[] = []
+  return (now = Date.now()): boolean => {
+    hits = hits.filter((t) => now - t < RATE_WINDOW_MS)
+    if (hits.length >= limit) return false
+    hits.push(now)
+    return true
+  }
 }
+
+/** Previews and confirms. */
+export const rateLimit = limiter(RATE_LIMIT)
+/** Identifier saves from the core config page. */
+export const saveRateLimit = limiter(SAVE_RATE_LIMIT)
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -126,6 +137,42 @@ export async function purgeStatus(): Promise<PurgeStatus> {
     if (e instanceof PurgeFileError) return { available: false, reason: describeFileError(e), ...base }
     throw e
   }
+}
+
+// ---------------------------------------------------------------------------
+// Editing the identifiers file (core config page)
+// ---------------------------------------------------------------------------
+
+export interface IdentifiersView {
+  /** GIDEON_PURGE_FILE is set, so the lists can be edited and saved. */
+  configured: boolean
+  /** Problem with the current file (no values), or null. */
+  reason: string | null
+  lists: Identifiers
+}
+
+const emptyLists = (): Identifiers => ({ ips: [], usernames: [], userAgents: [], strings: [] })
+
+export async function readIdentifiersForEdit(): Promise<IdentifiersView> {
+  const file = purgeFile()
+  if (!file) return { configured: false, reason: describeFileError(new PurgeFileError("unset")), lists: emptyLists() }
+  // A missing file is fine: the first save creates it.
+  const exists = await fs.access(file).then(() => true, () => false)
+  if (!exists) return { configured: true, reason: null, lists: emptyLists() }
+  try {
+    const { ids } = await loadIdentifiersFile(file)
+    return { configured: true, reason: null, lists: ids }
+  } catch (e) {
+    if (e instanceof PurgeFileError) return { configured: true, reason: describeFileError(e), lists: emptyLists() }
+    throw e
+  }
+}
+
+/** Validates and saves the lists to GIDEON_PURGE_FILE, then audits the counts. */
+export async function saveIdentifiers(input: unknown): Promise<IdentifiersView> {
+  const { ids } = await writeIdentifiersFile(purgeFile(), input)
+  await appendAudit(auditFile(), { source: "ui", action: "save", identifiers: countIdentifiers(ids) })
+  return { configured: true, reason: null, lists: ids }
 }
 
 export interface PurgePreview extends PurgeStatus {

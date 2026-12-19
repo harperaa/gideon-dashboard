@@ -103,6 +103,14 @@ export function parseIdentifiers(text: string): Identifiers {
   } catch {
     throw new PurgeFileError("yaml") // the parser's message may quote file content
   }
+  return validateIdentifiers(data)
+}
+
+/**
+ * Validates identifiers given as a mapping of category -> list of strings, with
+ * the same rules as the file (used for the file and for saves from the dashboard).
+ */
+export function validateIdentifiers(data: unknown): Identifiers {
   if (data === null || data === undefined) throw new PurgeFileError("no_identifiers")
   if (typeof data !== "object" || Array.isArray(data)) throw new PurgeFileError("not_mapping")
   const out: Identifiers = { ips: [], usernames: [], userAgents: [], strings: [] }
@@ -150,6 +158,58 @@ export async function loadIdentifiersFile(file: string | undefined): Promise<Loa
   const hash = createHash("sha256").update(buf).digest("hex")
   return { ids: parseIdentifiers(buf.toString("utf8")), hash }
 }
+
+/** YAML for a validated set of identifiers (every category, empty lists included). */
+export function serializeIdentifiers(ids: Identifiers): string {
+  const doc: Record<string, string[]> = {}
+  for (const c of CATEGORIES) doc[c] = [...ids[c]]
+  return YAML.stringify(doc, { lineWidth: 0 })
+}
+
+/**
+ * Validates `input` and replaces the identifiers file with it: temp file (0600)
+ * in the same directory, fsync, rename, fsync the directory. On any invalid entry
+ * nothing is written. Returns the validated identifiers and the new file hash.
+ */
+export async function writeIdentifiersFile(file: string | undefined, input: unknown): Promise<LoadedIdentifiers> {
+  if (!file) throw new PurgeFileError("unset")
+  const ids = validateIdentifiers(input)
+  const text = serializeIdentifiers(ids)
+  // Belt and braces: what we write must read back as exactly what was validated.
+  const back = parseIdentifiers(text)
+  if (CATEGORIES.some((c) => back[c].length !== ids[c].length || back[c].some((v, i) => v !== ids[c][i]))) {
+    throw new Error("identifiers did not round-trip")
+  }
+  const buf = Buffer.from(text, "utf8")
+  if (buf.length > MAX_FILE_BYTES) throw new PurgeFileError("too_large")
+
+  const dir = path.dirname(file)
+  const tmp = path.join(dir, `.${path.basename(file)}${TMP_MARK}${randomBytes(6).toString("hex")}.tmp`)
+  try {
+    const h = await fs.open(tmp, "wx", 0o600)
+    try {
+      await h.writeFile(buf)
+      await h.chmod(0o600) // regardless of umask
+      await h.sync()
+    } finally {
+      await h.close()
+    }
+    await fs.rename(tmp, file)
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  }
+  const d = await fs.open(dir, "r").catch(() => null)
+  if (d) await d.sync().catch(() => {}).finally(() => d.close())
+  return { ids, hash: createHash("sha256").update(buf).digest("hex") }
+}
+
+export const countIdentifiers = (ids: Identifiers): Record<Category, number> => ({
+  ips: ids.ips.length,
+  usernames: ids.usernames.length,
+  userAgents: ids.userAgents.length,
+  strings: ids.strings.length,
+})
 
 // ---------------------------------------------------------------------------
 // Matcher
@@ -521,7 +581,9 @@ export const TRIGGER_TOKEN = "purge-requested\n"
 
 export interface AuditRecord {
   source: "ui" | "cli"
-  action: "confirm" | "apply"
+  action: "confirm" | "apply" | "save"
+  /** Number of identifiers per category after a save. */
+  identifiers?: Record<Category, number>
   rawLog?: Counts
   rotatedLogs?: Counts
   alertHistory?: { entries: number; groups: Counts }

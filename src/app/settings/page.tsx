@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
+import { PurgeIdentifiersCard } from "@/components/purge-identifiers-card"
 import { RestartButton } from "@/components/restart-button"
 import { SwitchField, TextField } from "@/components/form-fields"
 import { Button } from "@/components/ui/button"
@@ -124,6 +125,8 @@ export default function SettingsPage() {
             </Card>
           </>
         )}
+        {/* Saved separately from gideon.yaml; needs no restart. */}
+        <PurgeIdentifiersCard />
       </div>
     </>
   )

@@ -29,6 +29,17 @@ const d: Record<string, string> = {
   "已清除仪表盘数据": "Dashboard data purged",
   "关闭": "Close",
   "确认删除": "Confirm delete",
+  // core config page: identifiers editor
+  "侧边栏「清除自己的测试数据」使用的标识符，保存到 GIDEON_PURGE_FILE。每行一个；与核心配置分开保存，无需重启。":
+    "Identifiers used by \"Purge own test data\" in the sidebar, saved to GIDEON_PURGE_FILE. One per line; saved separately from the core config, no restart needed.",
+  "精确 IP 或 CIDR，例如 203.0.113.0/24（最大 IPv4 /8、IPv6 /16）":
+    "Exact IPs or CIDR ranges, e.g. 203.0.113.0/24 (broadest: IPv4 /8, IPv6 /16)",
+  "精确匹配": "Exact match",
+  "字面子串，区分大小写，至少 3 个字符": "Literal, case-sensitive substrings, at least 3 characters",
+  "在命令、路径/URI、请求体、请求头等字段中查找的字面子串，至少 3 个字符":
+    "Literal substrings searched in the command, path/URI, body, headers and other fields; at least 3 characters",
+  "标识符已保存": "Identifiers saved",
+  "无需重启；下次预览时生效": "No restart needed; used from the next preview",
   // server messages
   "未配置 GIDEON_PURGE_FILE": "GIDEON_PURGE_FILE is not set",
   "无法读取标识符文件": "The identifiers file cannot be read",
