@@ -57,8 +57,13 @@ export interface LlmServiceInfo {
 
 export interface LlmResponse {
   settings: LlmSettings
-  /** Where the API key lives: gideon's .env (OPEN_AI_SECRET_KEY) or inline in each YAML. */
+  /**
+   * "env": the API key lives in gideon's .env (as keyVar). "yaml": no .env is
+   * configured, so the dashboard neither stores keys nor writes them into YAML.
+   */
   keyStore: "env" | "yaml"
+  /** Variable name of the key in gideon's .env (default OPEN_AI_SECRET_KEY). */
+  keyVar: string
   keySet: boolean
   keyHint: string | null
   services: LlmServiceInfo[]

@@ -66,9 +66,10 @@ const d: Record<string, string> = {
     "Note: the URL is reached from inside the gideon container; localhost means the container itself",
   "完整的 chat/completions 地址": "Full chat/completions URL",
   "已设置 {hint}（留空保持不变）": "Set {hint} (leave empty to keep)",
-  "保存在 gideon 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件":
-    "Stored in gideon's .env (OPEN_AI_SECRET_KEY) for all services, never in service config files",
-  "写入每个跟随全局的服务配置（openAISecretKey）": "Written into every service that follows the global settings (openAISecretKey)",
+  "保存在 gideon 的 .env（{name}），对所有服务生效，不写入服务配置文件":
+    "Stored in gideon's .env ({name}) for all services, never in service config files",
+  "未配置 GIDEON_ENV_FILE：API Key 仅用于测试连接，不会保存，也不会写入服务配置":
+    "GIDEON_ENV_FILE is not set: the API key is only used for the connection test; it is not saved or written into service configs",
   "测试中…": "Testing…",
   "测试连接": "Test connection",
   "✓ 连接成功": "✓ Connected",

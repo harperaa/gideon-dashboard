@@ -150,8 +150,8 @@ function LlmForm({ data, onSaved }: { data: LlmResponse; onSaved: (d: LlmRespons
                 placeholder={data.keySet ? t("已设置 {hint}（留空保持不变）", { hint: data.keyHint ?? "" }) : "sk-..."}
                 hint={
                   data.keyStore === "env"
-                    ? t("保存在 gideon 的 .env（OPEN_AI_SECRET_KEY），对所有服务生效，不写入服务配置文件")
-                    : t("写入每个跟随全局的服务配置（openAISecretKey）")
+                    ? t("保存在 gideon 的 .env（{name}），对所有服务生效，不写入服务配置文件", { name: data.keyVar })
+                    : t("未配置 GIDEON_ENV_FILE：API Key 仅用于测试连接，不会保存，也不会写入服务配置")
                 }
               />
             )}

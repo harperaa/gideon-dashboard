@@ -10,17 +10,31 @@ import { gideonEnv } from "./paths"
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const SETTINGS_FILE = path.join(/*turbopackIgnore: true*/ DIR, "llm.json")
 /**
- * gideon's .env. When set, the API key is kept there as OPEN_AI_SECRET_KEY,
- * which gideon prefers over (and which overrides) inline openAISecretKey.
+ * gideon's .env. When set, the API key is kept there (never in service YAML) and
+ * services reference it as openAISecretKey: "${<ENV_KEY>}".
  */
 const ENV_FILE = gideonEnv("ENV_FILE")
-const ENV_KEY = "OPEN_AI_SECRET_KEY"
+/**
+ * Name of the key variable in that file. GIDEON_LLM_KEY_VAR picks a
+ * provider-specific name (gideon resolves "${NAME}" references for
+ * OPEN_AI_SECRET_KEY and *_API_KEY); default OPEN_AI_SECRET_KEY.
+ */
+const ENV_KEY = (() => {
+  const name = gideonEnv("LLM_KEY_VAR")?.trim()
+  return name && /^(OPEN_AI_SECRET_KEY|[A-Z][A-Z0-9_]*_API_KEY)$/.test(name) ? name : "OPEN_AI_SECRET_KEY"
+})()
+const ENV_KEY_REF = `\${${ENV_KEY}}`
+/** A "${VAR}" (or "${VAR:-default}") reference, resolved by gideon from its environment. */
+const isEnvRef = (v: unknown) => typeof v === "string" && /^\$\{[A-Za-z0-9_]+(:-[^}]*)?\}$/.test(v.trim())
 
-type Stored = LlmSettings & { apiKey?: string } // apiKey only used without ENV_FILE
+/** API keys are never stored here: only in ENV_FILE. */
+type Stored = LlmSettings
 
 async function readStored(): Promise<Stored | null> {
   try {
-    return { ...DEFAULT_LLM, ...JSON.parse(await fs.readFile(SETTINGS_FILE, "utf8")) }
+    const stored = { ...DEFAULT_LLM, ...JSON.parse(await fs.readFile(SETTINGS_FILE, "utf8")) }
+    delete stored.apiKey // written by older versions; ignored and dropped on the next save
+    return stored
   } catch {
     return null
   }
@@ -71,10 +85,15 @@ export async function applyGlobalLlm(file: string, content: string, stored?: Sto
   if (doc.errors.length || !usesLlm(doc.toJS() as ServiceConfig)) return content
 
   const p = (k: string) => ["plugin", k]
+  // A "${VAR}" host or model is supplied by gideon's environment: keep it, so a
+  // save on this page never replaces (or deletes) an environment-managed value.
+  const envManaged = (k: string) => isEnvRef(doc.getIn(p(k)))
   doc.setIn(p("llmProvider"), s.provider)
-  doc.setIn(p("llmModel"), s.model)
-  if (s.host) doc.setIn(p("host"), s.host)
-  else doc.deleteIn(p("host"))
+  if (!envManaged("llmModel")) doc.setIn(p("llmModel"), s.model)
+  if (!envManaged("host")) {
+    if (s.host) doc.setIn(p("host"), s.host)
+    else doc.deleteIn(p("host"))
+  }
   if (s.rateLimitEnabled) {
     doc.setIn(p("rateLimitEnabled"), true)
     doc.setIn(p("rateLimitRequests"), s.rateLimitRequests)
@@ -82,9 +101,11 @@ export async function applyGlobalLlm(file: string, content: string, stored?: Sto
   } else {
     for (const k of ["rateLimitEnabled", "rateLimitRequests", "rateLimitWindowSeconds"]) doc.deleteIn(p(k))
   }
-  // With the key in .env the inline one is dead config (env wins) — drop it.
-  if (ENV_FILE) doc.deleteIn(p("openAISecretKey"))
-  else if (s.apiKey) doc.setIn(p("openAISecretKey"), s.apiKey)
+  // With the key in .env, reference it explicitly instead of inlining it:
+  // gideon resolves "${<ENV_KEY>}" at runtime, and sending OPEN_AI_SECRET_KEY
+  // implicitly to a custom host is deprecated upstream. A key is never written
+  // into service YAML: without ENV_FILE, openAISecretKey is left as it is.
+  if (ENV_FILE) doc.setIn(p("openAISecretKey"), ENV_KEY_REF)
   return doc.toString({ lineWidth: 0 })
 }
 
@@ -93,8 +114,7 @@ export async function applyGlobalLlm(file: string, content: string, stored?: Sto
 export async function getLlm(): Promise<LlmResponse> {
   const stored = await readStored()
   const settings: LlmSettings = { ...DEFAULT_LLM, ...stored }
-  delete (settings as Stored).apiKey
-  const key = ENV_FILE ? await readEnvKey() : (stored?.apiKey ?? "")
+  const key = ENV_FILE ? await readEnvKey() : ""
   const services = (await listServices())
     .filter((s) => usesLlm(s.config))
     .map((s) => ({
@@ -105,9 +125,9 @@ export async function getLlm(): Promise<LlmResponse> {
       provider: s.config?.plugin?.llmProvider,
       model: s.config?.plugin?.llmModel,
       host: s.config?.plugin?.host,
-      inlineKey: !!s.config?.plugin?.openAISecretKey,
+      inlineKey: !!s.config?.plugin?.openAISecretKey && !isEnvRef(s.config.plugin.openAISecretKey),
     }))
-  return { settings, keyStore: ENV_FILE ? "env" : "yaml", keySet: !!key, keyHint: hint(key), services }
+  return { settings, keyStore: ENV_FILE ? "env" : "yaml", keyVar: ENV_KEY, keySet: !!key, keyHint: hint(key), services }
 }
 
 function sanitize(s: Partial<LlmSettings>): LlmSettings {
@@ -128,13 +148,11 @@ function sanitize(s: Partial<LlmSettings>): LlmSettings {
 
 /** Saves the global settings (and optionally a new API key) and syncs every following service. */
 export async function saveLlm(input: { settings: Partial<LlmSettings>; apiKey?: string | null }) {
-  const prev = await readStored()
   const settings = sanitize(input.settings)
   const stored: Stored = { ...settings }
   const newKey = input.apiKey?.trim()
-  if (ENV_FILE) {
-    if (newKey) await writeEnvKey(newKey)
-  } else if (newKey || prev?.apiKey) stored.apiKey = newKey || prev?.apiKey
+  // Keys go to ENV_FILE only; never into llm.json or service YAML.
+  if (newKey) await writeEnvKey(newKey) // throws when ENV_FILE is not set
 
   await atomicWrite(SETTINGS_FILE, JSON.stringify(stored, null, 2))
 
@@ -155,8 +173,7 @@ export async function saveLlm(input: { settings: Partial<LlmSettings>; apiKey?: 
 /** Sends a one-line prompt through the configured endpoint to check model + key. */
 export async function testLlm(input: { settings: Partial<LlmSettings>; apiKey?: string | null }) {
   const s = { ...DEFAULT_LLM, ...input.settings }
-  const stored = await readStored()
-  const key = input.apiKey?.trim() || (ENV_FILE ? await readEnvKey() : (stored?.apiKey ?? ""))
+  const key = input.apiKey?.trim() || (ENV_FILE ? await readEnvKey() : "")
   const url = s.host || DEFAULT_ENDPOINTS[s.provider]
   const messages = [{ role: "user", content: "Reply with exactly: OK" }]
   const started = Date.now()
