@@ -49,6 +49,12 @@ const d: Record<string, string> = {
   "清除全部筛选": "Clear all filters",
   "事件分布": "Event distribution",
   "点击柱形缩小时间范围": "Click a bar to zoom into that time",
+
+  // Alerts
+  "启用的规则": "Enabled rules",
+  "告警趋势": "Alert trend",
+  "最近 14 天每天触发的告警（按级别）": "Alerts fired per day over the last 14 days, by severity",
+  "显示更多（剩余 {n} 条）": "Show more ({n} left)",
 }
 
 export default d
