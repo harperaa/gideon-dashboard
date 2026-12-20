@@ -3,6 +3,7 @@ import { kindOf } from "@/lib/protocols"
 import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
 import { collectEvents } from "./query"
+import { sessionTurns } from "./turns"
 
 const DAY = 86400_000
 /** Drill-downs summarise at most this many events (newest first). */
@@ -31,6 +32,10 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
     if (e.DateTime > s.end) s.end = e.DateTime
     if (!s.user && e.User) s.user = e.User
   }
+
+  const shown = [...sessions.values()].sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 50)
+  const turns = await sessionTurns(shown.map((s) => s.id)).catch(() => ({}) as Record<string, number>)
+  for (const s of shown) if (turns[s.id]) s.turns = turns[s.id]
 
   const daily: IpProfile["daily"] = []
   if (events.length) {
@@ -69,7 +74,7 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
     ),
     userAgents: topCounts(events.map((e) => e.UserAgent), 8),
     clients: topCounts(events.map((e) => e.Client), 8),
-    sessions: [...sessions.values()].sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 50),
+    sessions: shown,
     daily,
     recent: events.slice(0, 40),
   }

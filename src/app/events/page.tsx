@@ -2,9 +2,10 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, XIcon } from "lucide-react"
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
+import { ReplayIcon } from "@/components/drill/replay-icon"
 import { EventsHistogram, type Histogram } from "@/components/events-histogram"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -28,6 +29,8 @@ interface EventsResponse {
   items: GideonEvent[]
   nextCursor: string | null
   histogram?: Histogram
+  /** Conversation turns per session ID on this page. */
+  turns?: Record<string, number>
 }
 
 const STATUSES = ["all", "Start", "Interaction", "End", "Stateless"].map((v) => ({ value: v, label: v === "all" ? "全部状态" : v }))
@@ -258,7 +261,7 @@ function EventsView() {
                           title={t("会话回放")}
                         >
                           <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
-                            <PlayIcon className="size-2.5" />
+                            <ReplayIcon turns={data.turns?.[e.ID]} />
                             {e.Status}
                           </Badge>
                         </button>

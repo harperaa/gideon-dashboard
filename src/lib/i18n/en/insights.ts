@@ -31,6 +31,8 @@ const d: Record<string, string> = {
   "活跃 {d}": "active for {d}",
   "每日活动": "Daily activity",
   "{n} 条命令": "{n} commands",
+  "{n} 轮对话": "{n} turns",
+  "1 轮对话": "1 turn",
   "尝试的凭据": "Credentials tried",
   "次数": "Count",
   "执行的命令": "Commands run",

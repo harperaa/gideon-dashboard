@@ -202,6 +202,8 @@ export interface IpSession {
   end: string
   events: number
   commands: number
+  /** Conversation turns over the whole session (inputs + responses); absent when none. */
+  turns?: number
 }
 
 export interface IpProfile {

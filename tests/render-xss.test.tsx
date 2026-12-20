@@ -376,6 +376,26 @@ describe("alerts history", () => {
   })
 })
 
+describe("session replay turn badge", () => {
+  it("shows the count with a text label, and nothing for 0 or unknown", async () => {
+    const { ReplayIcon } = await import("@/components/drill/replay-icon")
+    const { container } = render(
+      <div>
+        <span data-testid="four"><ReplayIcon turns={4} /></span>
+        <span data-testid="one"><ReplayIcon turns={1} /></span>
+        <span data-testid="zero"><ReplayIcon turns={0} /></span>
+        <span data-testid="unknown"><ReplayIcon /></span>
+        <span data-testid="bad"><ReplayIcon turns={Number.NaN} /></span>
+      </div>,
+    )
+    expect(screen.getByTestId("four").querySelector("[title]")?.getAttribute("title")).toBe("4 turns")
+    expect(screen.getByTestId("four").textContent).toBe("44 turns") // visible "4" + screen-reader label
+    expect(screen.getByTestId("one").querySelector("[title]")?.getAttribute("title")).toBe("1 turn")
+    for (const id of ["zero", "unknown", "bad"]) expect(screen.getByTestId(id).textContent).toBe("")
+    assertNoLiveMarkup(container)
+  })
+})
+
 describe("global search", () => {
   it("shows the query in the header bar and the chip as text only", async () => {
     const { SearchBar, SearchChip } = await import("@/components/search")

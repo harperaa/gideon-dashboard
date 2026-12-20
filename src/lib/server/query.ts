@@ -13,6 +13,8 @@ export interface EventPage {
   nextCursor: string | null
   /** Log-file source, first page only. */
   histogram?: { start: number; bucket: number; counts: number[] }
+  /** Conversation turns per session ID on this page (added by /api/events; see lib/turns). */
+  turns?: Record<string, number>
 }
 
 /** Source IPs matching the country / ASN filter, or null when neither is set. */

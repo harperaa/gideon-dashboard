@@ -2,8 +2,9 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, PlayIcon } from "lucide-react"
+import { ArrowUpRightIcon } from "lucide-react"
 import { RankList } from "@/components/overview/bar-list"
+import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -118,7 +119,7 @@ export function IpPanel({ ip }: { ip: string }) {
                   onClick={() => drill.openSession(s.id)}
                   className="flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-xs transition-colors hover:bg-muted/60"
                 >
-                  <PlayIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
                   <span className="w-28 shrink-0 tabular-nums text-muted-foreground">{relTime(s.start, locale)}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-mono">{s.user || "—"}</span>

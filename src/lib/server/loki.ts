@@ -151,7 +151,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: Set<string> | nul
   }
 }
 
-const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+export const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /**
  * Exact `"Field":"value"` line filter. The value is JSON-encoded the way it appears
