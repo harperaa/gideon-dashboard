@@ -154,6 +154,7 @@ function extraStats(
     spark,
     statuses: top(events.map((e) => e.Status), 6),
     countries: ranked(countries, 10),
+    countryCounts: ranked(countries, 300),
     asns: ranked(asns, 10),
     mapPoints,
     credentials: topCredentials(events, 10),

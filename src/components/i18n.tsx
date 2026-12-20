@@ -3,30 +3,32 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { DEFAULT_LANG, isLang, localeOf, translator, type Lang } from "@/lib/i18n"
 
-const KEY = "lang"
 const listeners = new Set<() => void>()
 
+/**
+ * The UI is English unless this page load asked otherwise with `?lang=en|zh`. Nothing
+ * is persisted, and a stored choice or the browser language is ignored, so nobody can
+ * get stuck in another language without a way back: a plain reload is English again.
+ */
+let current: Lang | null = null
+
 function read(): Lang {
-  const v = localStorage.getItem(KEY)
-  if (isLang(v)) return v
-  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en"
+  return current ?? DEFAULT_LANG
 }
 
 function subscribe(cb: () => void) {
   listeners.add(cb)
-  window.addEventListener("storage", cb)
   return () => {
     listeners.delete(cb)
-    window.removeEventListener("storage", cb)
   }
 }
 
 export function setLang(lang: Lang) {
-  localStorage.setItem(KEY, lang)
+  current = lang
   for (const cb of listeners) cb()
 }
 
-/** Current UI language: saved choice, else the browser language. */
+/** Current UI language: `?lang=` on this page load, else English. */
 export function useLang(): Lang {
   return useSyncExternalStore(subscribe, read, () => DEFAULT_LANG)
 }
@@ -45,7 +47,7 @@ export function LangSync() {
   const lang = useLang()
   useEffect(() => {
     const fromUrl = new URLSearchParams(location.search).get("lang")
-    if (isLang(fromUrl) && fromUrl !== localStorage.getItem(KEY)) setLang(fromUrl)
+    if (isLang(fromUrl) && fromUrl !== current) setLang(fromUrl)
   }, [])
   useEffect(() => {
     document.documentElement.lang = localeOf(lang)

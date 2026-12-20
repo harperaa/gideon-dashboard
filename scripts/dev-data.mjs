@@ -15,7 +15,8 @@
 //
 // Everything is made up: only documentation IP ranges (192.0.2.0/24, 198.51.100.0/24,
 // 203.0.113.0/24, 2001:db8::/32), documentation ASNs (AS64496-AS64511), reserved
-// example.* host names and fictional place and company names.
+// example.* host names, fictional city and company names. Countries are real codes
+// assigned at random, so the map has something to shade.
 import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
@@ -234,22 +235,24 @@ const CORE_YAML = `core:
 `
 
 // ---------------------------------------------------------------------------
-// Fake geography: fictional regions placed at plausible map positions.
+// Geography: real ISO 3166-1 alpha-2 codes and country names (so the map can shade
+// them), fictional city names. Singapore has no outline at the map's 1:110m scale and
+// shows up as dots only. The mapping of documentation IPs to countries is random.
 // ---------------------------------------------------------------------------
 const REGIONS = [
-  { code: "XA", name: "Eastmarch", lat: 33, lon: 112, cities: ["Port Lumen", "Ninefold", "Jadeharbor"], w: 9 },
-  { code: "XB", name: "Northvale", lat: 56, lon: 42, cities: ["Frostgate", "Volkhaven"], w: 6 },
-  { code: "XC", name: "Westreach", lat: 39, lon: -96, cities: ["Example City", "Placeholder Falls", "New Sample"], w: 7 },
-  { code: "XD", name: "Meridia", lat: 50, lon: 9, cities: ["Mittelstadt", "Lindenport"], w: 5 },
-  { code: "XE", name: "Sundara", lat: -12, lon: -52, cities: ["Rio Ficticio", "Verdeca"], w: 4 },
-  { code: "XF", name: "Indra Plains", lat: 22, lon: 79, cities: ["Chandrapur-X", "Lotuspur"], w: 5 },
-  { code: "XG", name: "Kestrel Isles", lat: 36, lon: 138, cities: ["Kestrel Bay"], w: 2 },
-  { code: "XH", name: "Coralia", lat: 2, lon: 106, cities: ["Coral Point", "Palmhaven"], w: 3 },
-  { code: "XI", name: "Austral", lat: -27, lon: 134, cities: ["Redsands"], w: 1 },
-  { code: "XJ", name: "Savannah Union", lat: 4, lon: 22, cities: ["Baobab Junction"], w: 2 },
-  { code: "XK", name: "Highmoor", lat: 53, lon: -2, cities: ["Fogbridge"], w: 2 },
-  { code: "XL", name: "Pampa Sur", lat: -34, lon: -63, cities: ["Puerto Muestra"], w: 1 },
-  { code: "XM", name: "Dunewatch", lat: 26, lon: 45, cities: ["Oasis Nine"], w: 1 },
+  { code: "CN", name: "China", lat: 33, lon: 108, cities: ["Port Lumen", "Ninefold", "Jadeharbor"], w: 9 },
+  { code: "RU", name: "Russia", lat: 56, lon: 42, cities: ["Frostgate", "Volkhaven"], w: 6 },
+  { code: "US", name: "United States", lat: 39, lon: -96, cities: ["Example City", "Placeholder Falls", "New Sample"], w: 7 },
+  { code: "DE", name: "Germany", lat: 50, lon: 10, cities: ["Mittelstadt", "Lindenport"], w: 5 },
+  { code: "BR", name: "Brazil", lat: -12, lon: -50, cities: ["Rio Ficticio", "Verdeca"], w: 4 },
+  { code: "IN", name: "India", lat: 22, lon: 79, cities: ["Chandrapur-X", "Lotuspur"], w: 5 },
+  { code: "JP", name: "Japan", lat: 36, lon: 138, cities: ["Kestrel Bay"], w: 2 },
+  { code: "SG", name: "Singapore", lat: 1.35, lon: 103.8, cities: ["Coral Point", "Palmhaven"], w: 3 },
+  { code: "AU", name: "Australia", lat: -26, lon: 134, cities: ["Redsands"], w: 1 },
+  { code: "CD", name: "DR Congo", lat: -2, lon: 23, cities: ["Baobab Junction"], w: 2 },
+  { code: "GB", name: "United Kingdom", lat: 53, lon: -2, cities: ["Fogbridge"], w: 2 },
+  { code: "AR", name: "Argentina", lat: -34, lon: -64, cities: ["Puerto Muestra"], w: 1 },
+  { code: "SA", name: "Saudi Arabia", lat: 24, lon: 45, cities: ["Oasis Nine"], w: 1 },
 ]
 const ORGS = [
   "Fakenet Hosting", "Nullroute Cloud", "Placeholder Telecom", "Demo Datacenter", "Sample Broadband",

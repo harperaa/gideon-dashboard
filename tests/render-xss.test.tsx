@@ -268,6 +268,7 @@ describe("overview page", () => {
         llmTotals: { events: 2, uniqueIps: 1, sessions: 1, credentials: 0, commands: 1 },
         statuses: [{ key: SCRIPT, count: 1 }],
         countries: top,
+        countryCounts: [...top, { key: "US", count: 7, label: `${SCRIPT} ${ATTR_BREAK}` }],
         asns: top,
         mapPoints: [{ ip: ATTR_BREAK, count: 9, lat: 10, lon: 20, country: ATTR_BREAK.slice(0, 8), countryName: SCRIPT, city: JS_URL }],
         credentials: [{ user: ATTR_BREAK, password: SCRIPT, count: 2 }],
@@ -294,9 +295,23 @@ describe("overview page", () => {
     const bubble = document.querySelector("svg[role=img] circle.cursor-pointer")
     expect(bubble).not.toBeNull()
     await act(async () => {
-      fireEvent.mouseEnter(bubble!)
+      fireEvent.mouseMove(bubble!)
     })
     expect(document.body.textContent).toContain(`${SCRIPT} · ${JS_URL}`)
+
+    // Hover a shaded country: the tooltip shows the geo file's country name as text,
+    // and the same name only ever lands in an attribute value (aria-label).
+    const country = [...document.querySelectorAll("svg[role=img] path[role=link]")].find((p) =>
+      p.getAttribute("aria-label")?.startsWith(`${SCRIPT} ${ATTR_BREAK}:`),
+    )
+    expect(country).toBeDefined()
+    await act(async () => {
+      fireEvent.mouseMove(country!)
+    })
+    const tip = document.querySelector(".bg-popover")
+    expect(tip?.textContent).toContain(`US${SCRIPT} ${ATTR_BREAK}`)
+    expect(tip?.textContent).toContain("7 events")
+    expect(document.querySelector("svg[role=img] script, svg[role=img] img, svg[role=img] foreignObject")).toBeNull()
 
     expectEscapedText(document.body)
     for (const a of document.querySelectorAll("a")) {
