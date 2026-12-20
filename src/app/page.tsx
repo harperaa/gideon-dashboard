@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { protocolColor } from "@/lib/protocols"
 import { KindLabel } from "@/components/protocol-badge"
@@ -53,7 +54,8 @@ export default function OverviewPage() {
   const t = useT()
   const drill = useDrill()
   const [range, setRange] = useState("24h")
-  const { data, error, loading, reload } = useApi<Stats>(`/api/stats?range=${range}`, 15_000)
+  const q = useSearchQuery()
+  const { data, error, loading, reload } = useApi<Stats>(withSearch(`/api/stats?range=${range}`, q), 15_000)
   const href = (param: string) => (k: string) => eventsHref({ [param]: k, range })
   const geo = data?.extra?.geo ?? {}
   const serviceKinds = new Map((data?.extra?.serviceActivity ?? []).map((s) => [s.key, s.kind]))

@@ -10,9 +10,10 @@ const MAX_EVENTS = 20_000
 
 const isSession = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction" || e.Status === "End"
 
-export async function ipProfile(ip: string): Promise<IpProfile> {
+/** `q`: the global search query; when set, only matching events are summarised. */
+export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
   const [{ events, total, truncated }, geo] = await Promise.all([
-    collectEvents({ fields: { ip } }, "all", MAX_EVENTS),
+    collectEvents({ fields: { ip }, q: q || undefined }, "all", MAX_EVENTS),
     loadGeo(),
   ])
   // events are newest first
@@ -74,8 +75,9 @@ export async function ipProfile(ip: string): Promise<IpProfile> {
   }
 }
 
-export async function sessionDetail(id: string): Promise<SessionDetail | null> {
-  const [{ events }, geo] = await Promise.all([collectEvents({ fields: { session: id } }, "all", 2000), loadGeo()])
+/** `q`: the global search query; when set, only matching events of the session are returned. */
+export async function sessionDetail(id: string, q?: string): Promise<SessionDetail | null> {
+  const [{ events }, geo] = await Promise.all([collectEvents({ fields: { session: id }, q: q || undefined }, "all", 2000), loadGeo()])
   if (!events.length) return null
   const ordered = [...events].reverse()
   const first = ordered[0]

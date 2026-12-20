@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server"
 import { sessionDetail } from "@/lib/server/insights"
+import { normalizeQuery } from "@/lib/search"
 
-/** All events of one SSH/TELNET session, oldest first. */
+/** All events of one SSH/TELNET session, oldest first (only those matching `q`, if given). */
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id")?.trim()
   if (!id || id.length > 128) return NextResponse.json({ error: "id required" }, { status: 400 })
   try {
-    const detail = await sessionDetail(id)
+    const detail = await sessionDetail(id, normalizeQuery(req.nextUrl.searchParams.get("q")))
     if (!detail) return NextResponse.json({ error: "not found" }, { status: 404 })
     return NextResponse.json(detail)
   } catch (e) {

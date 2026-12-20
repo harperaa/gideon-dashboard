@@ -41,6 +41,7 @@ import {
   type Severity,
 } from "@/lib/alerts/types"
 import { api, useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
 import type { T } from "@/lib/i18n"
@@ -73,7 +74,8 @@ function AlertsView() {
   const t = useT()
   const fmt = useFmt()
   const { data, setData, reload } = useApi<ConfigResponse>("/api/alerts", 30_000)
-  const history = useApi<HistoryEntry[]>("/api/alerts/history", 30_000)
+  const q = useSearchQuery()
+  const history = useApi<HistoryEntry[]>(withSearch("/api/alerts/history", q), 30_000)
   const [severity, setSeverity] = useState<Severity | null>(null)
   const [tab, setTab] = useState("history")
   const firing = data ? Object.values(data.status ?? {}).filter((s) => s.firing).length : 0

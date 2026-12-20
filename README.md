@@ -25,7 +25,11 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Top source IPs, usernames, passwords, commands, HTTP paths, User-Agents and services hit. Clicking an entry opens it in event search.
   - Ranges of 1h, 24h, 7d and 30d, with a refresh every 15 seconds.
   - Stats are cached on the server and refreshed in the background, so the page loads instantly.
-- **Events**: full-text search; filter by protocol, status and time range. Results are paged with a cursor. Click a row to see every field of the event.
+- **Global search**: one search bar in the header filters every view: overview, map, events, IP and session drill-downs, and alert history.
+  - It matches literal text, ignoring case, in IPs, Host header, TLS server name, User-Agent, username, password, command, path, protocol, service, headers, country and ASN/organisation.
+  - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
+  - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
+- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event.
 - **Alerts**:
   - **Rules**: a rule combines conditions, a time window and a threshold.
     - Conditions can be equals, contains, regex, not empty and so on. All conditions must match.

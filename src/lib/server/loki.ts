@@ -4,6 +4,7 @@ import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
 import { gideonEnv } from "./paths"
 import { annotateKinds, llmServiceDescriptions } from "./kinds"
 import { isLlmKind, LLM_PLUGIN, LLM_SUFFIX } from "@/lib/protocols"
+import { normalizeQuery } from "@/lib/search"
 
 /**
  * Loki data source. gideon logs every event as a logrus JSON line on stdout;
@@ -13,6 +14,7 @@ import { isLlmKind, LLM_PLUGIN, LLM_SUFFIX } from "@/lib/protocols"
 export const LOKI_URL = gideonEnv("LOKI_URL")?.replace(/\/$/, "")
 const STREAM = gideonEnv("LOKI_SELECTOR") ?? '{container="gideon"}'
 export const SEL = `${STREAM} |= "New Event"`
+const SEL_ALL = SEL
 
 export type Vector = { metric: Record<string, string>; value: [number, string] }[]
 type Matrix = { metric: Record<string, string>; values: [number, string][] }[]
@@ -34,10 +36,10 @@ const num = (v: Vector) => Number(v[0]?.value[1] ?? 0)
 /** Field extraction: only the needed keys are parsed out of (possibly large) lines. */
 const field = (label: string, key: string) => `| json ${label}="event.${key}"`
 
-async function topk(key: string, range: string, n = 10, extra = ""): Promise<Counted[]> {
+async function topk(sel: string, key: string, range: string, n = 10, extra = ""): Promise<Counted[]> {
   try {
     const v = await instant(
-      `topk(${n}, sum by (f) (count_over_time(${SEL} ${field("f", key)} | f!="" ${extra} [${range}])))`,
+      `topk(${n}, sum by (f) (count_over_time(${sel} ${field("f", key)} | f!="" ${extra} [${range}])))`,
     )
     return v
       .map((r) => ({ key: r.metric.f, count: Number(r.value[1]) }))
@@ -62,9 +64,9 @@ function kindFolder(configured: Set<string>, series: { metric: Record<string, st
   }
 }
 
-async function kindCounts(range: string, configured: Set<string>): Promise<Counted[]> {
+async function kindCounts(sel: string, range: string, configured: Set<string>): Promise<Counted[]> {
   try {
-    const v = await instant(`sum by (p, d, h) (count_over_time(${SEL} ${KIND_FIELDS} [${range}]))`)
+    const v = await instant(`sum by (p, d, h) (count_over_time(${sel} ${KIND_FIELDS} [${range}]))`)
     const kind = kindFolder(configured, v)
     const m = new Map<string, number>()
     for (const r of v) {
@@ -78,8 +80,9 @@ async function kindCounts(range: string, configured: Set<string>): Promise<Count
   }
 }
 
-export async function lokiStats(range: RangeKey): Promise<Stats> {
+export async function lokiStats(range: RangeKey, q = "", qIps: Set<string> | null = null): Promise<Stats> {
   const configured = await llmServiceDescriptions()
+  const SEL = `${SEL_ALL}${searchLineFilter(q, qIps)}`
   const { ms, bucket } = RANGES[range]
   const now = Date.now()
   const step = bucket / 1000
@@ -102,14 +105,14 @@ export async function lokiStats(range: RangeKey): Promise<Stats> {
         end: String((last + bucket) * 1e6),
         step: `${step}s`,
       }),
-      kindCounts(r, configured),
-      topk("SourceIp", r),
-      topk("User", r),
-      topk("Password", r),
-      topk("Command", r, 10, '!~ `"Protocol":"HTTP"`'),
-      topk("RequestURI", r),
-      topk("UserAgent", r, 8),
-      topk("Description", r),
+      kindCounts(SEL, r, configured),
+      topk(SEL, "SourceIp", r),
+      topk(SEL, "User", r),
+      topk(SEL, "Password", r),
+      topk(SEL, "Command", r, 10, '!~ `"Protocol":"HTTP"`'),
+      topk(SEL, "RequestURI", r),
+      topk(SEL, "UserAgent", r, 8),
+      topk(SEL, "Description", r),
     ])
 
   // Loki stamps each window by its end; shift to window start to match the file source.
@@ -180,17 +183,33 @@ function lineFilters(opts: LokiFilter, llm: Set<string>) {
     const alt = [...opts.ips].slice(0, 300).map((ip) => reEscape(ip.replace(/[`"\\]/g, ""))).join("|")
     f += alt ? ` |~ \`"SourceIp":"(${alt})"\`` : ` |= \`"SourceIp":"-none-"\``
   }
-  if (opts.q) {
-    const escaped = reEscape(opts.q.replace(/`/g, ""))
-    f += ` |~ \`(?i)${escaped}\``
-  }
+  f += searchLineFilter(opts.q, opts.qIps)
   return f
+}
+
+/**
+ * Global search as one LogQL line filter: the query, literal and case-insensitive, as it
+ * appears inside the JSON log line (JSON string escapes plus Go's escaping of < > &),
+ * or a source IP whose geo entry matched. Loki sees the raw line, so unlike the file
+ * source this also matches JSON key names and fields the dashboard doesn't search, and
+ * not the derived kind (e.g. "SSH-LLM"); at most 300 geo-matched IPs are included.
+ */
+export function searchLineFilter(q: string | undefined, qIps?: Set<string> | null): string {
+  const query = normalizeQuery(q)
+  if (!query) return ""
+  const inLine = JSON.stringify(query).slice(1, -1).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
+  const ips = [...(qIps ?? [])].slice(0, 300).map((ip) => reEscape(ip))
+  const regex = `(?i)(?:${reEscape(inLine)}${ips.length ? `|"SourceIp":"(?:${ips.join("|")})"` : ""})`
+  // A double-quoted LogQL string: JSON string syntax is valid there, so nothing is dropped.
+  return ` |~ ${JSON.stringify(regex)}`
 }
 
 type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to"> & {
   fields?: EventFilter["fields"]
   /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
   ips?: Set<string> | null
+  /** Source IPs whose geo entry matches the search query. */
+  qIps?: Set<string> | null
 }
 
 export async function lokiEvents(

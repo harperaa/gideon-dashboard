@@ -2,6 +2,7 @@
 // Field filters are exact matches on one event field; `q` is a substring search.
 import type { GideonEvent } from "@/lib/types"
 import { kindOf } from "@/lib/protocols"
+import { normalizeQuery, searchMatcher } from "@/lib/search"
 
 /** URL param -> event field it matches exactly, with its (Chinese key) label. */
 export const FIELD_FILTERS = {
@@ -60,7 +61,7 @@ export function parseFilter(sp: URLSearchParams): EventFilter {
   return {
     protocol: protocol && protocol !== "ALL" ? protocol : undefined,
     status: status && status !== "all" ? status : undefined,
-    q: sp.get("q")?.trim().slice(0, MAX_VALUE) || undefined,
+    q: normalizeQuery(sp.get("q")) || undefined,
     fields,
     country: clip(sp.get("country")),
     asn: clip(sp.get("asn")),
@@ -77,9 +78,12 @@ export function eventsHref(params: Record<string, string | number | undefined | 
   return s ? `/events?${s}` : "/events"
 }
 
-/** In-memory matcher for the log-file source. `ipsInGeo` resolves country/asn filters. */
-export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null): (e: GideonEvent) => boolean {
-  const needle = f.q?.toLowerCase()
+/**
+ * In-memory matcher for the log-file source. `ipsInGeo` resolves country/asn filters;
+ * `qGeoIps` are the IPs whose geo entry matches the search query (see lib/search).
+ */
+export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeoIps?: Set<string> | null): (e: GideonEvent) => boolean {
+  const search = f.q ? searchMatcher(f.q, qGeoIps) : null
   const fieldChecks = Object.entries(f.fields).map(([k, v]) => {
     const field = FIELD_FILTERS[k as FieldFilterKey].field
     return k === "command"
@@ -97,12 +101,7 @@ export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null): (e:
     }
     for (const check of fieldChecks) if (!check(e)) return false
     if (ipsInGeo && !ipsInGeo.has(e.SourceIp)) return false
-    if (needle) {
-      const hit = [e.SourceIp, e.User, e.Password, e.Command, e.RequestURI, e.UserAgent, e.Msg, e.Description, e.Body].some((v) =>
-        v?.toLowerCase().includes(needle),
-      )
-      if (!hit) return false
-    }
+    if (search && !search(e)) return false
     return true
   }
 }

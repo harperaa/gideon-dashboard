@@ -375,3 +375,31 @@ describe("alerts history", () => {
     expect(table.querySelector(`[title="HTTP 500: ${SCRIPT}"]`)).not.toBeNull()
   })
 })
+
+describe("global search", () => {
+  it("shows the query in the header bar and the chip as text only", async () => {
+    const { SearchBar, SearchChip } = await import("@/components/search")
+    const query = PAYLOADS.join(" ")
+    const { container } = render(
+      <div>
+        <SearchBar />
+        <SearchChip />
+      </div>,
+    )
+    const box = screen.getByRole("searchbox")
+    await act(async () => {
+      fireEvent.change(box, { target: { value: query } })
+      fireEvent.keyDown(box, { key: "Enter" }) // applies at once (no 300 ms pause)
+    })
+    expect((box as HTMLInputElement).value).toBe(query)
+    const chip = [...container.querySelectorAll("[title]")].find((e) => e.getAttribute("title") === query)
+    expect(chip?.textContent).toBe(query)
+    expectEscapedText(container)
+    // Clearing from the chip empties the bar too.
+    await act(async () => {
+      fireEvent.click(within(container).getAllByRole("button", { name: /clear search/i }).at(-1)!)
+    })
+    expect((box as HTMLInputElement).value).toBe("")
+    expect(container.textContent).not.toContain(SCRIPT)
+  })
+})

@@ -4,6 +4,7 @@ import Link from "next/link"
 import { ActivityIcon, ArrowDownRightIcon, ArrowUpRightIcon, GlobeIcon, KeyRoundIcon, TerminalIcon, UsersIcon } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n"
 import { LlmTag } from "@/components/protocol-badge"
+import { useSearchQuery } from "@/components/search"
 import { compact, delta } from "@/lib/format"
 import type { Stats, TotalsKey } from "@/lib/types"
 import { cn } from "cn"
@@ -36,6 +37,7 @@ const ITEMS: { key: TotalsKey; label: string; icon: typeof ActivityIcon; params?
 export function KpiCards({ stats }: { stats: Stats }) {
   const t = useT()
   const locale = useLocale()
+  const q = useSearchQuery()
   const extra = stats.extra
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
@@ -43,7 +45,9 @@ export function KpiCards({ stats }: { stats: Stats }) {
         const value = stats.totals[i.key]
         const d = delta(value, extra?.prevTotals[i.key])
         const up = d !== null && d > 0
-        const href = `/events?${new URLSearchParams({ ...i.params, range: stats.range })}`
+        // A tile's own `q` would replace the global search, so it is dropped while one is active.
+        const { q: tileQ, ...params } = i.params ?? {}
+        const href = `/events?${new URLSearchParams({ ...params, ...(tileQ && !q ? { q: tileQ } : {}), range: stats.range })}`
         return (
           <Link
             key={i.key}

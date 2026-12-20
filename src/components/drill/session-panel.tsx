@@ -10,6 +10,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime, duration } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import type { SessionDetail } from "@/lib/types"
 import { useDrill } from "./drill"
 import { Fact, GeoLine, Section } from "./parts"
@@ -24,9 +25,11 @@ export function SessionPanel({ id }: { id: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const { data, error } = useApi<SessionDetail>(`/api/insights/session?${new URLSearchParams({ id })}`)
+  const q = useSearchQuery()
+  const { data, error } = useApi<SessionDetail>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
   const dt = useMemo(() => dateTime(locale), [locale])
 
+  if (error && q && error === "not found") return <p className="p-4 text-sm text-muted-foreground">{t("此会话没有匹配搜索的事件")}</p>
   if (error) return <p className="p-4 text-sm text-destructive">{t("加载失败：{error}", { error })}</p>
   if (!data)
     return (

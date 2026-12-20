@@ -1,5 +1,6 @@
 import type { GideonEvent } from "@/lib/types"
 import { eventMatcher, type EventFilter } from "@/lib/filters"
+import { geoIpsMatching, normalizeQuery } from "@/lib/search"
 import { loadEvents } from "./events"
 import { loadGeo } from "./geo"
 import { LOKI_URL, lokiEvents } from "./loki"
@@ -28,19 +29,25 @@ async function geoIps(f: EventFilter): Promise<Set<string> | null> {
   return ips
 }
 
+/** Source IPs whose geo entry matches the search query, or null without a query. */
+export async function searchGeoIps(q: string | undefined): Promise<Set<string> | null> {
+  const needle = normalizeQuery(q).toLowerCase()
+  return needle ? geoIpsMatching(needle, await loadGeo()) : null
+}
+
 /** One page of events matching `f`, newest first, from the file log or Loki. */
 export async function findEvents(
   f: EventFilter,
   range: RangeKey | "all",
   opts: { limit: number; cursor?: string },
 ): Promise<EventPage> {
-  const ips = await geoIps(f)
+  const [ips, qIps] = await Promise.all([geoIps(f), searchGeoIps(f.q)])
   if (LOKI_URL) {
-    return { source: "log", ...(await lokiEvents({ ...f, ips, range, limit: opts.limit, cursor: opts.cursor })) }
+    return { source: "log", ...(await lokiEvents({ ...f, ips, qIps, range, limit: opts.limit, cursor: opts.cursor })) }
   }
   const { events, source } = await loadEvents()
   const scoped = range === "all" ? events : filterByRange(events, range)
-  const list = scoped.filter(eventMatcher(f, ips))
+  const list = scoped.filter(eventMatcher(f, ips, qIps))
   const offset = Number(opts.cursor ?? 0) || 0
   return {
     source,

@@ -9,6 +9,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { relTime } from "@/lib/format"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
@@ -21,7 +22,8 @@ export function LiveFeed({ className }: { className?: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const { data } = useApi<{ items: GideonEvent[] }>("/api/events?range=24h&pageSize=14", 5_000)
+  const q = useSearchQuery()
+  const { data } = useApi<{ items: GideonEvent[] }>(withSearch("/api/events?range=24h&pageSize=14", q), 5_000)
   const items = data?.items ?? []
   // Keys of the previous response (state adjusted during render when new data arrives).
   const [snap, setSnap] = useState<{ data: unknown; prev: Set<string> | null; cur: Set<string> | null }>({ data: null, prev: null, cur: null })
