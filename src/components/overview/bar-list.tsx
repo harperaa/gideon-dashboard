@@ -3,6 +3,8 @@
 import Link from "next/link"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLocale, useT } from "@/components/i18n"
+import { Printable } from "@/components/printable"
+import { printable } from "@/lib/printable"
 import type { Counted } from "@/lib/types"
 import { cn } from "cn"
 
@@ -49,11 +51,13 @@ export function RankList({
   return (
     <ol className={cn("space-y-0.5", className)}>
       {items.map((item) => {
-        const text = item.label ? `${item.key} · ${item.label}` : item.key
+        const text = printable(item.label ? `${item.key} · ${item.label}` : item.key)
         const label = (
           <span className={cn("relative z-10 flex min-w-0 items-center gap-1.5 text-xs", mono && "font-mono")} title={text}>
             {prefixFor?.(item.key)}
-            <span className="truncate">{item.key}</span>
+            <span className="truncate">
+              <Printable text={item.key} />
+            </span>
             {item.label && <span className="truncate font-sans text-muted-foreground">{item.label}</span>}
           </span>
         )

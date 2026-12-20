@@ -3,6 +3,7 @@
 import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -85,17 +86,19 @@ export function SessionPanel({ id }: { id: string }) {
                     <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
                       <div className="px-3 py-1.5 break-all whitespace-pre-wrap">
                         <span className="text-emerald-400 select-none">$ </span>
-                        {e.Command}
+                        <Printable text={e.Command} escapedClassName="text-zinc-500" />
                       </div>
                       {e.CommandOutput && (
-                        <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">{e.CommandOutput}</div>
+                        <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">
+                          <Printable text={e.CommandOutput} multiline escapedClassName="text-zinc-600" />
+                        </div>
                       )}
                     </div>
                   ) : (
                     e.Status !== "End" &&
                     (e.User || e.Password) && (
                       <div className="mt-1 font-mono text-xs">
-                        {e.User} / {e.Password}
+                        <Printable text={e.User} /> / <Printable text={e.Password} />
                       </div>
                     )
                   )}

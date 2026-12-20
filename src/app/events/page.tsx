@@ -6,6 +6,8 @@ import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
 import { ReplayIcon } from "@/components/drill/replay-icon"
+import { Printable } from "@/components/printable"
+import { printable } from "@/lib/printable"
 import { EventsHistogram, type Histogram } from "@/components/events-histogram"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -269,7 +271,9 @@ function EventsView() {
                         <Badge variant="outline" className="text-[11px]">{e.Status}</Badge>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-0 truncate font-mono text-xs" title={summary(e)}>{summary(e)}</TableCell>
+                    <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e))}>
+                      <Printable text={summary(e)} />
+                    </TableCell>
                     <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>
                   </TableRow>
                 )

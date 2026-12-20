@@ -5,6 +5,8 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
+import { Printable } from "@/components/printable"
+import { printable } from "@/lib/printable"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLocale, useT } from "@/components/i18n"
@@ -63,8 +65,8 @@ export function LiveFeed({ className }: { className?: string }) {
               >
                 <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={eventSummary(e)}>
-                    {eventSummary(e)}
+                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e))}>
+                    <Printable text={eventSummary(e)} />
                   </button>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     <button type="button" onClick={() => drill.openIp(e.SourceIp)} className="relative z-10 font-mono hover:text-foreground hover:underline">

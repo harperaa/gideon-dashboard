@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { RankList } from "@/components/overview/bar-list"
+import { Printable } from "@/components/printable"
 import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
@@ -193,7 +194,7 @@ export function IpPanel({ ip }: { ip: string }) {
               >
                 <span className="size-2 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
-                <span className="min-w-0 flex-1 truncate font-mono">{eventSummary(e)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono"><Printable text={eventSummary(e)} /></span>
               </button>
             </li>
           ))}

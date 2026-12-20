@@ -11,7 +11,7 @@ import { protocolColor } from "@/lib/protocols"
 import type { HistoryEntry } from "@/lib/alerts/types"
 import type { IpProfile, SessionDetail, Stats } from "@/lib/types"
 import { useDrill, type DrillApi } from "@/components/drill/drill"
-import { ATTR_BREAK, CSV_FORMULA, JS_URL, PAYLOADS, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
+import { ATTR_BREAK, BINARY, BINARY_SHOWN, CSV_FORMULA, JS_URL, PAYLOADS, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -373,6 +373,67 @@ describe("alerts history", () => {
     await waitFor(() => expect(table.textContent).toContain(SCRIPT))
     expectEscapedText(table)
     expect(table.querySelector(`[title="HTTP 500: ${SCRIPT}"]`)).not.toBeNull()
+  })
+})
+
+describe("binary input", () => {
+  /** No raw control, invalid-byte or bidi characters reach the rendered text. */
+  const expectNoHiddenChars = (root: HTMLElement) => {
+    expect(root.textContent).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f\ufffd\u202e]/)
+    for (const el of root.querySelectorAll("[title]")) expect(el.getAttribute("title")).not.toMatch(/[\u0000-\u001f\u007f\ufffd\u202e]/)
+  }
+
+  it("shows control characters and invalid bytes as dim escapes in the events table, with turns on the replay badge", async () => {
+    const { default: EventsPage } = await import("@/app/events/page")
+    const events = [evilEvent({ ID: "tcp-1", Protocol: "TCP", Kind: "TCP-LLM", Command: BINARY, CommandOutput: "" })]
+    mockApi({ "/api/events": { source: "log", total: 1, items: events, nextCursor: null, turns: { "tcp-1": 3 } } })
+    renderPage(<EventsPage />)
+    const table = await screen.findByRole("table")
+    await waitFor(() => expect(table.textContent).toContain(BINARY_SHOWN))
+    expectNoHiddenChars(table)
+    const escaped = [...table.querySelectorAll("[data-escaped]")].map((e) => e.textContent)
+    expect(escaped).toContain("\\x16\\x03\\x01\\0··")
+    expect(escaped.join("")).not.toContain("<script>") // the markup is plain text, not an escape
+    expect([...table.querySelectorAll("[title]")].map((e) => e.getAttribute("title"))).toContain(`$ ${BINARY_SHOWN}`)
+    expect(table.querySelector('button[title="Session replay"] [title="3 turns"]')).not.toBeNull()
+    assertNoLiveMarkup(document.body)
+    // The event drawer keeps the original bytes.
+    await act(async () => {
+      fireEvent.click(within(table).getAllByRole("row")[1])
+    })
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog.textContent).toContain(BINARY)
+    assertNoLiveMarkup(document.body)
+  })
+
+  it("escapes them in the live feed", async () => {
+    const { LiveFeed } = await import("@/components/overview/live-feed")
+    const { DrillProvider } = await import("@/components/drill/drill")
+    mockApi({ "/api/events": { source: "log", total: 1, items: [evilEvent({ Command: BINARY })], nextCursor: null } })
+    const { container } = renderPage(
+      <DrillProvider>
+        <LiveFeed />
+      </DrillProvider>,
+    )
+    await waitFor(() => expect(container.textContent).toContain(BINARY_SHOWN))
+    expectNoHiddenChars(container)
+    assertNoLiveMarkup(container)
+  })
+
+  it("escapes them in the replay, keeping line breaks in multi-line output", async () => {
+    const events = [
+      evilEvent({ Status: "Interaction", Protocol: "TCP", Command: BINARY, CommandOutput: `line one\r\nline two\u0000${SCRIPT}` }),
+    ]
+    const detail: SessionDetail = {
+      id: "tcp-1", ip: "203.0.113.5", geo: null, protocol: "TCP-LLM", service: "TCP console", user: "", password: "", client: "",
+      start: events[0].DateTime, end: events[0].DateTime, events,
+    }
+    mockApi({ "/api/insights/session": detail })
+    const dialog = await openDrill((d) => d.openSession("tcp-1"))
+    await waitFor(() => expect(dialog.textContent).toContain(BINARY_SHOWN))
+    expect(dialog.textContent).toContain(`line one\nline two\\0${SCRIPT}`)
+    expectNoHiddenChars(dialog)
+    assertNoLiveMarkup(document.body)
   })
 })
 
