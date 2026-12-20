@@ -1,10 +1,12 @@
 import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 import { headers } from "next/headers"
+import { Suspense } from "react"
 import { ThemeProvider } from "next-themes"
 import { AppSidebar } from "@/components/app-sidebar"
 import { DrillProvider } from "@/components/drill/drill"
 import { LangSync } from "@/components/i18n"
+import { SearchSync } from "@/components/search"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -39,6 +41,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             </SidebarProvider>
             <Toaster richColors />
             <LangSync />
+            <Suspense>
+              <SearchSync />
+            </Suspense>
           </TooltipProvider>
         </ThemeProvider>
       </body>

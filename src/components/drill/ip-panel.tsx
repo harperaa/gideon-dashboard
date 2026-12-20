@@ -2,8 +2,10 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, PlayIcon } from "lucide-react"
+import { ArrowUpRightIcon } from "lucide-react"
 import { RankList } from "@/components/overview/bar-list"
+import { Printable } from "@/components/printable"
+import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -11,6 +13,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime, duration, relTime } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent, IpProfile } from "@/lib/types"
 import { useDrill } from "./drill"
@@ -28,7 +31,8 @@ export function IpPanel({ ip }: { ip: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const { data, error } = useApi<IpProfile>(`/api/insights/ip?${new URLSearchParams({ ip })}`)
+  const q = useSearchQuery()
+  const { data, error } = useApi<IpProfile>(withSearch(`/api/insights/ip?${new URLSearchParams({ ip })}`, q))
   const dt = useMemo(() => dateTime(locale), [locale])
   const day = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }), [locale])
   const href = (p: Record<string, string>) => eventsHref({ ip, ...p, range: "all" })
@@ -116,7 +120,7 @@ export function IpPanel({ ip }: { ip: string }) {
                   onClick={() => drill.openSession(s.id)}
                   className="flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-xs transition-colors hover:bg-muted/60"
                 >
-                  <PlayIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
                   <span className="w-28 shrink-0 tabular-nums text-muted-foreground">{relTime(s.start, locale)}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-mono">{s.user || "—"}</span>
@@ -190,7 +194,7 @@ export function IpPanel({ ip }: { ip: string }) {
               >
                 <span className="size-2 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
-                <span className="min-w-0 flex-1 truncate font-mono">{eventSummary(e)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono"><Printable text={eventSummary(e)} /></span>
               </button>
             </li>
           ))}

@@ -37,6 +37,7 @@ import { Switch } from "@/components/ui/switch"
 import { Sparkline } from "@/components/overview/kpi-cards"
 import { useLocale, useT } from "@/components/i18n"
 import { api, useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { relTime } from "@/lib/format"
 import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
@@ -52,7 +53,8 @@ interface ListResponse {
 export default function ServicesPage() {
   const { data, reload } = useApi<ListResponse>("/api/config/services")
   // Live traffic per service (matched by description) for the last 24 h.
-  const { data: stats } = useApi<Stats>("/api/stats?range=24h", 30_000)
+  const q = useSearchQuery()
+  const { data: stats } = useApi<Stats>(withSearch("/api/stats?range=24h", q), 30_000)
   const activity = new Map((stats?.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)

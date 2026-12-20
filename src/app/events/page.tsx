@@ -2,9 +2,13 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react"
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
+import { ReplayIcon } from "@/components/drill/replay-icon"
+import { Printable } from "@/components/printable"
+import { printable } from "@/lib/printable"
+import { formatBytes } from "@/lib/turns"
 import { EventsHistogram, type Histogram } from "@/components/events-histogram"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -12,11 +16,11 @@ import { RangeTabs } from "@/components/range-tabs"
 import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery } from "@/components/search"
 import { FIELD_FILTER_KEYS, FIELD_FILTERS, GEO_FILTERS, type FieldFilterKey, type GeoFilterKey } from "@/lib/filters"
 import { relTime } from "@/lib/format"
 import { BASE_PROTOCOLS, kindOf, PROTOCOL_KINDS, protocolColor, serviceKind } from "@/lib/protocols"
@@ -28,16 +32,26 @@ interface EventsResponse {
   items: GideonEvent[]
   nextCursor: string | null
   histogram?: Histogram
+  /** Conversation turns per session ID on this page. */
+  turns?: Record<string, number>
+  /** Bytes per row, in item order: the row's session total, or the event's own outside a session. */
+  bytes?: (number | null)[]
 }
 
-/** Debounce so typing in the search box doesn't fire a Loki query per keystroke. */
-function useDebounced<T>(value: T, ms = 300) {
-  const [v, setV] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return v
+/** Input + response bytes, human-readable, exact count in the tooltip; "–" when nothing was measured. */
+function BytesCell({ bytes, session }: { bytes: number | null | undefined; session: boolean }) {
+  const t = useT()
+  const locale = useLocale()
+  const shown = formatBytes(bytes)
+  const exact = shown ? (bytes as number).toLocaleString(locale) : ""
+  return (
+    <TableCell
+      className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground md:table-cell"
+      title={shown ? (session ? t("本会话共 {n} 字节", { n: exact }) : t("{n} 字节", { n: exact })) : undefined}
+    >
+      {shown || "–"}
+    </TableCell>
+  )
 }
 
 const STATUSES = ["all", "Start", "Interaction", "End", "Stateless"].map((v) => ({ value: v, label: v === "all" ? "全部状态" : v }))
@@ -57,8 +71,8 @@ const chipLabel = (k: ChipKey) =>
 /** The single most informative field for the "详情" column. */
 const summary = eventSummary
 
+/** The page's own filters; the free-text search is the global one from the header. */
 interface Filters {
-  q: string
   protocol: string
   status: string
   range: string
@@ -72,7 +86,6 @@ function filtersFrom(params: URLSearchParams): Filters {
     if (v) chips[k] = v
   }
   return {
-    q: params.get("q") ?? "",
     protocol: params.get("protocol")?.toUpperCase() || "all",
     status: params.get("status") ?? "all",
     range: params.get("range") ?? "7d",
@@ -93,7 +106,8 @@ function EventsView() {
   const tr = (opts: { value: string; label: string }[]) => opts.map((o) => ({ ...o, label: t(o.label) }))
   const params = useSearchParams()
   const [f, setF] = useState(() => filtersFrom(params))
-  const { q, protocol, status, range, chips } = f
+  const { protocol, status, range, chips } = f
+  const q = useSearchQuery()
   // Protocol options: the base protocols plus the LLM-backed kinds (SSH-LLM, …) the configured services define.
   const { data: svc } = useApi<{ services: ServiceFile[] }>("/api/config/services")
   const protocolOptions = useMemo(() => {
@@ -106,7 +120,12 @@ function EventsView() {
   // cursors[i] is the cursor that loads page i (page 0 has none).
   const [cursors, setCursors] = useState<string[]>([""])
   const page = cursors.length - 1
-  const dq = useDebounced(q)
+  // A new search returns to the first page.
+  const [seenQ, setSeenQ] = useState(q)
+  if (q !== seenQ) {
+    setSeenQ(q)
+    setCursors([""])
+  }
 
   // A link to /events from elsewhere (e.g. a drill-down) replaces the filters.
   const paramStr = params.toString()
@@ -124,22 +143,22 @@ function EventsView() {
     setF((cur) => ({ ...cur, ...patch }))
     setCursors([""])
   }
-  const filter = (k: "q" | "protocol" | "status" | "range") => (v: string) => update({ [k]: v })
+  const filter = (k: "protocol" | "status" | "range") => (v: string) => update({ [k]: v })
   const removeChip = (k: ChipKey) => {
     const next = { ...chips }
     delete next[k]
     update({ chips: next })
   }
-  const clearAll = () => update({ q: "", protocol: "all", status: "all", chips: {} })
+  const clearAll = () => update({ protocol: "all", status: "all", chips: {} })
 
   const query = useMemo(() => {
     const p: Record<string, string> = { range }
-    if (dq) p.q = dq
     if (protocol !== "all") p.protocol = protocol
     if (status !== "all") p.status = status
     for (const [k, v] of Object.entries(chips)) if (v) p[k] = v
+    if (q) p.q = q // kept in the URL this page writes, so the search survives
     return p
-  }, [dq, protocol, status, range, chips])
+  }, [q, protocol, status, range, chips])
 
   // Keep the URL in step with the filters so views can be shared and bookmarked.
   const queryString = new URLSearchParams(query).toString()
@@ -163,7 +182,7 @@ function EventsView() {
 
   const chipValue = (k: ChipKey, v: string) => (k === "from" || k === "to" ? dt.format(new Date(Number(v))) : v)
   const activeChips = Object.entries(chips).filter(([, v]) => v) as [ChipKey, string][]
-  const filtered = activeChips.length > 0 || !!q || protocol !== "all" || status !== "all"
+  const filtered = activeChips.length > 0 || protocol !== "all" || status !== "all"
 
   return (
     <>
@@ -179,15 +198,6 @@ function EventsView() {
 
       <div className="flex flex-col gap-3 p-4 md:p-6">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-56 flex-1">
-            <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={q}
-              onChange={(e) => filter("q")(e.target.value)}
-              placeholder={t("搜索 IP、用户名、密码、命令、URI、UA…")}
-              className="pl-8"
-            />
-          </div>
           <RangeTabs value={range} onChange={filter("range")} options={RANGES} />
           <SimpleSelect value={protocol} onChange={filter("protocol")} options={protocolOptions} className="w-36" />
           <SimpleSelect value={status} onChange={filter("status")} options={tr(STATUSES)} className="w-36" />
@@ -220,6 +230,7 @@ function EventsView() {
                 <TableHead className="hidden w-24 sm:table-cell">{t("协议")}</TableHead>
                 <TableHead className="w-36">{t("来源")}</TableHead>
                 <TableHead className="hidden w-28 md:table-cell">{t("状态")}</TableHead>
+                <TableHead className="hidden w-20 text-right md:table-cell">{t("字节")}</TableHead>
                 <TableHead>{t("详情")}</TableHead>
                 <TableHead className="hidden w-48 xl:table-cell">{t("服务")}</TableHead>
               </TableRow>
@@ -228,14 +239,14 @@ function EventsView() {
               {!data &&
                 Array.from({ length: 12 }, (_, i) => (
                   <TableRow key={`sk-${i}`}>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <Skeleton className="h-5" />
                     </TableCell>
                   </TableRow>
                 ))}
               {data?.items.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
                     {t("没有匹配的事件")}
                   </TableCell>
                 </TableRow>
@@ -272,7 +283,7 @@ function EventsView() {
                           title={t("会话回放")}
                         >
                           <Badge variant="outline" className="gap-1 text-[11px] hover:bg-muted">
-                            <PlayIcon className="size-2.5" />
+                            <ReplayIcon turns={data.turns?.[e.ID]} />
                             {e.Status}
                           </Badge>
                         </button>
@@ -280,7 +291,10 @@ function EventsView() {
                         <Badge variant="outline" className="text-[11px]">{e.Status}</Badge>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-0 truncate font-mono text-xs" title={summary(e)}>{summary(e)}</TableCell>
+                    <BytesCell bytes={data.bytes?.[i]} session={inSession && !!e.ID} />
+                    <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e))}>
+                      <Printable text={summary(e)} />
+                    </TableCell>
                     <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>
                   </TableRow>
                 )

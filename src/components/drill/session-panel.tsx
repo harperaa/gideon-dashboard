@@ -3,6 +3,7 @@
 import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -10,6 +11,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime, duration } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import type { SessionDetail } from "@/lib/types"
 import { useDrill } from "./drill"
 import { Fact, GeoLine, Section } from "./parts"
@@ -24,9 +26,11 @@ export function SessionPanel({ id }: { id: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const { data, error } = useApi<SessionDetail>(`/api/insights/session?${new URLSearchParams({ id })}`)
+  const q = useSearchQuery()
+  const { data, error } = useApi<SessionDetail>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
   const dt = useMemo(() => dateTime(locale), [locale])
 
+  if (error && q && error === "not found") return <p className="p-4 text-sm text-muted-foreground">{t("此会话没有匹配搜索的事件")}</p>
   if (error) return <p className="p-4 text-sm text-destructive">{t("加载失败：{error}", { error })}</p>
   if (!data)
     return (
@@ -82,17 +86,19 @@ export function SessionPanel({ id }: { id: string }) {
                     <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
                       <div className="px-3 py-1.5 break-all whitespace-pre-wrap">
                         <span className="text-emerald-400 select-none">$ </span>
-                        {e.Command}
+                        <Printable text={e.Command} escapedClassName="text-zinc-500" />
                       </div>
                       {e.CommandOutput && (
-                        <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">{e.CommandOutput}</div>
+                        <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">
+                          <Printable text={e.CommandOutput} multiline escapedClassName="text-zinc-600" />
+                        </div>
                       )}
                     </div>
                   ) : (
                     e.Status !== "End" &&
                     (e.User || e.Password) && (
                       <div className="mt-1 font-mono text-xs">
-                        {e.User} / {e.Password}
+                        <Printable text={e.User} /> / <Printable text={e.Password} />
                       </div>
                     )
                   )}

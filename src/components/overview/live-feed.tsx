@@ -5,10 +5,13 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { eventSummary } from "@/components/drill/ip-panel"
+import { Printable } from "@/components/printable"
+import { printable } from "@/lib/printable"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { useSearchQuery, withSearch } from "@/components/search"
 import { relTime } from "@/lib/format"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
@@ -21,7 +24,8 @@ export function LiveFeed({ className }: { className?: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const { data } = useApi<{ items: GideonEvent[] }>("/api/events?range=24h&pageSize=14", 5_000)
+  const q = useSearchQuery()
+  const { data } = useApi<{ items: GideonEvent[] }>(withSearch("/api/events?range=24h&pageSize=14", q), 5_000)
   const items = data?.items ?? []
   // Keys of the previous response (state adjusted during render when new data arrives).
   const [snap, setSnap] = useState<{ data: unknown; prev: Set<string> | null; cur: Set<string> | null }>({ data: null, prev: null, cur: null })
@@ -61,8 +65,8 @@ export function LiveFeed({ className }: { className?: string }) {
               >
                 <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={eventSummary(e)}>
-                    {eventSummary(e)}
+                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e))}>
+                    <Printable text={eventSummary(e)} />
                   </button>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     <button type="button" onClick={() => drill.openIp(e.SourceIp)} className="relative z-10 font-mono hover:text-foreground hover:underline">

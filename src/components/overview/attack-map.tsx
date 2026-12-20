@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { MapPinOffIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { CountryTag } from "@/components/drill/parts"
+import { GeoAttribution } from "@/components/geo-attribution"
 import { RankList } from "@/components/overview/bar-list"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -131,7 +132,8 @@ export function AttackMap({ stats }: { stats: Stats }) {
           {empty && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
               <MapPinOffIcon className="size-5" />
-              {t("未配置地理信息（DASHBOARD_GEO_FILE）")}
+              {/* A loaded geo file with nothing to show (e.g. under a search) isn't "not configured". */}
+              {stats.geoLoaded ? t("暂无数据") : t("未配置地理信息（DASHBOARD_GEO_FILE）")}
             </div>
           )}
         </div>
@@ -173,6 +175,7 @@ export function AttackMap({ stats }: { stats: Stats }) {
             />
           )}
         </div>
+        {stats.geoLoaded && !empty && <GeoAttribution className="text-right" />}
       </CardContent>
     </Card>
   )

@@ -202,6 +202,8 @@ export interface IpSession {
   end: string
   events: number
   commands: number
+  /** Conversation turns over the whole session (inputs + responses); absent when none. */
+  turns?: number
 }
 
 export interface IpProfile {
@@ -245,6 +247,8 @@ export interface Stats {
   source: "log" | "demo"
   logFile: string
   range: string
+  /** A geo file (DASHBOARD_GEO_FILE) with at least one entry is loaded. */
+  geoLoaded?: boolean
   totals: {
     events: number
     uniqueIps: number

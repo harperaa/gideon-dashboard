@@ -1,5 +1,6 @@
 "use client"
 
+import { GeoAttribution } from "@/components/geo-attribution"
 import type { GeoInfo } from "@/lib/types"
 import { cn } from "cn"
 
@@ -37,20 +38,27 @@ export function CountryTag({ code, title, className }: { code?: string; title?: 
   )
 }
 
+/**
+ * Location and ASN from the geo file, with the data's attribution. `geo` is only set when
+ * a geo file is loaded and has an entry for the IP, so neither shows without one.
+ */
 export function GeoLine({ geo }: { geo: GeoInfo | null }) {
   if (!geo) return null
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      <span className="flex items-center gap-1.5">
-        <CountryTag code={geo.country} />
-        <span className="text-foreground">{geo.countryName}</span>
-        {geo.city && <span>· {geo.city}</span>}
-      </span>
-      {geo.asn && (
-        <span className="font-mono">
-          {geo.asn} <span className="font-sans">{geo.org}</span>
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <CountryTag code={geo.country} />
+          <span className="text-foreground">{geo.countryName}</span>
+          {geo.city && <span>· {geo.city}</span>}
         </span>
-      )}
+        {geo.asn && (
+          <span className="font-mono">
+            {geo.asn} <span className="font-sans">{geo.org}</span>
+          </span>
+        )}
+      </div>
+      <GeoAttribution />
     </div>
   )
 }

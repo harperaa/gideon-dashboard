@@ -11,7 +11,7 @@ import { protocolColor } from "@/lib/protocols"
 import type { HistoryEntry } from "@/lib/alerts/types"
 import type { IpProfile, SessionDetail, Stats } from "@/lib/types"
 import { useDrill, type DrillApi } from "@/components/drill/drill"
-import { ATTR_BREAK, CSV_FORMULA, JS_URL, PAYLOADS, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
+import { ATTR_BREAK, BINARY, BINARY_SHOWN, CSV_FORMULA, JS_URL, PAYLOADS, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -31,6 +31,23 @@ function mockApi(routes: Record<string, unknown>) {
     }),
   )
 }
+
+/**
+ * The geo-data attribution links (fixed text and URL, never built from data), each checked
+ * to open in a new tab without opener or referrer.
+ */
+function geoAttributionLinks(root: ParentNode): HTMLAnchorElement[] {
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('a[href^="https://db-ip.com"]')]
+  for (const a of links) {
+    expect(a.getAttribute("href")).toBe("https://db-ip.com")
+    expect(a.getAttribute("target")).toBe("_blank")
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(a.textContent).toBe("DB-IP")
+    expect(a.children).toHaveLength(0) // text only: no image or logo
+  }
+  return links
+}
+const otherLinks = (root: ParentNode) => [...root.querySelectorAll<HTMLAnchorElement>("a")].filter((a) => !a.href.startsWith("https://db-ip.com"))
 
 /** Pages need the providers the root layout normally supplies. */
 function renderPage(page: ReactNode) {
@@ -193,8 +210,10 @@ describe("IP drawer", () => {
     const dialog = await openDrill((d) => d.openIp(ATTR_BREAK))
     await waitFor(() => expect(dialog.textContent).toContain(CSV_FORMULA))
     expectEscapedText(dialog)
-    // Links only ever go to the events page, with the value in the query string.
-    for (const a of dialog.querySelectorAll("a")) {
+    // Links only ever go to the events page, with the value in the query string
+    // (plus the fixed geo-data attribution, shown because this IP has a geo entry).
+    expect(geoAttributionLinks(dialog)).toHaveLength(1)
+    for (const a of otherLinks(dialog)) {
       const url = new URL(a.href)
       expect(url.protocol).toBe("http:")
       expect(url.pathname).toBe("/events")
@@ -228,8 +247,67 @@ describe("session replay", () => {
     const dialog = await openDrill((d) => d.openSession(SCRIPT))
     await waitFor(() => expect(dialog.textContent).toContain(`${ATTR_BREAK}; ${JS_URL}`))
     expectEscapedText(dialog)
-    for (const a of dialog.querySelectorAll("a")) expect(new URL(a.href).pathname).toBe("/events")
+    expect(geoAttributionLinks(dialog)).toHaveLength(1)
+    for (const a of otherLinks(dialog)) expect(new URL(a.href).pathname).toBe("/events")
     assertNoLiveMarkup(document.body)
+  })
+})
+
+describe("geo data attribution", () => {
+  const mapStats = (geoLoaded: boolean | undefined, withData: boolean): Stats =>
+    ({
+      source: "log",
+      logFile: "",
+      range: "24h",
+      geoLoaded,
+      extra: {
+        countries: withData ? [{ key: "XA", count: 3, label: "Eastmarch" }] : [],
+        countryCounts: withData ? [{ key: "XA", count: 3, label: "Eastmarch" }] : [],
+        asns: [],
+        mapPoints: withData ? [{ ip: "203.0.113.7", count: 3, lat: 10, lon: 20, country: "XA", countryName: "Eastmarch", city: "" }] : [],
+      },
+    }) as unknown as Stats
+
+  async function renderMap(stats: Stats) {
+    const { AttackMap } = await import("@/components/overview/attack-map")
+    const { DrillProvider } = await import("@/components/drill/drill")
+    return renderPage(
+      <DrillProvider>
+        <AttackMap stats={stats} />
+      </DrillProvider>,
+    )
+  }
+
+  it("shows a plain attribution link on the map when geo data is loaded", async () => {
+    const { container } = await renderMap(mapStats(true, true))
+    expect(container.textContent).toContain("IP Geolocation by DB-IP")
+    expect(geoAttributionLinks(container)).toHaveLength(1)
+    assertNoLiveMarkup(container)
+  })
+
+  it("hides it on the map when no geo data is loaded", async () => {
+    for (const stats of [mapStats(false, false), mapStats(undefined, false)]) {
+      const { container, unmount } = await renderMap(stats)
+      expect(container.textContent).toContain("No geo data configured")
+      expect(container.textContent).not.toContain("DB-IP")
+      expect(geoAttributionLinks(container)).toHaveLength(0)
+      unmount()
+    }
+  })
+
+  it("hides it on the map when geo is loaded but this view has nothing to show", async () => {
+    const { container } = await renderMap(mapStats(true, false))
+    expect(container.textContent).not.toContain("No geo data configured")
+    expect(container.textContent).not.toContain("DB-IP")
+  })
+
+  it("shows it in the IP drawer only for an IP with geo data", async () => {
+    const { GeoLine } = await import("@/components/drill/parts")
+    const { container, rerender } = render(<GeoLine geo={{ country: "XA", countryName: "Eastmarch", city: "", asn: "AS64500", org: "Example Net" }} />)
+    expect(container.textContent).toContain("IP Geolocation by DB-IP")
+    expect(geoAttributionLinks(container)).toHaveLength(1)
+    rerender(<GeoLine geo={null} />)
+    expect(container.textContent).toBe("")
   })
 })
 
@@ -373,5 +451,118 @@ describe("alerts history", () => {
     await waitFor(() => expect(table.textContent).toContain(SCRIPT))
     expectEscapedText(table)
     expect(table.querySelector(`[title="HTTP 500: ${SCRIPT}"]`)).not.toBeNull()
+  })
+})
+
+describe("binary input", () => {
+  /** No raw control, invalid-byte or bidi characters reach the rendered text. */
+  const expectNoHiddenChars = (root: HTMLElement) => {
+    expect(root.textContent).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f\ufffd\u202e]/)
+    for (const el of root.querySelectorAll("[title]")) expect(el.getAttribute("title")).not.toMatch(/[\u0000-\u001f\u007f\ufffd\u202e]/)
+  }
+
+  it("shows control characters and invalid bytes as dim escapes in the events table, with turns on the replay badge", async () => {
+    const { default: EventsPage } = await import("@/app/events/page")
+    const events = [evilEvent({ ID: "tcp-1", Protocol: "TCP", Kind: "TCP-LLM", Command: BINARY, CommandOutput: "" })]
+    mockApi({ "/api/events": { source: "log", total: 1, items: events, nextCursor: null, turns: { "tcp-1": 3 }, bytes: [12_700] } })
+    renderPage(<EventsPage />)
+    const table = await screen.findByRole("table")
+    await waitFor(() => expect(table.textContent).toContain(BINARY_SHOWN))
+    expectNoHiddenChars(table)
+    const escaped = [...table.querySelectorAll("[data-escaped]")].map((e) => e.textContent)
+    expect(escaped).toContain("\\x16\\x03\\x01\\0··")
+    expect(escaped.join("")).not.toContain("<script>") // the markup is plain text, not an escape
+    expect([...table.querySelectorAll("[title]")].map((e) => e.getAttribute("title"))).toContain(`$ ${BINARY_SHOWN}`)
+    expect(table.querySelector('button[title="Session replay"] [title="3 turns"]')).not.toBeNull()
+    // Bytes column, right after Status: human-readable, exact count in the tooltip.
+    const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent)
+    expect(headers.slice(headers.indexOf("Status"), headers.indexOf("Status") + 2)).toEqual(["Status", "Bytes"])
+    expect(table.querySelector('[title="12,700 bytes in this session"]')?.textContent).toBe("12.4 KB")
+    assertNoLiveMarkup(document.body)
+    // The event drawer keeps the original bytes.
+    await act(async () => {
+      fireEvent.click(within(table).getAllByRole("row")[1])
+    })
+    const dialog = await screen.findByRole("dialog")
+    expect(dialog.textContent).toContain(BINARY)
+    assertNoLiveMarkup(document.body)
+  })
+
+  it("escapes them in the live feed", async () => {
+    const { LiveFeed } = await import("@/components/overview/live-feed")
+    const { DrillProvider } = await import("@/components/drill/drill")
+    mockApi({ "/api/events": { source: "log", total: 1, items: [evilEvent({ Command: BINARY })], nextCursor: null } })
+    const { container } = renderPage(
+      <DrillProvider>
+        <LiveFeed />
+      </DrillProvider>,
+    )
+    await waitFor(() => expect(container.textContent).toContain(BINARY_SHOWN))
+    expectNoHiddenChars(container)
+    assertNoLiveMarkup(container)
+  })
+
+  it("escapes them in the replay, keeping line breaks in multi-line output", async () => {
+    const events = [
+      evilEvent({ Status: "Interaction", Protocol: "TCP", Command: BINARY, CommandOutput: `line one\r\nline two\u0000${SCRIPT}` }),
+    ]
+    const detail: SessionDetail = {
+      id: "tcp-1", ip: "203.0.113.5", geo: null, protocol: "TCP-LLM", service: "TCP console", user: "", password: "", client: "",
+      start: events[0].DateTime, end: events[0].DateTime, events,
+    }
+    mockApi({ "/api/insights/session": detail })
+    const dialog = await openDrill((d) => d.openSession("tcp-1"))
+    await waitFor(() => expect(dialog.textContent).toContain(BINARY_SHOWN))
+    expect(dialog.textContent).toContain(`line one\nline two\\0${SCRIPT}`)
+    expectNoHiddenChars(dialog)
+    assertNoLiveMarkup(document.body)
+  })
+})
+
+describe("session replay turn badge", () => {
+  it("shows the count with a text label, and nothing for 0 or unknown", async () => {
+    const { ReplayIcon } = await import("@/components/drill/replay-icon")
+    const { container } = render(
+      <div>
+        <span data-testid="four"><ReplayIcon turns={4} /></span>
+        <span data-testid="one"><ReplayIcon turns={1} /></span>
+        <span data-testid="zero"><ReplayIcon turns={0} /></span>
+        <span data-testid="unknown"><ReplayIcon /></span>
+        <span data-testid="bad"><ReplayIcon turns={Number.NaN} /></span>
+      </div>,
+    )
+    expect(screen.getByTestId("four").querySelector("[title]")?.getAttribute("title")).toBe("4 turns")
+    expect(screen.getByTestId("four").textContent).toBe("44 turns") // visible "4" + screen-reader label
+    expect(screen.getByTestId("one").querySelector("[title]")?.getAttribute("title")).toBe("1 turn")
+    for (const id of ["zero", "unknown", "bad"]) expect(screen.getByTestId(id).textContent).toBe("")
+    assertNoLiveMarkup(container)
+  })
+})
+
+describe("global search", () => {
+  it("shows the query in the header bar and the chip as text only", async () => {
+    const { SearchBar, SearchChip } = await import("@/components/search")
+    const query = PAYLOADS.join(" ")
+    const { container } = render(
+      <div>
+        <SearchBar />
+        <SearchChip />
+      </div>,
+    )
+    const box = screen.getByRole("searchbox")
+    await act(async () => {
+      fireEvent.change(box, { target: { value: query } })
+      fireEvent.keyDown(box, { key: "Enter" }) // applies at once (no 300 ms pause)
+    })
+    expect((box as HTMLInputElement).value).toBe(query)
+    const chip = [...container.querySelectorAll("[title]")].find((e) => e.getAttribute("title") === query)
+    expect(chip?.textContent).toBe(query)
+    expectEscapedText(container)
+    // Clearing from the chip empties the bar too.
+    await act(async () => {
+      fireEvent.click(within(container).getAllByRole("button", { name: /clear search/i }).at(-1)!)
+    })
+    expect((box as HTMLInputElement).value).toBe("")
+    expect(container.textContent).not.toContain(SCRIPT)
   })
 })

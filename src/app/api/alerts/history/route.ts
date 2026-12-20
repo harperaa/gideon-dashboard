@@ -1,7 +1,9 @@
-import { connection, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "next/server"
 import { readHistory } from "@/lib/server/alerts/store"
+import { filterHistory } from "@/lib/search"
 
-export async function GET() {
+/** Fired alerts, newest first; with `q` (the global search) only the matching ones. */
+export async function GET(req: NextRequest) {
   await connection()
-  return NextResponse.json(await readHistory())
+  return NextResponse.json(filterHistory(await readHistory(), req.nextUrl.searchParams.get("q") ?? ""))
 }
