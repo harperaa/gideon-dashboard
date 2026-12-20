@@ -118,19 +118,29 @@ async function setup() {
 const get = (p: string) => new NextRequest(`http://localhost${p}`)
 
 describe("turns in the APIs", () => {
+  it("adds session stats only when asked (withStats=1), so pollers don't pay for them", async () => {
+    const { events } = await setup()
+    for (const p of ["", "&withStats=0", "&withStats=true"]) {
+      const body = (await (await events.GET(get(`/api/events?range=all${p}`))).json()) as Record<string, unknown>
+      expect(body.items).toHaveLength(EVENTS.length)
+      expect(body).not.toHaveProperty("turns")
+      expect(body).not.toHaveProperty("bytes")
+    }
+  })
+
   it("each events page carries the turns of its sessions, counted over the whole session", async () => {
     const { events } = await setup()
-    const body = (await (await events.GET(get("/api/events?range=all"))).json()) as { turns: Record<string, number> }
+    const body = (await (await events.GET(get("/api/events?range=all&withStats=1"))).json()) as { turns: Record<string, number> }
     expect(body.turns).toEqual({ "sess-1": 5 })
     // Under a search the page shows fewer events, but the badge still counts the whole session.
-    const searched = (await (await events.GET(get("/api/events?range=all&q=wget"))).json()) as { items: GideonEvent[]; turns: Record<string, number> }
+    const searched = (await (await events.GET(get("/api/events?range=all&q=wget&withStats=1"))).json()) as { items: GideonEvent[]; turns: Record<string, number> }
     expect(searched.items).toHaveLength(1)
     expect(searched.turns).toEqual({ "sess-1": 5 })
   })
 
   it("each row carries bytes: its whole session's, or its own outside a session", async () => {
     const { events } = await setup()
-    const body = (await (await events.GET(get("/api/events?range=all"))).json()) as { items: GideonEvent[]; bytes: (number | null)[] }
+    const body = (await (await events.GET(get("/api/events?range=all&withStats=1"))).json()) as { items: GideonEvent[]; bytes: (number | null)[] }
     const sess1 = utf8Length("uname -aLinux example") + utf8Length("wget http://files.example.net/xsaved") + utf8Length("exit")
     const byRow = body.items.map((e, i) => [e.ID || e.Command, body.bytes[i]])
     expect(byRow).toEqual([

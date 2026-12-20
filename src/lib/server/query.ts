@@ -34,7 +34,7 @@ async function geoIps(f: EventFilter): Promise<Set<string> | null> {
 }
 
 /** Source IPs whose geo entry matches the search query, or null without a query. */
-export async function searchGeoIps(q: string | undefined): Promise<Set<string> | null> {
+export async function searchGeoIps(q: string | undefined): Promise<ReadonlySet<string> | null> {
   const needle = normalizeQuery(q).toLowerCase()
   return needle ? geoIpsMatching(needle, await loadGeo()) : null
 }
