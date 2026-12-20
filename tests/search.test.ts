@@ -248,6 +248,21 @@ describe("search through the APIs", () => {
     expect((await totals(`&q=${q("[")}`)).events).toBe(0)
   })
 
+  it("reports whether geo data is loaded (for the map's attribution)", async () => {
+    const loaded = async () => ((await (await (await setup()).stats.GET(get("/api/stats?range=24h"))).json()) as Stats).geoLoaded
+    expect(await loaded()).toBe(true)
+    const empty = path.join(dir, "empty-geo.json")
+    await fs.writeFile(empty, "{}")
+    for (const geoFile of [empty, path.join(dir, "missing.json"), ""]) {
+      await setup()
+      vi.stubEnv("DASHBOARD_GEO_FILE", geoFile)
+      vi.resetModules()
+      const fresh = await import("@/app/api/stats/route")
+      ;(globalThis as { __statsCache?: Map<string, unknown> }).__statsCache?.clear()
+      expect(((await (await fresh.GET(get("/api/stats?range=24h"))).json()) as Stats).geoLoaded).toBe(false)
+    }
+  })
+
   it("filters an IP profile to the matching events", async () => {
     const { ip } = await setup()
     const profile = async (query: string) => (await (await ip.GET(get(`/api/insights/ip?ip=${A}${query}`))).json()) as { total: number }

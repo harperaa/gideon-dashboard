@@ -31,10 +31,12 @@ const cache = (g.__statsCache ??= new Map())
 const searchCache = (g.__statsSearchCache ??= new Map())
 
 async function computeNow(range: RangeKey, q: string): Promise<Stats> {
-  const qIps = await searchGeoIps(q)
-  if (LOKI_URL) return lokiStats(range, q, qIps)
-  const [{ events, source, file }, geo] = await Promise.all([loadEvents(), loadGeo()])
-  return computeStats(q ? events.filter(searchMatcher(q, qIps)) : events, range, { source, logFile: file }, geo)
+  const [qIps, geo] = await Promise.all([searchGeoIps(q), loadGeo()])
+  // Whether a geo file with at least one entry is loaded (the map shows its attribution then).
+  const geoLoaded = !!geo && geo.size > 0
+  if (LOKI_URL) return { ...(await lokiStats(range, q, qIps)), geoLoaded }
+  const { events, source, file } = await loadEvents()
+  return { ...computeStats(q ? events.filter(searchMatcher(q, qIps)) : events, range, { source, logFile: file }, geo), geoLoaded }
 }
 
 // The cache and warmer live on globalThis (they survive dev hot reloads); always call the

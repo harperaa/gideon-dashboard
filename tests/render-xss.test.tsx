@@ -32,6 +32,23 @@ function mockApi(routes: Record<string, unknown>) {
   )
 }
 
+/**
+ * The geo-data attribution links (fixed text and URL, never built from data), each checked
+ * to open in a new tab without opener or referrer.
+ */
+function geoAttributionLinks(root: ParentNode): HTMLAnchorElement[] {
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('a[href^="https://db-ip.com"]')]
+  for (const a of links) {
+    expect(a.getAttribute("href")).toBe("https://db-ip.com")
+    expect(a.getAttribute("target")).toBe("_blank")
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(a.textContent).toBe("DB-IP")
+    expect(a.children).toHaveLength(0) // text only: no image or logo
+  }
+  return links
+}
+const otherLinks = (root: ParentNode) => [...root.querySelectorAll<HTMLAnchorElement>("a")].filter((a) => !a.href.startsWith("https://db-ip.com"))
+
 /** Pages need the providers the root layout normally supplies. */
 function renderPage(page: ReactNode) {
   return render(
@@ -193,8 +210,10 @@ describe("IP drawer", () => {
     const dialog = await openDrill((d) => d.openIp(ATTR_BREAK))
     await waitFor(() => expect(dialog.textContent).toContain(CSV_FORMULA))
     expectEscapedText(dialog)
-    // Links only ever go to the events page, with the value in the query string.
-    for (const a of dialog.querySelectorAll("a")) {
+    // Links only ever go to the events page, with the value in the query string
+    // (plus the fixed geo-data attribution, shown because this IP has a geo entry).
+    expect(geoAttributionLinks(dialog)).toHaveLength(1)
+    for (const a of otherLinks(dialog)) {
       const url = new URL(a.href)
       expect(url.protocol).toBe("http:")
       expect(url.pathname).toBe("/events")
@@ -228,8 +247,67 @@ describe("session replay", () => {
     const dialog = await openDrill((d) => d.openSession(SCRIPT))
     await waitFor(() => expect(dialog.textContent).toContain(`${ATTR_BREAK}; ${JS_URL}`))
     expectEscapedText(dialog)
-    for (const a of dialog.querySelectorAll("a")) expect(new URL(a.href).pathname).toBe("/events")
+    expect(geoAttributionLinks(dialog)).toHaveLength(1)
+    for (const a of otherLinks(dialog)) expect(new URL(a.href).pathname).toBe("/events")
     assertNoLiveMarkup(document.body)
+  })
+})
+
+describe("geo data attribution", () => {
+  const mapStats = (geoLoaded: boolean | undefined, withData: boolean): Stats =>
+    ({
+      source: "log",
+      logFile: "",
+      range: "24h",
+      geoLoaded,
+      extra: {
+        countries: withData ? [{ key: "XA", count: 3, label: "Eastmarch" }] : [],
+        countryCounts: withData ? [{ key: "XA", count: 3, label: "Eastmarch" }] : [],
+        asns: [],
+        mapPoints: withData ? [{ ip: "203.0.113.7", count: 3, lat: 10, lon: 20, country: "XA", countryName: "Eastmarch", city: "" }] : [],
+      },
+    }) as unknown as Stats
+
+  async function renderMap(stats: Stats) {
+    const { AttackMap } = await import("@/components/overview/attack-map")
+    const { DrillProvider } = await import("@/components/drill/drill")
+    return renderPage(
+      <DrillProvider>
+        <AttackMap stats={stats} />
+      </DrillProvider>,
+    )
+  }
+
+  it("shows a plain attribution link on the map when geo data is loaded", async () => {
+    const { container } = await renderMap(mapStats(true, true))
+    expect(container.textContent).toContain("IP Geolocation by DB-IP")
+    expect(geoAttributionLinks(container)).toHaveLength(1)
+    assertNoLiveMarkup(container)
+  })
+
+  it("hides it on the map when no geo data is loaded", async () => {
+    for (const stats of [mapStats(false, false), mapStats(undefined, false)]) {
+      const { container, unmount } = await renderMap(stats)
+      expect(container.textContent).toContain("No geo data configured")
+      expect(container.textContent).not.toContain("DB-IP")
+      expect(geoAttributionLinks(container)).toHaveLength(0)
+      unmount()
+    }
+  })
+
+  it("hides it on the map when geo is loaded but this view has nothing to show", async () => {
+    const { container } = await renderMap(mapStats(true, false))
+    expect(container.textContent).not.toContain("No geo data configured")
+    expect(container.textContent).not.toContain("DB-IP")
+  })
+
+  it("shows it in the IP drawer only for an IP with geo data", async () => {
+    const { GeoLine } = await import("@/components/drill/parts")
+    const { container, rerender } = render(<GeoLine geo={{ country: "XA", countryName: "Eastmarch", city: "", asn: "AS64500", org: "Example Net" }} />)
+    expect(container.textContent).toContain("IP Geolocation by DB-IP")
+    expect(geoAttributionLinks(container)).toHaveLength(1)
+    rerender(<GeoLine geo={null} />)
+    expect(container.textContent).toBe("")
   })
 })
 
