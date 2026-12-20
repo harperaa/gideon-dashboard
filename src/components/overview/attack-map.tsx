@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useRouter } from "next/navigation"
 import { MapPinOffIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { CountryTag } from "@/components/drill/parts"
@@ -9,35 +10,58 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
-import type { Stats } from "@/lib/types"
-import { LAND_DOTS, LAT_BOTTOM, LAT_TOP } from "./world"
+import type { MapPoint, Stats } from "@/lib/types"
+import { COUNTRY_SHAPES, type CountryShape } from "./world-map"
+import { MAP_HEIGHT as H, MAP_WIDTH as W, project } from "./world-projection"
 
-const W = 720
-const H = (LAT_TOP - LAT_BOTTOM) * 2
-const px = (lon: number) => (lon + 180) * 2
-const py = (lat: number) => (LAT_TOP - lat) * 2
+/** Land with no events: a neutral a step away from the card, so card-coloured borders show in both themes. */
+const LAND = "color-mix(in oklab, var(--muted-foreground) 22%, var(--card))"
+/** Shading steps, lightest to darkest: share of the accent mixed into the land colour. */
+const STEPS = [22, 38, 55, 74, 92]
+const shade = (step: number) => (step < 0 ? LAND : `color-mix(in oklab, var(--chart-8) ${STEPS[step]}%, ${LAND})`)
 
-/** Attack origins on a dot-matrix world map, with top countries / ASNs beside it. */
+type Hover = { x: number; y: number } & ({ kind: "country"; shape: CountryShape } | { kind: "ip"; point: MapPoint })
+
+/** Attack origins: countries shaded by event count, attacker IPs as dots, top countries / ASNs beside it. */
 export function AttackMap({ stats }: { stats: Stats }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
-  const [hover, setHover] = useState<number | null>(null)
+  const router = useRouter()
+  const box = useRef<HTMLDivElement>(null)
+  const [hover, setHover] = useState<Hover | null>(null)
   const [tab, setTab] = useState("country")
   const points = useMemo(() => stats.extra?.mapPoints ?? [], [stats.extra])
-  const max = Math.max(1, ...points.map((p) => p.count))
-  const radius = (c: number) => 2.5 + Math.sqrt(c / max) * 13
-  // Draw big bubbles first so small ones stay clickable on top.
-  const ordered = useMemo(() => points.map((p, i) => ({ ...p, i })).sort((a, b) => b.count - a.count), [points])
-  const hp = hover !== null ? points[hover] : null
   const countries = stats.extra?.countries ?? []
   const asns = stats.extra?.asns ?? []
+
+  const byCountry = useMemo(() => {
+    const m = new Map<string, { count: number; label: string }>()
+    for (const c of stats.extra?.countryCounts ?? stats.extra?.countries ?? []) m.set(c.key, { count: c.count, label: c.label ?? c.key })
+    return m
+  }, [stats.extra])
+  const maxCountry = Math.max(1, ...[...byCountry.values()].map((c) => c.count))
+  // Log scale: a few busy countries shouldn't wash out everything else.
+  const step = (n: number) => (n > 0 ? Math.min(STEPS.length - 1, Math.floor((Math.log1p(n) / Math.log1p(maxCountry)) * STEPS.length)) : -1)
+
+  const maxIp = Math.max(1, ...points.map((p) => p.count))
+  const radius = (c: number) => 2 + Math.sqrt(c / maxIp) * 6
+  // Draw big dots first so small ones stay clickable on top.
+  const ordered = useMemo(() => [...points].sort((a, b) => b.count - a.count), [points])
+  const empty = points.length === 0 && byCountry.size === 0
+
+  const at = (e: MouseEvent) => {
+    const r = box.current?.getBoundingClientRect()
+    return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 0, y: 0 }
+  }
+  const openCountry = (code: string) => router.push(eventsHref({ country: code, range: stats.range }))
+  const hoveredShape = hover?.kind === "country" ? hover.shape : null
 
   return (
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle>{t("攻击来源地图")}</CardTitle>
-        <CardDescription>{t("气泡大小表示事件数；点击查看攻击者画像")}</CardDescription>
+        <CardDescription>{t("颜色越深事件越多；点击国家查看事件，点击圆点查看攻击者画像")}</CardDescription>
         <CardAction>
           <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
             <TabsList>
@@ -48,54 +72,86 @@ export function AttackMap({ stats }: { stats: Stats }) {
         </CardAction>
       </CardHeader>
       <CardContent className="grid gap-4">
-        <div className="relative">
+        <div ref={box} className="relative" onMouseLeave={() => setHover(null)}>
           <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full select-none" role="img" aria-label={t("攻击来源地图")}>
-            <g className="fill-muted-foreground/30">
-              {LAND_DOTS.map(([lon, lat]) => (
-                <circle key={`${lon},${lat}`} cx={px(lon)} cy={py(lat)} r={2.6} />
-              ))}
+            <g strokeLinejoin="round">
+              {COUNTRY_SHAPES.map((s) => {
+                const data = s.id ? byCountry.get(s.id) : undefined
+                const count = t("{n} 个事件", { n: (data?.count ?? 0).toLocaleString(locale) })
+                const label = [data?.label || s.name, count].join(": ")
+                return (
+                  <path
+                    key={`${s.id}-${s.name}`}
+                    d={s.d}
+                    fill={shade(step(data?.count ?? 0))}
+                    stroke="var(--card)"
+                    strokeWidth={0.6}
+                    className={data ? "cursor-pointer outline-none" : undefined}
+                    onMouseMove={(e) => setHover({ kind: "country", shape: s, ...at(e) })}
+                    {...(data && {
+                      role: "link",
+                      tabIndex: 0,
+                      "aria-label": label,
+                      onClick: () => openCountry(s.id),
+                      onKeyDown: (e: KeyboardEvent) => e.key === "Enter" && openCountry(s.id),
+                    })}
+                  />
+                )
+              })}
             </g>
-            {ordered.slice(0, 3).map((p) => (
-              <circle key={`pulse-${p.ip}`} cx={px(p.lon)} cy={py(p.lat)} r={radius(p.count)} className="map-pulse" fill="none" stroke="var(--chart-8)" strokeWidth={1.5} />
-            ))}
-            {ordered.map((p) => (
-              <circle
-                key={p.ip}
-                cx={px(p.lon)}
-                cy={py(p.lat)}
-                r={radius(p.count)}
-                fill="var(--chart-8)"
-                fillOpacity={hover === p.i ? 0.9 : 0.45}
-                stroke="var(--card)"
-                strokeWidth={1}
-                className="cursor-pointer transition-[fill-opacity]"
-                onMouseEnter={() => setHover(p.i)}
-                onMouseLeave={() => setHover((h) => (h === p.i ? null : h))}
-                onClick={() => drill.openIp(p.ip)}
-              />
-            ))}
+            {hoveredShape && <path d={hoveredShape.d} fill="none" stroke="var(--foreground)" strokeWidth={1.2} strokeLinejoin="round" pointerEvents="none" />}
+            {ordered.slice(0, 3).map((p) => {
+              const [x, y] = project(p.lon, p.lat)
+              return <circle key={`pulse-${p.ip}`} cx={x} cy={y} r={radius(p.count)} className="map-pulse" fill="none" stroke="var(--foreground)" strokeWidth={1} pointerEvents="none" />
+            })}
+            {ordered.map((p) => {
+              const [x, y] = project(p.lon, p.lat)
+              const on = hover?.kind === "ip" && hover.point.ip === p.ip
+              return (
+                <circle
+                  key={p.ip}
+                  cx={x}
+                  cy={y}
+                  r={radius(p.count)}
+                  fill="var(--foreground)"
+                  fillOpacity={on ? 0.9 : 0.5}
+                  stroke="var(--card)"
+                  strokeWidth={0.75}
+                  className="cursor-pointer transition-[fill-opacity]"
+                  onMouseMove={(e) => {
+                    e.stopPropagation()
+                    setHover({ kind: "ip", point: p, ...at(e) })
+                  }}
+                  onClick={() => drill.openIp(p.ip)}
+                />
+              )
+            })}
           </svg>
-          {hp && (
-            <div
-              className="pointer-events-none absolute z-10 min-w-40 -translate-x-1/2 -translate-y-full rounded-lg border bg-popover px-3 py-2 text-xs shadow-md"
-              style={{ left: `${(px(hp.lon) / W) * 100}%`, top: `calc(${(py(hp.lat) / H) * 100}% - 10px)` }}
-            >
-              <div className="font-mono font-medium">{hp.ip}</div>
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <CountryTag code={hp.country} />
-                {hp.countryName}
-                {hp.city && ` · ${hp.city}`}
-              </div>
-              <div className="mt-1 tabular-nums">{t("{n} 个事件", { n: hp.count.toLocaleString(locale) })}</div>
-            </div>
-          )}
-          {points.length === 0 && (
+          {hover && <MapTooltip hover={hover} byCountry={byCountry} />}
+          {empty && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
               <MapPinOffIcon className="size-5" />
               {t("未配置地理信息（DASHBOARD_GEO_FILE）")}
             </div>
           )}
         </div>
+        {!empty && (
+          <div className="-mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              {t("更少")}
+              <span className="flex overflow-hidden rounded-sm">
+                {STEPS.map((_, i) => (
+                  <span key={i} className="h-2.5 w-5" style={{ background: shade(i) }} />
+                ))}
+              </span>
+              {t("更多")}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-foreground/50" />
+              {t("攻击者 IP")}
+            </span>
+          </div>
+        )}
         <div className="min-w-0">
           {tab === "country" ? (
             <RankList
@@ -119,5 +175,43 @@ export function AttackMap({ stats }: { stats: Stats }) {
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+/** Hover card for a country or an attacker dot; every value is rendered as text. */
+function MapTooltip({ hover, byCountry }: { hover: Hover; byCountry: Map<string, { count: number; label: string }> }) {
+  const t = useT()
+  const locale = useLocale()
+  const events = (n: number) => t("{n} 个事件", { n: n.toLocaleString(locale) })
+  return (
+    <div
+      className="pointer-events-none absolute z-10 min-w-36 -translate-x-1/2 -translate-y-full rounded-lg border bg-popover px-3 py-2 text-xs shadow-md"
+      style={{ left: hover.x, top: hover.y - 12 }}
+    >
+      {hover.kind === "country" ? (
+        (() => {
+          const data = hover.shape.id ? byCountry.get(hover.shape.id) : undefined
+          return (
+            <>
+              <div className="flex items-center gap-1.5 font-medium">
+                <CountryTag code={hover.shape.id} />
+                {data?.label || hover.shape.name}
+              </div>
+              <div className="mt-1 tabular-nums text-muted-foreground">{data ? events(data.count) : t("无事件")}</div>
+            </>
+          )
+        })()
+      ) : (
+        <>
+          <div className="font-mono font-medium">{hover.point.ip}</div>
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <CountryTag code={hover.point.country} />
+            {hover.point.countryName}
+            {hover.point.city && ` · ${hover.point.city}`}
+          </div>
+          <div className="mt-1 tabular-nums">{events(hover.point.count)}</div>
+        </>
+      )}
+    </div>
   )
 }

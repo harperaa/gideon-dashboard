@@ -178,6 +178,8 @@ export interface StatsExtra {
   spark: Record<TotalsKey, number[]>
   statuses: Counted[]
   countries: Counted[]
+  /** Every country with events (not just the top 10), for the map's shading. */
+  countryCounts?: Counted[]
   asns: Counted[]
   mapPoints: MapPoint[]
   credentials: CredentialCount[]
