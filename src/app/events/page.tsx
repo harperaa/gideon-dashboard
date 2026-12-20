@@ -8,6 +8,7 @@ import { eventSummary } from "@/components/drill/ip-panel"
 import { ReplayIcon } from "@/components/drill/replay-icon"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
+import { formatBytes } from "@/lib/turns"
 import { EventsHistogram, type Histogram } from "@/components/events-histogram"
 import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -33,6 +34,24 @@ interface EventsResponse {
   histogram?: Histogram
   /** Conversation turns per session ID on this page. */
   turns?: Record<string, number>
+  /** Bytes per row, in item order: the row's session total, or the event's own outside a session. */
+  bytes?: (number | null)[]
+}
+
+/** Input + response bytes, human-readable, exact count in the tooltip; "–" when nothing was measured. */
+function BytesCell({ bytes, session }: { bytes: number | null | undefined; session: boolean }) {
+  const t = useT()
+  const locale = useLocale()
+  const shown = formatBytes(bytes)
+  const exact = shown ? (bytes as number).toLocaleString(locale) : ""
+  return (
+    <TableCell
+      className="hidden text-right font-mono text-xs tabular-nums text-muted-foreground md:table-cell"
+      title={shown ? (session ? t("本会话共 {n} 字节", { n: exact }) : t("{n} 字节", { n: exact })) : undefined}
+    >
+      {shown || "–"}
+    </TableCell>
+  )
 }
 
 const STATUSES = ["all", "Start", "Interaction", "End", "Stateless"].map((v) => ({ value: v, label: v === "all" ? "全部状态" : v }))
@@ -211,6 +230,7 @@ function EventsView() {
                 <TableHead className="hidden w-24 sm:table-cell">{t("协议")}</TableHead>
                 <TableHead className="w-36">{t("来源")}</TableHead>
                 <TableHead className="hidden w-28 md:table-cell">{t("状态")}</TableHead>
+                <TableHead className="hidden w-20 text-right md:table-cell">{t("字节")}</TableHead>
                 <TableHead>{t("详情")}</TableHead>
                 <TableHead className="hidden w-48 xl:table-cell">{t("服务")}</TableHead>
               </TableRow>
@@ -219,14 +239,14 @@ function EventsView() {
               {!data &&
                 Array.from({ length: 12 }, (_, i) => (
                   <TableRow key={`sk-${i}`}>
-                    <TableCell colSpan={6}>
+                    <TableCell colSpan={7}>
                       <Skeleton className="h-5" />
                     </TableCell>
                   </TableRow>
                 ))}
               {data?.items.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
                     {t("没有匹配的事件")}
                   </TableCell>
                 </TableRow>
@@ -271,6 +291,7 @@ function EventsView() {
                         <Badge variant="outline" className="text-[11px]">{e.Status}</Badge>
                       )}
                     </TableCell>
+                    <BytesCell bytes={data.bytes?.[i]} session={inSession && !!e.ID} />
                     <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e))}>
                       <Printable text={summary(e)} />
                     </TableCell>

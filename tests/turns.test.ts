@@ -3,7 +3,7 @@ import path from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import type { GideonEvent, IpProfile } from "@/lib/types"
-import { countTurns, eventTurns } from "@/lib/turns"
+import { countTurns, eventBytes, eventTurns, formatBytes, sumBytes, utf8Length } from "@/lib/turns"
 
 // Conversation turns on the session-replay badge: each attacker input is 1 and each
 // honeypot response is 1. Documentation IPs and made-up services only.
@@ -26,6 +26,43 @@ describe("counting rule", () => {
   it("login, logout and blank lines add nothing", () => {
     expect(countTurns([io(""), io("  "), { Command: undefined, CommandOutput: undefined } as unknown as GideonEvent])).toBe(0)
     expect(countTurns([])).toBe(0)
+  })
+})
+
+describe("byte sum", () => {
+  it("counts UTF-8 bytes, including multi-byte characters and emoji", () => {
+    expect(utf8Length("")).toBe(0)
+    expect(utf8Length("ls -la")).toBe(6)
+    expect(utf8Length("ñ")).toBe(2)
+    expect(utf8Length("用户")).toBe(6)
+    expect(utf8Length("😀")).toBe(4)
+    for (const s of ["root ñ 用户 😀", "mixed \u0000 \u00ff \u0800 \uffff"]) expect(utf8Length(s)).toBe(Buffer.byteLength(s, "utf8"))
+  })
+
+  it("counts binary input as logged: control bytes 1 each, invalid bytes (U+FFFD) 3, lone surrogates 3", () => {
+    expect(utf8Length("\u0016\u0003\u0001\u0000")).toBe(4)
+    expect(utf8Length("\ufffd\ufffd")).toBe(6)
+    expect(utf8Length("a\ud800b")).toBe(5) // encoded as U+FFFD
+    expect(utf8Length("a\ud800b")).toBe(new TextEncoder().encode("a\ud800b").length)
+  })
+
+  it("sums input and response over a session; HTTP requests count their path", () => {
+    expect(eventBytes(io("whoami", "root"))).toBe(10)
+    expect(eventBytes({ ...io("", ""), Body: "a=1", Protocol: "HTTP", RequestURI: "/.env" })).toBe(8)
+    expect(eventBytes({ ...io("", ""), RequestURI: "/ignored", Protocol: "SSH" })).toBe(0)
+    expect(sumBytes([io("whoami", "root"), io("\u0016\u0003\ufffd", ""), io("用户", "ñ")])).toBe(10 + 5 + 8)
+    expect(sumBytes([io(""), io("")])).toBe(0)
+  })
+
+  it("formats sizes for the table", () => {
+    expect(formatBytes(0)).toBe("")
+    expect(formatBytes(undefined)).toBe("")
+    expect(formatBytes(Number.NaN)).toBe("")
+    expect(formatBytes(842)).toBe("842 B")
+    expect(formatBytes(1023)).toBe("1023 B")
+    expect(formatBytes(12_700)).toBe("12.4 KB")
+    expect(formatBytes(150 * 1024)).toBe("150 KB")
+    expect(formatBytes(3.25 * 1024 * 1024)).toBe("3.3 MB")
   })
 })
 
@@ -89,6 +126,23 @@ describe("turns in the APIs", () => {
     const searched = (await (await events.GET(get("/api/events?range=all&q=wget"))).json()) as { items: GideonEvent[]; turns: Record<string, number> }
     expect(searched.items).toHaveLength(1)
     expect(searched.turns).toEqual({ "sess-1": 5 })
+  })
+
+  it("each row carries bytes: its whole session's, or its own outside a session", async () => {
+    const { events } = await setup()
+    const body = (await (await events.GET(get("/api/events?range=all"))).json()) as { items: GideonEvent[]; bytes: (number | null)[] }
+    const sess1 = utf8Length("uname -aLinux example") + utf8Length("wget http://files.example.net/xsaved") + utf8Length("exit")
+    const byRow = body.items.map((e, i) => [e.ID || e.Command, body.bytes[i]])
+    expect(byRow).toEqual([
+      ["probe", 6], // not a session event: just its own command + output
+      ["sess-2", 0], // a session with nothing said
+      ["sess-2", 0],
+      ["sess-1", sess1],
+      ["sess-1", sess1],
+      ["sess-1", sess1],
+      ["sess-1", sess1],
+      ["sess-1", sess1],
+    ])
   })
 
   it("the IP drawer's sessions carry turns; none when the session had no conversation", async () => {

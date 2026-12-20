@@ -386,7 +386,7 @@ describe("binary input", () => {
   it("shows control characters and invalid bytes as dim escapes in the events table, with turns on the replay badge", async () => {
     const { default: EventsPage } = await import("@/app/events/page")
     const events = [evilEvent({ ID: "tcp-1", Protocol: "TCP", Kind: "TCP-LLM", Command: BINARY, CommandOutput: "" })]
-    mockApi({ "/api/events": { source: "log", total: 1, items: events, nextCursor: null, turns: { "tcp-1": 3 } } })
+    mockApi({ "/api/events": { source: "log", total: 1, items: events, nextCursor: null, turns: { "tcp-1": 3 }, bytes: [12_700] } })
     renderPage(<EventsPage />)
     const table = await screen.findByRole("table")
     await waitFor(() => expect(table.textContent).toContain(BINARY_SHOWN))
@@ -396,6 +396,10 @@ describe("binary input", () => {
     expect(escaped.join("")).not.toContain("<script>") // the markup is plain text, not an escape
     expect([...table.querySelectorAll("[title]")].map((e) => e.getAttribute("title"))).toContain(`$ ${BINARY_SHOWN}`)
     expect(table.querySelector('button[title="Session replay"] [title="3 turns"]')).not.toBeNull()
+    // Bytes column, right after Status: human-readable, exact count in the tooltip.
+    const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent)
+    expect(headers.slice(headers.indexOf("Status"), headers.indexOf("Status") + 2)).toEqual(["Status", "Bytes"])
+    expect(table.querySelector('[title="12,700 bytes in this session"]')?.textContent).toBe("12.4 KB")
     assertNoLiveMarkup(document.body)
     // The event drawer keeps the original bytes.
     await act(async () => {
