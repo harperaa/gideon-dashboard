@@ -26,6 +26,22 @@ describe("printable", () => {
     expect(printable("x\ud800y\udc00")).toBe("x\\u{d800}y\\u{dc00}")
   })
 
+  it("escapes separators, soft hyphens, the Arabic letter mark, the word joiner and invisible operators", () => {
+    expect(printable("a\u2028b\u2029c")).toBe("a\\u{2028}b\\u{2029}c")
+    expect(printable("pass\u00adword")).toBe("pass\\xadword")
+    expect(printable("x\u061cy")).toBe("x\\u{061c}y")
+    expect(printable("\u2060\u2061\u2062\u2063\u2064")).toBe("\\u{2060}\\u{2061}\\u{2062}\\u{2063}\\u{2064}")
+    // Neighbours that are visible stay as they are.
+    expect(printable("\u2027\u2065\u061b\u00ac\u00ae")).toBe("\u2027\u2065\u061b\u00ac\u00ae")
+    // Line and paragraph separators are escaped even in multi-line views (only \n and \t are kept).
+    expect(printableParts("a\u2028b\nc", true)).toEqual([
+      { text: "a", escaped: false },
+      { text: "\\u{2028}", escaped: true },
+      { text: "b\nc", escaped: false },
+    ])
+    for (const c of ["\u2028", "\u2029", "\u00ad", "\u061c", "\u2060", "\u2064"]) expect(hasHidden(`ok${c}`)).toBe(true)
+  })
+
   it("groups runs of plain and escaped text", () => {
     expect(printableParts("\u0016\u0003GET /\u0000")).toEqual([
       { text: "\\x16\\x03", escaped: true },

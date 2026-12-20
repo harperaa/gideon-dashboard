@@ -134,6 +134,39 @@ describe("search matcher (log file source)", () => {
   })
 })
 
+describe("geo matches are memoised per (needle, geo map)", () => {
+  it("reuses the result for the same needle and map, and starts afresh for a reloaded map", () => {
+    const geo = new Map(Object.entries(GEO))
+    const first = geoIpsMatching("northvale", geo)
+    expect([...first]).toEqual([B])
+    expect(geoIpsMatching("northvale", geo)).toBe(first) // no second scan
+    expect(geoIpsMatching("eastmarch", geo)).not.toBe(first)
+    // A reloaded geo file is a new map: its own (possibly different) answer.
+    const reloaded = new Map([[C, { ...GEO[B] }]])
+    expect([...geoIpsMatching("northvale", reloaded)]).toEqual([C])
+    expect([...geoIpsMatching("northvale", geo)]).toEqual([B])
+  })
+
+  it("keeps a bounded number of needles per map, least recently used first out", () => {
+    const geo = new Map(Object.entries(GEO))
+    const kept = geoIpsMatching("example", geo)
+    const dropped = geoIpsMatching("xb", geo)
+    for (let i = 0; i < 60; i++) {
+      geoIpsMatching(`needle-${i}`, geo)
+      geoIpsMatching("example", geo) // stays recently used
+    }
+    expect(geoIpsMatching("example", geo)).toBe(kept)
+    const again = geoIpsMatching("xb", geo)
+    expect(again).not.toBe(dropped) // evicted, so scanned again
+    expect([...again]).toEqual([...dropped])
+  })
+
+  it("returns nothing (and caches nothing) without a needle or a map", () => {
+    expect(geoIpsMatching("", new Map(Object.entries(GEO))).size).toBe(0)
+    expect(geoIpsMatching("xa", null).size).toBe(0)
+  })
+})
+
 describe("alert history under a search", () => {
   const H = [
     { id: "1", ruleName: "Brute force", groups: [{ key: A, count: 3 }, { key: B, count: 9 }] },

@@ -4,11 +4,18 @@
 // the event drawer keeps showing the original.
 
 /**
- * Characters shown as escapes: C0/C1 controls and DEL, U+FFFD (a byte that wasn't valid
- * UTF-8), zero-width and bidi-control characters (which can disguise text), and lone
- * surrogates. Tab and newline are kept in multi-line views.
+ * Characters shown as escapes:
+ * - C0/C1 controls and DEL;
+ * - U+FFFD, a byte that wasn't valid UTF-8;
+ * - invisible or text-disguising characters: soft hyphen (U+00AD), Arabic letter mark
+ *   (U+061C), zero-width and bidi marks (U+200B–200F), line/paragraph separators
+ *   (U+2028–2029), bidi embeddings/overrides (U+202A–202E), word joiner and invisible
+ *   operators (U+2060–2064), bidi isolates (U+2066–2069) and the BOM (U+FEFF);
+ * - lone surrogates.
+ * Tab and newline are kept in multi-line views.
  */
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\ufffd]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+const HIDDEN =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufffd]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
 
 const hex = (n: number, w: number) => n.toString(16).padStart(w, "0")
 

@@ -80,7 +80,7 @@ async function kindCounts(sel: string, range: string, configured: Set<string>): 
   }
 }
 
-export async function lokiStats(range: RangeKey, q = "", qIps: Set<string> | null = null): Promise<Stats> {
+export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<string> | null = null): Promise<Stats> {
   const configured = await llmServiceDescriptions()
   const SEL = `${SEL_ALL}${searchLineFilter(q, qIps)}`
   const { ms, bucket } = RANGES[range]
@@ -194,7 +194,7 @@ function lineFilters(opts: LokiFilter, llm: Set<string>) {
  * source this also matches JSON key names and fields the dashboard doesn't search, and
  * not the derived kind (e.g. "SSH-LLM"); at most 300 geo-matched IPs are included.
  */
-export function searchLineFilter(q: string | undefined, qIps?: Set<string> | null): string {
+export function searchLineFilter(q: string | undefined, qIps?: ReadonlySet<string> | null): string {
   const query = normalizeQuery(q)
   if (!query) return ""
   const inLine = JSON.stringify(query).slice(1, -1).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
@@ -209,7 +209,7 @@ type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to">
   /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
   ips?: Set<string> | null
   /** Source IPs whose geo entry matches the search query. */
-  qIps?: Set<string> | null
+  qIps?: ReadonlySet<string> | null
 }
 
 export async function lokiEvents(

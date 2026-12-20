@@ -49,6 +49,12 @@ function geoAttributionLinks(root: ParentNode): HTMLAnchorElement[] {
 }
 const otherLinks = (root: ParentNode) => [...root.querySelectorAll<HTMLAnchorElement>("a")].filter((a) => !a.href.startsWith("https://db-ip.com"))
 
+/** URLs requested through the mocked fetch since the last unstub. */
+function requestedUrls(): URL[] {
+  const f = globalThis.fetch as unknown as { mock?: { calls: unknown[][] } }
+  return (f.mock?.calls ?? []).map((c) => new URL(String(c[0]), "http://localhost"))
+}
+
 /** Pages need the providers the root layout normally supplies. */
 function renderPage(page: ReactNode) {
   return render(
@@ -478,6 +484,8 @@ describe("binary input", () => {
     const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent)
     expect(headers.slice(headers.indexOf("Status"), headers.indexOf("Status") + 2)).toEqual(["Status", "Bytes"])
     expect(table.querySelector('[title="12,700 bytes in this session"]')?.textContent).toBe("12.4 KB")
+    // Only this table asks the API for the per-session stats.
+    expect(requestedUrls().some((u) => u.pathname === "/api/events" && u.searchParams.get("withStats") === "1")).toBe(true)
     assertNoLiveMarkup(document.body)
     // The event drawer keeps the original bytes.
     await act(async () => {
@@ -500,6 +508,10 @@ describe("binary input", () => {
     await waitFor(() => expect(container.textContent).toContain(BINARY_SHOWN))
     expectNoHiddenChars(container)
     assertNoLiveMarkup(container)
+    // The feed polls every 5 s, so it never asks for the per-session stats.
+    const feedCalls = requestedUrls().filter((u) => u.pathname === "/api/events")
+    expect(feedCalls.length).toBeGreaterThan(0)
+    for (const u of feedCalls) expect(u.searchParams.has("withStats")).toBe(false)
   })
 
   it("escapes them in the replay, keeping line breaks in multi-line output", async () => {

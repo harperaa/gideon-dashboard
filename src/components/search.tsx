@@ -54,9 +54,21 @@ function applyQuery(router: Router, q: string) {
   router.replace(`${window.location.pathname}${s ? `?${s}` : ""}`, { scroll: false })
 }
 
+// When the last back/forward (popstate) happened, until SearchSync has seen the URL it led
+// to. A stale one (a popstate that changed nothing SearchSync watches) is ignored.
+let historyNavAt = 0
+const HISTORY_NAV_WINDOW = 3_000
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    historyNavAt = Date.now()
+  })
+}
+
 /**
- * Keeps the query and the URL in step: a `q` in the URL (typed, shared, or from a link)
- * wins; a navigation to a URL without one carries the active query over.
+ * Keeps the query and the URL in step. The URL is the source of truth: a `q` in it
+ * (typed, shared, or from a link) wins, and back/forward to a URL without one clears the
+ * search. Only a new navigation (a sidebar or drill-down link) to a URL without `q`
+ * carries the active query over, by writing it into that URL.
  */
 export function SearchSync() {
   const params = useSearchParams()
@@ -66,8 +78,10 @@ export function SearchSync() {
   const urlQ = normalizeQuery(params.get("q"))
   const paramStr = params.toString()
   useEffect(() => {
-    if (hasQ) {
-      setCurrent(urlQ)
+    const fromHistory = Date.now() - historyNavAt < HISTORY_NAV_WINDOW
+    historyNavAt = 0
+    if (hasQ || fromHistory) {
+      setCurrent(hasQ ? urlQ : "")
       return
     }
     if (current) {

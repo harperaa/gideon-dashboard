@@ -73,10 +73,35 @@ export function haystackOf(e: GideonEvent): string {
   return h
 }
 
-/** Source IPs whose geo entry (country code / name, city, ASN, organisation) contains the needle. */
-export function geoIpsMatching(needle: string, geo: Map<string, GeoInfo> | null | undefined): Set<string> {
+/**
+ * Recent geoIpsMatching results per geo map. A reloaded geo file is a new Map, so its
+ * results start afresh and the old ones go with the old map.
+ */
+const GEO_MATCH_MAX = 50
+const geoMatches = new WeakMap<Map<string, GeoInfo>, Map<string, Set<string>>>()
+
+/**
+ * Source IPs whose geo entry (country code / name, city, ASN, organisation) contains the
+ * needle. Results are cached per (needle, geo map) and shared: callers must not modify them.
+ */
+export function geoIpsMatching(needle: string, geo: Map<string, GeoInfo> | null | undefined): ReadonlySet<string> {
+  if (!geo || !needle) return new Set()
+  let cache = geoMatches.get(geo)
+  if (!cache) geoMatches.set(geo, (cache = new Map()))
+  const hit = cache.get(needle)
+  if (hit) {
+    cache.delete(needle) // re-insert: Map order is recency order
+    cache.set(needle, hit)
+    return hit
+  }
+  const ips = scanGeo(needle, geo)
+  cache.set(needle, ips)
+  while (cache.size > GEO_MATCH_MAX) cache.delete(cache.keys().next().value!)
+  return ips
+}
+
+function scanGeo(needle: string, geo: Map<string, GeoInfo>): Set<string> {
   const ips = new Set<string>()
-  if (!geo || !needle) return ips
   for (const [ip, g] of geo) {
     if (
       g.country.toLowerCase().includes(needle) ||
@@ -115,7 +140,7 @@ export function filterHistory<T extends { ruleName: string; groups: { key: strin
  * Predicate for one query: true for every event when the query is empty. `geoIps` are
  * the source IPs matched through the geo file (see geoIpsMatching).
  */
-export function searchMatcher(q: string, geoIps?: Set<string> | null): (e: GideonEvent) => boolean {
+export function searchMatcher(q: string, geoIps?: ReadonlySet<string> | null): (e: GideonEvent) => boolean {
   const needle = normalizeQuery(q).toLowerCase()
   if (!needle) return () => true
   return (e) => haystackOf(e).includes(needle) || kindOf(e).toLowerCase().includes(needle) || !!geoIps?.has(e.SourceIp)

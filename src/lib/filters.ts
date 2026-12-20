@@ -82,7 +82,7 @@ export function eventsHref(params: Record<string, string | number | undefined | 
  * In-memory matcher for the log-file source. `ipsInGeo` resolves country/asn filters;
  * `qGeoIps` are the IPs whose geo entry matches the search query (see lib/search).
  */
-export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeoIps?: Set<string> | null): (e: GideonEvent) => boolean {
+export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeoIps?: ReadonlySet<string> | null): (e: GideonEvent) => boolean {
   const search = f.q ? searchMatcher(f.q, qGeoIps) : null
   const fieldChecks = Object.entries(f.fields).map(([k, v]) => {
     const field = FIELD_FILTERS[k as FieldFilterKey].field

@@ -151,25 +151,33 @@ function EventsView() {
   }
   const clearAll = () => update({ protocol: "all", status: "all", chips: {} })
 
+  // This page's own filters (the search is the header's, see below).
   const query = useMemo(() => {
     const p: Record<string, string> = { range }
     if (protocol !== "all") p.protocol = protocol
     if (status !== "all") p.status = status
     for (const [k, v] of Object.entries(chips)) if (v) p[k] = v
-    if (q) p.q = q // kept in the URL this page writes, so the search survives
     return p
-  }, [q, protocol, status, range, chips])
+  }, [protocol, status, range, chips])
 
-  // Keep the URL in step with the filters so views can be shared and bookmarked.
+  // Keep the URL in step with the filters so views can be shared and bookmarked. The URL's
+  // `q` belongs to the global search (SearchSync): it is kept as it is, never written from
+  // memory, so back/forward to a URL without one can clear the search.
   const queryString = new URLSearchParams(query).toString()
   useEffect(() => {
-    if (queryString !== new URLSearchParams(window.location.search).toString()) {
-      lastWritten = queryString
-      router.replace(`${pathname}?${queryString}`, { scroll: false })
+    const current = new URLSearchParams(window.location.search)
+    const next = new URLSearchParams(queryString)
+    const urlQ = current.get("q")
+    if (urlQ !== null) next.set("q", urlQ)
+    const nextStr = next.toString()
+    if (nextStr !== current.toString()) {
+      lastWritten = nextStr
+      router.replace(`${pathname}?${nextStr}`, { scroll: false })
     }
   }, [queryString, pathname, router])
 
-  const url = `/api/events?${new URLSearchParams({ ...query, cursor: cursors[page], pageSize: "50" })}`
+  // withStats: per-session turns (replay badge) and bytes (Bytes column), which only this table shows.
+  const url = `/api/events?${new URLSearchParams({ ...query, ...(q ? { q } : {}), cursor: cursors[page], pageSize: "50", withStats: "1" })}`
   // Only the first page live-refreshes; later pages would shift under the reader.
   const { data, error, loading, reload } = useApi<EventsResponse>(url, page === 0 ? 15_000 : 0)
   // Later pages report total=-1; keep the first page's count (state adjusted during render).

@@ -8,6 +8,8 @@ import { eventBytes } from "@/lib/turns"
 /**
  * Cursor-paginated events, newest first. `total` is only computed for the first
  * page (cursor absent) and is -1 afterwards. Filters: see parseFilter.
+ * `withStats=1` adds per-session turns and per-row bytes; they cost extra lookups
+ * (three range queries with Loki), so pollers such as the live feed leave it off.
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
@@ -17,6 +19,7 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(200, Math.max(10, Number(sp.get("pageSize") ?? 50) || 50))
   try {
     const page = await findEvents(parseFilter(sp), range, { limit, cursor })
+    if (sp.get("withStats") !== "1") return NextResponse.json(page)
     // Per-session turns (replay badge) and bytes (Bytes column) for this page, in one lookup;
     // the page still loads without them.
     const stats = await sessionStats(page.items.filter(isSessionEvent).map((e) => e.ID)).catch(() => new Map<string, SessionStat>())
