@@ -1,9 +1,10 @@
 "use client"
 
-import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react"
 import { useRouter } from "next/navigation"
 import { MapPinOffIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
+import { useLiveEvents } from "@/components/live"
 import { CountryTag } from "@/components/drill/parts"
 import { GeoAttribution } from "@/components/geo-attribution"
 import { RankList } from "@/components/overview/bar-list"
@@ -55,6 +56,7 @@ export function AttackMap({ stats }: { stats: Stats }) {
     const r = box.current?.getBoundingClientRect()
     return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: 0, y: 0 }
   }
+  const pulses = useLivePulses()
   const openCountry = (code: string) => router.push(eventsHref({ country: code, range: stats.range }))
   const hoveredShape = hover?.kind === "country" ? hover.shape : null
 
@@ -105,6 +107,12 @@ export function AttackMap({ stats }: { stats: Stats }) {
               const [x, y] = project(p.lon, p.lat)
               return <circle key={`pulse-${p.ip}`} cx={x} cy={y} r={radius(p.count)} className="map-pulse" fill="none" stroke="var(--foreground)" strokeWidth={1} pointerEvents="none" />
             })}
+            {pulses.map((p) => (
+              <g key={p.id} pointerEvents="none">
+                <circle cx={p.x} cy={p.y} r={3} className="map-live-ring" fill="none" stroke="var(--chart-3)" strokeWidth={1.5} />
+                <circle cx={p.x} cy={p.y} r={3} className="map-live-dot" fill="var(--chart-3)" stroke="var(--card)" strokeWidth={0.75} />
+              </g>
+            ))}
             {ordered.map((p) => {
               const [x, y] = project(p.lon, p.lat)
               const on = hover?.kind === "ip" && hover.point.ip === p.ip
@@ -181,6 +189,37 @@ export function AttackMap({ stats }: { stats: Stats }) {
       </CardContent>
     </Card>
   )
+}
+
+/** How long a live event's dot stays on the map, and how many can show at once. */
+const PULSE_MS = 4_000
+const MAX_PULSES = 40
+
+/** Short-lived dots for live events, placed from the location the server looked up for the IP. */
+function useLivePulses() {
+  const [pulses, setPulses] = useState<{ id: number; x: number; y: number }[]>([])
+  const seq = useRef(0)
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const pending = timers.current
+    return () => {
+      for (const t of pending) clearTimeout(t)
+      pending.clear()
+    }
+  }, [])
+  useLiveEvents((e) => {
+    const { lat, lon } = e.geo ?? {}
+    if (typeof lat !== "number" || typeof lon !== "number" || !Number.isFinite(lat) || !Number.isFinite(lon)) return
+    const [x, y] = project(lon, lat)
+    const id = ++seq.current
+    setPulses((p) => [...p.slice(1 - MAX_PULSES), { id, x, y }])
+    const timer = setTimeout(() => {
+      timers.current.delete(timer)
+      setPulses((p) => p.filter((d) => d.id !== id))
+    }, PULSE_MS)
+    timers.current.add(timer)
+  })
+  return pulses
 }
 
 /** Hover card for a country or an attacker dot; every value is rendered as text. */

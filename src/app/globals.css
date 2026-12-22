@@ -162,8 +162,25 @@
   animation: feed-flash 2.5s ease-out;
 }
 
+/* Attack map: a live event's dot, shown once and faded out (removed after 4 s). */
+@keyframes map-live-ring {
+  0% { transform: scale(1); opacity: 0.9; }
+  100% { transform: scale(4); opacity: 0; }
+}
+@keyframes map-live-dot {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.map-live-ring, .map-live-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.map-live-ring { animation: map-live-ring 1.6s ease-out 2; opacity: 0; }
+.map-live-dot { animation: map-live-dot 4s ease-in forwards; }
+
 @media (prefers-reduced-motion: reduce) {
-  .map-pulse, .feed-flash { animation: none; }
+  .map-pulse, .feed-flash, .map-live-ring { animation: none; }
+  .map-live-dot { animation: none; }
 }
 
 @layer base {

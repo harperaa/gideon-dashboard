@@ -92,6 +92,22 @@ const d: Record<string, string> = {
   "API Key 不能包含换行": "API key must not contain line breaks",
   "接口地址需以 http:// 或 https:// 开头": "Endpoint must start with http:// or https://",
   "请填写模型名称": "Model name is required",
+
+  // Live events
+  "实时事件": "Live events",
+  "实时": "Live",
+  "连接中": "Connecting",
+  "重连中": "Reconnecting",
+  "未开启": "Off",
+  "实时事件已连接，新事件即时显示": "Live events connected: new events appear as they happen",
+  "正在连接实时事件流；期间页面按原方式定时刷新": "Connecting to live events; pages refresh on their usual timer meanwhile",
+  "实时事件流已断开，正在重连；期间页面按原方式定时刷新": "Live events disconnected, reconnecting; pages refresh on their usual timer meanwhile",
+  "实时事件认证失败（令牌无效）；页面按原方式定时刷新": "Live events: authentication failed (invalid token); pages refresh on their usual timer",
+  "实时事件配置有误；页面按原方式定时刷新": "Live events are misconfigured; pages refresh on their usual timer",
+  "未配置实时事件；页面按原方式定时刷新": "Live events aren't configured; pages refresh on their usual timer",
+  "实时推送": "Pushed live",
+  "蜜罐攻击态势，实时更新": "Honeypot attack activity, updated live",
+  "{n} 条新事件，点击显示": "{n} new events, click to show",
 }
 
 export default d

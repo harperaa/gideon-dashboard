@@ -1,8 +1,9 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { RefreshCwIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
+import { useLive, useLiveEvents } from "@/components/live"
 import { CountryTag } from "@/components/drill/parts"
 import { PageHeader } from "@/components/page-header"
 import { RangeTabs } from "@/components/range-tabs"
@@ -23,7 +24,8 @@ import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { protocolColor } from "@/lib/protocols"
 import { KindLabel } from "@/components/protocol-badge"
-import type { Stats } from "@/lib/types"
+import { addLiveTotals, type LiveTotals } from "@/lib/live"
+import type { Stats, TotalsKey } from "@/lib/types"
 
 const RANGE_OPTIONS = [
   { value: "1h", label: "1 小时" },
@@ -55,14 +57,25 @@ export default function OverviewPage() {
   const drill = useDrill()
   const [range, setRange] = useState("24h")
   const q = useSearchQuery()
-  const { data, error, loading, reload } = useApi<Stats>(withSearch(`/api/stats?range=${range}`, q), 15_000)
+  const live = useLive()
+  // While live events stream, the counts move with every event and the full stats refresh less often.
+  const { data: fetched, error, loading, reload } = useApi<Stats>(withSearch(`/api/stats?range=${range}`, q), live ? 60_000 : 15_000)
+  const [added, setAdded] = useState<{ base: Stats | null; totals: LiveTotals }>({ base: fetched, totals: {} })
+  if (added.base !== fetched) setAdded({ base: fetched, totals: {} })
+  useLiveEvents((e) => setAdded((a) => ({ ...a, totals: addLiveTotals(a.totals, e.event) })))
+  const data = useMemo(() => {
+    if (!fetched || Object.keys(added.totals).length === 0) return fetched
+    const totals = { ...fetched.totals }
+    for (const [k, n] of Object.entries(added.totals) as [TotalsKey, number][]) totals[k] += n
+    return { ...fetched, totals }
+  }, [fetched, added.totals])
   const href = (param: string) => (k: string) => eventsHref({ [param]: k, range })
   const geo = data?.extra?.geo ?? {}
   const serviceKinds = new Map((data?.extra?.serviceActivity ?? []).map((s) => [s.key, s.kind]))
 
   return (
     <>
-      <PageHeader title={t("概览")} description={t("蜜罐攻击态势，每 15 秒自动刷新")}>
+      <PageHeader title={t("概览")} description={live ? t("蜜罐攻击态势，实时更新") : t("蜜罐攻击态势，每 15 秒自动刷新")}>
         {data?.source === "demo" && (
           <Badge variant="secondary" title={t("未找到日志文件 {file}", { file: data.logFile })}>
             {t("演示数据")}

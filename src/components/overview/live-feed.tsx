@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
+import { useLive, useLiveEvents } from "@/components/live"
 import { eventSummary } from "@/lib/event-sort"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
@@ -19,18 +20,32 @@ import { cn } from "cn"
 
 const key = (e: GideonEvent) => `${e.ID}|${e.DateTime}|${e.Command}|${e.RequestURI}|${e.Password}`
 
-/** Newest events, refreshed every 5 s; new rows flash briefly. */
+const SIZE = 14
+
+/**
+ * Newest events: pushed as they happen while live events are connected, otherwise
+ * refreshed every 5 s. New rows flash briefly.
+ */
 export function LiveFeed({ className }: { className?: string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
   const q = useSearchQuery()
-  const { data } = useApi<{ items: GideonEvent[] }>(withSearch("/api/events?range=24h&pageSize=14", q), 5_000)
-  const items = data?.items ?? []
+  const live = useLive()
+  const { data } = useApi<{ items: GideonEvent[] }>(withSearch(`/api/events?range=24h&pageSize=${SIZE}`, q), live ? 0 : 5_000)
+  // Live events since the last response, newest first (the relay already applied the search).
+  const [pushed, setPushed] = useState<{ q: string; data: unknown; items: GideonEvent[] }>({ q, data, items: [] })
+  if (pushed.q !== q || pushed.data !== data) setPushed({ q, data, items: [] })
+  useLiveEvents((e) => setPushed((p) => (p.q === q ? { ...p, items: [e.event, ...p.items].slice(0, SIZE) } : p)))
+  const items = useMemo(() => {
+    const seen = new Set<string>()
+    return [...pushed.items, ...(data?.items ?? [])].filter((e) => !seen.has(key(e)) && !!seen.add(key(e))).slice(0, SIZE)
+  }, [pushed.items, data])
   // Keys of the previous response (state adjusted during render when new data arrives).
   const [snap, setSnap] = useState<{ data: unknown; prev: Set<string> | null; cur: Set<string> | null }>({ data: null, prev: null, cur: null })
-  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(items.map(key)) })
+  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(data.items.map(key)) })
   const fresh = new Set(snap.prev ? items.map(key).filter((k) => !snap.prev!.has(k)) : [])
+  for (const e of pushed.items) fresh.add(key(e))
 
   return (
     <Card size="sm" className={cn("min-w-0", className)}>
@@ -42,7 +57,7 @@ export function LiveFeed({ className }: { className?: string }) {
           </span>
           {t("实时事件流")}
         </CardTitle>
-        <CardDescription>{t("每 5 秒刷新")}</CardDescription>
+        <CardDescription>{live ? t("实时推送") : t("每 5 秒刷新")}</CardDescription>
         <CardAction>
           <Link href="/events" className="flex items-center gap-0.5 text-xs text-muted-foreground hover:text-foreground">
             {t("全部")} <ArrowUpRightIcon className="size-3" />

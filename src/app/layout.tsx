@@ -6,6 +6,7 @@ import { ThemeProvider } from "next-themes"
 import { AppSidebar } from "@/components/app-sidebar"
 import { DrillProvider } from "@/components/drill/drill"
 import { LangSync } from "@/components/i18n"
+import { LiveProvider } from "@/components/live"
 import { SearchSync } from "@/components/search"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -33,12 +34,14 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange nonce={nonce}>
           <TooltipProvider>
-            <SidebarProvider>
-              <AppSidebar />
-              <SidebarInset>
-                <DrillProvider>{children}</DrillProvider>
-              </SidebarInset>
-            </SidebarProvider>
+            <LiveProvider>
+              <SidebarProvider>
+                <AppSidebar />
+                <SidebarInset>
+                  <DrillProvider>{children}</DrillProvider>
+                </SidebarInset>
+              </SidebarProvider>
+            </LiveProvider>
             <Toaster richColors />
             <LangSync />
             <Suspense>
