@@ -313,6 +313,7 @@ export function buildMatcher(ids: Identifiers): Matcher {
           ...STRING_FIELDS.map((f) => str(ev[f])),
           ...stringValues(ev.HeadersMap),
           ...stringValues(ev.Metadata),
+          ...stringValues(ev.ArtifactURLs),
         ]
         if (texts.some((t) => has(t, ids.strings))) hits.push("strings")
       }

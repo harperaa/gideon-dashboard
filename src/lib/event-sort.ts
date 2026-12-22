@@ -1,11 +1,14 @@
 // Sortable columns of the events table, shared by the page (headers, URL) and the events
 // API (which sorts the whole filtered set before paginating).
 import type { GideonEvent } from "@/lib/types"
+import { artifactOf, artifactSummary } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
 
 /** The single most informative field of an event (the table's details column, the feeds). */
 export function eventSummary(e: GideonEvent) {
+  const artifact = artifactOf(e)
+  if (artifact) return artifactSummary(artifact)
   if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if ((e.User || e.Password) && e.Status !== "End") return `${e.User} / ${e.Password}`

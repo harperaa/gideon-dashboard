@@ -327,6 +327,98 @@ describe("event drawer", () => {
   })
 })
 
+describe("artifacts and download URLs", () => {
+  const URLS = [JS_URL, "http://192.0.2.1/a", `http://192.0.2.1/\u202e\u0007${SCRIPT}`]
+  const URLS_SHOWN = [JS_URL, "http://192.0.2.1/a", `http://192.0.2.1/\\u{202e}\\x07${SCRIPT}`]
+  const HASH = "ab".repeat(32)
+  const evilFile = (over: Parameters<typeof evilEvent>[0] = {}) =>
+    evilEvent({
+      Status: "Stateless", Command: "", CommandOutput: "", Msg: "Artifact captured",
+      Artifact: { SHA256: HASH, MD5: JS_URL, SSDeep: ATTR_BREAK, Size: 2048, MimeType: SCRIPT, Source: "http://192.0.2.1/a", Truncated: true, Stored: false, Link: JS_URL },
+      ...over,
+    })
+  /** The text is there, and nothing around it can be followed. */
+  const expectNoAnchors = (root: ParentNode) => {
+    expect(root.querySelectorAll("a, [href], [role=link]")).toHaveLength(0)
+    assertNoLiveMarkup(root)
+  }
+  const urlLists = (root: ParentNode) => [...root.querySelectorAll("[data-slot=artifact-urls]")]
+
+  it("event view: URLs are escaped text without an anchor", async () => {
+    mockApi({ "/api/artifacts": { items: [] } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ ArtifactURLs: URLS })))
+    const [list] = urlLists(dialog)
+    expect([...list.children].map((li) => li.textContent)).toEqual(URLS_SHOWN)
+    expectNoAnchors(dialog)
+  })
+
+  it("event view: shows the files joined by ID, without applying the search", async () => {
+    mockApi({ "/api/artifacts": { items: [evilFile()] } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ Protocol: "HTTP", Status: "Stateless", ID: "req-1" })))
+    await waitFor(() => expect(dialog.querySelector("[data-slot=artifact]")?.textContent).toContain(HASH))
+    const join = requestedUrls().find((u) => u.pathname === "/api/artifacts")!
+    expect(join.searchParams.get("session")).toBe("req-1")
+    expect(join.searchParams.has("q")).toBe(false)
+    expectNoAnchors(dialog)
+  })
+
+  it("event view: an artifact shows its request, its hashes with copy buttons, and unknown fields as text", async () => {
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText } }))
+    mockApi({ "/api/events": { items: [evilEvent({ Protocol: "HTTP", Status: "Stateless", Command: "", HTTPMethod: "POST", RequestURI: JS_URL }), evilFile()] } })
+    const dialog = await openDrill((d) => d.openEvent(evilFile()))
+    await waitFor(() => expect(dialog.textContent).toContain(`POST ${JS_URL}`))
+    const card = dialog.querySelector<HTMLElement>("[data-slot=artifact]")!
+    for (const s of [HASH, "2.0 KB", SCRIPT, "Truncated", "Not stored", `Link${JS_URL}`]) expect(card.textContent).toContain(s)
+    await act(async () => {
+      fireEvent.click(within(card).getByRole("button", { name: "Copy SHA256" }))
+    })
+    expect(writeText).toHaveBeenCalledWith(HASH)
+    expectNoAnchors(dialog)
+  })
+
+  it("event view: malformed fields fall back to raw text", async () => {
+    mockApi({ "/api/artifacts": { items: [] } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ Artifact: [SCRIPT], ArtifactURLs: { u: JS_URL } })))
+    expect(dialog.textContent).toContain(`"u": "${JS_URL}"`)
+    expect(urlLists(dialog)).toHaveLength(0)
+    expectNoAnchors(dialog)
+  })
+
+  it("session view: URLs and files are text outside the row's button", async () => {
+    const events = [evilFile(), evilEvent({ ArtifactURLs: URLS })]
+    const detail: SessionDetail = {
+      id: "s", ip: "203.0.113.5", geo: null, protocol: "SSH", service: "x", user: "", password: "", client: "",
+      start: events[0].DateTime, end: events[1].DateTime, events,
+    }
+    mockApi({ "/api/insights/session": detail })
+    const dialog = await openDrill((d) => d.openSession("s"))
+    await waitFor(() => expect(urlLists(dialog)).toHaveLength(1))
+    const list = urlLists(dialog)[0]
+    expect([...list.children].map((li) => li.textContent)).toEqual(URLS_SHOWN)
+    expect(list.closest("button, a")).toBeNull()
+    expect(dialog.querySelector("[data-slot=artifact]")?.textContent).toContain(HASH)
+    expect(dialog.querySelector("button button")).toBeNull()
+    expectNoAnchors(dialog.querySelector("ol")!) // the header links to the events page
+    assertNoLiveMarkup(document.body)
+  })
+
+  it("artifacts page: every field is text, and headers sort on the server", async () => {
+    const { default: ArtifactsPage } = await import("@/app/artifacts/page")
+    mockApi({ "/api/artifacts": { source: "log", total: 2, items: [evilFile(), evilEvent({ Artifact: null })], nextCursor: null } })
+    renderPage(<ArtifactsPage />)
+    const table = await screen.findByRole("table")
+    await waitFor(() => expect(table.textContent).toContain(HASH.slice(0, 16)))
+    expect(table.textContent).toContain("http://192.0.2.1/a")
+    expectEscapedText(table, [SCRIPT])
+    expectNoAnchors(table)
+    await act(async () => {
+      fireEvent.click(within(table).getByRole("button", { name: "Size" }))
+    })
+    await waitFor(() => expect(requestedUrls().some((u) => u.searchParams.get("sort") === "size" && u.searchParams.get("dir") === "desc")).toBe(true))
+  })
+})
+
 describe("overview page", () => {
   it("renders every top-N panel, the map tooltip and the live feed as text", async () => {
     const { default: Overview } = await import("@/app/page")

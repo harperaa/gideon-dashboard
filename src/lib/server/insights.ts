@@ -1,4 +1,5 @@
 import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
+import { artifactOf } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
@@ -77,6 +78,7 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
     sessions: shown,
     daily,
     recent: events.slice(0, 40),
+    artifacts: events.filter((e) => artifactOf(e)).slice(0, 50),
   }
 }
 
@@ -85,7 +87,8 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
   const [{ events }, geo] = await Promise.all([collectEvents({ fields: { session: id }, q: q || undefined }, "all", 2000), loadGeo()])
   if (!events.length) return null
   const ordered = [...events].reverse()
-  const first = ordered[0]
+  // An artifact event may be logged before the session event it belongs to.
+  const first = ordered.find((e) => !artifactOf(e)) ?? ordered[0]
   const pick = (k: "User" | "Password" | "Client") => ordered.find((e) => e[k])?.[k] ?? ""
   return {
     id,
@@ -96,7 +99,7 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     user: pick("User"),
     password: pick("Password"),
     client: pick("Client"),
-    start: first.DateTime,
+    start: ordered[0].DateTime,
     end: ordered[ordered.length - 1].DateTime,
     events: ordered,
   }

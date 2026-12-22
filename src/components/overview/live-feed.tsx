@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { useLive, useLiveEvents } from "@/components/live"
+import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
@@ -18,7 +19,7 @@ import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 import { cn } from "cn"
 
-const key = (e: GideonEvent) => `${e.ID}|${e.DateTime}|${e.Command}|${e.RequestURI}|${e.Password}`
+const key = (e: GideonEvent) => `${e.ID}|${e.DateTime}|${e.Command}|${e.RequestURI}|${e.Password}|${artifactOf(e)?.sha256 ?? ""}`
 
 const SIZE = 14
 

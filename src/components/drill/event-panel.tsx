@@ -3,7 +3,9 @@
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
+import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { ProtocolBadge } from "@/components/protocol-badge"
+import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,16 +15,17 @@ import { dateTime } from "@/lib/format"
 import type { GideonEvent } from "@/lib/types"
 import { useDrill } from "./drill"
 import { CodeBlock, Section } from "./parts"
+import { RelatedToEvent } from "./related"
 
 /** Field groups shown in order; anything not listed lands in "Other". */
 const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
-  { title: "基本信息", fields: ["DateTime", "Protocol", "Status", "Msg", "Description", "Handler"] },
+  { title: "基本信息", fields: ["DateTime", "Protocol", "Status", "Msg", "Severity", "Description", "Handler"] },
   { title: "来源", fields: ["SourceIp", "SourcePort", "RemoteAddr"] },
   { title: "认证", fields: ["User", "Password", "Client"] },
-  { title: "命令", fields: ["Command", "CommandOutput"] },
+  { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -40,7 +43,12 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const [copied, setCopied] = useState(false)
   const dt = useMemo(() => dateTime(locale), [locale])
 
+  const artifact = artifactOf(event)
+  const urls = artifactUrls(event)
   const listed = new Set(GROUPS.flatMap((g) => g.fields as string[]))
+  // Shown in their own sections; anything malformed stays under "Other" as raw JSON.
+  if (artifact) listed.add("Artifact")
+  if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
   const groups = [
     ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
     { title: "其他", entries: Object.entries(event).filter(([k, v]) => !listed.has(k) && present(v)) },
@@ -86,6 +94,17 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           </Button>
         </div>
       </div>
+      {artifact && (
+        <Section title={t("捕获文件")}>
+          <ArtifactCard artifact={artifact} />
+        </Section>
+      )}
+      {urls.length > 0 && (
+        <Section title={t("命令中的下载地址")}>
+          <ArtifactUrlList urls={urls} />
+        </Section>
+      )}
+      <RelatedToEvent key={`${event.ID}|${event.DateTime}|${artifact?.sha256 ?? ""}`} event={event} />
       {groups.map((g) => (
         <Section key={g.title} title={t(g.title)}>
           <dl className="space-y-2 text-sm">

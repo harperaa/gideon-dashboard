@@ -3,7 +3,9 @@
 import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
+import { ArtifactCard } from "@/components/artifacts"
 import { RankList } from "@/components/overview/bar-list"
+import { artifactOf } from "@/lib/artifacts"
 import { Printable } from "@/components/printable"
 import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
@@ -47,7 +49,8 @@ export function IpPanel({ ip }: { ip: string }) {
       </div>
     )
 
-  const maxDay = Math.max(1, ...data.daily.map((d) => d.count))
+  const files = data.artifacts ?? []
+  const maxDay =Math.max(1, ...data.daily.map((d) => d.count))
   const span = data.firstSeen && data.lastSeen ? Date.parse(data.lastSeen) - Date.parse(data.firstSeen) : 0
   return (
     <div className="divide-y">
@@ -123,6 +126,28 @@ export function IpPanel({ ip }: { ip: string }) {
       {data.commands.length > 0 && (
         <Section title={t("执行的命令")}>
           <RankList items={data.commands} keyLabel={t("命令")} color="var(--chart-2)" hrefFor={(k) => href({ command: k })} onNavigate={drill.close} />
+        </Section>
+      )}
+
+      {files.length > 0 && (
+        <Section title={t("捕获文件")}>
+          {files.map((e, i) => {
+            const artifact = artifactOf(e)
+            return (
+              artifact && (
+                <ArtifactCard
+                  key={`${e.ID}-${artifact.sha256}-${i}`}
+                  artifact={artifact}
+                  compact
+                  header={
+                    <button type="button" onClick={() => drill.openEvent(e)} className="tabular-nums text-muted-foreground hover:text-foreground hover:underline">
+                      {dt.format(new Date(e.DateTime))}
+                    </button>
+                  }
+                />
+              )
+            )
+          })}
         </Section>
       )}
 

@@ -130,7 +130,7 @@ export default function OverviewPage() {
               ) : (
                 <BarList title={t("Top 密码")} items={data.topPasswords} keyLabel={t("密码")} hrefFor={href("password")} color="var(--chart-4)" />
               )}
-              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} keyLabel={t("命令")} hrefFor={href("command")} color="var(--chart-2)" />
+              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP / FTP" items={data.topCommands} keyLabel={t("命令")} hrefFor={href("command")} color="var(--chart-2)" />
               <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} keyLabel={t("请求路径")} hrefFor={href("uri")} />
               <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services}
                 keyLabel={t("服务")}

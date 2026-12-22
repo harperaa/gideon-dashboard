@@ -2,7 +2,7 @@ import type { ChartConfig } from "@/components/ui/chart"
 import type { GideonEvent, ServiceConfig } from "@/lib/types"
 
 /** Base protocols in their fixed categorical order. */
-export const BASE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET"] as const
+export const BASE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET", "FTP"] as const
 
 /** Suffix that marks a service answered by the LLM plugin: SSH → SSH-LLM. */
 export const LLM_SUFFIX = "-LLM"
@@ -14,7 +14,7 @@ export const LLM_PLUGIN = "LLMHoneypot"
  */
 export const PROTOCOL_KINDS: string[] = BASE_PROTOCOLS.flatMap((p) => [p, p + LLM_SUFFIX])
 
-const BASE_SLOT: Record<string, number> = { HTTP: 1, SSH: 2, TCP: 3, MCP: 4, TELNET: 5 }
+const BASE_SLOT: Record<string, number> = { HTTP: 1, SSH: 2, TCP: 3, MCP: 4, TELNET: 5, FTP: 8 }
 // Written out in full so the CSS build sees each variable as used (it drops unreferenced ones).
 const LLM_COLOR: Record<string, string> = {
   HTTP: "var(--chart-llm-http)",
@@ -22,6 +22,8 @@ const LLM_COLOR: Record<string, string> = {
   TCP: "var(--chart-llm-tcp)",
   MCP: "var(--chart-llm-mcp)",
   TELNET: "var(--chart-llm-telnet)",
+  // Mixed from FTP's own slot: the foreground is dark in the light theme and light in the dark one.
+  FTP: "color-mix(in oklab, var(--chart-8) 60%, var(--foreground))",
 }
 
 // Fixed kind → colour mapping: colour follows the protocol, never its rank. LLM variants

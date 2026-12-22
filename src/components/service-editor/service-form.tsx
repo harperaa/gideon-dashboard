@@ -80,6 +80,26 @@ export function ServiceForm({
         </Section>
       )}
 
+      {/* Other keys of the `ftp` section (files, passive ports, …) are kept; edit them as YAML. */}
+      {p === "ftp" && (
+        <Section title={t("FTP 设置")} description={t("虚拟文件和被动端口等 ftp 选项请在 YAML 中编辑")}>
+          <div className="grid gap-4 md:grid-cols-2">
+            <TextField label={t("服务器版本")} yamlKey="serverVersion" mono value={config.serverVersion} onChange={(v) => set("serverVersion", v)} placeholder="(vsFTPd 3.0.5)" />
+            <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} placeholder="600" />
+          </div>
+          <TextField
+            label={t("允许登录的密码")}
+            yamlKey="passwordRegex"
+            mono
+            value={config.passwordRegex}
+            onChange={(v) => set("passwordRegex", v)}
+            placeholder="^(admin|ftp|123456)$"
+            error={regexError(config.passwordRegex, t)}
+            hint={t("匹配成功则放行进入交互会话，否则只记录登录尝试")}
+          />
+        </Section>
+      )}
+
       {p === "tcp" && (
         <Section title={t("TCP 设置")}>
           <TextAreaField label={t("连接 Banner")} yamlKey="banner" rows={3} value={config.banner} onChange={(v) => set("banner", v)} hint={t("客户端连接后立即发送的内容")} />

@@ -33,7 +33,9 @@ const SERVICES = [
   { Protocol: "SSH", Description: "SSH interactive LLM", Handler: "LLMHoneypot" },
   { Protocol: "HTTP", Description: "WordPress 6.9.4", Handler: "" },
   { Protocol: "TELNET", Description: "TELNET interactive", Handler: "" },
+  { Protocol: "FTP", Description: "FTP backup server", Handler: "" },
 ]
+const FTP_COMMANDS = ["SYST", "PASV", "LIST /", "RETR /README.txt"]
 const COMMANDS = ["uname -a", "cat /etc/passwd", "sudo -i", "wget http://files.example.net/x.sh", "chmod +x x.sh", "ls -la /tmp", "exit"]
 const USERS = ["root", "admin", "ubuntu", "test"]
 const PATHS = ["/wp-login.php", "/.env", "/xmlrpc.php", "/admin/"]
@@ -52,13 +54,25 @@ function synthetic(ips: string[], n: number): Record<string, unknown> {
   const svc = pick(SERVICES)
   const ip = pick(ips)
   const e: GideonEvent & Record<string, unknown> = { ...blank(), ...svc, DateTime: new Date().toISOString(), SourceIp: ip, RemoteAddr: `${ip}:${40000 + n}`, SourcePort: String(40000 + n) }
-  if (svc.Protocol === "HTTP") Object.assign(e, { HTTPMethod: pick(["GET", "POST"]), RequestURI: pick(PATHS), Msg: "HTTP New request", UserAgent: "DevProbe/0.1" })
+  if (n % 6 === 5) {
+    // A captured file: its own event, with the ID of the session it belongs to.
+    const Artifact = {
+      SHA256: n.toString(16).padStart(64, "0"), MD5: n.toString(16).padStart(32, "0"), Size: 1000 + n, MimeType: "text/x-shellscript",
+      Source: svc.Protocol === "HTTP" ? "http_upload" : svc.Protocol === "FTP" ? "ftp_upload" : "inline_payload", Truncated: false, Stored: true,
+    }
+    Object.assign(e, { ID: `live-${Math.floor(n / 4)}`, Msg: "Artifact captured", Artifact })
+  } else if (svc.Protocol === "HTTP") Object.assign(e, { HTTPMethod: pick(["GET", "POST"]), RequestURI: pick(PATHS), Msg: "HTTP New request", UserAgent: "DevProbe/0.1" })
   else {
     const step = n % 4
     e.ID = `live-${Math.floor(n / 4)}`
-    if (step === 0) Object.assign(e, { Status: "Start", Msg: "New SSH Login Attempt", User: pick(USERS), Password: "example" })
+    if (svc.Protocol === "FTP") {
+      if (step === 0) Object.assign(e, { Status: "Start", Msg: "New FTP Session" })
+      else if (step === 3) Object.assign(e, { Status: "End", Msg: "End FTP Session", User: "anonymous" })
+      else Object.assign(e, { Status: "Interaction", Msg: "FTP Session Interaction", User: "anonymous", Command: pick(FTP_COMMANDS), CommandOutput: "200 OK" })
+    } else if (step === 0) Object.assign(e, { Status: "Start", Msg: "New SSH Login Attempt", User: pick(USERS), Password: "example" })
     else if (step === 3) Object.assign(e, { Status: "End", Msg: "End SSH Session" })
     else Object.assign(e, { Status: "Interaction", Msg: "New SSH Terminal Session", Command: pick(COMMANDS), CommandOutput: "ok" })
+    if (e.Command.startsWith("wget ")) e.ArtifactURLs = [e.Command.slice(5)]
   }
   if (n % 7 === 0) e.SampleSha256 = "0".repeat(64) // a not-yet-known field
   return { level: "info", msg: "New Event", event: e }

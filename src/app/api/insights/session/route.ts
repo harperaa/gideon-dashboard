@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { sessionDetail } from "@/lib/server/insights"
 import { normalizeQuery } from "@/lib/search"
 
-/** All events of one SSH/TELNET session, oldest first (only those matching `q`, if given). */
+/** All events of one session (SSH, TELNET, TCP, FTP), oldest first (only those matching `q`, if given). */
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id")?.trim()
   if (!id || id.length > 128) return NextResponse.json({ error: "id required" }, { status: 400 })
