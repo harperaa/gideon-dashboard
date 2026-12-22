@@ -30,6 +30,9 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
 - **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event.
+- **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
+  - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
+  - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
 - **Alerts**:
   - **Rules**: a rule combines conditions, a time window and a threshold.
     - Conditions can be equals, contains, regex, not empty and so on. All conditions must match.
@@ -53,7 +56,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Enable or disable a service. A disabled service is renamed to `.yaml.disabled`, because gideon only loads `.yaml` files.
   - Warns about port conflicts.
   - Create a service from a template, or delete one.
-- **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET or MCP). It covers:
+- **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation and reordering. HTTP rules also have methods, status codes and headers.
   - The fallback response and TLS settings.
   - MCP tools and their parameters.

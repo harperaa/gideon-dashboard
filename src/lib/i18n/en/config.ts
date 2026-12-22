@@ -1,5 +1,8 @@
 // Services, service editor, core config, restart.
 const d: Record<string, string> = {
+  "FTP 设置": "FTP settings",
+  "虚拟文件和被动端口等 ftp 选项请在 YAML 中编辑": "Edit the other ftp options (virtual files, passive ports, …) as YAML",
+  "服务器版本": "Server version",
   // generic actions
   "保存": "Save",
   "删除": "Delete",

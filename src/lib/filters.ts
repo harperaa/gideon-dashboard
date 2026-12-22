@@ -1,6 +1,7 @@
 // Event filters shared by the events page (URL search params) and /api/events.
 // Field filters are exact matches on one event field; `q` is a substring search.
 import type { GideonEvent } from "@/lib/types"
+import { artifactOf } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { normalizeQuery, searchMatcher } from "@/lib/search"
 
@@ -37,6 +38,8 @@ export interface EventFilter {
   from?: number
   /** Epoch ms, exclusive. */
   to?: number
+  /** Only events with a captured file. Set by /api/artifacts, not a URL parameter. */
+  artifacts?: boolean
 }
 
 const MAX_VALUE = 2000
@@ -91,6 +94,7 @@ export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeo
       : (e: GideonEvent) => String(e[field] ?? "") === v
   })
   return (e) => {
+    if (f.artifacts && !artifactOf(e)) return false
     // Kind, not raw Protocol: SSH and SSH-LLM (LLM-backed services) are separate.
     if (f.protocol && kindOf(e) !== f.protocol) return false
     if (f.status && e.Status !== f.status) return false

@@ -1,4 +1,5 @@
 import type { GideonEvent } from "@/lib/types"
+import { ARTIFACT_SORT_TYPES, artifactSortValue, type ArtifactSortKey } from "@/lib/artifacts"
 import { EVENT_SORT_TYPES, eventSortValue, type EventSortKey } from "@/lib/event-sort"
 import { eventMatcher, type EventFilter } from "@/lib/filters"
 import { geoIpsMatching, normalizeQuery } from "@/lib/search"
@@ -70,8 +71,12 @@ async function cachedSort(key: string, make: () => Promise<Omit<SortedList, "at"
   return fresh
 }
 
-/** `list` ordered by an allowlisted events column (see lib/event-sort). */
-async function sortEvents(list: GideonEvent[], sort: Sort): Promise<GideonEvent[]> {
+/** `list` ordered by an allowlisted column of the events table, or of the artifacts table. */
+async function sortEvents(list: GideonEvent[], sort: Sort, artifacts = false): Promise<GideonEvent[]> {
+  if (artifacts) {
+    const col = sort.key as ArtifactSortKey
+    return sortRows(list, (e) => artifactSortValue(col, e), ARTIFACT_SORT_TYPES[col], sort.dir)
+  }
   const key = sort.key as EventSortKey
   const bytesOf = key === "bytes" ? await bytesResolver(list) : undefined
   return sortRows(list, (e) => eventSortValue(key, e, bytesOf), EVENT_SORT_TYPES[key], sort.dir)
@@ -88,7 +93,7 @@ export async function findEvents(
   opts: { limit: number; cursor?: string; sort?: Sort | null },
 ): Promise<EventPage> {
   const [ips, qIps] = await Promise.all([geoIps(f), searchGeoIps(f.q)])
-  const sort = opts.sort && Object.hasOwn(EVENT_SORT_TYPES, opts.sort.key) ? opts.sort : null
+  const sort = opts.sort && Object.hasOwn(f.artifacts ? ARTIFACT_SORT_TYPES : EVENT_SORT_TYPES, opts.sort.key) ? opts.sort : null
   const offset = Math.max(0, Math.floor(Number(opts.cursor ?? 0)) || 0)
   const slice = (list: GideonEvent[]) => ({
     items: list.slice(offset, offset + opts.limit),
@@ -98,7 +103,7 @@ export async function findEvents(
     if (!sort) return { source: "log", ...(await lokiEvents({ ...f, ips, qIps, range, limit: opts.limit, cursor: opts.cursor })) }
     const sorted = await cachedSort(`loki\0${JSON.stringify([f, range, sort])}`, async () => {
       const newest = await lokiEvents({ ...f, ips, qIps, range, limit: LOKI_SORT_WINDOW })
-      const items = await sortEvents(newest.items, sort)
+      const items = await sortEvents(newest.items, sort, f.artifacts)
       return { items, total: newest.total, window: newest.total > items.length ? items.length : undefined }
     })
     return { source: "log", total: opts.cursor ? -1 : sorted.total, ...slice(sorted.items), ...(sorted.window ? { sortWindow: sorted.window } : {}) }
@@ -108,7 +113,7 @@ export async function findEvents(
   const list = scoped.filter(eventMatcher(f, ips, qIps))
   let gen = fileGeneration.get(events)
   if (gen === undefined) fileGeneration.set(events, (gen = ++generations))
-  const ordered = sort ? (await cachedSort(`file${gen}\0${JSON.stringify([f, range, sort])}`, async () => ({ items: await sortEvents(list, sort), total: list.length }))).items : list
+  const ordered = sort ? (await cachedSort(`file${gen}\0${JSON.stringify([f, range, sort])}`, async () => ({ items: await sortEvents(list, sort, f.artifacts), total: list.length }))).items : list
   return {
     source,
     total: opts.cursor ? -1 : ordered.length,

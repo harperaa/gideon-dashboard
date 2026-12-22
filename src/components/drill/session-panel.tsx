@@ -2,7 +2,10 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { useLiveEvents } from "@/components/live"
+import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
@@ -27,7 +30,11 @@ export function SessionPanel({ id }: { id: string }) {
   const locale = useLocale()
   const drill = useDrill()
   const q = useSearchQuery()
-  const { data, error } = useApi<SessionDetail>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
+  const { data, error, reload } = useApi<SessionDetail>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
+  // A captured file may be logged after the rest of its session.
+  useLiveEvents((e) => {
+    if (e.event.ID === id && artifactOf(e.event)) void reload()
+  })
   const dt = useMemo(() => dateTime(locale), [locale])
 
   if (error && q && error === "not found") return <p className="p-4 text-sm text-muted-foreground">{t("此会话没有匹配搜索的事件")}</p>
@@ -71,7 +78,8 @@ export function SessionPanel({ id }: { id: string }) {
       <Section title={t("会话时间线")}>
         <ol className="relative space-y-3 border-l pl-5">
           {data.events.map((e, i) => {
-            const Icon = e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
+            const artifact = artifactOf(e)
+            const Icon = artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
             return (
               <li key={`${e.DateTime}-${i}`} className="relative">
                 <span className="absolute top-0.5 -left-[27px] flex size-5 items-center justify-center rounded-full border bg-background">
@@ -95,6 +103,7 @@ export function SessionPanel({ id }: { id: string }) {
                       )}
                     </div>
                   ) : (
+                    !artifact &&
                     e.Status !== "End" &&
                     (e.User || e.Password) && (
                       <div className="mt-1 font-mono text-xs">
@@ -103,6 +112,9 @@ export function SessionPanel({ id }: { id: string }) {
                     )
                   )}
                 </button>
+                {/* Outside the button: these have copy buttons and selectable text of their own. */}
+                {artifact && <ArtifactCard artifact={artifact} className="mt-1" />}
+                <ArtifactUrlList urls={artifactUrls(e)} className="mt-1" />
               </li>
             )
           })}

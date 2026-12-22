@@ -5,6 +5,7 @@
 // taken from closed sets (a known protocol kind, a validated two-letter country code
 // turned into a name by the browser, a count), never from attacker-controlled text
 // such as commands, usernames, passwords, paths or IPs.
+import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import type { LiveEvent } from "@/lib/live"
 import type { T } from "@/lib/i18n"
 import { kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
@@ -63,11 +64,8 @@ export const PRIVESC_PHRASES = [
 ] as const
 /** Commands that fetch a file onto the host, matched as a command word (any path). */
 export const DOWNLOAD_COMMANDS = ["wget", "curl", "tftp", "ftp", "sftp", "scp", "rsync", "ftpget", "lwp-download"] as const
-/**
- * Event fields that will mark a dropped file once gideon reports one; any non-empty
- * value counts. Read from the forward-compatible `extra` passthrough.
- */
-export const DROPPED_FILE_FIELDS = ["DroppedFile", "DroppedFileSha256", "ArtifactSha256", "ArtifactUrl"] as const
+/** FTP commands that upload a file. */
+export const FTP_UPLOAD_COMMANDS = ["stor", "appe", "stou"] as const
 
 /** Programs that run another command: the word after them is a command too. */
 const WRAPPERS = new Set(["sudo", "doas", "busybox", "env", "nohup", "exec", "command", "nice", "xargs", "time", "timeout", "sh", "bash", "dash", "ash", "zsh"])
@@ -111,9 +109,10 @@ export function classifyVoice(e: LiveEvent): Set<VoiceTrigger> {
     const flat = cmd.toLowerCase().replace(/\s+/g, " ")
     if (hasAny(words, PRIVESC_COMMANDS) || PRIVESC_PHRASES.some((p) => flat.includes(p))) out.add("privesc")
     if (hasAny(words, DOWNLOAD_COMMANDS)) out.add("fileDrop")
+    // A captured upload also sends an artifact event, which is the one that counts.
+    if (ev.Protocol === "FTP" && hasAny(words, FTP_UPLOAD_COMMANDS) && ev.Metadata?.ftp_upload_captured !== "true") out.add("fileDrop")
   }
-  const extra = e.extra ?? {}
-  if (DROPPED_FILE_FIELDS.some((f) => Object.hasOwn(extra, f) && extra[f] !== "" && extra[f] != null)) out.add("fileDrop")
+  if (artifactOf(ev) || artifactUrls(ev).length) out.add("fileDrop")
   return out
 }
 

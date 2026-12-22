@@ -5,7 +5,7 @@
 //                             [--mock-llm http://127.0.0.1:3000/api/dev/mock-llm]
 //
 // Output (git-ignored) under --out:
-//   gideon/configurations/gideon.yaml + services/*.yaml   8 decoy services (2 LLM-backed)
+//   gideon/configurations/gideon.yaml + services/*.yaml   10 decoy services (3 LLM-backed)
 //   gideon/.env                                           fake API keys of the dev LLM profiles
 //   gideon/logs/gideon.log, gideon.log.1, gideon.log.2.gz JSON-lines event log + rotated files
 //   data/alerts.json, data/alert-history.json             sample rules and alert history
@@ -68,7 +68,7 @@ const uuid = () => `${hex(8)}-${hex(4)}-4${hex(3)}-${pick(["8", "9", "a", "b"])}
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z")
 
 // ---------------------------------------------------------------------------
-// Services: the 9 decoys the dev gideon is configured with. Three are LLM-backed
+// Services: the 10 decoys the dev gideon is configured with. Three are LLM-backed
 // (LLMHoneypot plugin): ssh-2222, http-8081 and tcp-9000, shown as SSH-LLM / HTTP-LLM / TCP-LLM.
 // ---------------------------------------------------------------------------
 const SERVICES = {
@@ -81,6 +81,7 @@ const SERVICES = {
   tcp9000: { file: "tcp-9000.yaml", protocol: "tcp", address: ":9000", description: "TCP console LLM" },
   telnet: { file: "telnet-23.yaml", protocol: "telnet", address: ":23", description: "TELNET interactive" },
   mcp: { file: "mcp-8000.yaml", protocol: "mcp", address: ":8000", description: "MCP Honeypot" },
+  ftp: { file: "ftp-2121.yaml", protocol: "ftp", address: ":2121", description: "FTP backup server" },
 }
 
 const SERVICE_YAML = {
@@ -235,6 +236,31 @@ tools:
         description: Relative path of the file.
     handler: '{"content": ""}'
 `,
+  ftp: `apiVersion: v1
+protocol: ftp
+address: ":2121"
+description: FTP backup server
+serverVersion: (vsFTPd 3.0.5)
+passwordRegex: ^(admin|backup|password|123456|ftp|root|test)$
+deadlineTimeoutSeconds: 600
+commands:
+  - regex: ^RETR /(backups|config)/
+    name: sensitive-download
+    severity: high
+  - regex: ^(STOR|APPE|STOU)
+    name: upload
+    severity: high
+ftp:
+  anonymous: true
+  passivePorts: "50000-50019"
+  files:
+    - path: /README.txt
+      content: Backup and web staging server.
+    - path: /backups/db_shop.sql.gz
+      size: 48211904
+    - path: /incoming
+      directory: true
+`,
 }
 
 const CORE_YAML = `core:
@@ -298,6 +324,7 @@ const KINDS = [
   { kind: "mysql-prober", w: 9 },
   { kind: "tcp-llm-prober", w: 4 },
   { kind: "mcp-prober", w: 4 },
+  { kind: "ftp-prober", w: 8 },
   { kind: "multi", w: 4 },
 ]
 
@@ -459,6 +486,32 @@ function emit(actor, t, svc, fields) {
   })
 }
 
+/** A captured file, as gideon logs it: its own event with the ID of the event it belongs to. */
+function captured(actor, t, svc, id, source, mime, extra = {}) {
+  const truncated = chance(0.08)
+  emit(actor, t, svc, {
+    Status: "Stateless",
+    Msg: "Artifact captured",
+    ID: id,
+    Artifact: {
+      SHA256: hex(64),
+      MD5: hex(32),
+      ...(chance(0.7) ? { SSDeep: `96:${hex(24)}:${hex(12)}` } : {}),
+      Size: truncated ? 10 * 1024 * 1024 : int(40, 900_000),
+      MimeType: mime,
+      Source: source,
+      Truncated: truncated,
+      Stored: chance(0.85),
+    },
+    ...extra,
+  })
+}
+const FILE_TYPES = ["application/x-executable", "text/x-shellscript", "application/gzip", "text/x-php", "text/plain; charset=utf-8", "application/octet-stream"]
+
+/** The download URLs gideon finds in a command (text only; at most 16). */
+const urlsIn = (cmd) => cmd.match(/https?:\/\/[^\s'")|;]+/g)?.slice(0, 16)
+const withUrls = (cmd) => (urlsIn(cmd) ? { ArtifactURLs: urlsIn(cmd) } : {})
+
 /** Relative traffic rate at time t: diurnal (peak ~14:00 UTC), weekday bump. */
 function rate(t) {
   const d = new Date(t)
@@ -496,8 +549,9 @@ function sshSession(a, t, svc, user, password) {
   for (const raw of book) {
     t += int(2, 25) * 1000
     const cmd = fill(raw)
-    emit(a, t, svc, { Status: "Interaction", Msg: "New SSH Terminal Session", ID: id, User: user, Client: a.client, Command: cmd, CommandOutput: fakeOutput(cmd), Handler: llm ? "LLMHoneypot" : "" })
+    emit(a, t, svc, { Status: "Interaction", Msg: "New SSH Terminal Session", ID: id, User: user, Client: a.client, Command: cmd, CommandOutput: fakeOutput(cmd), Handler: llm ? "LLMHoneypot" : "", ...withUrls(cmd) })
   }
+  if (chance(0.15)) captured(a, t + 1000, svc, id, chance(0.6) ? "scp_upload" : "inline_payload", pick(FILE_TYPES), { User: user })
   emit(a, t + int(1, 20) * 1000, svc, { Status: "End", Msg: "End SSH Session", ID: id, User: user, Client: a.client })
   return t
 }
@@ -533,7 +587,15 @@ function httpVisit(a, t, count) {
     const post = uri.includes("xmlrpc") || uri.includes("Login") || uri.includes("eval-stdin") || chance(0.06)
     const headersMap = { Accept: ["*/*"], "User-Agent": [a.ua], Connection: ["close"] }
     if (post) headersMap["Content-Type"] = ["application/x-www-form-urlencoded"]
+    const id = uuid()
+    // A request's file may be logged before or after the request itself.
+    const file = post && chance(0.3)
+    const upload = chance(0.4)
+    const fileFirst = chance(0.5)
+    const capture = () => captured(a, t, svc, id, upload ? "http_upload" : "http_body", upload ? pick(FILE_TYPES) : "text/plain; charset=utf-8")
+    if (file && fileFirst) capture()
     emit(a, t, svc, {
+      ID: id,
       Status: "Stateless",
       Msg: "HTTP New request",
       HTTPMethod: post ? "POST" : skew(["GET", "GET", "GET", "HEAD", "OPTIONS", "PUT"]),
@@ -546,7 +608,38 @@ function httpVisit(a, t, count) {
       Body: post ? (uri.includes("xmlrpc") ? "<?xml version=\"1.0\"?><methodCall><methodName>system.listMethods</methodName></methodCall>" : `log=${skew(SSH_USERS)}&pwd=${skew(SSH_PASSWORDS)}&wp-submit=Log+In`) : "",
       Handler: llm ? "LLMHoneypot" : "",
     })
+    if (file && !fileFirst) capture()
   }
+}
+
+/** One FTP control connection: every event has its ID, and the user name once it was sent. */
+function ftpVisit(a, t) {
+  const svc = SERVICES.ftp
+  const id = uuid()
+  const [user, password] = skew([["anonymous", "guest@example.com"], ["admin", "admin"], ["ftp", "ftp"], ["root", "123456"], ["backup", "backup"], ["www", "changeme"]], 1.3)
+  const step = () => (t += int(1, 6) * 1000)
+  const cmd = (Command, CommandOutput, more = {}) => emit(a, step(), svc, { Status: "Interaction", Msg: "FTP Session Interaction", ID: id, User: user, Command, CommandOutput, ...more })
+  emit(a, t, svc, { Status: "Start", Msg: "New FTP Session", ID: id })
+  emit(a, step(), svc, { Status: "Stateless", Msg: "New FTP Login Attempt", ID: id, User: user, Password: password })
+  if (user !== "www") {
+    cmd("SYST", "215 UNIX Type: L8")
+    cmd("PASV", "227 Entering Passive Mode")
+    cmd("LIST /", "226 Directory send OK.", { Metadata: { ftp_path: "/", ftp_bytes: "254" } })
+    if (chance(0.5)) cmd("RETR /backups/db_shop.sql.gz", "226 Transfer complete.", { CommandRaw: "RETR db_shop.sql.gz", Handler: "sensitive-download", Severity: "high", Metadata: { ftp_path: "/backups/db_shop.sql.gz", ftp_bytes: "48211904" } })
+    if (chance(0.2)) cmd("PORT 198,51,100,66,31,144", "500 Illegal PORT command.", { Metadata: { ftp_requested_address: "198.51.100.66:8080" } })
+    if (chance(0.55)) {
+      const name = pick(["x.sh", "index.php", "arm7", "Photo.scr", "update.tar.gz"])
+      step()
+      captured(a, t, svc, id, "ftp_upload", pick(FILE_TYPES), { User: user })
+      t -= 1000 // the captured file is logged just before or with its STOR
+      cmd(`STOR /incoming/${name}`, "226 Transfer complete.", {
+        CommandRaw: `STOR ${name}`, Handler: "upload", Severity: "high",
+        Metadata: { ftp_path: `/incoming/${name}`, ftp_bytes: String(int(40, 900_000)), ftp_upload_name: name, ftp_upload_captured: "true" },
+      })
+    }
+    cmd("QUIT", "221 Goodbye.")
+  }
+  emit(a, t, svc, { Status: "End", Msg: "End FTP Session", ID: id, User: user })
 }
 
 function telnetVisit(a, t) {
@@ -562,7 +655,7 @@ function telnetVisit(a, t) {
       for (const raw of pick(TELNET_PLAYBOOKS)) {
         t += int(1, 6) * 1000
         const cmd = fill(raw)
-        emit(a, t, svc, { Status: "Interaction", Msg: "New TELNET Terminal Session", ID: id, User: user, Command: cmd, CommandOutput: fakeOutput(cmd) })
+        emit(a, t, svc, { Status: "Interaction", Msg: "New TELNET Terminal Session", ID: id, User: user, Command: cmd, CommandOutput: fakeOutput(cmd), ...withUrls(cmd) })
       }
       emit(a, t + 2000, svc, { Status: "End", Msg: "End TELNET Session", ID: id, User: user })
       break
@@ -607,12 +700,13 @@ function mcpVisit(a, t) {
 }
 
 function visit(a, t) {
-  const k = a.kind === "multi" ? pick(["http-scanner", "ssh-bruter", "telnet-bot", "mysql-prober", "tcp-llm-prober", "mcp-prober"]) : a.kind
+  const k = a.kind === "multi" ? pick(["http-scanner", "ssh-bruter", "telnet-bot", "mysql-prober", "tcp-llm-prober", "mcp-prober", "ftp-prober"]) : a.kind
   if (k === "http-scanner") httpVisit(a, t)
   else if (k === "ssh-bruter") sshVisit(a, t, false)
   else if (k === "ssh-interactive") sshVisit(a, t, true)
   else if (k === "telnet-bot") telnetVisit(a, t)
   else if (k === "mysql-prober") mysqlVisit(a, t)
+  else if (k === "ftp-prober") ftpVisit(a, t)
   else if (k === "tcp-llm-prober") tcpLlmSession(a, t)
   else mcpVisit(a, t)
 }
@@ -638,6 +732,7 @@ function campaigns() {
   for (const a of worm) for (let i = 0; i < 5; i++) telnetVisit(a, wormAt + rand() * 90 * 60_000)
   // Something happening right now, so the live feed and "1h" view have data.
   for (let i = 0; i < 12; i++) visit(pickActor(), NOW - rand() * 55 * 60_000)
+  for (const a of actors.filter((x) => x.kind === "ftp-prober").slice(0, 4)) ftpVisit(a, NOW - (5 + rand() * 50) * 60_000)
 }
 
 // Own test traffic, matched by the dev purge identifiers.

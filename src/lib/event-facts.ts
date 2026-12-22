@@ -1,8 +1,15 @@
 // What an event counts as in the KPIs. Shared by the stats (server) and the live
 // counters (browser), so both count the same way.
+import { artifactOf } from "@/lib/artifacts"
 import type { GideonEvent } from "@/lib/types"
 
-export const isCredential = (e: GideonEvent) => !!(e.Password || (e.User && e.Protocol !== "HTTP" && !e.Command))
+export function isCredential(e: GideonEvent): boolean {
+  if (artifactOf(e)) return false
+  if (e.Password) return true
+  if (!e.User || e.Command || e.Protocol === "HTTP") return false
+  // Every FTP event after USER repeats the user name; only the login attempt is a credential.
+  return e.Protocol !== "FTP" || e.Status === "Stateless"
+}
 export const isCommand = (e: GideonEvent) => !!(e.Command && e.Protocol !== "HTTP")
 /** An event of an interactive session, as the stats count sessions. */
 export const isSessionActivity = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction"

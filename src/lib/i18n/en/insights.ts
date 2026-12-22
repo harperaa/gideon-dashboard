@@ -50,6 +50,20 @@ const d: Record<string, string> = {
   "该 IP 的全部事件": "All events from this IP",
   "复制 JSON": "Copy JSON",
 
+  // Captured files
+  "捕获文件": "Artifacts",
+  "共 {n} 个捕获文件": "{n} captured files",
+  "没有捕获文件": "No captured files",
+  "捕获方式": "Captured from",
+  "文件类型": "MIME type",
+  "大小": "Size",
+  "已截断": "Truncated",
+  "文件已存档": "Stored",
+  "文件未存档": "Not stored",
+  "复制 {name}": "Copy {name}",
+  "命令中的下载地址": "Download URLs in the command",
+  "所属请求或会话": "Captured from this request or session",
+
   // Event filters
   "会话": "Session",
   "开始时间": "From",

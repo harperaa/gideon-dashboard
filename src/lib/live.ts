@@ -31,9 +31,9 @@ export interface LiveGeo {
 
 /**
  * One relayed event. `event` holds the fields the dashboard knows, always as their
- * expected types; `extra` passes through any newer fields gideon sends (e.g. artifact
- * hashes, analyst output, enrichment) untouched, for later features. The UI renders
- * only known fields, as text.
+ * expected types; `extra` passes through any newer fields gideon sends (e.g. analyst
+ * output, enrichment) untouched, for later features. The UI renders only known fields,
+ * as text.
  */
 export interface LiveEvent {
   event: GideonEvent
@@ -49,9 +49,11 @@ const STRING_FIELDS = [
   "Client", "Headers", "Cookies", "UserAgent", "HostHTTPRequest", "Body", "HTTPMethod", "RequestURI", "Description",
   "SourceIp", "SourcePort", "TLSServerName", "Handler",
 ] as const satisfies readonly (keyof GideonEvent)[]
-const STRING_SET = new Set<string>(STRING_FIELDS)
+/** Sent only when they have a value. */
+const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw"] as const satisfies readonly (keyof GideonEvent)[]
+const STRING_SET = new Set<string>([...STRING_FIELDS, ...OPTIONAL_STRING_FIELDS])
 /** Known fields that aren't plain strings, and the derived one gideon never sends. */
-const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Kind"])
+const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Kind"])
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
@@ -84,6 +86,13 @@ export function toLiveEvent(raw: unknown): Pick<LiveEvent, "event" | "extra"> | 
   if (hm) event.HeadersMap = hm
   const md = stringRecord(src.Metadata)
   if (md) event.Metadata = md
+  for (const k of OPTIONAL_STRING_FIELDS) {
+    const v = src[k]
+    if (typeof v === "string" && v) event[k] = v
+  }
+  // Their contents are checked where they are used (lib/artifacts).
+  if (isObject(src.Artifact)) event.Artifact = src.Artifact
+  if (Array.isArray(src.ArtifactURLs)) event.ArtifactURLs = src.ArtifactURLs
   let extra: Record<string, unknown> | undefined
   for (const [k, v] of Object.entries(src)) {
     if (STRING_SET.has(k) || OTHER_KNOWN.has(k) || k === "__proto__") continue

@@ -71,7 +71,8 @@ export async function loadEvents(): Promise<{ events: GideonEvent[]; source: "lo
     return { events: cache.events, source: "log", file }
   }
   // RFC3339 UTC strings sort lexically; tracer workers may write slightly out of order.
-  const events = parseLines(await readTail(file, stat.size)).sort((a, b) =>
+  // Reversed first, so events of the same second also end up newest first (the sort is stable).
+  const events = parseLines(await readTail(file, stat.size)).reverse().sort((a, b) =>
     a.DateTime < b.DateTime ? 1 : a.DateTime > b.DateTime ? -1 : 0,
   )
   cache = { file, mtimeMs: stat.mtimeMs, size: stat.size, events }

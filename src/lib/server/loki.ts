@@ -1,4 +1,5 @@
 import type { GideonEvent, Counted, Stats } from "@/lib/types"
+import { ARTIFACT_MSG } from "@/lib/artifacts"
 import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
 import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
 import { gideonEnv } from "./paths"
@@ -175,6 +176,7 @@ function lineFilters(opts: LokiFilter, llm: Set<string>) {
     else if (alt) f += ` !~ \`"Description":"(${alt})"\``
   }
   if (opts.status) f += ` |= \`"Status":"${opts.status.replace(/[`"\\]/g, "")}"\``
+  if (opts.artifacts) f += ` |= \`"Msg":"${ARTIFACT_MSG}"\``
   for (const [k, v] of Object.entries(opts.fields ?? {})) {
     if (v === undefined) continue
     f += exactField(FIELD_FILTERS[k as FieldFilterKey].field, v)
@@ -204,7 +206,7 @@ export function searchLineFilter(q: string | undefined, qIps?: ReadonlySet<strin
   return ` |~ ${JSON.stringify(regex)}`
 }
 
-type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to"> & {
+type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to" | "artifacts"> & {
   fields?: EventFilter["fields"]
   /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
   ips?: Set<string> | null

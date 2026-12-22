@@ -36,6 +36,8 @@ export const SEARCH_FIELDS = [
   "Environ",
   "Client",
   "Msg",
+  "CommandRaw",
+  "Severity",
 ] as const satisfies readonly (keyof GideonEvent)[]
 
 /** Joins field values; the separator can't occur in a normalised query, so no match spans two fields. */
@@ -66,7 +68,8 @@ export function haystackOf(e: GideonEvent): string {
       const v = e[f]
       if (typeof v === "string" && v) parts.push(v)
     }
-    parts.push(...values(e.HeadersMap), ...values(e.Metadata))
+    // Artifact: hashes, MIME type and source; ArtifactURLs: an array, whose values are its URLs.
+    parts.push(...values(e.HeadersMap), ...values(e.Metadata), ...values(e.Artifact), ...values(e.ArtifactURLs))
     h = parts.join(SEP).toLowerCase()
     haystacks.set(e, h)
   }

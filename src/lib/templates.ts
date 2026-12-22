@@ -86,6 +86,32 @@ export const TEMPLATES: Record<string, { label: string; file: string; config: Se
       deadlineTimeoutSeconds: 60,
     },
   },
+  ftp: {
+    label: "FTP",
+    file: "ftp-2121.yaml",
+    config: {
+      apiVersion: "v1",
+      protocol: "ftp",
+      address: ":2121",
+      description: "FTP backup server",
+      serverVersion: "(vsFTPd 3.0.5)",
+      passwordRegex: "^(admin|backup|password|123456|ftp|root|test)$",
+      deadlineTimeoutSeconds: 600,
+      commands: [
+        { regex: "^RETR /(backups|config)/", name: "sensitive-download", severity: "high" },
+        { regex: "^(STOR|APPE|STOU)", name: "upload", severity: "high" },
+      ],
+      ftp: {
+        anonymous: true,
+        passivePorts: "50000-50019",
+        files: [
+          { path: "/README.txt", content: "Backup and web staging server.\n" },
+          { path: "/backups/db_shop.sql.gz", size: 48211904 },
+          { path: "/incoming", directory: true },
+        ],
+      },
+    },
+  },
   mcp: {
     label: "MCP · 工具蜜罐",
     file: "mcp-8000.yaml",

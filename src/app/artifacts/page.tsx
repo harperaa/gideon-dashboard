@@ -1,0 +1,203 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
+import { ArtifactFlags, ShortHash } from "@/components/artifacts"
+import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { PageHeader } from "@/components/page-header"
+import { Printable } from "@/components/printable"
+import { ProtocolBadge } from "@/components/protocol-badge"
+import { RangeTabs } from "@/components/range-tabs"
+import { useSearchQuery } from "@/components/search"
+import { SortHeader } from "@/components/sortable"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useLocale, useT } from "@/components/i18n"
+import { ARTIFACT_DEFAULT_SORT, ARTIFACT_SORT_TYPES, artifactOf, artifactSize, type ArtifactSortKey } from "@/lib/artifacts"
+import { useApi } from "@/lib/fetcher"
+import { relTime } from "@/lib/format"
+import { kindOf, protocolColor } from "@/lib/protocols"
+import { nextSort, type Sort } from "@/lib/sort"
+import type { GideonEvent } from "@/lib/types"
+
+interface ArtifactsResponse {
+  source: "log" | "demo"
+  total: number // -1 on pages after the first
+  items: GideonEvent[]
+  nextCursor: string | null
+  sortWindow?: number
+}
+
+const RANGES = [
+  { value: "1h", label: "1 小时" },
+  { value: "24h", label: "24 小时" },
+  { value: "7d", label: "7 天" },
+  { value: "30d", label: "30 天" },
+  { value: "all", label: "全部" },
+]
+const COLUMNS = 9
+const PAGE_SIZE = 50
+
+/** Files captured from HTTP requests, uploads and sessions. */
+function ArtifactsView() {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const q = useSearchQuery()
+  const dt = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }), [locale])
+  const [range, setRange] = useState("7d")
+  const [sort, setSort] = useState<Sort>(ARTIFACT_DEFAULT_SORT)
+  // cursors[i] loads page i (page 0 has none); any change of view returns to the first page.
+  const [cursors, setCursors] = useState<string[]>([""])
+  const page = cursors.length - 1
+  const [seenQ, setSeenQ] = useState(q)
+  if (q !== seenQ) {
+    setSeenQ(q)
+    setCursors([""])
+  }
+
+  const params = new URLSearchParams({ range, sort: sort.key, dir: sort.dir, cursor: cursors[page], pageSize: String(PAGE_SIZE), ...(q ? { q } : {}) })
+  const { data, error, loading, reload } = useApi<ArtifactsResponse>(`/api/artifacts?${params}`, page === 0 ? 15_000 : 0)
+  // Only the first page has the totals; later pages keep them.
+  const [totals, setTotals] = useState<{ total: number; window: number | null }>({ total: 0, window: null })
+  if (data && data.total >= 0 && (data.total !== totals.total || (data.sortWindow ?? null) !== totals.window)) {
+    setTotals({ total: data.total, window: data.sortWindow ?? null })
+  }
+
+  const onSort = (key: string) => {
+    if (!Object.hasOwn(ARTIFACT_SORT_TYPES, key)) return
+    setSort(nextSort(sort, key, ARTIFACT_SORT_TYPES[key as ArtifactSortKey]))
+    setCursors([""])
+  }
+  const head = (key: ArtifactSortKey, label: string, className?: string, align?: "right") => (
+    <SortHeader column={key} sort={sort} onSort={onSort} className={className} align={align}>
+      {t(label)}
+    </SortHeader>
+  )
+
+  return (
+    <>
+      <PageHeader title={t("捕获文件")} description={data ? t("共 {n} 个捕获文件", { n: totals.total.toLocaleString(locale) }) : t("加载中…")}>
+        {data?.source === "demo" && <Badge variant="secondary">{t("演示数据")}</Badge>}
+        <Button variant="outline" size="icon" onClick={reload} aria-label={t("刷新")}>
+          <RefreshCwIcon className={loading ? "animate-spin" : ""} />
+        </Button>
+      </PageHeader>
+
+      <div className="flex flex-col gap-3 p-4 md:p-6">
+        <div>
+          <RangeTabs
+            value={range}
+            onChange={(v) => {
+              setRange(v)
+              setCursors([""])
+            }}
+            options={RANGES}
+          />
+        </div>
+        {error && <p className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow className="bg-muted/40 hover:bg-muted/40">
+                {head("time", "时间", "w-28")}
+                {head("protocol", "协议", "hidden w-24 sm:table-cell")}
+                {head("ip", "来源 IP", "w-36")}
+                {head("origin", "捕获方式", "hidden md:table-cell")}
+                {head("mime", "文件类型", "hidden sm:table-cell")}
+                {head("size", "大小", undefined, "right")}
+                {head("sha256", "SHA256")}
+                <TableHead className="hidden lg:table-cell">{t("状态")}</TableHead>
+                {head("service", "服务", "hidden xl:table-cell")}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!data &&
+                !error &&
+                Array.from({ length: 8 }, (_, i) => (
+                  <TableRow key={`sk-${i}`}>
+                    <TableCell colSpan={COLUMNS}>
+                      <Skeleton className="h-5" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              {data?.items.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={COLUMNS} className="h-24 text-center text-muted-foreground">
+                    {t("没有捕获文件")}
+                  </TableCell>
+                </TableRow>
+              )}
+              {data?.items.map((e, i) => {
+                const a = artifactOf(e)
+                return (
+                  <TableRow key={`${e.ID}-${a?.sha256}-${i}`} className="cursor-pointer" onClick={() => drill.openEvent(e)}>
+                    <TableCell className="relative text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
+                      <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
+                      {relTime(e.DateTime, locale)}
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={kindOf(e)} /></TableCell>
+                    <TableCell className="font-mono text-xs">
+                      <button
+                        type="button"
+                        className="hover:text-chart-1 hover:underline"
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          drill.openIp(e.SourceIp)
+                        }}
+                      >
+                        {e.SourceIp}
+                      </button>
+                    </TableCell>
+                    <TableCell className="hidden font-mono text-xs md:table-cell"><Printable text={a?.source || "–"} /></TableCell>
+                    <TableCell className="hidden max-w-48 truncate font-mono text-xs sm:table-cell"><Printable text={a?.mimeType || "–"} /></TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{(a && artifactSize(a.size)) || "–"}</TableCell>
+                    <TableCell>{a ? <ShortHash value={a.sha256} /> : "–"}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      <div className="flex gap-1">{a && <ArtifactFlags artifact={a} />}</div>
+                    </TableCell>
+                    <TableCell className="hidden max-w-48 truncate text-xs text-muted-foreground xl:table-cell">
+                      <Printable text={e.Description} />
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
+          {totals.window !== null && (
+            <span className="mr-auto text-xs">{t("排序仅覆盖最新的 {n} 条匹配事件", { n: totals.window.toLocaleString(locale) })}</span>
+          )}
+          {t("第 {page} / {pages} 页", {
+            page: page + 1,
+            pages: Math.max(1, Math.ceil(Math.min(totals.total, totals.window ?? totals.total) / PAGE_SIZE)).toLocaleString(locale),
+          })}
+          <Button variant="outline" size="icon-sm" disabled={page === 0} onClick={() => setCursors((c) => c.slice(0, -1))} aria-label={t("上一页")}>
+            <ChevronLeftIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            disabled={!data?.nextCursor || loading}
+            onClick={() => data?.nextCursor && setCursors((c) => [...c, data.nextCursor!])}
+            aria-label={t("下一页")}
+          >
+            <ChevronRightIcon />
+          </Button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+export default function ArtifactsPage() {
+  return (
+    <DrillProvider>
+      <ArtifactsView />
+    </DrillProvider>
+  )
+}

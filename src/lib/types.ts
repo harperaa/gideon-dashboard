@@ -1,7 +1,7 @@
 // Types mirror gideon's internal/parser/configurations_parser.go and
 // internal/tracer/tracer.go so the YAML we write is read back unchanged.
 
-export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet"] as const
+export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet", "ftp"] as const
 export type Protocol = (typeof PROTOCOLS)[number]
 
 /** The core sections the dashboard edits through its form. */
@@ -128,6 +128,13 @@ export interface GideonEvent {
   TLSServerName: string
   Handler: string
   Metadata?: Record<string, string>
+  Severity?: string
+  /** The command as received, when it differs from `Command`. */
+  CommandRaw?: string
+  /** A captured file. Unchecked JSON: read it with artifactOf (lib/artifacts). */
+  Artifact?: unknown
+  /** Download URLs found in the command. Unchecked, attacker-controlled: read with artifactUrls. */
+  ArtifactURLs?: unknown
   /**
    * Derived by the dashboard, never in the log: the protocol kind, e.g. "SSH" or
    * "SSH-LLM" when the event's service is backed by the LLM plugin.
@@ -226,6 +233,8 @@ export interface IpProfile {
   /** Daily event counts across the profile window, oldest first. */
   daily: { t: number; count: number }[]
   recent: GideonEvent[]
+  /** Newest events with a captured file. */
+  artifacts?: GideonEvent[]
 }
 
 export interface SessionDetail {
