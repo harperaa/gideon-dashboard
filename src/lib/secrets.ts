@@ -5,6 +5,9 @@ import type { SecretStatus } from "@/lib/types"
 /** Stands in for a literal secret in the YAML text sent to the browser. */
 export const REDACTED = "<redacted>"
 
+/** A URL with userinfo, or with a key or token in its query. */
+export const SECRET_URL = /[a-z][\w+.-]*:\/\/\S*@|[a-z][\w+.-]*:\/\/\S*[?&][^=&\s]*(token|secret|passw|key|signature)[^=&\s]*=[^&\s]/i
+
 /** Only a bare reference: "${VAR:-default}" carries a literal default. */
 const ENV_REF = /^\$\{([A-Za-z_]\w*)\}$/
 

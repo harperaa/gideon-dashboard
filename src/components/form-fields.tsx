@@ -75,6 +75,7 @@ export function NumberField(props: {
   label: string
   yamlKey?: string
   hint?: React.ReactNode
+  error?: string | null
   value: number | undefined
   onChange: (v: number | undefined) => void
   placeholder?: string
@@ -87,6 +88,7 @@ export function NumberField(props: {
           id={id}
           type="number"
           inputMode="numeric"
+          aria-invalid={!!props.error}
           value={props.value ?? ""}
           placeholder={props.placeholder}
           onChange={(e) => props.onChange(e.target.value === "" ? undefined : Number(e.target.value))}
@@ -100,6 +102,7 @@ export function TextAreaField(props: {
   label: string
   yamlKey?: string
   hint?: React.ReactNode
+  error?: string | null
   value: string | undefined
   onChange: (v: string | undefined) => void
   placeholder?: string
@@ -114,6 +117,7 @@ export function TextAreaField(props: {
           id={id}
           disabled={props.disabled}
           rows={props.rows ?? 4}
+          aria-invalid={!!props.error}
           value={props.value ?? ""}
           placeholder={props.placeholder}
           onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
@@ -129,6 +133,7 @@ export function LinesField(props: {
   label: string
   yamlKey?: string
   hint?: React.ReactNode
+  error?: string | null
   value: string[] | undefined
   onChange: (v: string[] | undefined) => void
   placeholder?: string
@@ -175,14 +180,17 @@ export function SwitchField({
   )
 }
 
-/** Read-only line for a secret of gideon.yaml: where it is set, never its value. */
-export function SecretField({ label, yamlKey, status }: { label: string; yamlKey: string; status: SecretStatus | undefined }) {
+/**
+ * Read-only line for a secret: where it is set, never its value. "server" is for one
+ * the dashboard can't look up.
+ */
+export function SecretField({ label, yamlKey, status }: { label: string; yamlKey: string; status: SecretStatus | "server" | undefined }) {
   const t = useT()
-  const text = !status?.set
-    ? t("未设置")
-    : status.source === "env"
-      ? t("通过环境变量 {var} 设置", { var: `\${${status.var}}` })
-      : t("已在配置文件中设置（隐藏）")
+  let text = t("未设置")
+  if (status === "server") text = t("在服务器上配置")
+  else if (status?.set) {
+    text = status.source === "env" ? t("通过环境变量 {var} 设置", { var: `\${${status.var}}` }) : t("已在配置文件中设置（隐藏）")
+  }
   return (
     <div className="grid gap-1.5">
       <div className="flex items-baseline gap-2 text-sm font-medium">

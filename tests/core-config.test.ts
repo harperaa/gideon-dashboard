@@ -106,6 +106,33 @@ describe("core config merge", () => {
     expect(saved["extra-top-level"]).toBe("kept")
   })
 
+  it("keeps unknown keys inside a managed section, but not a setting cleared in the form", async () => {
+    const { config } = await load({})
+    const disk = {
+      core: {
+        logging: { debug: false, format: "json" },
+        analyst: { enabled: true, model: "example", future: 1, chat: { enabled: true, requestsPerMinute: 5, extra: "x" } },
+        detonation: { enabled: false, auto: { mimeTypes: ["text/x-shellscript"] } },
+      },
+    }
+    const merged = config.mergeCore({ core: { analyst: { enabled: true, chat: { enabled: false } }, detonation: { enabled: true } } }, disk)
+    expect(merged.core.analyst).toEqual({ enabled: true, future: 1, chat: { enabled: false, extra: "x" } })
+    // A subsection that was not submitted at all is not a cleared one.
+    expect(merged.core.detonation).toEqual({ enabled: true, auto: { mimeTypes: ["text/x-shellscript"] } })
+    expect(merged.core.logging).toMatchObject({ format: "json" })
+    expect(config.mergeCore({ core: null }, disk).core.analyst).toEqual(disk.core.analyst)
+  })
+
+  it("refuses to save what gideon would reject, and leaves the file alone", async () => {
+    const file = path.join(dir, "invalid.yaml")
+    await fs.writeFile(file, CORE_WITH_EXTRAS)
+    const { config } = await load({ GIDEON_CORE_CONFIG: file })
+    const core = { artifacts: { enabled: true, queueSize: 10_001 } }
+    await expect(config.writeCore({ config: { core } as never })).rejects.toThrow(/core\.artifacts\.queueSize.*10000/)
+    await expect(config.writeCore({ raw: YAML.stringify({ core }) })).rejects.toThrow(/core\.artifacts\.queueSize/)
+    expect(await fs.readFile(file, "utf8")).toBe(CORE_WITH_EXTRAS)
+  })
+
   it("round-trips the full config returned by readCore unchanged", async () => {
     const file = path.join(dir, "roundtrip.yaml")
     await fs.writeFile(file, CORE_WITH_EXTRAS)

@@ -18,8 +18,16 @@ export interface CoreSections {
   tracings: {
     /** `uri` is a secret: a string on the server, its status in the browser. */
     "rabbit-mq": { enabled: boolean; uri: string | SecretStatus }
+    /** This and the optional sections below are described by CORE_FORM (lib/core-fields). */
+    liveEvents?: Record<string, unknown>
   }
   prometheus: { enabled: boolean; path: string; port: string }
+  artifacts?: Record<string, unknown>
+  analyst?: Record<string, unknown>
+  enrichment?: Record<string, unknown>
+  detonation?: Record<string, unknown>
+  "gideon-cloud"?: Record<string, unknown>
+  "mcp-deploy"?: Record<string, unknown>
 }
 
 /**
