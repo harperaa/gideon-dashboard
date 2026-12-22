@@ -69,15 +69,26 @@ export function addressError(addr: string | undefined, t: T = zh): string | null
   return Number(m[1]) >= 1 && Number(m[1]) <= 65535 ? null : t("端口必须在 1 到 65535 之间")
 }
 
+function portRange(v: unknown): [first: number, last: number] | null {
+  const m = /^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$/.exec(String(v))
+  return m && [Number(m[1]), Number(m[2] ?? m[1])]
+}
+
 /** An inclusive range from port 1024 with at most 1,000 ports, or a single port. */
 export function passivePortsError(v: string | undefined, t: T = zh): string | null {
   if (!v) return null
-  const m = /^\s*(\d{1,5})\s*(?:-\s*(\d{1,5})\s*)?$/.exec(String(v))
-  if (!m) return t("格式应为 50000-50019")
-  const first = Number(m[1])
-  const last = Number(m[2] ?? m[1])
+  const range = portRange(v)
+  if (!range) return t("格式应为 50000-50019")
+  const [first, last] = range
   if (first < 1024 || last > 65535 || first > last) return t("必须是 1024 到 65535 之间的升序范围")
   return last - first >= 1000 ? t("最多 1000 个端口") : null
+}
+
+/** gideon refuses an FTP service whose passive ports include the port it listens on. */
+export function ownPortError(config: ServiceConfig, t: T = zh): string | null {
+  const range = config.protocol === "ftp" && portRange(config.ftp?.passivePorts)
+  const port = Number(/:(\d+)$/.exec(String(config.address))?.[1] ?? NaN)
+  return range && port >= range[0] && port <= range[1] ? t("不能包含服务自身的监听端口 {port}", { port }) : null
 }
 
 export function ipv4Error(v: string | undefined, t: T = zh): string | null {
@@ -105,7 +116,7 @@ export function serviceIssues(config: ServiceConfig, t: T = zh): string[] {
     const ftp = config.ftp ?? {}
     if (!ftp.anonymous && !config.passwordRegex) add("passwordRegex", t("未允许匿名登录时必填"))
     add("ftp.userRegex", goRegexError(ftp.userRegex, t))
-    add("ftp.passivePorts", passivePortsError(ftp.passivePorts, t))
+    add("ftp.passivePorts", passivePortsError(ftp.passivePorts, t) ?? ownPortError(config, t))
     add("ftp.passiveAddress", ipv4Error(ftp.passiveAddress, t))
     for (const key of Object.keys(FTP_LIMITS) as (keyof typeof FTP_LIMITS)[]) add(`ftp.${key}`, intError(ftp[key], t))
   }

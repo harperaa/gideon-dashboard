@@ -3,6 +3,7 @@ import path from "node:path"
 import YAML from "yaml"
 import { coreProblems, ENV_ONLY_KEYS, FORM_KEYS, trimLists, type EnvOnlyKey } from "@/lib/core-fields"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
+import { ownPortError } from "@/lib/validate"
 import { docToYaml, serviceToYaml, stringifyOpts } from "@/lib/yaml"
 import { envKeysDefined } from "./env-file"
 import { st } from "./lang"
@@ -257,6 +258,8 @@ export async function writeService(
   const loc = await locate(file)
   if (opts.create && loc) throw new Error(st("{file} 已存在", { file }))
   if (!opts.trusted) {
+    const clash = ownPortError(parsed.config, st)
+    if (clash) throw new Error(`ftp.passivePorts: ${clash}`)
     if (loc) {
       const disk = parseDisk(await fs.readFile(loc.path, "utf8"), file)
       const doc = YAML.parseDocument(content)

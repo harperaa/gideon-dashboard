@@ -86,6 +86,7 @@ const d: Record<string, string> = {
   "格式应为 50000-50019": "Use a range such as 50000-50019",
   "必须是 1024 到 65535 之间的升序范围": "Must be an ascending range within 1024-65535",
   "最多 1000 个端口": "At most 1,000 ports",
+  "不能包含服务自身的监听端口 {port}": "Must not include the service's own port {port}",
   "必须是 IPv4 地址": "Must be an IPv4 address",
   "必须是 low、medium 或 high": "Must be low, medium or high",
 

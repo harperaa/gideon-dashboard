@@ -73,6 +73,23 @@ describe("FTP form", () => {
     type(/ftp\.passivePorts/, "")
     expect(saved().ftp).toEqual({ anonymous: true })
   })
+
+  it("refuses passive ports that include the service's own port", () => {
+    edit({ protocol: "ftp", address: ":50005", ftp: { anonymous: true, passivePorts: "50000-50019" } })
+    const message = "Must not include the service's own port 50005"
+    expect(screen.getByText(message)).toBeTruthy()
+    type(/^Listen address/, ":2121")
+    expect(screen.queryByText(message)).toBeNull()
+
+    const issues = (address: string, passivePorts?: string, protocol = "ftp") => serviceIssues({ protocol, address, ftp: { anonymous: true, passivePorts } })
+    for (const [address, ports] of [[":50000", "50000-50019"], ["0.0.0.0:50019", "50000 - 50019"], ["[::1]:2121", "2121"]]) {
+      expect([address, issues(address, ports)]).toEqual([address, [expect.stringMatching(/^ftp\.passivePorts: /)]])
+    }
+    for (const [address, ports] of [[":49999", "50000-50019"], [":50020", "50000-50019"], [":2121", undefined]] as const) {
+      expect([address, issues(address, ports)]).toEqual([address, []])
+    }
+    expect(issues(":50005", "50000-50019", "tcp")).toEqual([])
+  })
 })
 
 describe("rules and plugins", () => {

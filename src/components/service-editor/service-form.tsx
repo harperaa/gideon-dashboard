@@ -96,7 +96,7 @@ export function ServiceForm({
             error={goRegexError(config.passwordRegex, t) ?? (!config.passwordRegex && !config.ftp?.anonymous ? t("未允许匿名登录时必填") : null)}
             hint={t("匹配成功则放行进入交互会话，否则只记录登录尝试")}
           />
-          <FtpFields ftp={config.ftp ?? {}} onChange={(ftp) => set("ftp", ftp)} />
+          <FtpFields config={config} onChange={(ftp) => set("ftp", ftp)} />
         </Section>
       )}
 

@@ -135,6 +135,22 @@ describe("FTP file tree", () => {
   })
 })
 
+describe("an FTP service on one of its own passive ports", () => {
+  const bad = { protocol: "ftp", address: ":50005", ftp: { anonymous: true, passivePorts: "50000-50019" } }
+
+  it("is refused by every save, and nothing is written", async () => {
+    const { writeService } = await import("@/lib/server/config")
+    const error = /ftp\.passivePorts: .*50005/
+    await expect(writeService("new.yaml", { config: bad }, { create: true })).rejects.toThrow(error)
+    await expect(writeService("ftp.yaml", { config: bad })).rejects.toThrow(error)
+    await expect(writeService("ftp.yaml", { raw: YAML.stringify(bad) })).rejects.toThrow(error)
+    expect(await fs.readdir(services)).toEqual(["ftp.yaml", "http.yaml"])
+    expect(await read("ftp.yaml")).toBe(FTP)
+    await writeService("ftp.yaml", { config: { ...bad, address: ":2121" } })
+    expect(YAML.parse(await read("ftp.yaml")).address).toBe(":2121")
+  })
+})
+
 describe("HTTP responses", () => {
   it("changes only the handlers that were edited", async () => {
     const responses = [
