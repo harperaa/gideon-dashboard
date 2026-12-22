@@ -108,6 +108,39 @@ const d: Record<string, string> = {
   "实时推送": "Pushed live",
   "蜜罐攻击态势，实时更新": "Honeypot attack activity, updated live",
   "{n} 条新事件，点击显示": "{n} new events, click to show",
+
+  // Voice alerts (spoken text is built only from these templates)
+  "语音提醒": "Voice alerts",
+  "已开启": "On",
+  "已静音": "Muted",
+  "启用语音提醒": "Enable voice alerts",
+  "静音": "Mute",
+  "取消静音": "Unmute",
+  "音量": "Volume",
+  "提醒内容": "Alert on",
+  "新会话": "New session",
+  "攻击者开始一个新会话时": "When an attacker starts a new session",
+  "提权尝试": "Privilege escalation attempt",
+  "命令中出现 su、sudo、chmod +s、passwd 等": "Commands with su, sudo, chmod +s, passwd and the like",
+  "文件投放": "File drop",
+  "wget、curl、tftp、scp 等下载命令": "Download commands such as wget, curl, tftp, scp",
+  "测试语音": "Test voice",
+  "实时事件未连接，暂无提醒": "Live events aren't connected, so there's nothing to announce",
+  "用浏览器自带的语音朗读实时事件提醒，只读固定模板，不朗读命令、用户名或 IP。":
+    "Announces live events with the browser's built-in speech. Only fixed phrases are spoken, never commands, usernames or IPs.",
+  "每 5 秒最多播报一次，短时间内的多个事件会合并播报。设置只保存在此浏览器。":
+    "At most one announcement every 5 seconds; bursts are combined. Settings are saved in this browser only.",
+  "此浏览器不支持语音合成": "This browser doesn't support speech synthesis",
+  "{n} 个新会话": "{n} new sessions",
+  "{n} 次提权尝试": "{n} privilege escalation attempts",
+  "{n} 次文件投放尝试": "{n} file drop attempts",
+  "来自{country}的新 {protocol} 会话": "New {protocol} session from {country}",
+  "新的 {protocol} 会话": "New {protocol} session",
+  "来自{country}的新会话": "New session from {country}",
+  "{protocol} 上的提权尝试": "Privilege escalation attempt on {protocol}",
+  "{protocol} 上的文件投放尝试": "File drop attempt on {protocol}",
+  "文件投放尝试": "File drop attempt",
+  "语音提醒测试：新的 {protocol} 会话": "Voice alert test: new {protocol} session",
 }
 
 export default d

@@ -109,6 +109,10 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
 - New events then appear at once in the overview feed, counts and map, and the events table offers an "N new events" bar.
 - The header shows Live / Reconnecting / Off. Whenever the stream isn't connected, pages refresh by polling as before.
 - The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
+- **Voice alerts** (sidebar → Voice alerts, off by default): the browser's built-in speech announces new sessions, privilege escalation attempts and file drops from live events.
+  - Only fixed phrases are spoken (e.g. "New SSH session from Germany"), never commands, usernames or IPs.
+  - At most one announcement every 5 s; bursts are combined.
+  - Nothing is fetched, and the settings stay in the browser's localStorage.
 - For local development, `/api/dev/mock-live/<ok|busy|flaky>` serves synthetic events under `next dev` with `DASHBOARD_DEV_MOCK_LIVE=1` (404 otherwise).
 
 ## Quick start
