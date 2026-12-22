@@ -23,6 +23,7 @@ export const CORE_SECRETS: SecretRules = {
     "core.mcp-deploy.auth-token",
     "core.analyst.apiKey",
     "core.analyst.chat.bearerToken",
+    "core.artifacts.upload.bearerToken",
     "core.detonation.api.bearerToken",
     "core.tracings.liveEvents.bearerToken",
     "core.tracings.rabbit-mq.uri",

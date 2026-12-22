@@ -33,6 +33,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
+  - You can upload a sample of your own to the quarantine when gideon's upload API is set up (see below).
 - **Analyst**: every analysis gideon logged of a session, captured file or sandbox run, with its risk, summary and intent. Sort, filter by kind or search, and open one for its details. A box beside the list takes general questions when the operator chat is set up (see below).
 - **Alerts**:
   - **Rules**: a rule combines conditions, a time window and a threshold.
@@ -141,6 +142,14 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
 - Answers are shown as plain text. They are written by a language model that read attacker input, so treat them with care.
 - For local development, `/api/dev/mock-analyst/<ok|limited|busy|unavailable>` gives canned answers under `next dev` with `DASHBOARD_DEV_MOCK_ANALYST=1` (404 otherwise).
 
+**Sample upload** (optional): when gideon's operator upload API is turned on, set `GIDEON_UPLOAD_URL` (e.g. `http://127.0.0.1:2116`) and `GIDEON_UPLOAD_TOKEN`. The Artifacts page then gets an "Upload sample" button that puts a file in gideon's quarantine and shows its hashes.
+
+- The file is treated as live malware. The dashboard passes the bytes on without writing them to disk, and never previews them.
+- The browser only talks to the dashboard's `/api/artifacts/upload`, behind the dashboard's own auth. The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
+- The size limit is `artifacts.maxArtifactBytes` from `gideon.yaml` (5 MiB by default), but at most 10 MiB, the largest request body the dashboard keeps in memory. An override in gideon's environment isn't seen here; gideon still applies it.
+- Cross-site requests are refused. Each client can upload 6 files per minute, all clients together 10, and two at a time.
+- For local development, `/api/dev/mock-upload/<ok|markup|full|limited|busy|large>` hashes the file and stores nothing, under `next dev` with `DASHBOARD_DEV_MOCK_UPLOAD=1` (404 otherwise).
+
 ## Quick start
 
 Requires Node.js 22+ and pnpm.
@@ -244,6 +253,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_LIVE_EVENTS_TOKEN` | Bearer token for the live event stream (server-side only) | — |
 | `GIDEON_ANALYST_URL` | gideon's operator chat (base URL or `…/analyst/ask`, http or https); empty hides the question box | — |
 | `GIDEON_ANALYST_TOKEN` | Bearer token for the operator chat (server-side only); required with the URL | — |
+| `GIDEON_UPLOAD_URL` | gideon's operator upload API (base URL or `…/artifacts`, http or https); empty hides the upload button | — |
+| `GIDEON_UPLOAD_TOKEN` | Bearer token for the upload API (server-side only); required with the URL | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |

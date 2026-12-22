@@ -18,6 +18,8 @@ interface Case {
   method: "POST" | "PUT" | "PATCH" | "DELETE"
   /** Takes a JSON body (so a non-JSON content type is refused with 415). */
   json: boolean
+  /** The only content type taken instead of JSON. */
+  type?: string
   /** Requests allowed per window before 429, and the body that reaches the limiter. */
   limit?: { n: number; body: unknown }
 }
@@ -27,6 +29,7 @@ const CASES: Case[] = [
   { route: "alerts/test-channel", method: "POST", json: true },
   { route: "alerts/test-rule", method: "POST", json: true },
   { route: "analyst/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
+  { route: "artifacts/upload", method: "POST", json: false, type: "application/octet-stream", limit: { n: 6, body: "" } },
   { route: "config/core", method: "PUT", json: true },
   { route: "config/decoys", method: "POST", json: true },
   { route: "config/persona", method: "PUT", json: true },
@@ -46,8 +49,8 @@ const CASES: Case[] = [
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
 ]
 
-/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts). */
-const EXEMPT = new Set(["dev/mock-llm POST", "dev/mock-analyst/[mode]/analyst/ask POST"])
+/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, upload.test.ts). */
+const EXEMPT = new Set(["dev/mock-llm POST", "dev/mock-analyst/[mode]/analyst/ask POST", "dev/mock-upload/[mode]/artifacts POST"])
 
 const API = path.join(process.cwd(), "src/app/api")
 async function discover(dir = API): Promise<string[]> {
@@ -94,6 +97,8 @@ async function load(c: Case): Promise<Handler> {
     DASHBOARD_DATA_DIR: d,
     GIDEON_ANALYST_URL: "http://127.0.0.1:9",
     GIDEON_ANALYST_TOKEN: "test-token",
+    GIDEON_UPLOAD_URL: "http://127.0.0.1:9",
+    GIDEON_UPLOAD_TOKEN: "test-token",
   }
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   // No route may reach the network in these checks.
@@ -130,7 +135,7 @@ describe("write routes", () => {
     })
   })
 
-  it.each(CASES.filter((c) => c.json))("$method /api/$route refuses a non-JSON body with 415", async (c) => {
+  it.each(CASES.filter((c) => c.json || c.type))("$method /api/$route refuses another content type with 415", async (c) => {
     const handler = await load(c)
     for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x"]) {
       expect((await handler(request(c, { ...SAME, "content-type": type }, "a=1"), ctx)).status).toBe(415)
@@ -142,7 +147,7 @@ describe("write routes", () => {
     const handler = await load(c)
     const statuses: number[] = []
     for (let i = 0; i <= c.limit!.n; i++) {
-      statuses.push((await handler(request(c, { ...SAME, "content-type": "application/json" }, c.limit!.body), ctx)).status)
+      statuses.push((await handler(request(c, { ...SAME, "content-type": c.type ?? "application/json" }, c.limit!.body), ctx)).status)
     }
     expect(statuses.slice(0, -1)).not.toContain(429)
     expect(statuses.at(-1)).toBe(429)

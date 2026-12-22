@@ -19,6 +19,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **捕获文件**：gideon 从 HTTP 请求、上传（SCP、FTP）和内联载荷中捕获的文件，显示哈希、大小和 MIME 类型；可按任意列排序，也可按哈希、类型或来源搜索。
   - 每个文件按 ID 关联到所属的 HTTP 请求或会话，并显示在事件、会话和 IP 详情中。
   - 哈希可一键复制；命令中的下载地址只显示为纯文本，不可点击。
+  - 设置 `GIDEON_UPLOAD_URL` 和 `GIDEON_UPLOAD_TOKEN` 后，可将自己的样本上传到 gideon 的隔离目录。文件被视为活动的恶意软件，不会预览，也不会写入仪表盘的磁盘；大小上限取 `gideon.yaml` 的 `artifacts.maxArtifactBytes`（默认 5 MiB），最多 10 MiB。
 - **分析员**：gideon 记录的会话、捕获文件和沙箱运行分析，显示风险、摘要和意图；可排序、按类型筛选、搜索，点击查看详情。配置了分析员问答后，列表旁可提一般性问题。
 - **告警**：
   - 规则由条件、时间窗口和阈值组成。条件支持等于、包含、正则、非空等，多个条件需全部满足；阈值支持 ≥ > < ≤，可设为「少于」来检测蜜罐停摆。
@@ -180,6 +181,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_LOKI_SELECTOR` | gideon 日志流的选择器 | `{container="gideon"}` |
 | `GIDEON_ANALYST_URL` | gideon 的分析员问答接口（基础地址或 `…/analyst/ask`，http 或 https）；留空则不显示提问框 | — |
 | `GIDEON_ANALYST_TOKEN` | 问答接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
+| `GIDEON_UPLOAD_URL` | gideon 的样本上传接口（基础地址或 `…/artifacts`，http 或 https）；留空则不显示上传按钮 | — |
+| `GIDEON_UPLOAD_TOKEN` | 上传接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic 认证 | — |
 | `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置的存储目录 | `./data` |
 | `DASHBOARD_PUBLIC_URL` | 告警消息里链接的前缀 | — |
