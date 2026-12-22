@@ -1,5 +1,6 @@
 import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
 import { isAnnotation } from "@/lib/analysis"
+import { baitTemplateOf } from "@/lib/bait/types"
 import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 import { isCommand, isCredential, isSessionActivity } from "@/lib/event-facts"
 import { topCredentials } from "./insights-core"
@@ -16,6 +17,8 @@ export type RangeKey = keyof typeof RANGES
 export const TIMELINE_PROTOCOLS = PROTOCOL_KINDS
 
 const HOUR = 3600_000
+/** Bait templates counted at most: the built-in ones and some of the operator's. */
+export const BAIT_READS = 50
 
 export function filterByRange(events: GideonEvent[], range: RangeKey, now = Date.now()) {
   const since = now - RANGES[range].ms
@@ -210,6 +213,7 @@ export function computeStats(
     topUris: top(events.filter((e) => e.Protocol === "HTTP").map((e) => e.RequestURI)),
     topUserAgents: top(events.map((e) => e.UserAgent), 8),
     services: top(events.map((e) => e.Description), 10),
+    baitReads: top(events.map(baitTemplateOf), BAIT_READS),
     extra: extraStats(all, events, range, now, start, timeline.length, geo, topIps),
   }
 }

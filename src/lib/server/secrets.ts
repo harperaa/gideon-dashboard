@@ -24,6 +24,8 @@ export const CORE_SECRETS: SecretRules = {
     "core.analyst.apiKey",
     "core.analyst.chat.bearerToken",
     "core.artifacts.upload.bearerToken",
+    // Whoever knows it can calculate the content of every bait file.
+    "core.bait.seed",
     "core.detonation.api.bearerToken",
     "core.tracings.liveEvents.bearerToken",
     "core.tracings.rabbit-mq.uri",

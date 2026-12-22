@@ -17,6 +17,8 @@ const nextConfig: NextConfig = {
       },
       // The bundled decoy pack (src/lib/decoys), imported as text.
       "*.yaml": { condition: { query: "?raw" }, type: "text" },
+      // The bundled bait templates (src/lib/bait), likewise.
+      "*.tmpl": { condition: { query: "?raw" }, type: "text" },
     },
   },
 };

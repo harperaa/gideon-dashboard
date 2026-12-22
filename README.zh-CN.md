@@ -15,7 +15,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 ### 监控
 
 - **概览**：事件总数、来源 IP、登录尝试、执行命令、交互会话；按协议堆叠的攻击趋势；Top 来源 IP / 用户名 / 密码 / 命令 / HTTP 路径 / User-Agent / 命中服务，点击条目跳转到事件搜索。支持 1h / 24h / 7d / 30d，15 秒自动刷新。统计结果在服务端缓存并后台刷新，页面秒开。
-- **事件日志**：全文搜索，按协议 / 状态 / 时间范围过滤，游标分页；点击行查看完整事件字段。
+- **事件日志**：全文搜索，按协议 / 状态 / 时间范围过滤，游标分页；点击行查看完整事件字段。读取诱饵文件的事件会标出所用的模板。
 - **捕获文件**：gideon 从 HTTP 请求、上传（SCP、FTP）和内联载荷中捕获的文件，显示哈希、大小和 MIME 类型；可按任意列排序，也可按哈希、类型或来源搜索。
   - 每个文件按 ID 关联到所属的 HTTP 请求或会话，并显示在事件、会话和 IP 详情中。
   - 哈希可一键复制；命令中的下载地址只显示为纯文本，不可点击。
@@ -38,6 +38,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 浏览诱饵包（端口、诱饵路径和响应，均以文本显示），并将文件添加为服务。
   - 编辑 FTP 服务的文件树：最多 2000 个条目，单个文件内容最多 64 KiB，合计最多 1 MiB。
   - 编辑 HTTP 服务的响应体，每个最多 256 KiB。
+  - 按类别浏览 gideon 自带的 19 个诱饵模板（以文本显示模板源码，以及最近 7 天内被攻击者读取的次数），并为 FTP 文件或 HTTP 响应选择模板（`bait: <template>`），代替自己填写内容。`core.bait.templatesDirectory` 中自己的模板也可以选择，但只显示名称。未知的名称会被拒绝。
   - 保存时只修改诱饵，文件中的注释和其他设置保持不变；如果诱饵已在服务器上被修改，则不会写入。
 - **服务编辑器**：按协议（SSH / HTTP / TCP / TELNET / FTP / MCP）显示对应表单，可编辑：
   - 响应规则：正则校验、严重级别、排序，HTTP 方法 / 状态码 / 响应头 / 目录迷宫插件
@@ -51,7 +52,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 统一配置所有 LLMHoneypot 服务的 provider、模型、接口地址和限流，内置 OpenAI、DeepSeek、通义千问、Kimi、OpenRouter、Ollama 预设，可测试连接。
   - 保存时原地改写各服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。
   - API Key 可以统一写入 gideon 的 `.env`（`OPEN_AI_SECRET_KEY`），不出现在服务配置文件里。
-- **核心配置**：`gideon.yaml` 的全部 core 配置：日志、Prometheus、RabbitMQ、实时事件流、文件捕获、分析员与问答、IP 信息补充、引爆、Gideon Cloud 和部署工具。保存前按 gideon 的取值范围校验。保存时文件中的其他配置项保持不变。密钥（token、API Key、RabbitMQ URI）不会发送到浏览器：页面只显示是否已设置，保存时始终保留服务器上的值。
+- **核心配置**：`gideon.yaml` 的全部 core 配置：日志、Prometheus、RabbitMQ、实时事件流、文件捕获、分析员与问答、IP 信息补充、引爆、Gideon Cloud 和部署工具。保存前按 gideon 的取值范围校验。保存时文件中的其他配置项保持不变。密钥（token、API Key、诱饵种子、RabbitMQ URI）不会发送到浏览器：页面只显示是否已设置，保存时始终保留服务器上的值。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。
 
 ## 截图
@@ -190,6 +191,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_LANG` | 告警通知和服务端消息的语言：`en` 或 `zh` | `en` |
 | `ALERTS_DISABLED` | 设为 `true` 时关闭告警引擎 | — |
 | `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中的 `OPEN_AI_SECRET_KEY` | — |
+| `GIDEON_BAIT_TEMPLATES_DIRECTORY` | 自己的诱饵模板（`<name>.tmpl`）所在目录，以仪表盘能访问的路径为准；只读取名称 | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）；未设置时按钮不可用 | — |
 | `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志 | — |

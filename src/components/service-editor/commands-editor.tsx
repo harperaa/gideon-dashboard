@@ -26,6 +26,8 @@ const PLUGINS = [
   { value: LLM_PLUGIN, label: "LLMHoneypot (大模型生成)" },
   { value: MAZE_PLUGIN, label: "MazeHoneypot (目录迷宫)" },
 ]
+/** The option for a rule with a bait template; not a possible plugin name. */
+const BAIT = ":bait"
 const SEVERITY_LABELS: Record<(typeof RULE_SEVERITIES)[number], string> = { low: "低", medium: "中", high: "高" }
 
 export function CommandFields({
@@ -46,6 +48,9 @@ export function CommandFields({
   const plugins = PLUGINS.filter((x) => x.value !== MAZE_PLUGIN || isHttp || maze).map((x) => ({ ...x, label: t(x.label) }))
   // A compiled-in plugin the dashboard does not know stays selectable.
   if (cmd.plugin && !plugins.some((x) => x.value === cmd.plugin)) plugins.push({ value: cmd.plugin, label: cmd.plugin })
+  // Templates are chosen on the Decoy Content page; here one can only be kept or replaced.
+  const bait = cmd.bait ? String(cmd.bait) : ""
+  if (bait) plugins.push({ value: BAIT, label: t("诱饵模板：{name}", { name: bait }) })
   const severities = [
     { value: "none", label: t("未分级") },
     ...RULE_SEVERITIES.map((value) => ({ value: value as string, label: `${t(SEVERITY_LABELS[value])} (${value})` })),
@@ -73,10 +78,11 @@ export function CommandFields({
         <div className="grid gap-1.5">
           <Label>{t("响应方式")} <code className="text-[11px] font-normal text-muted-foreground">plugin</code></Label>
           <SimpleSelect
-            value={cmd.plugin ?? "none"}
-            onChange={(v) => set("plugin", v === "none" ? undefined : v)}
+            value={bait ? BAIT : cmd.plugin ?? "none"}
+            onChange={(v) => v !== BAIT && onChange({ ...cmd, plugin: v === "none" ? undefined : v, bait: undefined })}
             options={plugins}
           />
+          {bait && <p className="text-xs text-muted-foreground">{t("使用诱饵模板 {name}。在「诱饵内容」页面更换模板。", { name: bait })}</p>}
           {maze && (
             <p className={cn("text-xs", isHttp ? "text-muted-foreground" : "text-destructive")}>
               {isHttp ? t("自动生成无尽的目录列表；页脚使用上方的服务器版本和主机名") : t("MazeHoneypot 只能用于 HTTP")}
@@ -117,7 +123,7 @@ export function CommandFields({
         </div>
       )}
 
-      {cmd.plugin !== LLM_PLUGIN && !maze && (
+      {cmd.plugin !== LLM_PLUGIN && !maze && !bait && (
         <TextAreaField
           label={isHttp ? t("响应体") : t("响应内容")}
           yamlKey="handler"

@@ -124,10 +124,6 @@ const d: Record<string, string> = {
   "此服务没有响应规则": "This service has no response rules",
   "已修改": "Edited",
   "响应由插件 {plugin} 生成": "The {plugin} plugin generates this response",
-  "生成诱饵文件": "Generate bait files",
-  "尚不可用": "Not available yet",
-  "计划中的功能：由 gideon 生成合成的诱饵文件。需要 gideon 先提供相应接口。":
-    "Planned: gideon generates synthetic bait files. This needs an endpoint in gideon first.",
 
   // its checks
   "必须是文本": "Must be text",

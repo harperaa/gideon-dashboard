@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import DecoysPage from "@/app/decoys/page"
 import { SidebarProvider } from "@/components/ui/sidebar"
+import { BAIT_TEMPLATES } from "@/lib/bait"
 import { DECOYS, decoyList } from "@/lib/decoys"
 import type { ServiceConfig, ServiceFile } from "@/lib/types"
 
@@ -42,7 +43,9 @@ beforeEach(() => {
         ? { file: one[1], source: DECOYS.get(one[1])!.source, config: DECOYS.get(one[1])!.config }
         : url === "/api/config/decoys"
           ? init?.body ? { written: [] } : { decoys: decoyList() }
-          : url === "/api/config/services" ? { services } : {}
+          : url === "/api/config/services"
+            ? { services }
+            : url === "/api/config/bait" ? { templates: [...BAIT_TEMPLATES.values()], operator: ["own-notes"], directory: "ok", seed: true } : {}
       return new Response(JSON.stringify(body))
     }),
   )
@@ -70,11 +73,14 @@ it("shows a decoy as text and adds it through the confirmation dialog", async ()
   await waitFor(() => expect(sent).toEqual([{ url: "/api/config/decoys", body: { files: ["http-3000-grafana.yaml"], overwrite: [] } }]))
 })
 
-it("warns about real credentials and marks the generator as unavailable", () => {
+it("warns about real credentials and lists the bait templates by category", async () => {
   expect(screen.getByText(/never real credentials/)).toBeTruthy()
-  const box = within(screen.getByRole("region", { name: "Generate bait files" }))
-  expect(box.getByText("Not available yet")).toBeTruthy()
-  expect(box.queryByRole("button")).toBeNull()
+  tab("Bait templates")
+  const documents = within(await screen.findByRole("region", { name: "Documents" }))
+  expect(documents.getAllByRole("button").map((b) => b.querySelector("code")!.textContent)).toEqual([
+    "passwords", "salaries-csv", "finance-report", "employee-directory",
+  ])
+  expect(within(screen.getByRole("region", { name: "Your own templates" })).getByText("own-notes")).toBeTruthy()
 })
 
 it("edits the FTP tree, blocks invalid entries and keeps the draft across tabs", async () => {

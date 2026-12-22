@@ -626,6 +626,10 @@ function ftpVisit(a, t) {
     cmd("PASV", "227 Entering Passive Mode")
     cmd("LIST /", "226 Directory send OK.", { Metadata: { ftp_path: "/", ftp_bytes: "254" } })
     if (chance(0.5)) cmd("RETR /backups/db_shop.sql.gz", "226 Transfer complete.", { CommandRaw: "RETR db_shop.sql.gz", Handler: "sensitive-download", Severity: "high", Metadata: { ftp_path: "/backups/db_shop.sql.gz", ftp_bytes: "48211904" } })
+    if (chance(0.4)) {
+      const [path, bait_template] = pick([["/config/.env", "env"], ["/backups/dump.sql", "database-dump"], ["/home/passwords.txt", "passwords"]])
+      cmd(`RETR ${path}`, "226 Transfer complete.", { Handler: "sensitive-download", Severity: "high", Metadata: { ftp_path: path, ftp_bytes: String(int(400, 9000)), bait_template } })
+    }
     if (chance(0.2)) cmd("PORT 198,51,100,66,31,144", "500 Illegal PORT command.", { Metadata: { ftp_requested_address: "198.51.100.66:8080" } })
     if (chance(0.55)) {
       const name = pick(["x.sh", "index.php", "arm7", "Photo.scr", "update.tar.gz"])

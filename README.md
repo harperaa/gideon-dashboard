@@ -29,7 +29,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - It matches literal text, ignoring case, in IPs, Host header, TLS server name, User-Agent, username, password, command, path, protocol, service, headers, country and ASN/organisation.
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
-- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event.
+- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
@@ -67,6 +67,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Browse the decoy pack (ports, bait paths and responses, shown as text) and add a file as a service.
   - Edit the file tree of an FTP service: at most 2,000 entries, 64 KiB of content per file and 1 MiB per tree.
   - Edit the response bodies of an HTTP service, up to 256 KiB each.
+  - Browse gideon's 19 bait templates by category (their source, shown as text, and how often attackers read each one in the last 7 days), and choose one for an FTP file or an HTTP response (`bait: <template>`) instead of writing the content. Your own templates in `core.bait.templatesDirectory` are offered too, by name only. Unknown names are refused.
   - Saving changes only the bait. Comments and all other settings of the file are kept, and nothing is written if the bait changed on the server in the meantime.
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
@@ -81,7 +82,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.
   - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
   - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
-- **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
+- **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)).
 
 ## Screenshots
@@ -262,6 +263,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |
 | `ALERTS_DISABLED` | Set to `true` to turn off the alert engine | — |
 | `GIDEON_ENV_FILE` | gideon's `.env`; when set, the LLM API key is written there as `OPEN_AI_SECRET_KEY` | — |
+| `GIDEON_BAIT_TEMPLATES_DIRECTORY` | Directory of your own bait templates (`<name>.tmpl`), as the dashboard sees it; only the names are read | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
 | `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log | — |

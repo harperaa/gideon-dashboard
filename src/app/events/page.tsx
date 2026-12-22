@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { EnrichmentLine } from "@/components/analysis"
+import { BaitBadge } from "@/components/bait-badge"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { enrichmentOf, enrichmentSummary } from "@/lib/analysis"
 import { useLive, useLiveEvents } from "@/components/live"
@@ -356,7 +357,10 @@ function EventsView() {
                     </TableCell>
                     <BytesCell bytes={data.bytes?.[i]} session={inSession && !!e.ID} />
                     <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e))}>
-                      <Printable text={summary(e)} />
+                      <span className="flex items-center gap-2">
+                        <span className="truncate"><Printable text={summary(e)} /></span>
+                        <BaitBadge event={e} />
+                      </span>
                     </TableCell>
                     <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>
                   </TableRow>

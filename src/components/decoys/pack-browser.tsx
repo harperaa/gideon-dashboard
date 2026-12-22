@@ -152,7 +152,7 @@ function Rule({ command: c, fallback }: { command: Command; fallback?: boolean }
 }
 
 /** Bait is shown as text only, never rendered. */
-function Bait({ text, dim }: { text: string; dim?: boolean }) {
+export function Bait({ text, dim }: { text: string; dim?: boolean }) {
   return (
     <pre className={`max-h-60 overflow-auto rounded-md bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap ${dim ? "text-muted-foreground" : ""}`}>
       <Printable text={text} multiline />
