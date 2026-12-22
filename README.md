@@ -103,6 +103,14 @@ Event analytics can come from either of two sources:
 
 If neither source has any events, the dashboard shows **demo data**, flagged in the page header.
 
+**Live events** (optional): when gideon's live event stream is turned on, set `GIDEON_LIVE_EVENTS_URL` (e.g. `http://127.0.0.1:2113`) and `GIDEON_LIVE_EVENTS_TOKEN`.
+
+- The dashboard keeps **one** connection to gideon and shares it with every browser (gideon allows 16 clients). Browsers read it from `/api/live`, behind the dashboard's own auth.
+- New events then appear at once in the overview feed, counts and map, and the events table offers an "N new events" bar.
+- The header shows Live / Reconnecting / Off. Whenever the stream isn't connected, pages refresh by polling as before.
+- The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
+- For local development, `/api/dev/mock-live/<ok|busy|flaky>` serves synthetic events under `next dev` with `DASHBOARD_DEV_MOCK_LIVE=1` (404 otherwise).
+
 ## Quick start
 
 Requires Node.js 22+ and pnpm.
@@ -202,6 +210,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
 | `GIDEON_LOKI_URL` | Loki URL; when set, Loki is used as the data source | — |
 | `GIDEON_LOKI_SELECTOR` | Stream selector for gideon's logs | `{container="gideon"}` |
+| `GIDEON_LIVE_EVENTS_URL` | gideon's live event stream (base URL or `…/events`, http or https); empty turns live events off | — |
+| `GIDEON_LIVE_EVENTS_TOKEN` | Bearer token for the live event stream (server-side only) | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |

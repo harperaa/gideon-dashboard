@@ -2,8 +2,10 @@
 
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { useLive, useLiveEvents } from "@/components/live"
+import { liveViewMatcher } from "@/lib/live"
 import { ReplayIcon } from "@/components/drill/replay-icon"
 import { SortHeader } from "@/components/sortable"
 import { EVENT_DEFAULT_SORT, EVENT_SORT_TYPES, eventSummary, eventsPageSearch, parseEventSort, sortParams, type EventSortKey } from "@/lib/event-sort"
@@ -194,8 +196,19 @@ function EventsView() {
 
   // withStats: per-session turns (replay badge) and bytes (Bytes column), which only this table shows.
   const url = `/api/events?${new URLSearchParams({ ...query, ...(q ? { q } : {}), cursor: cursors[page], pageSize: "50", withStats: "1" })}`
-  // Only the first page live-refreshes; later pages would shift under the reader.
-  const { data, error, loading, reload } = useApi<EventsResponse>(url, page === 0 ? 15_000 : 0)
+  // Only the first page live-refreshes; later pages would shift under the reader. While live
+  // events stream, nothing shifts: new matches are counted and merged in on request instead.
+  const live = useLive()
+  const { data, error, loading, reload } = useApi<EventsResponse>(url, page === 0 && !live ? 15_000 : 0)
+  // Live events that match this view (search, filters) since the table last loaded.
+  const [unseen, setUnseen] = useState<{ data: unknown; n: number }>({ data, n: 0 })
+  if (unseen.data !== data) setUnseen({ data, n: 0 })
+  const matchesView = useMemo(() => liveViewMatcher(query), [query])
+  useLiveEvents((e) => {
+    if (matchesView(e)) setUnseen((u) => ({ ...u, n: u.n + 1 }))
+  })
+  // Reloading the first page merges them in, in the table's own sort order.
+  const showUnseen = () => (page === 0 ? reload() : setCursors([""]))
   // Later pages report total=-1; keep the first page's count (state adjusted during render).
   const [total, setTotal] = useState(0)
   if (data && data.total >= 0 && data.total !== total) setTotal(data.total)
@@ -249,6 +262,19 @@ function EventsView() {
 
         {error && <p className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
         {hist && hist.counts.length > 1 && <EventsHistogram hist={hist} onPick={pickSlice} />}
+        <div aria-live="polite" className="empty:hidden">
+          {unseen.n > 0 && (
+            <button
+              type="button"
+              onClick={showUnseen}
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-chart-3/40 bg-chart-3/10 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-chart-3/20 disabled:opacity-60"
+            >
+              <ArrowUpIcon className="size-3.5" />
+              {t("{n} 条新事件，点击显示", { n: unseen.n.toLocaleString(locale) })}
+            </button>
+          )}
+        </div>
         <div className="overflow-hidden rounded-xl border bg-card">
           <Table>
             <TableHeader>

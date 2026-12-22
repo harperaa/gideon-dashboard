@@ -1,3 +1,4 @@
+import { LiveIndicator } from "@/components/live"
 import { SearchBar, SearchChip } from "@/components/search"
 import { Separator } from "@/components/ui/separator"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -12,6 +13,7 @@ export function PageHeader({ title, description, children }: { title: string; de
           <h1 className="truncate text-sm font-semibold">{title}</h1>
           {description && <p className="truncate text-xs text-muted-foreground">{description}</p>}
         </div>
+        <LiveIndicator />
         <SearchBar />
         <div className="flex items-center gap-2">{children}</div>
       </div>

@@ -1,5 +1,6 @@
 import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
 import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
+import { isCommand, isCredential, isSessionActivity } from "@/lib/event-facts"
 import { topCredentials } from "./insights-core"
 
 export const RANGES = {
@@ -29,9 +30,7 @@ function top(values: Iterable<string>, n = 10): Counted[] {
     .map(([key, count]) => ({ key, count }))
 }
 
-const isCredential = (e: GideonEvent) => !!(e.Password || (e.User && e.Protocol !== "HTTP" && !e.Command))
-const isCommand = (e: GideonEvent) => !!(e.Command && e.Protocol !== "HTTP")
-const isSessionEvent = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction"
+const isSessionEvent = isSessionActivity
 
 function totalsOf(events: GideonEvent[]): Record<TotalsKey, number> {
   const ips = new Set<string>()
