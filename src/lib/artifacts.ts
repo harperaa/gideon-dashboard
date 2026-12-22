@@ -3,6 +3,7 @@
 //
 // File names, types and URLs are attacker-controlled: they are only ever shown as text,
 // never as links, and hashes are never sent to a lookup service.
+import { isAnnotation } from "@/lib/analysis"
 import type { GideonEvent } from "@/lib/types"
 import { kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
@@ -30,9 +31,14 @@ const KNOWN = new Set(["SHA256", "MD5", "SSDeep", "Size", "MimeType", "Source", 
 const str = (v: unknown) => (typeof v === "string" ? v : "")
 const bool = (v: unknown) => (typeof v === "boolean" ? v : null)
 
-/** The captured file an event reports, or null (including for a malformed one). */
-export function artifactOf(e: Pick<GideonEvent, "Artifact">): Artifact | null {
-  const a = e.Artifact
+/**
+ * The captured file an event reports, or null (including for a malformed one). An
+ * analysis of a file names it too, but isn't another capture.
+ */
+export const artifactOf = (e: Pick<GideonEvent, "Artifact"> & { Msg?: string }): Artifact | null => (isAnnotation(e) ? null : readArtifact(e.Artifact))
+
+/** An `Artifact` field, checked. */
+export function readArtifact(a: unknown): Artifact | null {
   if (typeof a !== "object" || a === null || Array.isArray(a)) return null
   const r = a as Record<string, unknown>
   if (typeof r.SHA256 !== "string" || !r.SHA256) return null

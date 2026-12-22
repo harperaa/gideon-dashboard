@@ -419,6 +419,81 @@ describe("artifacts and download URLs", () => {
   })
 })
 
+describe("analysis, enrichment and answers", () => {
+  const HOSTILE = `http://192.0.2.1/\u202e\u0007${SCRIPT}`
+  const SHOWN = `http://192.0.2.1/\\u{202e}\\x07${SCRIPT}`
+  const Analysis = {
+    Status: "ok", Summary: SCRIPT, Intent: JS_URL, Risk: ATTR_BREAK, Techniques: ["T1105", JS_URL], IOCs: [HOSTILE],
+    Payloads: [{ Encoding: SCRIPT, Excerpt: HOSTILE, Explanation: JS_URL }], Provider: ATTR_BREAK, Model: SCRIPT, Link: JS_URL,
+  }
+  const Enrichment = { ASN: 64500, ASOrg: SCRIPT, ReverseDNS: [HOSTILE, JS_URL], Reputation: [{ Source: JS_URL, Score: 80, Categories: [SCRIPT] }], Page: JS_URL }
+  const about = (over: Parameters<typeof evilEvent>[0]) => evilEvent({ Status: "Stateless", Command: "", ...over })
+  const context = { analysis: about({ Msg: "Session analysis", Analysis }), enrichment: about({ Msg: "IP enrichment", Enrichment }) }
+  const expectNoAnchors = (root: ParentNode) => {
+    expect(root.querySelectorAll("a, [href], [role=link]")).toHaveLength(0)
+    assertNoLiveMarkup(root)
+  }
+  const slot = (root: ParentNode, name: string) => root.querySelector<HTMLElement>(`[data-slot=${name}]`)
+
+  it("joined values are escaped text without an anchor", async () => {
+    mockApi({ "/api/insights/context": context, "/api/analyst/ask": { enabled: false, ready: false } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ ID: "s-1", SourceIp: "203.0.113.5" })))
+    await waitFor(() => expect(slot(dialog, "analysis")).not.toBeNull())
+    for (const s of [SCRIPT, JS_URL, ATTR_BREAK, "T1105", SHOWN, `Link${JS_URL}`]) expect(slot(dialog, "analysis")!.textContent).toContain(s)
+    for (const s of ["AS64500", SCRIPT, SHOWN, "80 / 100", `Page${JS_URL}`]) expect(slot(dialog, "enrichment")!.textContent).toContain(s)
+    const join = requestedUrls().find((u) => u.pathname === "/api/insights/context")!
+    expect(Object.fromEntries(join.searchParams)).toEqual({ session: "s-1", ip: "203.0.113.5" })
+    expectNoAnchors(dialog)
+    expect(dialog.textContent).not.toContain("Ask the analyst") // off: hidden
+  })
+
+  it("an analysis event shows its own values, and malformed ones as raw text", async () => {
+    mockApi({})
+    const dialog = await openDrill((d) => d.openEvent(about({ Msg: "Artifact analysis", ID: "", Protocol: "", SourceIp: "", Analysis, Enrichment: [JS_URL] })))
+    expect(slot(dialog, "analysis")!.textContent).toContain(SCRIPT)
+    expect(slot(dialog, "enrichment")).toBeNull()
+    expect(dialog.textContent).toContain(`"${JS_URL}"`)
+    expectNoAnchors(dialog)
+  })
+
+  it("events table shows an IP's network as text", async () => {
+    const { default: EventsPage } = await import("@/app/events/page")
+    mockApi({ "/api/events": { source: "log", total: 1, items: [evilEvent({ SourceIp: "203.0.113.5" })], nextCursor: null, enrichment: { "203.0.113.5": Enrichment } } })
+    renderPage(<EventsPage />)
+    await waitFor(() => expect(slot(document.body, "enrichment-line")?.textContent).toContain(`AS64500 ${SCRIPT}`))
+    assertNoLiveMarkup(document.body)
+  })
+
+  it("asks through the dashboard's own API and shows answers and errors as text", async () => {
+    mockApi({ "/api/analyst/ask": { enabled: true, ready: true, answer: `${HOSTILE} [x](${JS_URL})`, provider: SCRIPT, model: "m" } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ ID: "req-1", Protocol: "HTTP", Status: "Stateless" })))
+    const box = await within(dialog).findByRole("textbox", { name: "Question" })
+    fireEvent.change(box, { target: { value: " Why? " } })
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ask" }))
+    })
+    await waitFor(() => expect(slot(dialog, "answer")?.textContent).toContain(`${SHOWN} [x](${JS_URL})`))
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls
+    expect(JSON.parse(String(calls.find(([, i]) => i?.method === "POST")![1].body))).toEqual({ question: "Why?", sessionId: "req-1" })
+    expectNoAnchors(dialog)
+
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: SCRIPT, code: "busy", retryAfter: 5 }, { status: 503 })))
+    fireEvent.change(box, { target: { value: "Again" } })
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Ask" }))
+    })
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("The analyst is busy. Try again shortly (try again in 5 s)")
+    expect(box).toHaveProperty("value", "Again") // kept for a retry
+  })
+
+  it("is disabled with a reason when misconfigured", async () => {
+    mockApi({ "/api/analyst/ask": { enabled: true, ready: false } })
+    const dialog = await openDrill((d) => d.openEvent(evilEvent({ ID: "req-1", Protocol: "HTTP", Status: "Stateless" })))
+    expect(await within(dialog).findByRole("textbox", { name: "Question" })).toHaveProperty("disabled", true)
+    expect(dialog.textContent).toContain("The analyst is misconfigured")
+  })
+})
+
 describe("overview page", () => {
   it("renders every top-N panel, the map tooltip and the live feed as text", async () => {
     const { default: Overview } = await import("@/app/page")

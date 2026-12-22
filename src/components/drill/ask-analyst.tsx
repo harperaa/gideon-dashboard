@@ -1,0 +1,125 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { SendIcon } from "lucide-react"
+import { useT } from "@/components/i18n"
+import { Printable } from "@/components/printable"
+import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/textarea"
+import { ASK_ERRORS, byteLength, MAX_QUESTION_BYTES, type AskAnswer, type AskFailure, type AskRequest } from "@/lib/analyst"
+import { useApi } from "@/lib/fetcher"
+import { Section } from "./parts"
+
+interface Turn {
+  question: string
+  answer?: AskAnswer
+  error?: string
+}
+
+/**
+ * Asks gideon's analyst about the open session or captured file, through the dashboard's
+ * own API. Hidden when the analyst isn't set up. Answers come from a model that read
+ * attacker input: plain escaped text, no markdown, no links.
+ */
+export function AskAnalyst({ sessionId, sha256 }: { sessionId?: string; sha256?: string }) {
+  const { data } = useApi<{ enabled: boolean; ready: boolean }>("/api/analyst/ask")
+  if (!data?.enabled) return null
+  return <Chat key={`${sessionId ?? ""}|${sha256 ?? ""}`} about={{ ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }} ready={data.ready} />
+}
+
+function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: boolean }) {
+  const t = useT()
+  const [question, setQuestion] = useState("")
+  const [turns, setTurns] = useState<Turn[]>([])
+  const [busy, setBusy] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
+
+  const text = question.trim()
+  const tooLong = byteLength(text) > MAX_QUESTION_BYTES
+  const canSend = ready && !busy && !!text && !tooLong
+
+  async function send() {
+    if (!canSend) return
+    const ac = new AbortController()
+    pending.current = ac
+    setBusy(true)
+    let turn: Turn
+    try {
+      const res = await fetch("/api/analyst/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        signal: ac.signal,
+        body: JSON.stringify({ question: text, ...about }),
+      })
+      const body: unknown = await res.json().catch(() => null)
+      turn = res.ok ? { question: text, answer: body as AskAnswer } : { question: text, error: failureText(body as Partial<AskFailure> | null) }
+    } catch {
+      turn = { question: text, error: t(ASK_ERRORS.unreachable) }
+    }
+    if (ac.signal.aborted) return // the drawer was closed
+    setTurns((prev) => [...prev, turn])
+    if (turn.answer) setQuestion("")
+    setBusy(false)
+  }
+
+  function failureText(f: Partial<AskFailure> | null) {
+    const message = f?.code && Object.hasOwn(ASK_ERRORS, f.code) ? t(ASK_ERRORS[f.code]) : (f?.error ?? t(ASK_ERRORS.unreachable))
+    return f?.retryAfter ? message + " " + t("（{n} 秒后可重试）", { n: f.retryAfter }) : message
+  }
+
+  return (
+    <Section title={t("询问分析员")}>
+      {turns.length > 0 && (
+        <ol className="space-y-3" aria-live="polite">
+          {turns.map((x, i) => (
+            <li key={i} className="space-y-1.5">
+              <p className="ml-8 rounded-lg bg-muted px-3 py-2 text-sm break-words whitespace-pre-wrap">{x.question}</p>
+              {x.answer ? (
+                <div data-slot="answer" className="mr-8 space-y-1 rounded-lg border px-3 py-2">
+                  <p className="text-sm break-words whitespace-pre-wrap">
+                    <Printable text={x.answer.answer} multiline />
+                  </p>
+                  <p className="font-mono text-[11px] text-muted-foreground">
+                    <Printable text={[x.answer.provider, x.answer.model].filter(Boolean).join(" / ")} />
+                  </p>
+                </div>
+              ) : (
+                <p role="alert" className="text-sm text-destructive">{x.error}</p>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="space-y-2">
+        <Textarea
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void send()
+            }
+          }}
+          disabled={!ready || busy}
+          aria-label={t("问题")}
+          aria-invalid={tooLong}
+          placeholder={t("例如：攻击者想做什么？")}
+        />
+        <div className="flex items-center justify-between gap-3">
+          <p className={`text-xs ${!ready || tooLong ? "text-destructive" : "text-muted-foreground"}`}>
+            {!ready
+              ? t("分析员配置有误，请检查服务端的 GIDEON_ANALYST_URL 和 GIDEON_ANALYST_TOKEN")
+              : tooLong
+                ? t(ASK_ERRORS.too_large)
+                : t("每个问题单独回答，不会记住之前的对话。回答由语言模型生成，可能有误")}
+          </p>
+          <Button type="button" size="sm" disabled={!canSend} onClick={() => void send()}>
+            <SendIcon /> {busy ? t("回答中…") : t("提问")}
+          </Button>
+        </div>
+      </div>
+    </Section>
+  )
+}

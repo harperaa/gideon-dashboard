@@ -1,0 +1,44 @@
+// Operator questions to gideon's analyst: what the browser and /api/analyst/ask exchange.
+
+/** gideon's own limits. */
+export const MAX_QUESTION_BYTES = 4000
+export const MAX_SESSION_ID_BYTES = 128
+export const isSha256 = (v: string) => /^[0-9a-f]{64}$/.test(v)
+
+export const byteLength = (s: string) => new TextEncoder().encode(s).length
+
+export interface AskRequest {
+  question: string
+  sessionId?: string
+  sha256?: string
+}
+
+export interface AskAnswer {
+  /** Plain text written by a model that read attacker input. */
+  answer: string
+  provider: string
+  model: string
+}
+
+/** Why a question got no answer, with the message shown for it. */
+export const ASK_ERRORS = {
+  off: "未配置分析员",
+  invalid: "问题无效",
+  too_large: "问题过长",
+  rate_limited: "提问过于频繁，请稍后再试",
+  busy: "分析员正忙，请稍后再试",
+  unauthorized: "分析员拒绝了访问令牌，请检查 GIDEON_ANALYST_TOKEN",
+  misconfigured: "分析员地址配置有误，请检查 GIDEON_ANALYST_URL",
+  not_found: "分析员没有此会话或文件的记录（可能已过期或尚未分析）",
+  model_failed: "模型不可用或回答无效",
+  unreachable: "无法连接分析员",
+  timeout: "分析员响应超时",
+} as const
+export type AskErrorCode = keyof typeof ASK_ERRORS
+
+export interface AskFailure {
+  error: string
+  code: AskErrorCode
+  /** Seconds. */
+  retryAfter?: number
+}

@@ -3,48 +3,15 @@
 // (see app/api/live). It connects when the first browser subscribes and closes a
 // while after the last one leaves.
 import { parseLiveData, type LiveEvent, type LiveState, type LiveStatus } from "@/lib/live"
+import { endpointConfig, parseRetryAfter, type Endpoint, type EndpointResult } from "../endpoint"
 import { SseParser, type SseMessage } from "./sse"
 
-export interface LiveConfig {
-  /** The stream URL (`<base>/events`). */
-  url: string
-  token: string
-  /** The URL for logs: origin and path only (it never holds credentials). */
-  label: string
-}
-export type LiveConfigResult = { ok: true; config: LiveConfig } | { ok: false; error: string } | null
+export type LiveConfig = Endpoint
+export type LiveConfigResult = EndpointResult
+export { parseRetryAfter }
 
-/**
- * GIDEON_LIVE_EVENTS_URL (base URL, or the full `…/events` URL) and GIDEON_LIVE_EVENTS_TOKEN,
- * server-side only. Empty URL: the feature is off (null). Only http(s), and no
- * credentials, query or fragment in the URL: the token goes in a header.
- */
-export function liveConfig(env: Record<string, string | undefined> = process.env): LiveConfigResult {
-  const raw = env.GIDEON_LIVE_EVENTS_URL?.trim()
-  if (!raw) return null
-  let u: URL
-  try {
-    u = new URL(raw)
-  } catch {
-    return { ok: false, error: "GIDEON_LIVE_EVENTS_URL is not a valid URL" }
-  }
-  // Error messages never repeat the value: it might hold a secret.
-  if (u.protocol !== "http:" && u.protocol !== "https:") return { ok: false, error: "GIDEON_LIVE_EVENTS_URL must be http or https" }
-  if (u.username || u.password) return { ok: false, error: "GIDEON_LIVE_EVENTS_URL must not contain credentials; set GIDEON_LIVE_EVENTS_TOKEN" }
-  if (u.search || u.hash) return { ok: false, error: "GIDEON_LIVE_EVENTS_URL must not have a query or fragment; set GIDEON_LIVE_EVENTS_TOKEN" }
-  const path = u.pathname.replace(/\/+$/, "")
-  u.pathname = path.endsWith("/events") ? path : `${path}/events`
-  return { ok: true, config: { url: u.toString(), token: env.GIDEON_LIVE_EVENTS_TOKEN?.trim() ?? "", label: u.origin + u.pathname } }
-}
-
-/** Retry-After as milliseconds (seconds or an HTTP date), clamped to 1 s – 10 min; null when absent or unreadable. */
-export function parseRetryAfter(v: string | null | undefined, now = Date.now()): number | null {
-  if (!v) return null
-  const s = v.trim()
-  const ms = /^\d+$/.test(s) ? Number(s) * 1000 : Date.parse(s) - now
-  if (!Number.isFinite(ms)) return null
-  return Math.min(600_000, Math.max(1_000, ms))
-}
+/** GIDEON_LIVE_EVENTS_URL (base URL, or the full `…/events` URL) and GIDEON_LIVE_EVENTS_TOKEN. */
+export const liveConfig = (env: Record<string, string | undefined> = process.env): LiveConfigResult => endpointConfig("GIDEON_LIVE_EVENTS", "/events", env)
 
 export interface LiveListener {
   event(e: LiveEvent): void

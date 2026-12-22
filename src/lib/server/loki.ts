@@ -1,4 +1,5 @@
 import type { GideonEvent, Counted, Stats } from "@/lib/types"
+import { ANNOTATION_MSGS } from "@/lib/analysis"
 import { ARTIFACT_MSG } from "@/lib/artifacts"
 import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
 import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
@@ -15,7 +16,8 @@ import { normalizeQuery } from "@/lib/search"
 export const LOKI_URL = gideonEnv("LOKI_URL")?.replace(/\/$/, "")
 const STREAM = gideonEnv("LOKI_SELECTOR") ?? '{container="gideon"}'
 export const SEL = `${STREAM} |= "New Event"`
-const SEL_ALL = SEL
+/** Traffic only: without the events gideon added about other events (see lib/analysis). */
+const SEL_TRAFFIC = `${SEL} !~ \`"Msg":"(${ANNOTATION_MSGS.join("|")})"\``
 
 export type Vector = { metric: Record<string, string>; value: [number, string] }[]
 type Matrix = { metric: Record<string, string>; values: [number, string][] }[]
@@ -83,7 +85,7 @@ async function kindCounts(sel: string, range: string, configured: Set<string>): 
 
 export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<string> | null = null): Promise<Stats> {
   const configured = await llmServiceDescriptions()
-  const SEL = `${SEL_ALL}${searchLineFilter(q, qIps)}`
+  const SEL = `${SEL_TRAFFIC}${searchLineFilter(q, qIps)}`
   const { ms, bucket } = RANGES[range]
   const now = Date.now()
   const step = bucket / 1000

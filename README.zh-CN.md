@@ -170,6 +170,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |
 | `GIDEON_LOKI_URL` | Loki 地址；设置后改用 Loki 数据源 | — |
 | `GIDEON_LOKI_SELECTOR` | gideon 日志流的选择器 | `{container="gideon"}` |
+| `GIDEON_ANALYST_URL` | gideon 的分析员问答接口（基础地址或 `…/analyst/ask`，http 或 https）；留空则不显示提问框 | — |
+| `GIDEON_ANALYST_TOKEN` | 问答接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic 认证 | — |
 | `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置的存储目录 | `./data` |
 | `DASHBOARD_PUBLIC_URL` | 告警消息里链接的前缀 | — |

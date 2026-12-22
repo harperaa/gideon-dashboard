@@ -259,6 +259,13 @@ function stringValues(v: unknown): string[] {
   return out
 }
 
+/** Every string in a nested value, a few levels down. */
+function deepStrings(v: unknown, depth = 5): string[] {
+  if (typeof v === "string") return [v]
+  if (!v || typeof v !== "object" || depth === 0) return []
+  return Object.values(v).flatMap((x) => deepStrings(x, depth - 1))
+}
+
 function headerValues(ev: EventLike, name: string): string[] {
   const map = ev.HeadersMap
   if (!map || typeof map !== "object") return []
@@ -314,6 +321,8 @@ export function buildMatcher(ids: Identifiers): Matcher {
           ...stringValues(ev.HeadersMap),
           ...stringValues(ev.Metadata),
           ...stringValues(ev.ArtifactURLs),
+          ...deepStrings(ev.Analysis),
+          ...deepStrings(ev.Enrichment),
         ]
         if (texts.some((t) => has(t, ids.strings))) hits.push("strings")
       }

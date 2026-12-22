@@ -1,0 +1,202 @@
+"use client"
+
+import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
+import { useT } from "@/components/i18n"
+import { Printable } from "@/components/printable"
+import { Badge } from "@/components/ui/badge"
+import { topScore, type Analysis, type Enrichment } from "@/lib/analysis"
+import { cn } from "cn"
+
+// Analyst output and IP enrichment. All of it was written by a model that read attacker
+// input, or comes from systems an attacker controls (reverse DNS), so it is rendered as
+// escaped text only: no links, not even for technique IDs or indicators.
+
+/** Risk always carries an icon and a label, never colour alone. */
+export function RiskBadge({ risk }: { risk: string }) {
+  const t = useT()
+  if (!risk) return null
+  if (risk === "high")
+    return (
+      <Badge variant="destructive">
+        <ShieldAlertIcon /> {t("高风险")}
+      </Badge>
+    )
+  if (risk === "medium")
+    return (
+      <Badge variant="outline" className="border-amber-500/50 text-amber-600 dark:text-amber-400">
+        <AlertTriangleIcon /> {t("中风险")}
+      </Badge>
+    )
+  return (
+    <Badge variant="secondary">
+      <InfoIcon /> {risk === "low" ? t("低风险") : <Printable text={risk} />}
+    </Badge>
+  )
+}
+
+function Field({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <dt className="text-[11px] text-muted-foreground">{name}</dt>
+      <dd className="min-w-0 text-sm break-words">{children}</dd>
+    </div>
+  )
+}
+
+function Chips({ values }: { values: string[] }) {
+  return (
+    <ul className="flex flex-wrap gap-1">
+      {values.map((v, i) => (
+        <li key={i} className="rounded-md border bg-muted/30 px-1.5 py-0.5 font-mono text-xs break-all">
+          <Printable text={v} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function OtherFields({ fields }: { fields: [string, string][] }) {
+  return fields.map(([k, v]) => (
+    <div key={k} className="flex gap-2 text-xs">
+      <dt className="w-28 shrink-0 font-mono text-[11px] leading-5 break-all text-muted-foreground">
+        <Printable text={k} />
+      </dt>
+      <dd className="min-w-0 flex-1 font-mono leading-5 break-all">
+        <Printable text={v} />
+      </dd>
+    </div>
+  ))
+}
+
+/** What the analyst said about a session, HTTP request or captured file. */
+export function AnalysisView({ analysis: a, className }: { analysis: Analysis; className?: string }) {
+  const t = useT()
+  return (
+    <div data-slot="analysis" className={cn("space-y-3 rounded-lg border bg-muted/30 px-3 py-3", className)}>
+      <div className="flex flex-wrap items-center gap-2">
+        <RiskBadge risk={a.risk} />
+        {!a.ok && <Badge variant="outline">{t("模型分析不可用")}</Badge>}
+        {a.truncated && <Badge variant="outline">{t("输入过长，仅分析了一部分")}</Badge>}
+      </div>
+      {a.summary && (
+        <p className="text-sm break-words whitespace-pre-wrap">
+          <Printable text={a.summary} multiline />
+        </p>
+      )}
+      <dl className="space-y-3">
+        {a.intent && (
+          <Field name={t("意图")}>
+            <Printable text={a.intent} multiline />
+          </Field>
+        )}
+        {a.techniques.length > 0 && (
+          <Field name={t("ATT&CK 技术")}>
+            <Chips values={a.techniques} />
+          </Field>
+        )}
+        {a.iocs.length > 0 && (
+          <Field name={t("威胁指标")}>
+            <Chips values={a.iocs} />
+          </Field>
+        )}
+        {a.payloads.length > 0 && (
+          <Field name={t("解码的载荷")}>
+            <ul className="space-y-2">
+              {a.payloads.map((p, i) => (
+                <li key={i} className="space-y-1">
+                  {p.encoding && (
+                    <Badge variant="secondary" className="font-mono text-[11px]">
+                      <Printable text={p.encoding} />
+                    </Badge>
+                  )}
+                  {p.excerpt && (
+                    <pre className="max-h-48 overflow-auto rounded-md bg-zinc-950 px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap text-zinc-100">
+                      <Printable text={p.excerpt} multiline escapedClassName="text-zinc-500" />
+                    </pre>
+                  )}
+                  {p.explanation && (
+                    <p className="text-xs">
+                      <Printable text={p.explanation} multiline />
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Field>
+        )}
+        <OtherFields fields={a.other} />
+      </dl>
+      <p className="text-[11px] text-muted-foreground">
+        {t("由语言模型生成，可能有误")}
+        {(a.provider || a.model) && (
+          <span className="font-mono">
+            {" · "}
+            <Printable text={[a.provider, a.model].filter(Boolean).join(" / ")} />
+          </span>
+        )}
+      </p>
+    </div>
+  )
+}
+
+const scoreClass = (score: number) => (score >= 75 ? "border-destructive/50 text-destructive" : score >= 25 ? "border-amber-500/50 text-amber-600 dark:text-amber-400" : "")
+
+/** ASN, reverse DNS and reputation of a source IP. */
+export function EnrichmentView({ enrichment: e, className }: { enrichment: Enrichment; className?: string }) {
+  const t = useT()
+  return (
+    <dl data-slot="enrichment" className={cn("space-y-3 rounded-lg border bg-muted/30 px-3 py-3", className)}>
+      {(e.asn || e.asOrg) && (
+        <Field name="ASN">
+          <span className="font-mono text-xs">
+            <Printable text={e.asn} />
+          </span>{" "}
+          <Printable text={e.asOrg} />
+        </Field>
+      )}
+      {e.reverseDns.length > 0 && (
+        <Field name={t("反向 DNS")}>
+          <Chips values={e.reverseDns} />
+        </Field>
+      )}
+      {e.reputation.length > 0 && (
+        <Field name={t("信誉")}>
+          <ul className="space-y-1">
+            {e.reputation.map((r, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-1.5 text-xs">
+                <Printable text={r.source} />
+                {r.score !== null && (
+                  <Badge variant="outline" className={cn("tabular-nums", scoreClass(r.score))}>
+                    {r.score} / 100
+                  </Badge>
+                )}
+                <Chips values={r.categories} />
+              </li>
+            ))}
+          </ul>
+        </Field>
+      )}
+      <OtherFields fields={e.other} />
+    </dl>
+  )
+}
+
+/** One line for a table cell, under the source IP. */
+export function EnrichmentLine({ enrichment: e }: { enrichment: Enrichment }) {
+  const t = useT()
+  const score = topScore(e)
+  const network = [e.asn, e.asOrg].filter(Boolean).join(" ") || e.reverseDns[0] || ""
+  if (!network && score === null) return null
+  return (
+    <span data-slot="enrichment-line" className="flex max-w-40 items-center gap-1 font-sans text-[11px] text-muted-foreground">
+      <span className="truncate">
+        <Printable text={network} />
+      </span>
+      {score !== null && (
+        <span className={cn("shrink-0 rounded border px-1 tabular-nums", scoreClass(score))} title={t("信誉评分（0–100）")}>
+          {score}
+        </span>
+      )}
+    </span>
+  )
+}

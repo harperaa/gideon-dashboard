@@ -11,6 +11,7 @@ import { RankList } from "@/components/overview/bar-list"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useLocale, useT } from "@/components/i18n"
+import { isAnnotation } from "@/lib/analysis"
 import { eventsHref } from "@/lib/filters"
 import type { MapPoint, Stats } from "@/lib/types"
 import { COUNTRY_SHAPES, type CountryShape } from "./world-map"
@@ -208,6 +209,7 @@ function useLivePulses() {
     }
   }, [])
   useLiveEvents((e) => {
+    if (isAnnotation(e.event)) return
     const { lat, lon } = e.geo ?? {}
     if (typeof lat !== "number" || typeof lon !== "number" || !Number.isFinite(lat) || !Number.isFinite(lon)) return
     const [x, y] = project(lon, lat)

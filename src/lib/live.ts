@@ -1,5 +1,6 @@
 // Live events: gideon's event stream relayed to the browser (see lib/server/live).
 // Shared by the server relay and the browser hooks.
+import { isAnnotation } from "@/lib/analysis"
 import { isCommand, isCredential } from "@/lib/event-facts"
 import { eventMatcher, parseFilter } from "@/lib/filters"
 import type { GideonEvent, TotalsKey } from "@/lib/types"
@@ -31,8 +32,8 @@ export interface LiveGeo {
 
 /**
  * One relayed event. `event` holds the fields the dashboard knows, always as their
- * expected types; `extra` passes through any newer fields gideon sends (e.g. analyst
- * output, enrichment) untouched, for later features. The UI renders only known fields,
+ * expected types; `extra` passes through any newer fields gideon sends untouched, for
+ * later features. The UI renders only known fields,
  * as text.
  */
 export interface LiveEvent {
@@ -53,7 +54,7 @@ const STRING_FIELDS = [
 const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw"] as const satisfies readonly (keyof GideonEvent)[]
 const STRING_SET = new Set<string>([...STRING_FIELDS, ...OPTIONAL_STRING_FIELDS])
 /** Known fields that aren't plain strings, and the derived one gideon never sends. */
-const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Kind"])
+const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Kind"])
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
@@ -74,14 +75,15 @@ function headersMap(v: unknown): Record<string, string[]> | undefined {
 /**
  * Validates one stream message: gideon's log line (`{"msg":"New Event","event":{…}}`) or
  * a bare event. Known fields of the wrong type become "" (or are left out); a missing
- * or unreadable DateTime or Protocol rejects the event. Other event fields go to `extra`.
+ * or unreadable DateTime or (except for analysis and enrichment) Protocol rejects the event. Other event fields go to `extra`.
  */
 export function toLiveEvent(raw: unknown): Pick<LiveEvent, "event" | "extra"> | null {
   const src = isObject(raw) && isObject(raw.event) ? raw.event : raw
   if (!isObject(src)) return null
   const event = {} as GideonEvent
   for (const k of STRING_FIELDS) event[k] = typeof src[k] === "string" ? (src[k] as string) : ""
-  if (!event.Protocol || !event.DateTime || !Number.isFinite(Date.parse(event.DateTime))) return null
+  // Events about a file or an IP rather than a connection have no protocol.
+  if ((!event.Protocol && !isAnnotation(event)) || !event.DateTime || !Number.isFinite(Date.parse(event.DateTime))) return null
   const hm = headersMap(src.HeadersMap)
   if (hm) event.HeadersMap = hm
   const md = stringRecord(src.Metadata)
@@ -90,8 +92,8 @@ export function toLiveEvent(raw: unknown): Pick<LiveEvent, "event" | "extra"> | 
     const v = src[k]
     if (typeof v === "string" && v) event[k] = v
   }
-  // Their contents are checked where they are used (lib/artifacts).
-  if (isObject(src.Artifact)) event.Artifact = src.Artifact
+  // Their contents are checked where they are used (lib/artifacts, lib/analysis).
+  for (const k of ["Artifact", "Analysis", "Enrichment"] as const) if (isObject(src[k])) event[k] = src[k]
   if (Array.isArray(src.ArtifactURLs)) event.ArtifactURLs = src.ArtifactURLs
   let extra: Record<string, unknown> | undefined
   for (const [k, v] of Object.entries(src)) {
@@ -119,6 +121,7 @@ export type LiveTotals = Partial<Record<TotalsKey, number>>
  * IPs aren't counted: that needs the full set of IPs, so it waits for the next refresh.
  */
 export function addLiveTotals(totals: LiveTotals, e: GideonEvent): LiveTotals {
+  if (isAnnotation(e)) return totals
   const out = { ...totals, events: (totals.events ?? 0) + 1 }
   if (isCredential(e)) out.credentials = (out.credentials ?? 0) + 1
   if (isCommand(e)) out.commands = (out.commands ?? 0) + 1

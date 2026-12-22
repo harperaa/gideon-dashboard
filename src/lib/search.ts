@@ -1,6 +1,7 @@
 // Global search: one free-text query (`q` in the URL) that filters every view.
 // Literal, case-insensitive substring match; the query is data, never a pattern.
 import type { GeoInfo, GideonEvent } from "@/lib/types"
+import { annotationText } from "@/lib/analysis"
 import { kindOf } from "@/lib/protocols"
 
 export const MAX_QUERY = 200
@@ -69,7 +70,7 @@ export function haystackOf(e: GideonEvent): string {
       if (typeof v === "string" && v) parts.push(v)
     }
     // Artifact: hashes, MIME type and source; ArtifactURLs: an array, whose values are its URLs.
-    parts.push(...values(e.HeadersMap), ...values(e.Metadata), ...values(e.Artifact), ...values(e.ArtifactURLs))
+    parts.push(...values(e.HeadersMap), ...values(e.Metadata), ...values(e.Artifact), ...values(e.ArtifactURLs), ...annotationText(e))
     h = parts.join(SEP).toLowerCase()
     haystacks.set(e, h)
   }

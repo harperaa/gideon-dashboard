@@ -5,7 +5,10 @@ import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { ProtocolBadge } from "@/components/protocol-badge"
-import { artifactOf, artifactUrls } from "@/lib/artifacts"
+import { AnalysisView, EnrichmentView } from "@/components/analysis"
+import { analysisOf, enrichmentOf } from "@/lib/analysis"
+import { isSha256 } from "@/lib/analyst"
+import { artifactUrls, readArtifact } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -13,6 +16,8 @@ import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
 import type { GideonEvent } from "@/lib/types"
+import { AskAnalyst } from "./ask-analyst"
+import { AddedContext } from "./context"
 import { useDrill } from "./drill"
 import { CodeBlock, Section } from "./parts"
 import { RelatedToEvent } from "./related"
@@ -25,7 +30,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Enrichment"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -43,11 +48,19 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const [copied, setCopied] = useState(false)
   const dt = useMemo(() => dateTime(locale), [locale])
 
-  const artifact = artifactOf(event)
+  // The file itself: captured in this event, or the one an analysis is about.
+  const artifact = readArtifact(event.Artifact)
+  const analysis = analysisOf(event)
+  const enrichment = enrichmentOf(event)
+  const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
+  // Only what gideon analyses; the session itself is asked about in its replay.
+  const askSession = !artifact && event.ID && (event.Protocol.toUpperCase() === "HTTP" || analysis) ? event.ID : undefined
   const urls = artifactUrls(event)
   const listed = new Set(GROUPS.flatMap((g) => g.fields as string[]))
   // Shown in their own sections; anything malformed stays under "Other" as raw JSON.
   if (artifact) listed.add("Artifact")
+  if (analysis) listed.add("Analysis")
+  if (enrichment) listed.add("Enrichment")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
   const groups = [
     ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
@@ -69,7 +82,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
     <div className="divide-y">
       <div className="space-y-3 px-4 py-4">
         <div className="flex flex-wrap items-center gap-2">
-          <ProtocolBadge protocol={kind} />
+          {kind && <ProtocolBadge protocol={kind} />}
           <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
         </div>
@@ -94,6 +107,22 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           </Button>
         </div>
       </div>
+      {analysis && (
+        <Section title={t("分析")}>
+          <AnalysisView analysis={analysis} />
+        </Section>
+      )}
+      {enrichment && (
+        <Section title={t("来源 IP 信息")}>
+          <EnrichmentView enrichment={enrichment} />
+        </Section>
+      )}
+      <AddedContext
+        session={analysis || artifact ? undefined : event.ID}
+        sha256={analysis ? undefined : fileHash}
+        ip={enrichment ? undefined : event.SourceIp}
+      />
+      {(askSession || fileHash) && <AskAnalyst sessionId={askSession} sha256={fileHash} />}
       {artifact && (
         <Section title={t("捕获文件")}>
           <ArtifactCard artifact={artifact} />

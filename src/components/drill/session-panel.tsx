@@ -16,8 +16,14 @@ import { dateTime, duration } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import type { SessionDetail } from "@/lib/types"
+import { LLM_SUFFIX } from "@/lib/protocols"
+import { AskAnalyst } from "./ask-analyst"
+import { AddedContext } from "./context"
 import { useDrill } from "./drill"
 import { Fact, GeoLine, Section } from "./parts"
+
+/** Protocols whose sessions gideon's analyst follows. */
+const ANALYSED = new Set(["SSH", "TELNET", "HTTP"])
 
 const offset = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -74,6 +80,9 @@ export function SessionPanel({ id }: { id: string }) {
         </div>
         {data.client && <p className="font-mono text-xs text-muted-foreground">{data.client}</p>}
       </div>
+
+      <AddedContext session={data.id} ip={data.ip} />
+      {ANALYSED.has(data.protocol.toUpperCase().replace(LLM_SUFFIX, "")) && <AskAnalyst sessionId={data.id} />}
 
       <Section title={t("会话时间线")}>
         <ol className="relative space-y-3 border-l pl-5">

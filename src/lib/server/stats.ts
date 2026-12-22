@@ -1,4 +1,5 @@
 import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
+import { isAnnotation } from "@/lib/analysis"
 import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 import { isCommand, isCredential, isSessionActivity } from "@/lib/event-facts"
 import { topCredentials } from "./insights-core"
@@ -168,13 +169,15 @@ function extraStats(
   }
 }
 
+/** Traffic numbers: events gideon added about other events (analyses, IP enrichment) don't count. */
 export function computeStats(
-  all: GideonEvent[],
+  logged: GideonEvent[],
   range: RangeKey,
   meta: { source: "log" | "demo"; logFile: string },
   geo: Map<string, GeoInfo> | null = null,
 ): Stats {
   const now = Date.now()
+  const all = logged.filter((e) => !isAnnotation(e))
   const events = filterByRange(all, range, now)
   const { ms, bucket } = RANGES[range]
 
