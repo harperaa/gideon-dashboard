@@ -179,6 +179,7 @@ function lineFilters(opts: LokiFilter, llm: Set<string>) {
   }
   if (opts.status) f += ` |= \`"Status":"${opts.status.replace(/[`"\\]/g, "")}"\``
   if (opts.artifacts) f += ` |= \`"Msg":"${ARTIFACT_MSG}"\``
+  if (opts.analyses) f += ` |~ \`"Msg":"(${opts.analyses.map(reEscape).join("|")})"\``
   for (const [k, v] of Object.entries(opts.fields ?? {})) {
     if (v === undefined) continue
     f += exactField(FIELD_FILTERS[k as FieldFilterKey].field, v)
@@ -208,7 +209,7 @@ export function searchLineFilter(q: string | undefined, qIps?: ReadonlySet<strin
   return ` |~ ${JSON.stringify(regex)}`
 }
 
-type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to" | "artifacts"> & {
+type LokiFilter = Pick<EventFilter, "protocol" | "status" | "q" | "from" | "to" | "artifacts" | "analyses"> & {
   fields?: EventFilter["fields"]
   /** Restrict to these source IPs (country / ASN filters resolved through the geo file). */
   ips?: Set<string> | null
