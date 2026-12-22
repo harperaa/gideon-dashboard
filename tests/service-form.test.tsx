@@ -4,7 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest"
 import YAML from "yaml"
 import { DecoyPackDialog } from "@/components/decoy-pack-dialog"
+import { PageHeader } from "@/components/page-header"
 import { ServiceForm } from "@/components/service-editor/service-form"
+import { SidebarProvider } from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { DECOYS, decoyList } from "@/lib/decoys"
 import type { ServiceConfig, ServiceFile } from "@/lib/types"
 import { addressError, goRegexError, intError, ipv4Error, passivePortsError, serviceIssues } from "@/lib/validate"
@@ -89,6 +92,34 @@ describe("FTP form", () => {
       expect([address, issues(address, ports)]).toEqual([address, []])
     }
     expect(issues(":50005", "50000-50019", "tcp")).toEqual([])
+  })
+})
+
+describe("phone width", () => {
+  // jsdom has no layout, so this checks the classes that let long content shrink or wrap.
+  it("lets the rule list shrink to its card", () => {
+    edit({ protocol: "ftp", address: ":2121", ftp: { anonymous: true }, commands: [{ regex: "^RETR /(backups|config)/", severity: "high" }] })
+    const trigger = screen.getByRole("button", { name: /RETR/ })
+    expect(trigger.parentElement!.classList).toContain("min-w-0")
+    const list = trigger.closest("[data-slot=accordion]")!.parentElement!
+    expect(list.classList).toContain("grid-cols-1")
+    expect(list.closest("[data-slot=card-content]")!.classList).toContain("grid-cols-1")
+  })
+
+  it("wraps header controls that don't fit", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
+    render(
+      <TooltipProvider>
+        <SidebarProvider>
+          <PageHeader title="ftp-2121.yaml">
+            <button>Save</button>
+          </PageHeader>
+        </SidebarProvider>
+      </TooltipProvider>,
+    )
+    const controls = screen.getByRole("button", { name: "Save" }).parentElement!
+    expect(controls.classList).toContain("flex-wrap")
+    expect(controls.parentElement!.classList).toContain("flex-wrap")
   })
 })
 

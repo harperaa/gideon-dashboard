@@ -103,7 +103,7 @@ export default function OverviewPage() {
               <ProtocolCard protocols={data.protocols} statuses={data.extra?.statuses} range={range} />
             </div>
 
-            <div className="grid gap-4 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
               <div className="min-w-0 xl:col-span-2">
                 <AttackMap stats={data} />
               </div>
