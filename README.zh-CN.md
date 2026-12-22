@@ -31,10 +31,11 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 ### 配置
 
-- **蜜罐服务**：列出 `services/*.yaml`；启用 / 停用（重命名为 `.yaml.disabled`，gideon 只加载 `.yaml`）、端口冲突提示、从模板新建、删除。
+- **蜜罐服务**：列出 `services/*.yaml`；启用 / 停用（重命名为 `.yaml.disabled`，gideon 只加载 `.yaml`）、端口冲突提示、从模板新建、删除。也可以添加 `gideon scaffold` 的配置组合（web-stack、database、devops、enterprise）或诱饵包中的单个文件：先显示端口冲突，已有文件需逐个确认才会覆盖。这些文件内置于 `src/lib/decoys/pack/`，其中的密钥均为合成示例。
 - **服务编辑器**：按协议（SSH / HTTP / TCP / TELNET / FTP / MCP）显示对应表单，可编辑：
-  - 响应规则：正则校验、排序，HTTP 方法 / 状态码 / 响应头
+  - 响应规则：正则校验、严重级别、排序，HTTP 方法 / 状态码 / 响应头 / 目录迷宫插件
   - 兜底响应和 TLS
+  - FTP 登录、被动端口和各项限制
   - MCP 工具及其参数
   - LLM 插件
 

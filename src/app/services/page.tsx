@@ -3,8 +3,9 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { AlertTriangleIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { AlertTriangleIcon, LayersIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
+import { DecoyPackDialog } from "@/components/decoy-pack-dialog"
 import { PageHeader } from "@/components/page-header"
 import { RestartButton } from "@/components/restart-button"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -57,6 +58,7 @@ export default function ServicesPage() {
   const { data: stats } = useApi<Stats>(withSearch("/api/stats?range=24h", q), 30_000)
   const activity = new Map((stats?.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
   const [creating, setCreating] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const t = useT()
   const locale = useLocale()
@@ -96,6 +98,9 @@ export default function ServicesPage() {
     <>
       <PageHeader title={t("蜜罐服务")} description={data ? data.dir : t("加载中…")}>
         <RestartButton />
+        <Button variant="outline" disabled={!data} onClick={() => setAdding(true)}>
+          <LayersIcon /> {t("添加诱饵")}
+        </Button>
         <Button onClick={() => setCreating(true)}>
           <PlusIcon /> {t("新建服务")}
         </Button>
@@ -184,6 +189,7 @@ export default function ServicesPage() {
       </div>
 
       <CreateDialog open={creating} onOpenChange={setCreating} />
+      <DecoyPackDialog open={adding} services={data?.services ?? []} onDone={reload} onClose={() => setAdding(false)} />
 
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>

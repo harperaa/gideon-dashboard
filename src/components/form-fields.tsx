@@ -6,7 +6,6 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useT } from "@/components/i18n"
-import { zh, type T } from "@/lib/i18n"
 import type { SecretStatus } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -201,15 +200,4 @@ export function SecretField({ label, yamlKey, status }: { label: string; yamlKey
       <p className="text-xs text-muted-foreground">{t("此处不可编辑，请在服务器的环境变量文件中设置")}</p>
     </div>
   )
-}
-
-/** Client-side regex sanity check. Go RE2 differs slightly from JS, so this only warns. */
-export function regexError(src: string | undefined, t: T = zh): string | null {
-  if (!src) return null
-  try {
-    new RegExp(src)
-    return null
-  } catch (e) {
-    return t("正则可能无效：{msg}", { msg: (e as Error).message })
-  }
 }

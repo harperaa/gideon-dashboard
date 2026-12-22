@@ -6,7 +6,7 @@ import { ArrowLeftIcon, CopyIcon, InfoIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { RestartButton } from "@/components/restart-button"
-import { addressError, ServiceForm } from "@/components/service-editor/service-form"
+import { ServiceForm } from "@/components/service-editor/service-form"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle, CardAction } from "@/components/ui/card"
@@ -18,6 +18,7 @@ import { api, useApi } from "@/lib/fetcher"
 import type { LlmResponse } from "@/lib/llm"
 import { statusesToText } from "@/lib/secrets"
 import type { ServiceConfig } from "@/lib/types"
+import { serviceIssues } from "@/lib/validate"
 import { parseYaml, serviceToYaml } from "@/lib/yaml"
 
 interface ServiceResponse {
@@ -85,8 +86,10 @@ export function ServiceEditor({ file }: { file: string }) {
   const save = async () => {
     const body =
       mode === "yaml" || dirty !== "visual" ? { raw } : { config }
-    if (mode === "visual" && config && addressError(config.address)) {
-      toast.error(t("请先修正监听地址"))
+    const issues = mode === "visual" && config ? serviceIssues(config, t) : []
+    if (issues.length) {
+      const more = issues.length > 3 ? ` (+${issues.length - 3})` : ""
+      toast.error(t("请先修正 {n} 处错误", { n: issues.length }), { description: issues.slice(0, 3).join("; ") + more })
       return
     }
     setSaving(true)
@@ -107,7 +110,7 @@ export function ServiceEditor({ file }: { file: string }) {
   return (
     <>
       <PageHeader title={file} description={loaded ? (loaded.enabled ? t("已启用") : t("已停用")) : undefined}>
-        <Button variant="ghost" size="sm" render={<Link href="/services" />}>
+        <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/services" />}>
           <ArrowLeftIcon /> {t("返回")}
         </Button>
         <Tabs value={mode} onValueChange={(v) => switchMode(v as Mode)}>

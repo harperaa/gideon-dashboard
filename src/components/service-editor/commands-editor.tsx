@@ -12,18 +12,21 @@ import {
   SwitchField,
   TextAreaField,
   TextField,
-  regexError,
 } from "@/components/form-fields"
 import type { Command } from "@/lib/types"
 import { useT } from "@/components/i18n"
 import type { T } from "@/lib/i18n"
+import { LLM_PLUGIN, MAZE_PLUGIN } from "@/lib/protocols"
 import { cn } from "@/lib/utils"
+import { goRegexError, intError, RULE_SEVERITIES, severityError } from "@/lib/validate"
 
 const HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 const PLUGINS = [
   { value: "none", label: "静态响应 (handler)" },
-  { value: "LLMHoneypot", label: "LLMHoneypot (大模型生成)" },
+  { value: LLM_PLUGIN, label: "LLMHoneypot (大模型生成)" },
+  { value: MAZE_PLUGIN, label: "MazeHoneypot (目录迷宫)" },
 ]
+const SEVERITY_LABELS: Record<(typeof RULE_SEVERITIES)[number], string> = { low: "低", medium: "中", high: "高" }
 
 export function CommandFields({
   cmd,
@@ -39,7 +42,16 @@ export function CommandFields({
   const t = useT()
   const set = <K extends keyof Command>(k: K, v: Command[K]) => onChange({ ...cmd, [k]: v })
   const isHttp = protocol === "http"
-  const llm = cmd.plugin === "LLMHoneypot"
+  const maze = cmd.plugin === MAZE_PLUGIN
+  const plugins = PLUGINS.filter((x) => x.value !== MAZE_PLUGIN || isHttp || maze).map((x) => ({ ...x, label: t(x.label) }))
+  // A compiled-in plugin the dashboard does not know stays selectable.
+  if (cmd.plugin && !plugins.some((x) => x.value === cmd.plugin)) plugins.push({ value: cmd.plugin, label: cmd.plugin })
+  const severities = [
+    { value: "none", label: t("未分级") },
+    ...RULE_SEVERITIES.map((value) => ({ value: value as string, label: `${t(SEVERITY_LABELS[value])} (${value})` })),
+  ]
+  const badSeverity = severityError(cmd.severity, t)
+  if (cmd.severity && badSeverity) severities.push({ value: cmd.severity, label: cmd.severity })
 
   return (
     <div className="grid gap-4">
@@ -52,7 +64,7 @@ export function CommandFields({
             value={cmd.regex}
             onChange={(v) => set("regex", v)}
             placeholder={isHttp ? "^/admin(/.*)?$" : "^ls( -la)?$"}
-            error={regexError(cmd.regex, t)}
+            error={goRegexError(cmd.regex, t)}
             hint={isHttp ? t("匹配请求 URI（含查询串）") : t("匹配攻击者输入的命令")}
           />
         ) : (
@@ -63,8 +75,13 @@ export function CommandFields({
           <SimpleSelect
             value={cmd.plugin ?? "none"}
             onChange={(v) => set("plugin", v === "none" ? undefined : v)}
-            options={PLUGINS.map((x) => ({ ...x, label: t(x.label) }))}
+            options={plugins}
           />
+          {maze && (
+            <p className={cn("text-xs", isHttp ? "text-muted-foreground" : "text-destructive")}>
+              {isHttp ? t("自动生成无尽的目录列表；页脚使用上方的服务器版本和主机名") : t("MazeHoneypot 只能用于 HTTP")}
+            </p>
+          )}
         </div>
       </div>
 
@@ -96,11 +113,11 @@ export function CommandFields({
             </div>
             <p className="text-xs text-muted-foreground">{t("不选表示匹配所有方法")}</p>
           </div>
-          <NumberField label={t("状态码")} yamlKey="statusCode" value={cmd.statusCode} onChange={(v) => set("statusCode", v)} placeholder="200" />
+          <NumberField label={t("状态码")} yamlKey="statusCode" value={cmd.statusCode} onChange={(v) => set("statusCode", v)} placeholder="200" error={intError(cmd.statusCode, t, 100, 599)} />
         </div>
       )}
 
-      {!llm && (
+      {cmd.plugin !== LLM_PLUGIN && !maze && (
         <TextAreaField
           label={isHttp ? t("响应体") : t("响应内容")}
           yamlKey="handler"
@@ -123,11 +140,23 @@ export function CommandFields({
         />
       )}
 
-      {protocol === "tcp" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <TextField label={t("名称")} yamlKey="name" value={cmd.name} onChange={(v) => set("name", v)} hint={t("用于日志中标识该命令")} />
-          <SwitchField label={t("响应后断开")} yamlKey="closeAfter" checked={cmd.closeAfter} onChange={(v) => set("closeAfter", v || undefined)} />
+      <div className="grid gap-4 md:grid-cols-2">
+        <TextField label={t("名称")} yamlKey="name" value={cmd.name} onChange={(v) => set("name", v)} hint={t("用于日志中标识该命令")} />
+        <div className="grid content-start gap-1.5">
+          <Label>{t("严重级别")} <code className="text-[11px] font-normal text-muted-foreground">severity</code></Label>
+          <SimpleSelect
+            value={cmd.severity ?? "none"}
+            onChange={(v) => set("severity", v === "none" ? undefined : v)}
+            options={severities}
+          />
+          <p className={cn("text-xs", badSeverity ? "text-destructive" : "text-muted-foreground")}>
+            {badSeverity ?? t("写入命中该规则的每条事件")}
+          </p>
         </div>
+      </div>
+
+      {protocol === "tcp" && (
+        <SwitchField label={t("响应后断开")} yamlKey="closeAfter" checked={cmd.closeAfter} onChange={(v) => set("closeAfter", v || undefined)} />
       )}
     </div>
   )
@@ -169,10 +198,13 @@ export function CommandsEditor({
                 <span className="w-6 text-right text-xs tabular-nums text-muted-foreground">{i + 1}</span>
                 <AccordionTrigger className="min-w-0 flex-1 py-2.5 hover:no-underline">
                   <span className="flex min-w-0 items-center gap-2">
-                    <code className={cn("truncate text-xs", regexError(cmd.regex) && "text-destructive")}>
+                    <code className={cn("truncate text-xs", goRegexError(cmd.regex) && "text-destructive")}>
                       {commandTitle(cmd, protocol, t)}
                     </code>
-                    {cmd.plugin && <Badge variant="secondary" className="shrink-0">LLM</Badge>}
+                    {cmd.plugin && (
+                      <Badge variant="secondary" className="shrink-0">{cmd.plugin === LLM_PLUGIN ? "LLM" : cmd.plugin}</Badge>
+                    )}
+                    {cmd.severity && <Badge variant="outline" className="shrink-0">{cmd.severity}</Badge>}
                     {cmd.statusCode != null && <Badge variant="outline" className="shrink-0">{cmd.statusCode}</Badge>}
                   </span>
                 </AccordionTrigger>

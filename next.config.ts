@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },
+      // The bundled decoy pack (src/lib/decoys), imported as text.
+      "*.yaml": { condition: { query: "?raw" }, type: "text" },
     },
   },
 };

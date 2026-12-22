@@ -57,9 +57,11 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Enable or disable a service. A disabled service is renamed to `.yaml.disabled`, because gideon only loads `.yaml` files.
   - Warns about port conflicts.
   - Create a service from a template, or delete one.
+  - Add the profiles of `gideon scaffold` (web-stack, database, devops, enterprise), or single files of gideon's decoy pack. Existing files are kept unless you confirm each one, and port conflicts are shown first. The files are bundled in `src/lib/decoys/pack/`; every secret in them is a synthetic example.
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
-  - Response rules, with regex validation and reordering. HTTP rules also have methods, status codes and headers.
+  - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
   - The fallback response and TLS settings.
+  - FTP access, passive ports and limits.
   - MCP tools and their parameters.
   - The LLM plugin.
 

@@ -53,6 +53,10 @@ export interface PluginConfig {
   rateLimitEnabled?: boolean
   rateLimitRequests?: number
   rateLimitWindowSeconds?: number
+  /** Across all clients of the service, in addition to the per-client limit. */
+  globalRateLimitEnabled?: boolean
+  globalRateLimitRequests?: number
+  globalRateLimitWindowSeconds?: number
 }
 
 export interface Command {
@@ -63,8 +67,29 @@ export interface Command {
   statusCode?: number
   plugin?: string
   name?: string
+  /** low, medium or high; copied to the events the rule matches. */
+  severity?: string
   closeAfter?: boolean
   // Advanced fields (framing, patches, ...) are kept as-is.
+  [key: string]: unknown
+}
+
+/** The `ftp` section of an FTP service. Keys the form does not know are kept. */
+export interface FtpConfig {
+  anonymous?: boolean
+  userRegex?: string
+  passivePorts?: string
+  passiveAddress?: string
+  idleTimeoutSeconds?: number
+  dataTimeoutSeconds?: number
+  maxCommandLength?: number
+  maxCommandsPerSession?: number
+  maxLoginAttempts?: number
+  maxSessions?: number
+  maxSessionsPerIp?: number
+  maxDataConnections?: number
+  maxTransfersPerSession?: number
+  maxDownloadBytes?: number
   [key: string]: unknown
 }
 
@@ -101,6 +126,7 @@ export interface ServiceConfig {
   passwordRegex?: string
   banner?: string
   plugin?: PluginConfig
+  ftp?: FtpConfig
   tlsCertPath?: string
   tlsKeyPath?: string
   maxHistory?: number
