@@ -4,7 +4,7 @@
 export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet", "ftp"] as const
 export type Protocol = (typeof PROTOCOLS)[number]
 
-/** What the browser is told about a secret in gideon.yaml: never its value. */
+/** What the browser is told about a secret in a YAML file: never its value. */
 export type SecretStatus = { set: false } | { set: true; source: "literal" } | { set: true; source: "env"; var: string }
 
 /** The core sections the dashboard edits through its form. */
@@ -33,8 +33,10 @@ export type CoreConfig = Record<string, unknown> & {
 export interface PluginConfig {
   llmProvider?: string
   llmModel?: string
-  openAISecretKey?: string
-  host?: string
+  /** A secret: a string on the server, its status in the browser. */
+  openAISecretKey?: string | SecretStatus
+  /** Hidden like a secret when the URL carries credentials. */
+  host?: string | SecretStatus
   prompt?: string
   inputValidationEnabled?: boolean
   inputValidationPrompt?: string

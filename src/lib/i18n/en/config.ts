@@ -191,8 +191,10 @@ const d: Record<string, string> = {
 
   // server errors
   "空文件": "Empty file",
-  "服务器上的 gideon.yaml 不是有效的 YAML，请先在服务器上修复":
-    "gideon.yaml on the server is not valid YAML. Fix it on the server first.",
+  "服务器上的 {file} 不是有效的 YAML，请先在服务器上修复":
+    "{file} on the server is not valid YAML. Fix it on the server first.",
+  "{key} 只能写成 ${VAR} 引用，请把值放在服务器的环境变量文件中":
+    "{key} must be a ${VAR} reference. Put the value in the env file on the server.",
   "YAML 无效: {error}": "Invalid YAML: {error}",
   "protocol 和 address 为必填项": "protocol and address are required",
   "{file} 已存在": "{file} already exists",

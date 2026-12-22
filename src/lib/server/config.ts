@@ -3,9 +3,9 @@ import path from "node:path"
 import YAML from "yaml"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
 import { serviceToYaml, stringifyOpts } from "@/lib/yaml"
-import { describeSecrets, redactCore, restoreSecrets } from "./core-secrets"
 import { st } from "./lang"
 import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
+import { CORE_SECRETS, describeSecrets, findLiteralSecret, redactYaml, restoreSecrets, SERVICE_SECRETS } from "./secrets"
 
 const DEFAULT_CORE: CoreConfig = {
   core: {
@@ -77,14 +77,16 @@ async function readRaw(file: string) {
   return (await exists(file)) ? await fs.readFile(file, "utf8") : ""
 }
 
-/** Parses the file on disk. YAML errors quote the source, so they are not passed on. */
-function parseDisk(raw: string): YAML.Document {
+/** Parses a file on disk. YAML errors quote the source, so they are not passed on. */
+function parseDisk(raw: string, file = "gideon.yaml"): YAML.Document {
   const doc = YAML.parseDocument(raw)
   if (doc.errors.length || (doc.contents && !YAML.isMap(doc.contents) && doc.toJS() !== null)) {
-    throw new Error(st("服务器上的 gideon.yaml 不是有效的 YAML，请先在服务器上修复"))
+    throw new Error(st("服务器上的 {file} 不是有效的 YAML，请先在服务器上修复", { file }))
   }
   return doc
 }
+
+const plainDoc = (v: unknown) => new YAML.Document(v, { aliasDuplicateObjects: false }) as YAML.Document
 
 /** The real configuration, for server code only: it can contain secrets. */
 export async function readCore(): Promise<{ config: CoreConfig }> {
@@ -98,8 +100,8 @@ export async function readCore(): Promise<{ config: CoreConfig }> {
 export async function readCoreRedacted(): Promise<{ config: CoreConfig; raw: string; path: string }> {
   const file = coreConfigPath()
   const raw = await readRaw(file)
-  const safe = redactCore(parseDisk(raw), raw)
-  return { config: describeSecrets(mergeCore(safe.value)) as CoreConfig, raw: safe.raw, path: file }
+  const safe = redactYaml(parseDisk(raw), raw, CORE_SECRETS)
+  return { config: describeSecrets(mergeCore(safe.value), CORE_SECRETS) as CoreConfig, raw: safe.raw, path: file }
 }
 
 /**
@@ -116,12 +118,11 @@ export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
     const doc = YAML.parseDocument(input.raw)
     if (doc.errors.length) throw doc.errors[0]
     if (doc.contents && !YAML.isMap(doc.contents) && doc.toJS() !== null) throw new Error(st("YAML 顶层必须是对象"))
-    content = restoreSecrets(doc, disk) ? doc.toString(stringifyOpts) : input.raw
+    content = restoreSecrets(doc, disk, CORE_SECRETS) ? doc.toString(stringifyOpts) : input.raw
   } else {
-    const plain = (v: unknown) => new YAML.Document(v, { aliasDuplicateObjects: false }) as YAML.Document
     const onDisk = disk.toJS()
-    const doc = plain(mergeCore(input.config ?? null, onDisk))
-    restoreSecrets(doc, plain(onDisk))
+    const doc = plainDoc(mergeCore(input.config ?? null, onDisk))
+    restoreSecrets(doc, plainDoc(onDisk), CORE_SECRETS)
     content = doc.toString(stringifyOpts)
   }
   parseDisk(content) // validate
@@ -138,7 +139,31 @@ function parseService(raw: string): { config: ServiceConfig | null; error?: stri
   }
 }
 
-export async function listServices(): Promise<ServiceFile[]> {
+/**
+ * A service file for the browser, without its secrets. A broken file is not shown at
+ * all, because what is secret in it can't be told.
+ */
+function redactService(raw: string, file: string): { raw: string; config: ServiceConfig | null; error?: string } {
+  try {
+    const safe = redactYaml(parseDisk(raw, file), raw, SERVICE_SECRETS)
+    if (!safe.value) return { raw: safe.raw, config: null, error: st("空文件") }
+    return { raw: safe.raw, config: describeSecrets(safe.value, SERVICE_SECRETS) as ServiceConfig }
+  } catch (e) {
+    return { raw: "", config: null, error: (e as Error).message }
+  }
+}
+
+/** All services, for server code only: the configs can contain secrets. */
+export const listServices = () => readServices(parseService)
+
+/** All services for the browser, with a SecretStatus in place of each secret. */
+export const listServicesRedacted = () =>
+  readServices((raw, file) => {
+    const { config, error } = redactService(raw, file)
+    return { config, error }
+  })
+
+async function readServices(parse: (raw: string, file: string) => Pick<ServiceFile, "config" | "error">): Promise<ServiceFile[]> {
   if (!(await exists(SERVICES_DIR))) return []
   const entries = await fs.readdir(SERVICES_DIR)
   const out: ServiceFile[] = []
@@ -153,7 +178,7 @@ export async function listServices(): Promise<ServiceFile[]> {
       enabled = false
     } else continue
     const raw = await fs.readFile(path.join(/*turbopackIgnore: true*/ SERVICES_DIR, name), "utf8")
-    out.push({ file, enabled, ...parseService(raw) })
+    out.push({ file, enabled, ...parse(raw, file) })
   }
   return out
 }
@@ -167,6 +192,7 @@ async function locate(file: string) {
   return null
 }
 
+/** One service, for server code only: it can contain secrets. */
 export async function readService(file: string) {
   const loc = await locate(file)
   if (!loc) return null
@@ -174,19 +200,44 @@ export async function readService(file: string) {
   return { file, enabled: loc.enabled, raw, ...parseService(raw) }
 }
 
+/** One service for the browser (see redactService). */
+export async function readServiceRedacted(file: string) {
+  const loc = await locate(file)
+  if (!loc) return null
+  return { file, enabled: loc.enabled, ...redactService(await fs.readFile(loc.path, "utf8"), file) }
+}
+
+/**
+ * Saves a service submitted by the browser, from the form (`config`) or as YAML text
+ * (`raw`). As in writeCore, an existing file always keeps its on-disk secrets. In a new
+ * file a secret may only be a "${VAR}" reference. With `trusted`, for the server's own
+ * edits such as the LLM settings sync, the content is written as it is.
+ */
 export async function writeService(
   file: string,
   input: { config?: ServiceConfig; raw?: string },
-  opts: { create?: boolean } = {},
+  opts: { create?: boolean; trusted?: boolean } = {},
 ) {
   safeServiceFile(file)
-  const content = input.raw ?? serviceToYaml(input.config as ServiceConfig)
+  let content = input.raw ?? serviceToYaml(input.config as ServiceConfig)
   const parsed = parseService(content)
   if (!parsed.config) throw new Error(st("YAML 无效: {error}", { error: parsed.error ?? "" }))
   if (!parsed.config.protocol || !parsed.config.address) throw new Error(st("protocol 和 address 为必填项"))
 
   const loc = await locate(file)
   if (opts.create && loc) throw new Error(st("{file} 已存在", { file }))
+  if (!opts.trusted) {
+    if (loc) {
+      const disk = parseDisk(await fs.readFile(loc.path, "utf8"), file)
+      const doc = YAML.parseDocument(content)
+      // The form's YAML has no anchors, so aliased secrets are restored by value.
+      const source = typeof input.raw === "string" ? disk : plainDoc(disk.toJS())
+      if (restoreSecrets(doc, source, SERVICE_SECRETS)) content = doc.toString(stringifyOpts)
+    } else {
+      const key = findLiteralSecret(parsed.config, SERVICE_SECRETS)
+      if (key) throw new Error(st("{key} 只能写成 ${VAR} 引用，请把值放在服务器的环境变量文件中", { key }))
+    }
+  }
   // Services following the global LLM settings are kept in sync on every write.
   // Dynamic import: ./llm imports this module.
   const { applyGlobalLlm } = await import("./llm")
