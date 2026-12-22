@@ -1,10 +1,13 @@
 import type { GideonEvent } from "@/lib/types"
+import { EVENT_SORT_TYPES, eventSortValue, type EventSortKey } from "@/lib/event-sort"
 import { eventMatcher, type EventFilter } from "@/lib/filters"
 import { geoIpsMatching, normalizeQuery } from "@/lib/search"
+import { sortRows, type Sort } from "@/lib/sort"
 import { loadEvents } from "./events"
 import { loadGeo } from "./geo"
 import { LOKI_URL, lokiEvents } from "./loki"
 import { filterByRange, type RangeKey } from "./stats"
+import { bytesResolver } from "./turns"
 
 export interface EventPage {
   source: "log" | "demo"
@@ -17,6 +20,8 @@ export interface EventPage {
   turns?: Record<string, number>
   /** Bytes per item, in order: its session's total, or the event's own outside a session (added by /api/events). */
   bytes?: (number | null)[]
+  /** Loki only: a sort covered just this many newest matching events (fewer than `total`). */
+  sortWindow?: number
 }
 
 /** Source IPs matching the country / ASN filter, or null when neither is set. */
@@ -39,25 +44,75 @@ export async function searchGeoIps(q: string | undefined): Promise<ReadonlySet<s
   return needle ? geoIpsMatching(needle, await loadGeo()) : null
 }
 
-/** One page of events matching `f`, newest first, from the file log or Loki. */
+/**
+ * With Loki a sort covers only the newest LOKI_SORT_WINDOW matching events: Loki returns
+ * lines in time order, so ordering by any other column means reading them all first.
+ */
+export const LOKI_SORT_WINDOW = 1000
+
+/** Sorted lists, reused while paging through them so each page comes from the same order. */
+const SORT_TTL = 15_000
+const SORT_CACHE_MAX = 16
+type SortedList = { at: number; items: GideonEvent[]; total: number; window?: number }
+const sortCache = new Map<string, SortedList>()
+/** Per loaded events array, so a reloaded log file never reuses an old order. */
+const fileGeneration = new WeakMap<GideonEvent[], number>()
+let generations = 0
+
+async function cachedSort(key: string, make: () => Promise<Omit<SortedList, "at">>): Promise<SortedList> {
+  const now = Date.now()
+  const hit = sortCache.get(key)
+  if (hit && now - hit.at < SORT_TTL) return hit
+  const fresh = { ...(await make()), at: now }
+  sortCache.delete(key)
+  sortCache.set(key, fresh)
+  while (sortCache.size > SORT_CACHE_MAX) sortCache.delete(sortCache.keys().next().value!)
+  return fresh
+}
+
+/** `list` ordered by an allowlisted events column (see lib/event-sort). */
+async function sortEvents(list: GideonEvent[], sort: Sort): Promise<GideonEvent[]> {
+  const key = sort.key as EventSortKey
+  const bytesOf = key === "bytes" ? await bytesResolver(list) : undefined
+  return sortRows(list, (e) => eventSortValue(key, e, bytesOf), EVENT_SORT_TYPES[key], sort.dir)
+}
+
+/**
+ * One page of events matching `f`, from the file log or Loki: newest first, or by `sort`
+ * (already checked against the column allowlist). A sorted list is ordered as a whole
+ * before it is paginated, and its cursor is an offset into that order.
+ */
 export async function findEvents(
   f: EventFilter,
   range: RangeKey | "all",
-  opts: { limit: number; cursor?: string },
+  opts: { limit: number; cursor?: string; sort?: Sort | null },
 ): Promise<EventPage> {
   const [ips, qIps] = await Promise.all([geoIps(f), searchGeoIps(f.q)])
+  const sort = opts.sort && Object.hasOwn(EVENT_SORT_TYPES, opts.sort.key) ? opts.sort : null
+  const offset = Math.max(0, Math.floor(Number(opts.cursor ?? 0)) || 0)
+  const slice = (list: GideonEvent[]) => ({
+    items: list.slice(offset, offset + opts.limit),
+    nextCursor: offset + opts.limit < list.length ? String(offset + opts.limit) : null,
+  })
   if (LOKI_URL) {
-    return { source: "log", ...(await lokiEvents({ ...f, ips, qIps, range, limit: opts.limit, cursor: opts.cursor })) }
+    if (!sort) return { source: "log", ...(await lokiEvents({ ...f, ips, qIps, range, limit: opts.limit, cursor: opts.cursor })) }
+    const sorted = await cachedSort(`loki\0${JSON.stringify([f, range, sort])}`, async () => {
+      const newest = await lokiEvents({ ...f, ips, qIps, range, limit: LOKI_SORT_WINDOW })
+      const items = await sortEvents(newest.items, sort)
+      return { items, total: newest.total, window: newest.total > items.length ? items.length : undefined }
+    })
+    return { source: "log", total: opts.cursor ? -1 : sorted.total, ...slice(sorted.items), ...(sorted.window ? { sortWindow: sorted.window } : {}) }
   }
   const { events, source } = await loadEvents()
   const scoped = range === "all" ? events : filterByRange(events, range)
   const list = scoped.filter(eventMatcher(f, ips, qIps))
-  const offset = Number(opts.cursor ?? 0) || 0
+  let gen = fileGeneration.get(events)
+  if (gen === undefined) fileGeneration.set(events, (gen = ++generations))
+  const ordered = sort ? (await cachedSort(`file${gen}\0${JSON.stringify([f, range, sort])}`, async () => ({ items: await sortEvents(list, sort), total: list.length }))).items : list
   return {
     source,
-    total: opts.cursor ? -1 : list.length,
-    items: list.slice(offset, offset + opts.limit),
-    nextCursor: offset + opts.limit < list.length ? String(offset + opts.limit) : null,
+    total: opts.cursor ? -1 : ordered.length,
+    ...slice(ordered),
     histogram: opts.cursor ? undefined : histogram(list, f.to),
   }
 }

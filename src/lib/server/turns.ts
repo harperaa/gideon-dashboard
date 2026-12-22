@@ -92,6 +92,23 @@ export async function sessionStats(rawIds: Iterable<string>): Promise<Map<string
   return result
 }
 
+/**
+ * Bytes per event for sorting a whole list by the Bytes column: a session event's
+ * session total, any other event's own. The log-file source reads its index; with Loki
+ * the sessions are looked up 200 at a time (cached as above).
+ */
+export async function bytesResolver(events: readonly GideonEvent[]): Promise<(e: GideonEvent) => number | null> {
+  let stats: { get(id: string): SessionStat | undefined }
+  if (!LOKI_URL) stats = indexOf((await loadEvents()).events)
+  else {
+    const ids = [...new Set(events.filter(isSessionEvent).map((e) => e.ID))]
+    const found = new Map<string, SessionStat>()
+    for (let i = 0; i < ids.length; i += 200) for (const [id, s] of await sessionStats(ids.slice(i, i + 200))) found.set(id, s)
+    stats = found
+  }
+  return (e) => (isSessionEvent(e) ? (stats.get(e.ID)?.bytes ?? null) : eventBytes(e))
+}
+
 /** Turns per session ID (sessions with none left out). */
 export async function sessionTurns(ids: Iterable<string>): Promise<Record<string, number>> {
   const out: Record<string, number> = {}

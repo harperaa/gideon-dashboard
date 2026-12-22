@@ -119,6 +119,11 @@ const d: Record<string, string> = {
   "模型名称无效": "Invalid model name",
   "配置数量已达上限": "Too many profiles",
   "配置不存在": "Profile not found",
+  // Sortable tables
+  "轮次": "Turns",
+  "开始": "Started",
+  "占比": "Share",
+  "排序仅覆盖最新的 {n} 条匹配事件": "Sorted within the newest {n} matching events",
 }
 
 export default d

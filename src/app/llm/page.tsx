@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import Link from "next/link"
 import {
   AlertTriangleIcon,
@@ -35,8 +35,10 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
 import { useT } from "@/components/i18n"
+import { SortHeader, useSort } from "@/components/sortable"
+import type { SortColumns } from "@/lib/sort"
 import { api, useApi } from "@/lib/fetcher"
 import {
   DEFAULT_ENDPOINTS,
@@ -468,6 +470,20 @@ function GlobalSettings({ data, activeName, onSaved }: { data: LlmResponse; acti
     setDirty(true)
   }
   const following = data.services.filter((x) => !g.excluded.includes(x.file))
+  const serviceColumns = useMemo<SortColumns<LlmResponse["services"][number]>>(
+    () => ({
+      follows: { type: "number", value: (s) => (g.excluded.includes(s.file) ? 0 : 1) },
+      service: { type: "text", value: (s) => s.file },
+      config: { type: "text", value: (s) => [s.provider, s.model].filter(Boolean).join(" · ") },
+    }),
+    [g.excluded],
+  )
+  const services = useSort(data.services, serviceColumns)
+  const serviceHead = (column: string, label: string, className?: string) => (
+    <SortHeader column={column} sort={services.sort} onSort={services.onSort} className={className}>
+      {label}
+    </SortHeader>
+  )
 
   const save = async () => {
     setSaving(true)
@@ -526,13 +542,13 @@ function GlobalSettings({ data, activeName, onSaved }: { data: LlmResponse; acti
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead className="w-28">{t("跟随全局")}</TableHead>
-                    <TableHead>{t("服务")}</TableHead>
-                    <TableHead>{t("当前配置")}</TableHead>
+                    {serviceHead("follows", t("跟随全局"), "w-28")}
+                    {serviceHead("service", t("服务"))}
+                    {serviceHead("config", t("当前配置"))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.services.map((svc) => {
+                  {services.rows.map((svc) => {
                     const follows = !g.excluded.includes(svc.file)
                     return (
                       <TableRow key={svc.file}>
