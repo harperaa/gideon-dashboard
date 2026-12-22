@@ -6,13 +6,13 @@ import { toast } from "sonner"
 import { PageHeader } from "@/components/page-header"
 import { PurgeIdentifiersCard } from "@/components/purge-identifiers-card"
 import { RestartButton } from "@/components/restart-button"
-import { SwitchField, TextField } from "@/components/form-fields"
+import { SecretField, SwitchField, TextField } from "@/components/form-fields"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
 import { api } from "@/lib/fetcher"
-import type { CoreConfig, CoreSections } from "@/lib/types"
+import type { CoreConfig, CoreSections, SecretStatus } from "@/lib/types"
 
 interface CoreResponse {
   config: CoreConfig
@@ -118,9 +118,7 @@ export default function SettingsPage() {
               </CardHeader>
               <CardContent className="grid gap-3">
                 <SwitchField label={t("启用")} yamlKey="tracings.rabbit-mq.enabled" checked={rabbit?.enabled} onChange={(v) => update("tracings", { "rabbit-mq": { ...rabbit!, enabled: v } })} />
-                {rabbit?.enabled && (
-                  <TextField label={t("连接 URI")} yamlKey="uri" mono type="password" value={rabbit.uri} onChange={(v) => update("tracings", { "rabbit-mq": { ...rabbit, uri: v ?? "" } })} placeholder="amqp://guest:guest@localhost:5672/" />
-                )}
+                <SecretField label={t("连接 URI")} yamlKey="uri" status={rabbit?.uri as SecretStatus | undefined} />
               </CardContent>
             </Card>
           </>

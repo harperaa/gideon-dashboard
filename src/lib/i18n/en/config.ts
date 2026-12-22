@@ -184,9 +184,15 @@ const d: Record<string, string> = {
   "监听端口": "Listen port",
   "把每个事件以 JSON 发布到 “event” 队列": "Publish every event as JSON to the “event” queue",
   "连接 URI": "Connection URI",
+  "未设置": "Not set",
+  "通过环境变量 {var} 设置": "Set via env {var}",
+  "已在配置文件中设置（隐藏）": "Set in config file (hidden)",
+  "此处不可编辑，请在服务器的环境变量文件中设置": "Read-only here. Set it in the env file on the server.",
 
   // server errors
   "空文件": "Empty file",
+  "服务器上的 gideon.yaml 不是有效的 YAML，请先在服务器上修复":
+    "gideon.yaml on the server is not valid YAML. Fix it on the server first.",
   "YAML 无效: {error}": "Invalid YAML: {error}",
   "protocol 和 address 为必填项": "protocol and address are required",
   "{file} 已存在": "{file} already exists",

@@ -68,7 +68,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.
   - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
   - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
-- **Core config**: the logging, Prometheus and RabbitMQ sections of `gideon.yaml`. Other keys in the file are kept as they are when you save.
+- **Core config**: the logging, Prometheus and RabbitMQ sections of `gideon.yaml`. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)).
 
 ## Screenshots

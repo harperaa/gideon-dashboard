@@ -4,6 +4,9 @@
 export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet", "ftp"] as const
 export type Protocol = (typeof PROTOCOLS)[number]
 
+/** What the browser is told about a secret in gideon.yaml: never its value. */
+export type SecretStatus = { set: false } | { set: true; source: "literal" } | { set: true; source: "env"; var: string }
+
 /** The core sections the dashboard edits through its form. */
 export interface CoreSections {
   logging: {
@@ -13,7 +16,8 @@ export interface CoreSections {
     logsPath?: string
   }
   tracings: {
-    "rabbit-mq": { enabled: boolean; uri: string }
+    /** `uri` is a secret: a string on the server, its status in the browser. */
+    "rabbit-mq": { enabled: boolean; uri: string | SecretStatus }
   }
   prometheus: { enabled: boolean; path: string; port: string }
 }

@@ -5,7 +5,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { useT } from "@/components/i18n"
 import { zh, type T } from "@/lib/i18n"
+import type { SecretStatus } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export function Field({
@@ -169,6 +171,26 @@ export function SwitchField({
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>
       <Switch id={id} checked={!!checked} onCheckedChange={onChange} />
+    </div>
+  )
+}
+
+/** Read-only line for a secret of gideon.yaml: where it is set, never its value. */
+export function SecretField({ label, yamlKey, status }: { label: string; yamlKey: string; status: SecretStatus | undefined }) {
+  const t = useT()
+  const text = !status?.set
+    ? t("未设置")
+    : status.source === "env"
+      ? t("通过环境变量 {var} 设置", { var: `\${${status.var}}` })
+      : t("已在配置文件中设置（隐藏）")
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline gap-2 text-sm font-medium">
+        {label}
+        <code className="text-[11px] font-normal text-muted-foreground">{yamlKey}</code>
+      </div>
+      <p className="text-sm">{text}</p>
+      <p className="text-xs text-muted-foreground">{t("此处不可编辑，请在服务器的环境变量文件中设置")}</p>
     </div>
   )
 }

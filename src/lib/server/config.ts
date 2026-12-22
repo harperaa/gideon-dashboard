@@ -3,6 +3,7 @@ import path from "node:path"
 import YAML from "yaml"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
 import { serviceToYaml, stringifyOpts } from "@/lib/yaml"
+import { describeSecrets, redactCore, restoreSecrets } from "./core-secrets"
 import { st } from "./lang"
 import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
 
@@ -76,25 +77,54 @@ async function readRaw(file: string) {
   return (await exists(file)) ? await fs.readFile(file, "utf8") : ""
 }
 
-export async function readCore(): Promise<{ config: CoreConfig; raw: string; path: string }> {
-  const file = coreConfigPath()
-  const raw = await readRaw(file)
-  return { config: mergeCore(YAML.parse(raw)), raw, path: file }
+/** Parses the file on disk. YAML errors quote the source, so they are not passed on. */
+function parseDisk(raw: string): YAML.Document {
+  const doc = YAML.parseDocument(raw)
+  if (doc.errors.length || (doc.contents && !YAML.isMap(doc.contents) && doc.toJS() !== null)) {
+    throw new Error(st("服务器上的 gideon.yaml 不是有效的 YAML，请先在服务器上修复"))
+  }
+  return doc
 }
 
+/** The real configuration, for server code only: it can contain secrets. */
+export async function readCore(): Promise<{ config: CoreConfig }> {
+  return { config: mergeCore(parseDisk(await readRaw(coreConfigPath())).toJS()) }
+}
+
+/**
+ * The configuration for the browser: `config` has a SecretStatus in place of each
+ * secret, `raw` a placeholder in place of each literal one.
+ */
+export async function readCoreRedacted(): Promise<{ config: CoreConfig; raw: string; path: string }> {
+  const file = coreConfigPath()
+  const raw = await readRaw(file)
+  const safe = redactCore(parseDisk(raw), raw)
+  return { config: describeSecrets(mergeCore(safe.value)) as CoreConfig, raw: safe.raw, path: file }
+}
+
+/**
+ * Saves the form (`config`) or the YAML text (`raw`). Secrets can't be edited from
+ * the browser: both kinds of save always keep the on-disk value of every secret,
+ * whatever was submitted for it (see restoreSecrets). An unparsable file on disk is
+ * not overwritten, because its secrets could not be kept.
+ */
 export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
   const file = coreConfigPath()
-  let content = input.raw
-  if (content === undefined) {
-    let onDisk: unknown = null
-    try {
-      onDisk = YAML.parse(await readRaw(file))
-    } catch {
-      // An unparsable file has nothing to keep.
-    }
-    content = YAML.stringify(mergeCore(input.config ?? null, onDisk), stringifyOpts)
+  const disk = parseDisk(await readRaw(file))
+  let content: string
+  if (typeof input.raw === "string") {
+    const doc = YAML.parseDocument(input.raw)
+    if (doc.errors.length) throw doc.errors[0]
+    if (doc.contents && !YAML.isMap(doc.contents) && doc.toJS() !== null) throw new Error(st("YAML 顶层必须是对象"))
+    content = restoreSecrets(doc, disk) ? doc.toString(stringifyOpts) : input.raw
+  } else {
+    const plain = (v: unknown) => new YAML.Document(v, { aliasDuplicateObjects: false }) as YAML.Document
+    const onDisk = disk.toJS()
+    const doc = plain(mergeCore(input.config ?? null, onDisk))
+    restoreSecrets(doc, plain(onDisk))
+    content = doc.toString(stringifyOpts)
   }
-  YAML.parse(content) // validate
+  parseDisk(content) // validate
   await atomicWrite(file, content)
 }
 
