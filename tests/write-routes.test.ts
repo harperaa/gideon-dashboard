@@ -26,6 +26,7 @@ const CASES: Case[] = [
   { route: "alerts", method: "PUT", json: true },
   { route: "alerts/test-channel", method: "POST", json: true },
   { route: "alerts/test-rule", method: "POST", json: true },
+  { route: "analyst/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "config/core", method: "PUT", json: true },
   { route: "config/services", method: "POST", json: true },
   { route: "config/services/[file]", method: "PUT", json: true },
@@ -42,8 +43,8 @@ const CASES: Case[] = [
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
 ]
 
-/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts). */
-const EXEMPT = new Set(["dev/mock-llm POST"])
+/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts). */
+const EXEMPT = new Set(["dev/mock-llm POST", "dev/mock-analyst/[mode]/analyst/ask POST"])
 
 const API = path.join(process.cwd(), "src/app/api")
 async function discover(dir = API): Promise<string[]> {
@@ -88,6 +89,8 @@ async function load(c: Case): Promise<Handler> {
     GIDEON_PURGE_AUDIT: path.join(d, "audit.log"),
     GIDEON_DEMO: "false",
     DASHBOARD_DATA_DIR: d,
+    GIDEON_ANALYST_URL: "http://127.0.0.1:9",
+    GIDEON_ANALYST_TOKEN: "test-token",
   }
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   // No route may reach the network in these checks.

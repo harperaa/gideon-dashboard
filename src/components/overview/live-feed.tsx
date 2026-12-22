@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { useDrill } from "@/components/drill/drill"
 import { useLive, useLiveEvents } from "@/components/live"
+import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
 import { Printable } from "@/components/printable"
@@ -19,7 +20,7 @@ import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 import { cn } from "cn"
 
-const key = (e: GideonEvent) => `${e.ID}|${e.DateTime}|${e.Command}|${e.RequestURI}|${e.Password}|${artifactOf(e)?.sha256 ?? ""}`
+const key = (e: GideonEvent) => `${e.ID}|${e.DateTime}|${e.Command}|${e.RequestURI}|${e.Password}|${artifactOf(e)?.sha256 ?? ""}|${isAnnotation(e) ? eventSummary(e) : ""}`
 
 const SIZE = 14
 
@@ -85,11 +86,15 @@ export function LiveFeed({ className }: { className?: string }) {
                     <Printable text={eventSummary(e)} />
                   </button>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <button type="button" onClick={() => drill.openIp(e.SourceIp)} className="relative z-10 font-mono hover:text-foreground hover:underline">
-                      {e.SourceIp}
-                    </button>
-                    <span>·</span>
-                    <span className="truncate">{e.Description}</span>
+                    {e.SourceIp && (
+                      <>
+                        <button type="button" onClick={() => drill.openIp(e.SourceIp)} className="relative z-10 font-mono hover:text-foreground hover:underline">
+                          {e.SourceIp}
+                        </button>
+                        <span>·</span>
+                      </>
+                    )}
+                    <span className="truncate">{e.Description || e.Msg}</span>
                   </div>
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>

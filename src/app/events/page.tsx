@@ -3,7 +3,9 @@
 import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
+import { EnrichmentLine } from "@/components/analysis"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { enrichmentOf, enrichmentSummary } from "@/lib/analysis"
 import { useLive, useLiveEvents } from "@/components/live"
 import { liveViewMatcher } from "@/lib/live"
 import { ReplayIcon } from "@/components/drill/replay-icon"
@@ -40,6 +42,8 @@ interface EventsResponse {
   turns?: Record<string, number>
   /** Bytes per row, in item order: the row's session total, or the event's own outside a session. */
   bytes?: (number | null)[]
+  /** gideon's raw `Enrichment` per source IP on this page. */
+  enrichment?: Record<string, unknown>
   /** A sort that covered only this many newest matches (log store with more than that). */
   sortWindow?: number
 }
@@ -306,24 +310,30 @@ function EventsView() {
               )}
               {data?.items.map((e, i) => {
                 const inSession = e.Status === "Start" || e.Status === "Interaction" || e.Status === "End"
+                const enrichment = enrichmentOf({ Enrichment: data.enrichment?.[e.SourceIp] })
                 return (
                   <TableRow key={`${e.ID}-${e.DateTime}-${i}`} className="group cursor-pointer" onClick={() => drill.openEvent(e)}>
                     <TableCell className="relative text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
                       <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                       {relTime(e.DateTime, locale)}
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={kindOf(e)} /></TableCell>
-                    <TableCell className="font-mono text-xs">
-                      <button
-                        type="button"
-                        className="hover:text-chart-1 hover:underline"
-                        onClick={(ev) => {
-                          ev.stopPropagation()
-                          drill.openIp(e.SourceIp)
-                        }}
-                      >
-                        {e.SourceIp}
-                      </button>
+                    <TableCell className="hidden sm:table-cell">{kindOf(e) ? <ProtocolBadge protocol={kindOf(e)} /> : "–"}</TableCell>
+                    <TableCell className="font-mono text-xs" title={enrichment ? printable(enrichmentSummary(enrichment)) : undefined}>
+                      {e.SourceIp ? (
+                        <button
+                          type="button"
+                          className="hover:text-chart-1 hover:underline"
+                          onClick={(ev) => {
+                            ev.stopPropagation()
+                            drill.openIp(e.SourceIp)
+                          }}
+                        >
+                          {e.SourceIp}
+                        </button>
+                      ) : (
+                        "–"
+                      )}
+                      {enrichment && <EnrichmentLine enrichment={enrichment} />}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
                       {inSession && e.ID ? (

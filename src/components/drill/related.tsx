@@ -8,6 +8,7 @@ import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/components/i18n"
 import { useLiveEvents } from "@/components/live"
+import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
 import { useApi } from "@/lib/fetcher"
@@ -33,10 +34,13 @@ function joinQuery(e: GideonEvent, pageSize: number) {
   return sp
 }
 
-/** The other side of the join: an event's files, or the request / session a file came from. */
+/** What a client did, as opposed to a file or an analysis logged about it. */
+const isOwn = (e: GideonEvent) => !artifactOf(e) && !isAnnotation(e)
+
+/** The other side of the join: an event's files, or the request / session a file or analysis is about. */
 export function RelatedToEvent({ event }: { event: GideonEvent }) {
   if (!event.ID) return null
-  return artifactOf(event) ? <Origin event={event} /> : <Files event={event} />
+  return artifactOf(event) || isAnnotation(event) ? <Origin event={event} /> : <Files event={event} />
 }
 
 function LoadError({ error }: { error: string }) {
@@ -67,9 +71,9 @@ function Origin({ event }: { event: GideonEvent }) {
   const drill = useDrill()
   const { data, error, reload } = useApi<{ items: GideonEvent[] }>(`/api/events?${joinQuery(event, 50)}`)
   useLiveEvents((e) => {
-    if (e.event.ID === event.ID && !artifactOf(e.event)) void reload()
+    if (e.event.ID === event.ID && isOwn(e.event)) void reload()
   })
-  const others = (data?.items ?? []).filter((e) => !artifactOf(e))
+  const others = (data?.items ?? []).filter(isOwn)
   const session = others.some((e) => e.Status === "Start" || e.Status === "Interaction" || e.Status === "End")
   if (!others.length && !error) return null
   return (

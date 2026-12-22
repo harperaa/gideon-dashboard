@@ -22,6 +22,7 @@ import { eventSummary } from "@/lib/event-sort"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { Sort, SortColumns } from "@/lib/sort"
 import type { CredentialCount, GideonEvent, IpProfile, IpSession } from "@/lib/types"
+import { AddedContext } from "./context"
 import { useDrill } from "./drill"
 import { CodeBlock, Fact, GeoLine, Section } from "./parts"
 
@@ -79,6 +80,8 @@ export function IpPanel({ ip }: { ip: string }) {
           </p>
         )}
       </div>
+
+      <AddedContext ip={ip} />
 
       {data.daily.length > 1 && (
         <Section title={t("每日活动")}>

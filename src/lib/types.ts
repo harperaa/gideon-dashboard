@@ -139,6 +139,12 @@ export interface GideonEvent {
   Artifact?: unknown
   /** Download URLs found in the command. Unchecked, attacker-controlled: read with artifactUrls. */
   ArtifactURLs?: unknown
+  /** Analyst output. Unchecked JSON: read it with analysisOf (lib/analysis). */
+  Analysis?: unknown
+  /** What is known about SourceIp. Unchecked JSON: read it with enrichmentOf (lib/analysis). */
+  Enrichment?: unknown
+  /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
+  Detonation?: unknown
   /**
    * Derived by the dashboard, never in the log: the protocol kind, e.g. "SSH" or
    * "SSH-LLM" when the event's service is backed by the LLM plugin.

@@ -54,7 +54,13 @@ function synthetic(ips: string[], n: number): Record<string, unknown> {
   const svc = pick(SERVICES)
   const ip = pick(ips)
   const e: GideonEvent & Record<string, unknown> = { ...blank(), ...svc, DateTime: new Date().toISOString(), SourceIp: ip, RemoteAddr: `${ip}:${40000 + n}`, SourcePort: String(40000 + n) }
-  if (n % 6 === 5) {
+  if (n % 8 === 7) {
+    // Events about other events: an IP's details (no ID or protocol), a session's analysis.
+    const about = n % 16 === 7
+      ? { Protocol: "", Description: "", Handler: "", RemoteAddr: "", SourcePort: "", Msg: "IP enrichment", Enrichment: { ASN: 64500, ASOrg: "Example Network", ReverseDNS: ["host.example.net"], Reputation: [] } }
+      : { ID: `live-${Math.floor(n / 4)}`, Msg: "Session analysis", Analysis: { Status: "ok", Summary: "Looked around the system.", Risk: "medium", Techniques: ["T1082"], Provider: "mock", Model: "mock-model" } }
+    Object.assign(e, about)
+  } else if (n % 6 === 5) {
     // A captured file: its own event, with the ID of the session it belongs to.
     const Artifact = {
       SHA256: n.toString(16).padStart(64, "0"), MD5: n.toString(16).padStart(32, "0"), Size: 1000 + n, MimeType: "text/x-shellscript",

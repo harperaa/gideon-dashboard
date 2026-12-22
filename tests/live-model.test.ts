@@ -11,12 +11,12 @@ function ev(over: Partial<GideonEvent> = {}): GideonEvent {
 
 describe("toLiveEvent", () => {
   it("accepts gideon's log line or a bare event, and keeps unknown fields in `extra`", () => {
-    const raw = { Protocol: "SSH", DateTime: NOW, Command: "ls", SampleSha256: "0".repeat(64), Analysis: { verdict: "x" } }
+    const raw = { Protocol: "SSH", DateTime: NOW, Command: "ls", SampleSha256: "0".repeat(64), Verdict: { a: "x" } }
     const wrapped = toLiveEvent({ level: "info", msg: "New Event", event: raw })
     const bare = toLiveEvent(raw)
     expect(wrapped).toEqual(bare)
     expect(bare?.event.Command).toBe("ls")
-    expect(bare?.extra).toEqual({ SampleSha256: "0".repeat(64), Analysis: { verdict: "x" } })
+    expect(bare?.extra).toEqual({ SampleSha256: "0".repeat(64), Verdict: { a: "x" } })
     // Known fields never land in `extra`, and an event without new fields has none.
     expect(toLiveEvent({ Protocol: "SSH", DateTime: NOW })).not.toHaveProperty("extra")
   })

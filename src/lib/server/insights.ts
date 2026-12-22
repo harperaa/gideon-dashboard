@@ -1,4 +1,5 @@
 import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
+import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
 import { loadGeo } from "./geo"
@@ -14,11 +15,11 @@ const isSession = (e: GideonEvent) => e.Status === "Start" || e.Status === "Inte
 
 /** `q`: the global search query; when set, only matching events are summarised. */
 export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
-  const [{ events, total, truncated }, geo] = await Promise.all([
-    collectEvents({ fields: { ip }, q: q || undefined }, "all", MAX_EVENTS),
-    loadGeo(),
-  ])
-  // events are newest first
+  const [found, geo] = await Promise.all([collectEvents({ fields: { ip }, q: q || undefined }, "all", MAX_EVENTS), loadGeo()])
+  // What the IP did, newest first; what gideon added about it is looked up separately (./context).
+  const events = found.events.filter((e) => !isAnnotation(e))
+  const { truncated } = found
+  const total = found.total - (found.events.length - events.length)
   const sessions = new Map<string, IpSession>()
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]
@@ -84,7 +85,9 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
 
 /** `q`: the global search query; when set, only matching events of the session are returned. */
 export async function sessionDetail(id: string, q?: string): Promise<SessionDetail | null> {
-  const [{ events }, geo] = await Promise.all([collectEvents({ fields: { session: id }, q: q || undefined }, "all", 2000), loadGeo()])
+  const [found, geo] = await Promise.all([collectEvents({ fields: { session: id }, q: q || undefined }, "all", 2000), loadGeo()])
+  // An analysis follows the session under the same ID; it isn't a step of it.
+  const events = found.events.filter((e) => !isAnnotation(e))
   if (!events.length) return null
   const ordered = [...events].reverse()
   // An artifact event may be logged before the session event it belongs to.

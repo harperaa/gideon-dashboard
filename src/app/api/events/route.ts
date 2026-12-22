@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { parseEventSort } from "@/lib/event-sort"
 import { parseFilter } from "@/lib/filters"
+import { enrichmentByIp } from "@/lib/server/context"
 import { findEvents } from "@/lib/server/query"
 import { RANGES, type RangeKey } from "@/lib/server/stats"
 import { isSessionEvent, sessionStats, type SessionStat } from "@/lib/server/turns"
@@ -12,8 +13,8 @@ import { eventBytes } from "@/lib/turns"
  * `sort=<column>&dir=asc|desc` orders the whole filtered set before paginating; the
  * column must be in EVENT_SORT_TYPES, anything else is the default order. With Loki
  * only the newest LOKI_SORT_WINDOW matches are sorted (`sortWindow` says so).
- * `withStats=1` adds per-session turns and per-row bytes; they cost extra lookups
- * (three range queries with Loki), so pollers such as the live feed leave it off.
+ * `withStats=1` adds per-session turns, per-row bytes and per-IP enrichment; they cost
+ * extra lookups (four queries with Loki), so pollers such as the live feed leave it off.
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
@@ -26,12 +27,15 @@ export async function GET(req: NextRequest) {
     if (sp.get("withStats") !== "1") return NextResponse.json(page)
     // Per-session turns (replay badge) and bytes (Bytes column) for this page, in one lookup;
     // the page still loads without them.
-    const stats = await sessionStats(page.items.filter(isSessionEvent).map((e) => e.ID)).catch(() => new Map<string, SessionStat>())
+    const [stats, enrichment] = await Promise.all([
+      sessionStats(page.items.filter(isSessionEvent).map((e) => e.ID)).catch(() => new Map<string, SessionStat>()),
+      enrichmentByIp(page.items.map((e) => e.SourceIp)).catch(() => ({})),
+    ])
     const turns: Record<string, number> = {}
     for (const [id, s] of stats) if (s.turns) turns[id] = s.turns
     // Bytes per row, in item order: the row's whole session, or the event alone outside one.
     const bytes = page.items.map((e) => (isSessionEvent(e) ? (stats.get(e.ID)?.bytes ?? null) : eventBytes(e)))
-    return NextResponse.json({ ...page, turns, bytes })
+    return NextResponse.json({ ...page, turns, bytes, enrichment })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 })
   }

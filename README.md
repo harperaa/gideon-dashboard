@@ -118,6 +118,15 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
   - Nothing is fetched, and the settings stay in the browser's localStorage.
 - For local development, `/api/dev/mock-live/<ok|busy|flaky>` serves synthetic events under `next dev` with `DASHBOARD_DEV_MOCK_LIVE=1` (404 otherwise).
 
+**Analysis and IP details**: when gideon logs analyses of sessions, HTTP requests and captured files, or details about source IPs (ASN, reverse DNS, reputation), they appear in the event, session and attacker views, and under the source IP in the events table. Nothing needs to be set up here. They don't count as traffic in the statistics.
+
+**Questions to the analyst** (optional): when gideon's operator chat is turned on, set `GIDEON_ANALYST_URL` (e.g. `http://127.0.0.1:2114`) and `GIDEON_ANALYST_TOKEN`. Sessions, HTTP requests and captured files then get an "Ask the analyst" box.
+
+- The browser only talks to the dashboard's `/api/analyst/ask`, behind the dashboard's own auth. The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
+- Cross-site requests are refused. Each client can ask 6 questions per minute, all clients together 20.
+- Answers are shown as plain text. They are written by a language model that read attacker input, so treat them with care.
+- For local development, `/api/dev/mock-analyst/<ok|limited|busy|unavailable>` gives canned answers under `next dev` with `DASHBOARD_DEV_MOCK_ANALYST=1` (404 otherwise).
+
 ## Quick start
 
 Requires Node.js 22+ and pnpm.
@@ -219,6 +228,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_LOKI_SELECTOR` | Stream selector for gideon's logs | `{container="gideon"}` |
 | `GIDEON_LIVE_EVENTS_URL` | gideon's live event stream (base URL or `…/events`, http or https); empty turns live events off | — |
 | `GIDEON_LIVE_EVENTS_TOKEN` | Bearer token for the live event stream (server-side only) | — |
+| `GIDEON_ANALYST_URL` | gideon's operator chat (base URL or `…/analyst/ask`, http or https); empty hides the question box | — |
+| `GIDEON_ANALYST_TOKEN` | Bearer token for the operator chat (server-side only); required with the URL | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
