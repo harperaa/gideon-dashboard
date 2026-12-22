@@ -186,7 +186,7 @@ export function CommandsEditor({
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       <p className="text-xs text-muted-foreground">
         {t("按顺序自上而下匹配，命中第一条即返回。通配规则（如 {example}）应放在最后。", { example: "^(.+)$" })}
       </p>
