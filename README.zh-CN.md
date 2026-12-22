@@ -32,7 +32,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 ### 配置
 
-- **蜜罐服务**：列出 `services/*.yaml`；启用 / 停用（重命名为 `.yaml.disabled`，gideon 只加载 `.yaml`）、端口冲突提示、从模板新建、删除。也可以添加 `gideon scaffold` 的配置组合（web-stack、database、devops、enterprise）或诱饵包中的单个文件：先显示端口冲突，已有文件需逐个确认才会覆盖。这些文件内置于 `src/lib/decoys/pack/`，其中的密钥均为合成示例。
+- **蜜罐服务**：列出 `services/*.yaml`；启用 / 停用（重命名为 `.yaml.disabled`，gideon 只加载 `.yaml`）、端口冲突提示、从模板新建、删除。也可以添加 `gideon scaffold` 的配置组合（web-stack、database、devops、enterprise）或诱饵包中的单个文件：先显示端口冲突，已有文件需逐个确认才会覆盖。这些文件内置于 `src/lib/decoys/pack/`，其中的密钥均为合成示例。还可以选择公司画像（`core.persona.name`）：gideon 内置的六家虚构公司之一，或不使用。选择时可预览 gideon 为留空的字段填写的主机名、操作系统和软件版本；服务自己的值始终优先。自定义画像文件和 `core.persona.overrides` 会保留并显示，但需在 `gideon.yaml` 中编辑。
 - **诱饵内容**：攻击者看到的诱饵，其中只能使用合成的密钥或你自己的诱饵令牌。
   - 浏览诱饵包（端口、诱饵路径和响应，均以文本显示），并将文件添加为服务。
   - 编辑 FTP 服务的文件树：最多 2000 个条目，单个文件内容最多 64 KiB，合计最多 1 MiB。

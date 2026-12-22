@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
 import { SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { CoreSectionCard } from "@/components/core-section-card"
@@ -12,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
-import { CORE_FORM, coreProblems, setSetting, typedCredentials, type EnvOnlyKey } from "@/lib/core-fields"
+import { CORE_FORM, coreProblems, getSetting, setSetting, typedCredentials, type EnvOnlyKey } from "@/lib/core-fields"
 import { api } from "@/lib/fetcher"
 import type { CoreConfig, CoreSections, SecretStatus } from "@/lib/types"
 
@@ -82,6 +83,20 @@ export default function SettingsPage() {
           <Skeleton className="h-96" />
         ) : (
           <>
+            {/* Read-only: it is chosen on the Services page, and saving this form keeps it. */}
+            <Card>
+              <CardHeader>
+                <CardTitle>{t("公司画像")}</CardTitle>
+                <CardDescription className="flex flex-wrap gap-x-2">
+                  <code>core.persona.name</code>
+                  <span className="text-foreground">{String(getSetting(c, "persona.name") || t("无"))}</span>
+                  <Link href="/services" className="underline underline-offset-4 hover:text-foreground">
+                    {t("在「服务」页面选择")}
+                  </Link>
+                </CardDescription>
+              </CardHeader>
+            </Card>
+
             <Card>
               <CardHeader>
                 <CardTitle>{t("日志")}</CardTitle>

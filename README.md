@@ -61,6 +61,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Warns about port conflicts.
   - Create a service from a template, or delete one.
   - Add the profiles of `gideon scaffold` (web-stack, database, devops, enterprise), or single files of gideon's decoy pack. Existing files are kept unless you confirm each one, and port conflicts are shown first. The files are bundled in `src/lib/decoys/pack/`; every secret in them is a synthetic example.
+  - Choose a company persona (`core.persona.name`): one of gideon's six built-in invented companies, or none. The picker previews the host name, system and software versions gideon fills in where a service leaves them empty; a service's own values always win. Your own persona files and `core.persona.overrides` are kept and shown, but edited in `gideon.yaml`.
 - **Decoy Content**: the bait attackers see. Use only synthetic secrets or your own canary tokens in it.
   - Browse the decoy pack (ports, bait paths and responses, shown as text) and add a file as a service.
   - Edit the file tree of an FTP service: at most 2,000 entries, 64 KiB of content per file and 1 MiB per tree.

@@ -7,6 +7,7 @@ import { AlertTriangleIcon, LayersIcon, PencilIcon, PlusIcon, Trash2Icon } from 
 import { toast } from "sonner"
 import { DecoyPackDialog } from "@/components/decoy-pack-dialog"
 import { PageHeader } from "@/components/page-header"
+import { PersonaCard } from "@/components/persona-card"
 import { RestartButton } from "@/components/restart-button"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { SimpleSelect } from "@/components/simple-select"
@@ -105,6 +106,10 @@ export default function ServicesPage() {
           <PlusIcon /> {t("新建服务")}
         </Button>
       </PageHeader>
+
+      <div className="px-4 pt-4 md:px-6 md:pt-6">
+        <PersonaCard services={data?.services ?? []} />
+      </div>
 
       <div className="grid gap-4 p-4 md:grid-cols-2 md:p-6 xl:grid-cols-3">
         {!data && [0, 1, 2].map((i) => <Skeleton key={i} className="h-44" />)}

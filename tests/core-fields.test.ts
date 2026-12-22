@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { CORE_FORM, coreProblems, FORM_KEYS, setSetting, trimLists } from "@/lib/core-fields"
 
-/** Every core setting in gideon's configuration reference. */
+/** Every core setting in gideon's configuration reference, except persona.* (see persona.test.tsx). */
 const REFERENCE = `
 logging.debug logging.debugReportCaller logging.logDisableTimestamp logging.logsPath
 tracings.rabbit-mq.enabled tracings.rabbit-mq.uri
