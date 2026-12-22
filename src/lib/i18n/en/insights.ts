@@ -93,6 +93,21 @@ const d: Record<string, string> = {
   "捕获文件": "Artifacts",
   "共 {n} 个捕获文件": "{n} captured files",
   "没有捕获文件": "No captured files",
+
+  // analyst page
+  "沙箱运行": "Sandbox run",
+  "共 {n} 条分析": "{n} analyses",
+  "风险": "Risk",
+  "摘要": "Summary",
+  "不可用": "Unavailable",
+  "没有分析。在核心配置中启用分析员后，gideon 会记录分析结果":
+    "No analyses. gideon logs them once the analyst is enabled in the core config",
+  "提问未启用。请在服务端设置 GIDEON_ANALYST_URL 和 GIDEON_ANALYST_TOKEN":
+    "Questions are off. Set GIDEON_ANALYST_URL and GIDEON_ANALYST_TOKEN on the server",
+  "一般性问题：模型只看到你的问题，看不到你的事件。要询问某个会话或文件，请从列表中打开它":
+    "General questions: the model sees only your question, not your events. To ask about a session or file, open it from the list",
+  "例如：技术 T1105 是什么？": "e.g. What is technique T1105?",
+
   "捕获方式": "Captured from",
   "文件类型": "MIME type",
   "大小": "Size",

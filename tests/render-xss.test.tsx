@@ -496,6 +496,42 @@ describe("analysis, enrichment and answers", () => {
     expect(box).toHaveProperty("value", "Again") // kept for a retry
   })
 
+  it("analyst page: every value is text, headers sort on the server, and a row opens the event", async () => {
+    const { default: AnalystPage } = await import("@/app/analyst/page")
+    const items = [about({ Msg: "Session analysis", ID: "s-1", SourceIp: "203.0.113.5", Analysis }), about({ Msg: "Artifact analysis", ID: "", SourceIp: "", Artifact: { SHA256: SCRIPT }, Analysis: { Status: "unavailable" } })]
+    mockApi({ "/api/analyses": { source: "log", total: 2, items, nextCursor: null }, "/api/analyst/ask": { enabled: false, ready: false } })
+    renderPage(<AnalystPage />)
+    const table = await screen.findByRole("table")
+    await waitFor(() => expect(table.textContent).toContain("203.0.113.5"))
+    for (const s of [SCRIPT, JS_URL, ATTR_BREAK, "Unavailable"]) expect(table.textContent).toContain(s)
+    expectNoAnchors(table)
+    // Off: no question box, but a note on how to turn it on.
+    await waitFor(() => expect(document.body.textContent).toContain("Set GIDEON_ANALYST_URL"))
+    expect(screen.queryByRole("textbox", { name: "Question" })).toBeNull()
+    await act(async () => {
+      fireEvent.click(within(table).getByRole("button", { name: "Risk" }))
+    })
+    await waitFor(() => expect(requestedUrls().some((u) => u.searchParams.get("sort") === "risk" && u.searchParams.get("dir") === "desc")).toBe(true))
+    await act(async () => {
+      fireEvent.click(within(table).getByRole("button", { name: SCRIPT }))
+    })
+    expect(slot(await screen.findByRole("dialog"), "analysis")!.textContent).toContain(SCRIPT)
+  })
+
+  it("analyst page: a general question names no session or file", async () => {
+    const { default: AnalystPage } = await import("@/app/analyst/page")
+    mockApi({ "/api/analyses": { source: "log", total: 0, items: [], nextCursor: null }, "/api/analyst/ask": { enabled: true, ready: true, answer: `[x](${JS_URL})`, provider: "p", model: "m" } })
+    renderPage(<AnalystPage />)
+    fireEvent.change(await screen.findByRole("textbox", { name: "Question" }), { target: { value: "What is T1105?" } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Ask" }))
+    })
+    await waitFor(() => expect(slot(document.body, "answer")?.textContent).toContain(`[x](${JS_URL})`))
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls
+    expect(JSON.parse(String(calls.find(([, i]) => i?.method === "POST")![1].body))).toEqual({ question: "What is T1105?" })
+    expectNoAnchors(slot(document.body, "answer")!)
+  })
+
   it("is disabled with a reason when misconfigured", async () => {
     mockApi({ "/api/analyst/ask": { enabled: true, ready: false } })
     const dialog = await openDrill((d) => d.openEvent(evilEvent({ ID: "req-1", Protocol: "HTTP", Status: "Stateless" })))

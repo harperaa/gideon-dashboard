@@ -17,13 +17,22 @@ interface Turn {
 }
 
 /**
- * Asks gideon's analyst about the open session or captured file, through the dashboard's
- * own API. Hidden when the analyst isn't set up. Answers come from a model that read
- * attacker input: plain escaped text, no markdown, no links.
+ * Asks gideon's analyst about the open session or captured file, or a general question
+ * without one, through the dashboard's own API. When the analyst isn't set up it is
+ * hidden, or replaced by `offNote`. Answers come from a model that read attacker input:
+ * plain escaped text, no markdown, no links.
  */
-export function AskAnalyst({ sessionId, sha256 }: { sessionId?: string; sha256?: string }) {
+export function AskAnalyst({ sessionId, sha256, offNote }: { sessionId?: string; sha256?: string; offNote?: string }) {
+  const t = useT()
   const { data } = useApi<{ enabled: boolean; ready: boolean }>("/api/analyst/ask")
-  if (!data?.enabled) return null
+  if (!data) return null
+  if (!data.enabled) {
+    return offNote ? (
+      <Section title={t("询问分析员")}>
+        <p className="text-sm text-muted-foreground">{offNote}</p>
+      </Section>
+    ) : null
+  }
   return <Chat key={`${sessionId ?? ""}|${sha256 ?? ""}`} about={{ ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }} ready={data.ready} />
 }
 
@@ -35,6 +44,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
 
+  const general = !about.sessionId && !about.sha256
   const text = question.trim()
   const tooLong = byteLength(text) > MAX_QUESTION_BYTES
   const canSend = ready && !busy && !!text && !tooLong
@@ -71,6 +81,11 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
 
   return (
     <Section title={t("询问分析员")}>
+      {general && (
+        <p className="text-xs text-muted-foreground">
+          {t("一般性问题：模型只看到你的问题，看不到你的事件。要询问某个会话或文件，请从列表中打开它")}
+        </p>
+      )}
       {turns.length > 0 && (
         <ol className="space-y-3" aria-live="polite">
           {turns.map((x, i) => (
@@ -105,7 +120,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
           disabled={!ready || busy}
           aria-label={t("问题")}
           aria-invalid={tooLong}
-          placeholder={t("例如：攻击者想做什么？")}
+          placeholder={general ? t("例如：技术 T1105 是什么？") : t("例如：攻击者想做什么？")}
         />
         <div className="flex items-center justify-between gap-3">
           <p className={`text-xs ${!ready || tooLong ? "text-destructive" : "text-muted-foreground"}`}>
