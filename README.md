@@ -31,9 +31,9 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
 - **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
-- **Analyst**: every analysis gideon logged of a session, captured file or sandbox run, with its risk, summary and intent. Sort, filter by kind or search, and open one for its details. A box beside the list takes general questions when the operator chat is set up (see below).
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
+- **Analyst**: every analysis gideon logged of a session, captured file or sandbox run, with its risk, summary and intent. Sort, filter by kind or search, and open one for its details. A box beside the list takes general questions when the operator chat is set up (see below).
 - **Alerts**:
   - **Rules**: a rule combines conditions, a time window and a threshold.
     - Conditions can be equals, contains, regex, not empty and so on. All conditions must match.
@@ -49,6 +49,9 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
     Every channel has a "send test" button.
   - **History**: the last 500 alerts are kept, with the delivery result of each.
   - **Built-in presets**: successful login, payload download, high-frequency scan from a single IP, MCP tool call, and honeypot gone silent.
+- **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, Prometheus, and any MCP service with the deploy tool).
+  - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
+  - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.
 
 ### Configuration
 
@@ -238,6 +241,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
+| `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |
 | `ALERTS_DISABLED` | Set to `true` to turn off the alert engine | — |
 | `GIDEON_ENV_FILE` | gideon's `.env`; when set, the LLM API key is written there as `OPEN_AI_SECRET_KEY` | — |
