@@ -42,7 +42,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 统一配置所有 LLMHoneypot 服务的 provider、模型、接口地址和限流，内置 OpenAI、DeepSeek、通义千问、Kimi、OpenRouter、Ollama 预设，可测试连接。
   - 保存时原地改写各服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。
   - API Key 可以统一写入 gideon 的 `.env`（`OPEN_AI_SECRET_KEY`），不出现在服务配置文件里。
-- **核心配置**：`gideon.yaml` 中的日志、Prometheus、RabbitMQ。保存时文件中的其他配置项保持不变。
+- **核心配置**：`gideon.yaml` 中的日志、Prometheus、RabbitMQ。保存时文件中的其他配置项保持不变。密钥（token、API Key、RabbitMQ URI）不会发送到浏览器：页面只显示是否已设置，保存时始终保留服务器上的值。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。
 
 ## 截图
