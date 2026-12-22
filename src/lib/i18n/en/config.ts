@@ -1,7 +1,7 @@
 // Services, service editor, core config, restart.
 const d: Record<string, string> = {
   "FTP 设置": "FTP settings",
-  "虚拟文件和被动端口等 ftp 选项请在 YAML 中编辑": "Edit the other ftp options (virtual files, passive ports, …) as YAML",
+  "虚拟文件树（files）请在 YAML 中编辑": "Edit the virtual file tree (files) as YAML",
   "服务器版本": "Server version",
   // generic actions
   "保存": "Save",
@@ -66,7 +66,7 @@ const d: Record<string, string> = {
 
   // service editor
   "YAML 有错误，无法切换到可视化编辑": "The YAML has errors; cannot switch to the visual editor",
-  "请先修正监听地址": "Fix the listen address first",
+  "请先修正 {n} 处错误": "Fix {n} problem(s) first",
   "可视化": "Visual",
   "原文件中的 YAML 注释在可视化保存后不会保留。如需保留注释，请在 YAML 模式下编辑。":
     "YAML comments in the original file are not kept when saving from the visual editor. Edit in YAML mode to keep them.",

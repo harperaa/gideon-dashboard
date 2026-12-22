@@ -28,6 +28,7 @@ const CASES: Case[] = [
   { route: "alerts/test-rule", method: "POST", json: true },
   { route: "analyst/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "config/core", method: "PUT", json: true },
+  { route: "config/decoys", method: "POST", json: true },
   { route: "config/services", method: "POST", json: true },
   { route: "config/services/[file]", method: "PUT", json: true },
   { route: "config/services/[file]", method: "PATCH", json: true },

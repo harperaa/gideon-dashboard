@@ -7,6 +7,7 @@ import { NumberField, SecretField, SwitchField, TextAreaField, TextField } from 
 import { useT } from "@/components/i18n"
 import { editorSecret, isHidden } from "@/lib/secrets"
 import type { PluginConfig } from "@/lib/types"
+import { intError } from "@/lib/validate"
 
 const PROVIDERS = [
   { value: "openai", label: "OpenAI 兼容" },
@@ -25,6 +26,8 @@ export function PluginEditor({
   const t = useT()
   const set = <K extends keyof PluginConfig>(k: K, v: PluginConfig[K]) => onChange({ ...plugin, [k]: v })
   const provider = plugin.llmProvider ?? "openai"
+  /** Shown once a limit is on: gideon needs both values then. */
+  const limitError = (v: number | undefined) => (v === undefined ? t("必填") : intError(v, t, 1))
 
   return (
     <div className="grid gap-4">
@@ -74,8 +77,15 @@ export function PluginEditor({
       {!managed && <SwitchField label={t("限流")} yamlKey="rateLimitEnabled" hint={t("限制每个来源调用 LLM 的频率，控制成本")} checked={plugin.rateLimitEnabled} onChange={(v) => set("rateLimitEnabled", v || undefined)} />}
       {!managed && plugin.rateLimitEnabled && (
         <div className="grid gap-4 md:grid-cols-2">
-          <NumberField label={t("请求数")} yamlKey="rateLimitRequests" value={plugin.rateLimitRequests} onChange={(v) => set("rateLimitRequests", v)} placeholder="10" />
-          <NumberField label={t("窗口（秒）")} yamlKey="rateLimitWindowSeconds" value={plugin.rateLimitWindowSeconds} onChange={(v) => set("rateLimitWindowSeconds", v)} placeholder="60" />
+          <NumberField label={t("请求数")} yamlKey="rateLimitRequests" value={plugin.rateLimitRequests} onChange={(v) => set("rateLimitRequests", v)} placeholder="10" error={limitError(plugin.rateLimitRequests)} />
+          <NumberField label={t("窗口（秒）")} yamlKey="rateLimitWindowSeconds" value={plugin.rateLimitWindowSeconds} onChange={(v) => set("rateLimitWindowSeconds", v)} placeholder="60" error={limitError(plugin.rateLimitWindowSeconds)} />
+        </div>
+      )}
+      <SwitchField label={t("服务总限流")} yamlKey="globalRateLimitEnabled" hint={t("限制此服务所有来源合计的 LLM 调用频率")} checked={plugin.globalRateLimitEnabled} onChange={(v) => set("globalRateLimitEnabled", v || undefined)} />
+      {plugin.globalRateLimitEnabled && (
+        <div className="grid gap-4 md:grid-cols-2">
+          <NumberField label={t("请求数")} yamlKey="globalRateLimitRequests" value={plugin.globalRateLimitRequests} onChange={(v) => set("globalRateLimitRequests", v)} placeholder="100" error={limitError(plugin.globalRateLimitRequests)} />
+          <NumberField label={t("窗口（秒）")} yamlKey="globalRateLimitWindowSeconds" value={plugin.globalRateLimitWindowSeconds} onChange={(v) => set("globalRateLimitWindowSeconds", v)} placeholder="60" error={limitError(plugin.globalRateLimitWindowSeconds)} />
         </div>
       )}
     </div>

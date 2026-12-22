@@ -18,6 +18,7 @@ import {
   type LlmStore,
 } from "@/lib/llm"
 import type { ServiceConfig } from "@/lib/types"
+import { docToYaml } from "@/lib/yaml"
 import { st } from "./lang"
 import { atomicWrite, listServices, readService, writeService } from "./config"
 import { ENV_FILE, parseEnvValue } from "./env-file"
@@ -213,7 +214,7 @@ export async function applyGlobalLlm(file: string, content: string, settings?: L
   // service YAML: without ENV_FILE, openAISecretKey is left as it is.
   const keyVar = s.keyVar && KEY_VAR_RE.test(s.keyVar) ? s.keyVar : ENV_KEY
   if (ENV_FILE) doc.setIn(p("openAISecretKey"), `\${${keyVar}}`)
-  return doc.toString({ lineWidth: 0 })
+  return docToYaml(doc)
 }
 
 /** Writes the effective settings into every following service; returns the files changed. */

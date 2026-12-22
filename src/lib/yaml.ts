@@ -20,8 +20,19 @@ export function prune(value: unknown): unknown {
 
 export const stringifyOpts = { lineWidth: 0 } as const
 
+/**
+ * YAML text gideon can read. The library writes DEL and C1 control characters, common
+ * in binary TCP decoys, as they are; Go's parser refuses them. It always puts them in
+ * double quotes, where an escape means the same.
+ */
+export function docToYaml(doc: YAML.Document): string {
+  return doc
+    .toString(stringifyOpts)
+    .replace(/[\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`)
+}
+
 export function serviceToYaml(config: ServiceConfig) {
-  return YAML.stringify(prune(config), stringifyOpts)
+  return docToYaml(new YAML.Document(prune(config)))
 }
 
 export function parseYaml<T>(raw: string): { value: T | null; error: string | null } {

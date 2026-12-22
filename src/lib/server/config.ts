@@ -3,7 +3,7 @@ import path from "node:path"
 import YAML from "yaml"
 import { coreProblems, ENV_ONLY_KEYS, FORM_KEYS, trimLists, type EnvOnlyKey } from "@/lib/core-fields"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
-import { serviceToYaml, stringifyOpts } from "@/lib/yaml"
+import { docToYaml, serviceToYaml, stringifyOpts } from "@/lib/yaml"
 import { envKeysDefined } from "./env-file"
 import { st } from "./lang"
 import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
@@ -262,7 +262,7 @@ export async function writeService(
       const doc = YAML.parseDocument(content)
       // The form's YAML has no anchors, so aliased secrets are restored by value.
       const source = typeof input.raw === "string" ? disk : plainDoc(disk.toJS())
-      if (restoreSecrets(doc, source, SERVICE_SECRETS)) content = doc.toString(stringifyOpts)
+      if (restoreSecrets(doc, source, SERVICE_SECRETS)) content = docToYaml(doc)
     } else {
       const key = findLiteralSecret(parsed.config, SERVICE_SECRETS)
       if (key) throw new Error(st("{key} 只能写成 ${VAR} 引用，请把值放在服务器的环境变量文件中", { key }))

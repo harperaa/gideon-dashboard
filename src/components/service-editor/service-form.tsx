@@ -3,11 +3,13 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { SimpleSelect } from "@/components/simple-select"
-import { LinesField, NumberField, TextAreaField, TextField, regexError } from "@/components/form-fields"
+import { LinesField, NumberField, TextAreaField, TextField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
-import { zh, type T } from "@/lib/i18n"
+import { MAZE_PLUGIN, serviceUsesLlm } from "@/lib/protocols"
 import { PROTOCOLS, type ServiceConfig } from "@/lib/types"
+import { addressError, goRegexError, intError } from "@/lib/validate"
 import { CommandFields, CommandsEditor } from "./commands-editor"
+import { FtpFields } from "./ftp-fields"
 import { PluginEditor } from "./plugin-editor"
 import { ToolsEditor } from "./tools-editor"
 
@@ -23,11 +25,6 @@ function Section({ title, description, children }: { title: string; description?
   )
 }
 
-export function addressError(addr: string | undefined, t: T = zh) {
-  if (!addr) return t("必填")
-  return /^[^\s:]*:\d{1,5}$/.test(addr) ? null : t("格式应为 :端口 或 host:端口")
-}
-
 export function ServiceForm({
   config,
   onChange,
@@ -41,7 +38,9 @@ export function ServiceForm({
   const t = useT()
   const set = <K extends keyof ServiceConfig>(k: K, v: ServiceConfig[K]) => onChange({ ...config, [k]: v })
   const p = config.protocol
-  const usesLLM = config.commands?.some((c) => c.plugin === "LLMHoneypot") || !!config.plugin?.llmProvider
+  const usesLLM = serviceUsesLlm(config)
+  const usesMaze = [...(config.commands ?? []), config.fallbackCommand].some((c) => c?.plugin === MAZE_PLUGIN)
+  const deadlineError = intError(config.deadlineTimeoutSeconds, t)
   const isShell = p === "ssh" || p === "telnet"
 
   return (
@@ -73,19 +72,19 @@ export function ServiceForm({
             value={config.passwordRegex}
             onChange={(v) => set("passwordRegex", v)}
             placeholder="^(root|123456|admin)$"
-            error={regexError(config.passwordRegex, t)}
+            error={goRegexError(config.passwordRegex, t)}
             hint={t("匹配成功则放行进入交互会话，否则只记录登录尝试")}
           />
-          <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} placeholder="60" />
+          <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} placeholder="60" error={deadlineError} />
         </Section>
       )}
 
-      {/* Other keys of the `ftp` section (files, passive ports, …) are kept; edit them as YAML. */}
+      {/* Other keys of the `ftp` section, such as files, are kept. */}
       {p === "ftp" && (
-        <Section title={t("FTP 设置")} description={t("虚拟文件和被动端口等 ftp 选项请在 YAML 中编辑")}>
+        <Section title={t("FTP 设置")} description={t("虚拟文件树（files）请在 YAML 中编辑")}>
           <div className="grid gap-4 md:grid-cols-2">
             <TextField label={t("服务器版本")} yamlKey="serverVersion" mono value={config.serverVersion} onChange={(v) => set("serverVersion", v)} placeholder="(vsFTPd 3.0.5)" />
-            <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} placeholder="600" />
+            <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} placeholder="600" error={deadlineError} />
           </div>
           <TextField
             label={t("允许登录的密码")}
@@ -94,9 +93,10 @@ export function ServiceForm({
             value={config.passwordRegex}
             onChange={(v) => set("passwordRegex", v)}
             placeholder="^(admin|ftp|123456)$"
-            error={regexError(config.passwordRegex, t)}
+            error={goRegexError(config.passwordRegex, t) ?? (!config.passwordRegex && !config.ftp?.anonymous ? t("未允许匿名登录时必填") : null)}
             hint={t("匹配成功则放行进入交互会话，否则只记录登录尝试")}
           />
+          <FtpFields ftp={config.ftp ?? {}} onChange={(ftp) => set("ftp", ftp)} />
         </Section>
       )}
 
@@ -104,8 +104,8 @@ export function ServiceForm({
         <Section title={t("TCP 设置")}>
           <TextAreaField label={t("连接 Banner")} yamlKey="banner" rows={3} value={config.banner} onChange={(v) => set("banner", v)} hint={t("客户端连接后立即发送的内容")} />
           <div className="grid gap-4 md:grid-cols-3">
-            <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} />
-            <NumberField label={t("LLM 历史条数")} yamlKey="maxHistory" value={config.maxHistory} onChange={(v) => set("maxHistory", v)} placeholder="20" />
+            <NumberField label={t("会话超时（秒）")} yamlKey="deadlineTimeoutSeconds" value={config.deadlineTimeoutSeconds} onChange={(v) => set("deadlineTimeoutSeconds", v)} error={deadlineError} />
+            <NumberField label={t("LLM 历史条数")} yamlKey="maxHistory" value={config.maxHistory} onChange={(v) => set("maxHistory", v)} placeholder="20" error={intError(config.maxHistory, t, 0, 1000)} />
             <div className="grid gap-1.5">
               <Label>{t("字节编码")} <code className="text-[11px] font-normal text-muted-foreground">wireEncoding</code></Label>
               <SimpleSelect
@@ -120,6 +120,12 @@ export function ServiceForm({
 
       {p === "http" && (
         <Section title={t("HTTP 设置")} description={t("填写证书路径即启用 HTTPS")}>
+          {usesMaze && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <TextField label={t("服务器版本")} yamlKey="serverVersion" mono value={config.serverVersion} onChange={(v) => set("serverVersion", v)} placeholder="Apache/2.4.41 (Ubuntu)" hint={t("显示在 MazeHoneypot 目录列表的页脚")} />
+              <TextField label={t("主机名")} yamlKey="serverName" mono value={config.serverName} onChange={(v) => set("serverName", v)} placeholder="files.example.com" hint={t("显示在 MazeHoneypot 目录列表的页脚")} />
+            </div>
+          )}
           <div className="grid gap-4 md:grid-cols-2">
             <TextField label={t("TLS 证书")} yamlKey="tlsCertPath" mono value={config.tlsCertPath} onChange={(v) => set("tlsCertPath", v)} placeholder="/certs/cert.pem" />
             <TextField label={t("TLS 私钥")} yamlKey="tlsKeyPath" mono value={config.tlsKeyPath} onChange={(v) => set("tlsKeyPath", v)} placeholder="/certs/key.pem" />

@@ -7,6 +7,8 @@ export const BASE_PROTOCOLS = ["HTTP", "SSH", "TCP", "MCP", "TELNET", "FTP"] as 
 /** Suffix that marks a service answered by the LLM plugin: SSH → SSH-LLM. */
 export const LLM_SUFFIX = "-LLM"
 export const LLM_PLUGIN = "LLMHoneypot"
+/** HTTP only: an endless directory listing. */
+export const MAZE_PLUGIN = "MazeHoneypot"
 
 /**
  * Every protocol "kind" the dashboard charts, each base followed by its LLM variant
