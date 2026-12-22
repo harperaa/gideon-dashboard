@@ -61,6 +61,11 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Warns about port conflicts.
   - Create a service from a template, or delete one.
   - Add the profiles of `gideon scaffold` (web-stack, database, devops, enterprise), or single files of gideon's decoy pack. Existing files are kept unless you confirm each one, and port conflicts are shown first. The files are bundled in `src/lib/decoys/pack/`; every secret in them is a synthetic example.
+- **Decoy Content**: the bait attackers see. Use only synthetic secrets or your own canary tokens in it.
+  - Browse the decoy pack (ports, bait paths and responses, shown as text) and add a file as a service.
+  - Edit the file tree of an FTP service: at most 2,000 entries, 64 KiB of content per file and 1 MiB per tree.
+  - Edit the response bodies of an HTTP service, up to 256 KiB each.
+  - Saving changes only the bait. Comments and all other settings of the file are kept, and nothing is written if the bait changed on the server in the meantime.
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
   - The fallback response and TLS settings.

@@ -31,6 +31,7 @@ const CASES: Case[] = [
   { route: "config/decoys", method: "POST", json: true },
   { route: "config/services", method: "POST", json: true },
   { route: "config/services/[file]", method: "PUT", json: true },
+  { route: "config/services/[file]/content", method: "PUT", json: true },
   { route: "config/services/[file]", method: "PATCH", json: true },
   { route: "config/services/[file]", method: "DELETE", json: false },
   { route: "gideon/restart", method: "POST", json: false },

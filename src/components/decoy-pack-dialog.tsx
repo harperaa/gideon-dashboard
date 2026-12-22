@@ -23,6 +23,8 @@ import type { ServiceFile } from "@/lib/types"
 
 interface Props {
   services: ServiceFile[]
+  /** Files to review right away, skipping the selection. */
+  initial?: string[]
   onDone: () => void
   onClose: () => void
 }
@@ -45,12 +47,12 @@ const toggled = (set: ReadonlySet<string>, files: string[], on: boolean) => {
   return next
 }
 
-function DecoyPack({ services, onDone, onClose }: Props) {
+function DecoyPack({ services, initial = [], onDone, onClose }: Props) {
   const t = useT()
   const { data, error } = useApi<{ decoys: DecoyInfo[] }>("/api/config/decoys")
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set(initial))
   const [overwrite, setOverwrite] = useState<ReadonlySet<string>>(new Set())
-  const [review, setReview] = useState(false)
+  const [review, setReview] = useState(initial.length > 0)
   const [busy, setBusy] = useState(false)
 
   const existing = new Map(services.map((s) => [s.file, s]))
@@ -152,7 +154,10 @@ function DecoyPack({ services, onDone, onClose }: Props) {
         <DialogDescription>{t("不会覆盖任何未勾选的文件。")}</DialogDescription>
       </DialogHeader>
       <div className="grid max-h-[60vh] gap-3 overflow-y-auto pr-1">
-        {conflicts.length > 0 ? (
+        {error && <p className="text-sm text-destructive">{t(error)}</p>}
+        {!data ? (
+          !error && <Skeleton className="h-16" />
+        ) : conflicts.length > 0 ? (
           <div role="alert" className="grid gap-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
             <p className="flex items-center gap-2 font-medium text-destructive">
               <AlertTriangleIcon className="size-4 shrink-0" /> {t("端口冲突：gideon 无法同时启动这些服务")}

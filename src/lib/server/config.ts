@@ -98,7 +98,7 @@ async function readRaw(file: string) {
 }
 
 /** Parses a file on disk. YAML errors quote the source, so they are not passed on. */
-function parseDisk(raw: string, file = "gideon.yaml"): YAML.Document {
+export function parseDisk(raw: string, file = "gideon.yaml"): YAML.Document {
   const doc = YAML.parseDocument(raw)
   if (doc.errors.length || (doc.contents && !YAML.isMap(doc.contents) && doc.toJS() !== null)) {
     throw new Error(st("服务器上的 {file} 不是有效的 YAML，请先在服务器上修复", { file }))

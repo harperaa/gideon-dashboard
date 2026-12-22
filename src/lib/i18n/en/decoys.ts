@@ -88,6 +88,66 @@ const d: Record<string, string> = {
   "最多 1000 个端口": "At most 1,000 ports",
   "必须是 IPv4 地址": "Must be an IPv4 address",
   "必须是 low、medium 或 high": "Must be low, medium or high",
+
+  // Decoy Content page
+  "诱饵内容": "Decoy Content",
+  "攻击者在蜜罐中看到的文件和响应": "The files and responses attackers see in the honeypot",
+  "这里的一切都会交给攻击者。诱饵中的密钥必须是合成的 EXAMPLE 值或你自己的诱饵令牌，切勿使用真实凭据。":
+    "Everything here is handed to attackers. Secrets in bait must be synthetic EXAMPLE values or your own canary tokens, never real credentials.",
+  "诱饵包": "Decoy pack",
+  "FTP 文件": "FTP files",
+  "HTTP 响应": "HTTP responses",
+  "添加为服务": "Add as service",
+  "连接横幅": "Connection banner",
+  "文件树": "File tree",
+  "诱饵路径与响应": "Bait paths and responses",
+  "命令与响应": "Commands and responses",
+  "目录": "Directory",
+  "(空路径)": "(no path)",
+  "绝对路径；上级目录会自动创建": "Absolute path. Parent directories are created as needed",
+  "只有空目录或需要指定日期的目录才需要声明": "Needed only for an empty directory, or to set its date",
+  "文件内容": "Content",
+  "{n} / {max} 字节": "{n} / {max} bytes",
+  "声称的大小（字节）": "Claimed size (bytes)",
+  "大于内容长度时，其余字节由 gideon 生成；留空则使用内容长度":
+    "gideon generates the bytes beyond the content. Leave empty to use the content's length",
+  "修改时间": "Modified",
+  "日期或 RFC 3339 时间；留空表示 45 天前": "A date or RFC 3339 time. Leave empty for 45 days ago",
+  "还没有 {protocol} 服务。可以先从诱饵包添加一个。": "There is no {protocol} service yet. You can add one from the decoy pack.",
+  "服务编辑器": "Service editor",
+  "放弃更改": "Discard changes",
+  "共 {n} 个条目，最多 {max} 个。文件只存在于 gideon 的内存中，不会写入主机磁盘。":
+    "{n} entries of at most {max}. The files exist only in gideon's memory, never on the host's disk.",
+  "删除 {path}": "Delete {path}",
+  "添加条目": "Add entry",
+  "此服务没有响应规则": "This service has no response rules",
+  "已修改": "Edited",
+  "响应由插件 {plugin} 生成": "The {plugin} plugin generates this response",
+  "生成诱饵文件": "Generate bait files",
+  "尚不可用": "Not available yet",
+  "计划中的功能：由 gideon 生成合成的诱饵文件。需要 gideon 先提供相应接口。":
+    "Planned: gideon generates synthetic bait files. This needs an endpoint in gideon first.",
+
+  // its checks
+  "必须是文本": "Must be text",
+  "必须是 true 或 false": "Must be true or false",
+  "最多 {n} KiB": "At most {n} KiB",
+  "最多 {n} 字节": "At most {n} bytes",
+  "最多 {n} 个条目": "At most {n} entries",
+  "所有文件的内容合计最多 {n} KiB": "The content of all files together is limited to {n} KiB",
+  "/ 必须是目录": "/ must be a directory",
+  "必须是绝对路径，不能包含 .、..、连续或结尾的 /": "Must be an absolute path without ., .., or a double or trailing /",
+  "不能包含控制字符": "Must not contain control characters",
+  "格式应为 2026-03-14 或 2026-03-14T02:10:00Z": "Use 2026-03-14 or 2026-03-14T02:10:00Z",
+  "目录不能有内容": "A directory cannot have content",
+  "目录不能有大小": "A directory cannot have a size",
+  "路径重复": "This path is used more than once",
+  "{path} 是文件，不能包含其他条目": "{path} is a file, so nothing can be inside it",
+  "内容已在服务器上被修改，请放弃更改后重新编辑": "The content changed on the server. Discard your changes and edit it again",
+  "{rule} 使用了 YAML 锚点，请在服务编辑器的 YAML 模式下修改":
+    "{rule} uses a YAML anchor. Change it in the service editor's YAML mode",
+  "{file} 不是 {protocol} 服务": "{file} is not a {protocol} service",
+  "请求无效": "Invalid request",
 }
 
 export default d
