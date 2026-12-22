@@ -116,9 +116,11 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
 - The header shows Live / Reconnecting / Off. Whenever the stream isn't connected, pages refresh by polling as before.
 - The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
 - **Voice alerts** (sidebar → Voice alerts, off by default): the browser's built-in speech announces new sessions, privilege escalation attempts and file drops from live events.
-  - Only fixed phrases are spoken (e.g. "New SSH session from Germany"), never commands, usernames or IPs.
+  - Only fixed phrases (e.g. "New SSH session from Germany") or your own text are spoken, never commands, usernames or IPs.
+  - Pick a style (Standard, Urgent, Quiet) and one of the browser's voices. Voices marked "online" are synthesised by the browser vendor's service, which receives the announcement text.
+  - Each trigger can have a custom text of up to 120 characters. It may use `{protocol}`, `{country}` and `{n}` (the number of events), and a button speaks it with sample values.
   - At most one announcement every 5 s; bursts are combined.
-  - Nothing is fetched, and the settings stay in the browser's localStorage.
+  - The dashboard itself fetches nothing for this, and the settings stay in the browser's localStorage.
 - For local development, `/api/dev/mock-live/<ok|busy|flaky>` serves synthetic events under `next dev` with `DASHBOARD_DEV_MOCK_LIVE=1` (404 otherwise).
 
 **Analysis and IP details**: when gideon logs analyses of sessions, HTTP requests and captured files, or details about source IPs (ASN, reverse DNS, reputation), they appear in the event, session and attacker views, and under the source IP in the events table. Nothing needs to be set up here. They don't count as traffic in the statistics.

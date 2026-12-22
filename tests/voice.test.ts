@@ -4,7 +4,9 @@ import { translator } from "@/lib/i18n"
 import {
   classifyVoice,
   commandWords,
+  customTextProblem,
   DEFAULT_VOICE_SETTINGS,
+  MAX_CUSTOM_TEXT,
   parseVoiceSettings,
   regionNamer,
   voiceHit,
@@ -12,6 +14,7 @@ import {
   voiceText,
   type VoiceHit,
   type VoiceTrigger,
+  type VoiceUtterance,
 } from "@/lib/voice"
 import type { GideonEvent } from "@/lib/types"
 import { ATTR_BREAK, BINARY, PAYLOADS, SCRIPT, evilEvent } from "./payloads"
@@ -37,9 +40,59 @@ describe("voice settings", () => {
 
   it("keep valid saved values and clamp the volume", () => {
     const s = parseVoiceSettings(JSON.stringify({ enabled: true, muted: true, volume: 7, triggers: { session: false, privesc: "no" } }))
-    expect(s).toEqual({ enabled: true, muted: true, volume: 1, triggers: { session: false, privesc: true, fileDrop: true } })
+    // Settings saved before presets, voices and custom texts existed keep working.
+    expect(s).toEqual({ ...DEFAULT_VOICE_SETTINGS, enabled: true, muted: true, volume: 1, triggers: { session: false, privesc: true, fileDrop: true } })
     expect(parseVoiceSettings('{"volume":-1}').volume).toBe(0)
     expect(parseVoiceSettings('{"volume":"loud"}').volume).toBe(DEFAULT_VOICE_SETTINGS.volume)
+  })
+
+  it("validate the preset, voice and custom texts", () => {
+    const parse = (o: unknown) => parseVoiceSettings(JSON.stringify(o))
+    expect(parse({ preset: "urgent" }).preset).toBe("urgent")
+    for (const preset of ["loud", "toString", "__proto__", 1, null]) expect(parse({ preset }).preset).toBe("standard")
+    expect(parse({ voice: "Example Voice" }).voice).toBe("Example Voice")
+    for (const voice of ["x".repeat(201), 5, null]) expect(parse({ voice }).voice).toBe("")
+    const max = "x".repeat(MAX_CUSTOM_TEXT)
+    expect(parse({ custom: { session: max, privesc: max + "x", fileDrop: "{user}" } }).custom).toEqual({ session: max, privesc: "", fileDrop: "" })
+    expect(parse({ custom: { session: " a\u0000\n\u202e b ", privesc: 3 } }).custom).toEqual({ session: "a b", privesc: "", fileDrop: "" })
+    expect(parse({ custom: "x" }).custom).toEqual(DEFAULT_VOICE_SETTINGS.custom)
+  })
+
+  it("allow only the closed set of placeholders in custom text", () => {
+    for (const ok of ["", "Look out", "{n} on {protocol} from {country}, {n}"]) expect(customTextProblem(ok), ok).toBeNull()
+    for (const bad of ["{command}", "{user}", "{N}", "{ n }", "{", "}", "{{n}}", "{n", "{protocol.x}"]) expect(customTextProblem(bad), bad).toBe("placeholder")
+    expect(customTextProblem("x".repeat(MAX_CUSTOM_TEXT + 1))).toBe("length")
+  })
+})
+
+describe("custom announcement text", () => {
+  const utter = (over: Partial<VoiceUtterance> = {}): VoiceUtterance => ({ trigger: "session", count: 1, hit: { trigger: "session", kind: "SSH-LLM", country: "DE" }, ...over })
+  const text = "{n} from {country} on {protocol}"
+
+  it("fills in the count, protocol and country", () => {
+    expect(voiceText(utter(), en, names, text)).toBe("1 from Germany on SSH LLM")
+    expect(voiceText(utter({ count: 4 }), en, names, "Intruders: {n}")).toBe("Intruders: 4")
+    expect(voiceText(utter({ hit: { trigger: "session" } }), en, names, text)).toBe("1 from an unknown country on an unknown protocol")
+    expect(voiceText(utter(), en, names, "")).toBe("New SSH LLM session from Germany")
+    expect(voiceText(utter(), en, names, "{command}")).toBe("New SSH LLM session from Germany")
+  })
+
+  it("doesn't name one protocol or country for a mixed burst", () => {
+    const q = new VoiceQueue()
+    q.add({ trigger: "session", kind: "SSH", country: "DE" }, 0)
+    q.add({ trigger: "session", kind: "SSH", country: "FR" }, 0)
+    expect(voiceText(q.take(0)!, en, names, text)).toBe("2 from several countries on SSH")
+    q.add({ trigger: "session", kind: "SSH", country: "DE" }, 1)
+    q.add({ trigger: "session", kind: "TELNET", country: "DE" }, 1)
+    expect(voiceText(q.take(5_000)!, en, names, text)).toBe("2 from Germany on several protocols")
+  })
+
+  it("never speaks attacker-controlled text, nor expands a filled-in value", () => {
+    for (const s of [...PAYLOADS, BINARY, "{n}", "203.0.113.9"]) {
+      const e: LiveEvent = { event: { ...evilEvent({ Command: s, User: s, SourceIp: s }), Status: "Start", Kind: s }, geo: { country: s, countryName: s } }
+      expect(voiceText(utter({ hit: voiceHit("session", e) }), en, names, text), s).toBe("1 from an unknown country on an unknown protocol")
+    }
+    expect(voiceText(utter(), en, () => "{n}", text)).toBe("1 from an unknown country on SSH LLM")
   })
 })
 
