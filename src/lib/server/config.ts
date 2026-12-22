@@ -133,6 +133,17 @@ export async function readCoreRedacted(): Promise<{
 }
 
 /**
+ * The form only shows `core.persona`, which is saved on its own (see ./persona). What a
+ * form that was loaded earlier has for it is dropped, so the one on disk is kept.
+ */
+function withoutPersona(form: unknown): unknown {
+  if (!isPlainObj(form) || !isPlainObj(form.core)) return form
+  const core = { ...form.core }
+  delete core.persona
+  return { ...form, core }
+}
+
+/**
  * Saves the form (`config`) or the YAML text (`raw`). Secrets can't be edited from
  * the browser: both kinds of save always keep the on-disk value of every secret,
  * whatever was submitted for it (see restoreSecrets). An unparsable file on disk is
@@ -149,7 +160,7 @@ export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
     content = restoreSecrets(doc, disk, CORE_SECRETS) ? doc.toString(stringifyOpts) : input.raw
   } else {
     const onDisk = disk.toJS()
-    const merged = mergeCore(input.config ?? null, onDisk)
+    const merged = mergeCore(withoutPersona(input.config ?? null), onDisk)
     const doc = plainDoc({ ...merged, core: trimLists(merged.core) })
     restoreSecrets(doc, plainDoc(onDisk), CORE_SECRETS)
     content = doc.toString(stringifyOpts)

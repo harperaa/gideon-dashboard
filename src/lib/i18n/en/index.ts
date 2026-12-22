@@ -5,8 +5,9 @@ import decoys from "./decoys"
 import exposure from "./exposure"
 import insights from "./insights"
 import monitor from "./monitor"
+import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...purge, ...insights, ...exposure }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...persona, ...purge, ...insights, ...exposure }
 export default en
