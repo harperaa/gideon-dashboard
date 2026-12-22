@@ -14,17 +14,14 @@ import { eventsHref } from "@/lib/filters"
 import { dateTime, duration, relTime } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
+import { SortHeader, useSort } from "@/components/sortable"
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
+import { eventSummary } from "@/lib/event-sort"
 import { kindOf, protocolColor } from "@/lib/protocols"
-import type { GideonEvent, IpProfile } from "@/lib/types"
+import type { Sort, SortColumns } from "@/lib/sort"
+import type { CredentialCount, GideonEvent, IpProfile, IpSession } from "@/lib/types"
 import { useDrill } from "./drill"
 import { CodeBlock, Fact, GeoLine, Section } from "./parts"
-
-export function eventSummary(e: GideonEvent) {
-  if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
-  if (e.Command) return `$ ${e.Command}`
-  if ((e.User || e.Password) && e.Status !== "End") return `${e.User} / ${e.Password}`
-  return e.Msg
-}
 
 /** Attacker profile: everything one source IP did across the whole log. */
 export function IpPanel({ ip }: { ip: string }) {
@@ -102,6 +99,7 @@ export function IpPanel({ ip }: { ip: string }) {
       <Section title={t("命中服务")}>
         <RankList
           items={data.services}
+          keyLabel={t("服务")}
           mono={false}
           hrefFor={(k) => href({ service: k })}
           onNavigate={drill.close}
@@ -112,95 +110,196 @@ export function IpPanel({ ip }: { ip: string }) {
 
       {data.sessions.length > 0 && (
         <Section title={t("交互会话")}>
-          <ul className="space-y-1">
-            {data.sessions.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() => drill.openSession(s.id)}
-                  className="flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-xs transition-colors hover:bg-muted/60"
-                >
-                  <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
-                  <span className="w-28 shrink-0 tabular-nums text-muted-foreground">{relTime(s.start, locale)}</span>
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="font-mono">{s.user || "—"}</span>
-                    <span className="text-muted-foreground"> · {s.service}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-muted-foreground">
-                    {t("{n} 条命令", { n: s.commands })} · {duration(Date.parse(s.end) - Date.parse(s.start))}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <SessionsTable sessions={data.sessions} />
         </Section>
       )}
 
       {data.credentials.length > 0 && (
         <Section title={t("尝试的凭据")}>
-          <div className="overflow-hidden rounded-md border">
-            <table className="w-full text-xs">
-              <thead className="bg-muted/50 text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-1.5 text-left font-medium">{t("用户名")}</th>
-                  <th className="px-3 py-1.5 text-left font-medium">{t("密码")}</th>
-                  <th className="px-3 py-1.5 text-right font-medium">{t("次数")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.credentials.map((c) => (
-                  <tr key={`${c.user}\0${c.password}`} className="border-t hover:bg-muted/40">
-                    <td className="max-w-0 truncate px-3 py-1.5 font-mono">
-                      <Link href={href({ user: c.user, password: c.password })} onClick={drill.close} className="hover:underline">
-                        {c.user || "—"}
-                      </Link>
-                    </td>
-                    <td className="max-w-0 truncate px-3 py-1.5 font-mono">{c.password}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{c.count.toLocaleString(locale)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <CredentialsTable credentials={data.credentials} href={href} />
         </Section>
       )}
 
       {data.commands.length > 0 && (
         <Section title={t("执行的命令")}>
-          <RankList items={data.commands} color="var(--chart-2)" hrefFor={(k) => href({ command: k })} onNavigate={drill.close} />
+          <RankList items={data.commands} keyLabel={t("命令")} color="var(--chart-2)" hrefFor={(k) => href({ command: k })} onNavigate={drill.close} />
         </Section>
       )}
 
       {data.uris.length > 0 && (
         <Section title={t("请求路径")}>
-          <RankList items={data.uris} hrefFor={(k) => href({ uri: k })} onNavigate={drill.close} />
+          <RankList items={data.uris} keyLabel={t("请求路径")} hrefFor={(k) => href({ uri: k })} onNavigate={drill.close} />
         </Section>
       )}
 
       {(data.userAgents.length > 0 || data.clients.length > 0) && (
         <Section title={t("客户端指纹")}>
-          <RankList items={[...data.userAgents, ...data.clients]} color="var(--chart-3)" />
+          <RankList items={[...data.userAgents, ...data.clients]} keyLabel={t("客户端指纹")} color="var(--chart-3)" />
         </Section>
       )}
 
       <Section title={t("最近事件")}>
-        <ul className="divide-y rounded-md border">
-          {data.recent.map((e, i) => (
-            <li key={`${e.ID}-${e.DateTime}-${i}`}>
-              <button
-                type="button"
-                onClick={() => drill.openEvent(e)}
-                className="flex w-full items-center gap-3 px-3 py-1.5 text-left text-xs hover:bg-muted/50"
-              >
-                <span className="size-2 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
-                <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
-                <span className="min-w-0 flex-1 truncate font-mono"><Printable text={eventSummary(e)} /></span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <RecentTable events={data.recent} />
         {data.truncated && <CodeBlock className="bg-muted text-muted-foreground">{t("仅汇总了最近的 {n} 条事件", { n: data.recent.length })}</CodeBlock>}
       </Section>
+    </div>
+  )
+}
+
+// The drawer's small tables, all fully loaded, so they sort in the browser.
+const TH = "h-auto px-3 py-1.5 text-xs text-muted-foreground"
+const TD = "px-3 py-1.5"
+
+const sessionLength = (s: IpSession) => Date.parse(s.end) - Date.parse(s.start)
+const SESSION_COLUMNS: SortColumns<IpSession> = {
+  turns: { type: "number", value: (s) => s.turns },
+  start: { type: "time", value: (s) => s.start },
+  user: { type: "text", value: (s) => s.user },
+  service: { type: "text", value: (s) => s.service },
+  commands: { type: "number", value: (s) => s.commands },
+  duration: { type: "number", value: sessionLength },
+}
+/** The API lists sessions newest first. */
+const SESSIONS_DEFAULT: Sort = { key: "start", dir: "desc" }
+
+function SessionsTable({ sessions }: { sessions: IpSession[] }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const { rows, sort, onSort } = useSort(sessions, SESSION_COLUMNS, SESSIONS_DEFAULT)
+  const head = (column: string, label: string, align?: "right") => (
+    <SortHeader column={column} sort={sort} onSort={onSort} align={align} className={TH}>
+      {label}
+    </SortHeader>
+  )
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <Table className="text-xs">
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            {head("turns", t("轮次"))}
+            {head("start", t("开始"))}
+            {head("user", t("用户名"))}
+            {head("service", t("服务"))}
+            {head("commands", t("命令"), "right")}
+            {head("duration", t("时长"), "right")}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((s) => (
+            <TableRow key={s.id} className="cursor-pointer" onClick={() => drill.openSession(s.id)}>
+              <TableCell className={TD}>
+                <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
+              </TableCell>
+              <TableCell className={`${TD} tabular-nums text-muted-foreground`}>
+                <button
+                  type="button"
+                  title={t("会话回放")}
+                  className="hover:underline"
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    drill.openSession(s.id)
+                  }}
+                >
+                  {relTime(s.start, locale)}
+                </button>
+              </TableCell>
+              <TableCell className={`${TD} max-w-0 truncate font-mono`}>{s.user || "—"}</TableCell>
+              <TableCell className={`${TD} max-w-0 truncate text-muted-foreground`} title={s.service}>{s.service}</TableCell>
+              <TableCell className={`${TD} text-right tabular-nums`}>{s.commands.toLocaleString(locale)}</TableCell>
+              <TableCell className={`${TD} text-right tabular-nums text-muted-foreground`}>{duration(sessionLength(s))}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
+const CREDENTIAL_COLUMNS: SortColumns<CredentialCount> = {
+  user: { type: "text", value: (c) => c.user },
+  password: { type: "text", value: (c) => c.password },
+  count: { type: "number", value: (c) => c.count },
+}
+/** Credentials come most tried first. */
+const CREDENTIALS_DEFAULT: Sort = { key: "count", dir: "desc" }
+
+function CredentialsTable({ credentials, href }: { credentials: CredentialCount[]; href: (p: Record<string, string>) => string }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const { rows, sort, onSort } = useSort(credentials, CREDENTIAL_COLUMNS, CREDENTIALS_DEFAULT)
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <Table className="text-xs">
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            <SortHeader column="user" sort={sort} onSort={onSort} className={TH}>{t("用户名")}</SortHeader>
+            <SortHeader column="password" sort={sort} onSort={onSort} className={TH}>{t("密码")}</SortHeader>
+            <SortHeader column="count" sort={sort} onSort={onSort} align="right" className={TH}>{t("次数")}</SortHeader>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((c) => (
+            <TableRow key={`${c.user}\0${c.password}`}>
+              <TableCell className={`${TD} max-w-0 truncate font-mono`}>
+                <Link href={href({ user: c.user, password: c.password })} onClick={drill.close} className="hover:underline">
+                  {c.user || "—"}
+                </Link>
+              </TableCell>
+              <TableCell className={`${TD} max-w-0 truncate font-mono`}>{c.password}</TableCell>
+              <TableCell className={`${TD} text-right tabular-nums`}>{c.count.toLocaleString(locale)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
+const RECENT_COLUMNS: SortColumns<GideonEvent> = {
+  time: { type: "time", value: (e) => e.DateTime },
+  details: { type: "text", value: eventSummary },
+}
+const RECENT_DEFAULT: Sort = { key: "time", dir: "desc" }
+
+function RecentTable({ events }: { events: GideonEvent[] }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const { rows, sort, onSort } = useSort(events, RECENT_COLUMNS, RECENT_DEFAULT)
+  return (
+    <div className="overflow-hidden rounded-md border">
+      <Table className="table-fixed text-xs">
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            <SortHeader column="time" sort={sort} onSort={onSort} className={`${TH} w-32`}>{t("时间")}</SortHeader>
+            <SortHeader column="details" sort={sort} onSort={onSort} className={TH}>{t("详情")}</SortHeader>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((e, i) => (
+            <TableRow key={`${e.ID}-${e.DateTime}-${i}`} className="cursor-pointer" onClick={() => drill.openEvent(e)}>
+              <TableCell className={`${TD} tabular-nums text-muted-foreground`}>
+                <span className="mr-2 inline-block size-2 rounded-full align-middle" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
+                {relTime(e.DateTime, locale)}
+              </TableCell>
+              <TableCell className={`${TD} truncate font-mono`}>
+                <button
+                  type="button"
+                  className="block w-full truncate text-left"
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    drill.openEvent(e)
+                  }}
+                >
+                  <Printable text={eventSummary(e)} />
+                </button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </div>
   )
 }

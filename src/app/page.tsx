@@ -105,6 +105,8 @@ export default function OverviewPage() {
                 title={t("Top 攻击者")}
                 description={t("点击查看攻击者画像")}
                 items={data.topIps}
+                keyLabel={t("来源 IP")}
+                keyType="ip"
                 onSelect={drill.openIp}
                 prefixFor={(ip) => <CountryTag code={geo[ip]?.country} title={geo[ip]?.countryName} />}
                 color="var(--chart-8)"
@@ -113,11 +115,12 @@ export default function OverviewPage() {
               {data.extra ? (
                 <CredentialsCard items={data.extra.credentials} range={range} />
               ) : (
-                <BarList title={t("Top 密码")} items={data.topPasswords} hrefFor={href("password")} color="var(--chart-4)" />
+                <BarList title={t("Top 密码")} items={data.topPasswords} keyLabel={t("密码")} hrefFor={href("password")} color="var(--chart-4)" />
               )}
-              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} hrefFor={href("command")} color="var(--chart-2)" />
-              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} hrefFor={href("uri")} />
+              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP" items={data.topCommands} keyLabel={t("命令")} hrefFor={href("command")} color="var(--chart-2)" />
+              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} keyLabel={t("请求路径")} hrefFor={href("uri")} />
               <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services}
+                keyLabel={t("服务")}
                 hrefFor={href("service")}
                 mono={false}
                 color="var(--chart-3)"
@@ -128,11 +131,11 @@ export default function OverviewPage() {
               {data.extra ? (
                 <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} />
               ) : (
-                <BarList title="Top User-Agent" items={data.topUserAgents} hrefFor={href("ua")} />
+                <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} />
               )}
-              <BarList title={t("Top 用户名")} items={data.topUsers} hrefFor={href("user")} color="var(--chart-4)" />
-              <BarList title={t("Top 密码")} items={data.topPasswords} hrefFor={href("password")} color="var(--chart-4)" />
-              {data.extra && <BarList title="Top User-Agent" items={data.topUserAgents} hrefFor={href("ua")} />}
+              <BarList title={t("Top 用户名")} items={data.topUsers} keyLabel={t("用户名")} hrefFor={href("user")} color="var(--chart-4)" />
+              <BarList title={t("Top 密码")} items={data.topPasswords} keyLabel={t("密码")} hrefFor={href("password")} color="var(--chart-4)" />
+              {data.extra && <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} />}
             </div>
           </>
         )}

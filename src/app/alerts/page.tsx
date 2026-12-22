@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon, XIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -44,7 +44,9 @@ import { api, useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
+import { SortHeader, useSort } from "@/components/sortable"
 import type { T } from "@/lib/i18n"
+import type { Sort, SortColumns } from "@/lib/sort"
 
 interface RuleStatus {
   lastEvalAt?: string
@@ -116,6 +118,22 @@ function AlertsView() {
   }
 
   const channelName = (id: string) => data?.channels.find((c) => c.id === id)?.name ?? "?"
+  const ruleColumns = useMemo<SortColumns<AlertRule>>(() => {
+    const names = new Map(data?.channels.map((c) => [c.id, c.name]))
+    return {
+      enabled: { type: "number", value: (r) => (r.enabled ? 1 : 0) },
+      name: { type: "text", value: (r) => r.name },
+      severity: { type: "number", value: (r) => SEV_RANK[r.severity] },
+      channels: { type: "text", value: (r) => r.channels.map((id) => names.get(id) ?? "?").join(", ") },
+      status: { type: "number", value: (r) => ruleStateRank(r, data?.status[r.id]) },
+    }
+  }, [data])
+  const rules = useSort(data?.rules, ruleColumns)
+  const ruleHead = (column: string, label: string, className?: string) => (
+    <SortHeader column={column} sort={rules.sort} onSort={rules.onSort} className={className}>
+      {label}
+    </SortHeader>
+  )
 
   return (
     <>
@@ -178,16 +196,16 @@ function AlertsView() {
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="w-14">{t("启用")}</TableHead>
-                        <TableHead>{t("规则")}</TableHead>
-                        <TableHead className="w-24">{t("级别")}</TableHead>
-                        <TableHead className="hidden w-40 lg:table-cell">{t("通知")}</TableHead>
-                        <TableHead className="w-56">{t("状态")}</TableHead>
+                        {ruleHead("enabled", t("启用"), "w-14")}
+                        {ruleHead("name", t("规则"))}
+                        {ruleHead("severity", t("级别"), "w-24")}
+                        {ruleHead("channels", t("通知"), "hidden w-40 lg:table-cell")}
+                        {ruleHead("status", t("状态"), "w-56")}
                         <TableHead className="w-24" />
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {data.rules.map((r) => {
+                      {rules.rows.map((r) => {
                         const st = data.status[r.id]
                         return (
                           <TableRow key={r.id}>
@@ -368,10 +386,34 @@ const FIELD_PARAM: Record<string, string> = {
 
 const PAGE = 100
 
+/** Severity as a number, so a sort puts critical above warning above info. */
+const SEV_RANK: Record<Severity, number> = { critical: 3, warning: 2, info: 1 }
+
+/** A rule's state for sorting, most urgent highest: error, firing, normal, waiting, disabled. */
+function ruleStateRank(r: AlertRule, st: RuleStatus | undefined): number {
+  if (st?.lastError) return 4
+  if (!r.enabled) return 0
+  if (!st?.lastEvalAt) return 1
+  return st.firing ? 3 : 2
+}
+
+const HISTORY_COLUMNS: SortColumns<HistoryEntry> = {
+  at: { type: "time", value: (h) => h.at },
+  rule: { type: "text", value: (h) => h.ruleName },
+  severity: { type: "number", value: (h) => SEV_RANK[h.severity] },
+  // What fired: the events counted over all its groups.
+  what: { type: "number", value: (h) => h.groups.reduce((s, g) => s + g.count, 0) },
+  deliveries: { type: "text", value: (h) => h.deliveries.map((d) => d.channelName).join(", ") },
+}
+/** History is stored newest first. */
+const HISTORY_DEFAULT: Sort = { key: "at", dir: "desc" }
+
 function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: T; fmt: (s?: string) => string }) {
   const drill = useDrill()
   const router = useRouter()
   const [shown, setShown] = useState(PAGE)
+  // Sorted as a whole; "show more" pages through the sorted list.
+  const { rows, sort, onSort } = useSort(entries, HISTORY_COLUMNS, HISTORY_DEFAULT)
   if (!entries) return <Skeleton className="h-64" />
   if (!entries.length) return <EmptyCard title={t("暂无告警记录")} text={t("规则触发后会在这里留下记录（最多保留 500 条）。")} />
 
@@ -390,15 +432,15 @@ function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: 
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-36">{t("时间")}</TableHead>
-            <TableHead className="w-44">{t("规则")}</TableHead>
-            <TableHead className="hidden w-24 sm:table-cell">{t("级别")}</TableHead>
-            <TableHead>{t("触发内容")}</TableHead>
-            <TableHead className="hidden w-48 lg:table-cell">{t("推送")}</TableHead>
+            <SortHeader column="at" sort={sort} onSort={onSort} className="w-36">{t("时间")}</SortHeader>
+            <SortHeader column="rule" sort={sort} onSort={onSort} className="w-44">{t("规则")}</SortHeader>
+            <SortHeader column="severity" sort={sort} onSort={onSort} className="hidden w-24 sm:table-cell">{t("级别")}</SortHeader>
+            <SortHeader column="what" sort={sort} onSort={onSort}>{t("触发内容")}</SortHeader>
+            <SortHeader column="deliveries" sort={sort} onSort={onSort} className="hidden w-48 lg:table-cell">{t("推送")}</SortHeader>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {entries.slice(0, shown).map((h) => {
+          {rows.slice(0, shown).map((h) => {
             const win = windowLabel(h.window, t)
             const op = THRESHOLD_OPS.find((o) => o.value === h.thresholdOp)?.label
             const what = h.groupBy

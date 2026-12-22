@@ -158,6 +158,7 @@ export function AttackMap({ stats }: { stats: Stats }) {
           {tab === "country" ? (
             <RankList
               items={countries}
+              keyLabel={t("国家/地区")}
               mono={false}
               showShare
               color="var(--chart-8)"
@@ -168,6 +169,7 @@ export function AttackMap({ stats }: { stats: Stats }) {
           ) : (
             <RankList
               items={asns}
+              keyLabel="ASN"
               showShare
               color="var(--chart-8)"
               hrefFor={(k) => eventsHref({ asn: k, range: stats.range })}

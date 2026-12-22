@@ -4,8 +4,10 @@ import { Suspense, useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
-import { eventSummary } from "@/components/drill/ip-panel"
 import { ReplayIcon } from "@/components/drill/replay-icon"
+import { SortHeader } from "@/components/sortable"
+import { EVENT_DEFAULT_SORT, EVENT_SORT_TYPES, eventSummary, eventsPageSearch, parseEventSort, sortParams, type EventSortKey } from "@/lib/event-sort"
+import { nextSort, sameSort, type Sort } from "@/lib/sort"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
 import { formatBytes } from "@/lib/turns"
@@ -17,7 +19,7 @@ import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery } from "@/components/search"
@@ -36,6 +38,8 @@ interface EventsResponse {
   turns?: Record<string, number>
   /** Bytes per row, in item order: the row's session total, or the event's own outside a session. */
   bytes?: (number | null)[]
+  /** A sort that covered only this many newest matches (log store with more than that). */
+  sortWindow?: number
 }
 
 /** Input + response bytes, human-readable, exact count in the tooltip; "–" when nothing was measured. */
@@ -77,6 +81,8 @@ interface Filters {
   status: string
   range: string
   chips: Partial<Record<ChipKey, string>>
+  /** Column sort (sort= / dir= in the URL); null is the default, newest first. */
+  sort: Sort | null
 }
 
 function filtersFrom(params: URLSearchParams): Filters {
@@ -90,6 +96,7 @@ function filtersFrom(params: URLSearchParams): Filters {
     status: params.get("status") ?? "all",
     range: params.get("range") ?? "7d",
     chips,
+    sort: parseEventSort(params),
   }
 }
 
@@ -106,7 +113,7 @@ function EventsView() {
   const tr = (opts: { value: string; label: string }[]) => opts.map((o) => ({ ...o, label: t(o.label) }))
   const params = useSearchParams()
   const [f, setF] = useState(() => filtersFrom(params))
-  const { protocol, status, range, chips } = f
+  const { protocol, status, range, chips, sort } = f
   const q = useSearchQuery()
   // Protocol options: the base protocols plus the LLM-backed kinds (SSH-LLM, …) the configured services define.
   const { data: svc } = useApi<{ services: ServiceFile[] }>("/api/config/services")
@@ -150,27 +157,36 @@ function EventsView() {
     update({ chips: next })
   }
   const clearAll = () => update({ protocol: "all", status: "all", chips: {} })
+  // A header click sorts the whole filtered set on the server, from the first page.
+  const activeSort = sort ?? EVENT_DEFAULT_SORT
+  const onSort = (key: string) => {
+    if (!Object.hasOwn(EVENT_SORT_TYPES, key)) return
+    const next = nextSort(activeSort, key, EVENT_SORT_TYPES[key as EventSortKey])
+    update({ sort: sameSort(next, EVENT_DEFAULT_SORT) ? null : next })
+  }
+  const head = (key: EventSortKey, label: string, className?: string, align?: "right") => (
+    <SortHeader column={key} sort={activeSort} onSort={onSort} className={className} align={align}>
+      {t(label)}
+    </SortHeader>
+  )
 
-  // This page's own filters (the search is the header's, see below).
+  // This page's own filters and sort (the search is the header's, see below).
   const query = useMemo(() => {
     const p: Record<string, string> = { range }
     if (protocol !== "all") p.protocol = protocol
     if (status !== "all") p.status = status
     for (const [k, v] of Object.entries(chips)) if (v) p[k] = v
-    return p
-  }, [protocol, status, range, chips])
+    return { ...p, ...sortParams(sort) }
+  }, [protocol, status, range, chips, sort])
 
   // Keep the URL in step with the filters so views can be shared and bookmarked. The URL's
   // `q` belongs to the global search (SearchSync): it is kept as it is, never written from
   // memory, so back/forward to a URL without one can clear the search.
   const queryString = new URLSearchParams(query).toString()
   useEffect(() => {
-    const current = new URLSearchParams(window.location.search)
-    const next = new URLSearchParams(queryString)
-    const urlQ = current.get("q")
-    if (urlQ !== null) next.set("q", urlQ)
-    const nextStr = next.toString()
-    if (nextStr !== current.toString()) {
+    const current = new URLSearchParams(window.location.search).toString()
+    const nextStr = eventsPageSearch(Object.fromEntries(new URLSearchParams(queryString)), current)
+    if (nextStr !== current) {
       lastWritten = nextStr
       router.replace(`${pathname}?${nextStr}`, { scroll: false })
     }
@@ -186,6 +202,9 @@ function EventsView() {
   // Likewise the histogram, which only comes with the first page.
   const [hist, setHist] = useState<Histogram | null>(null)
   if (data && data.total >= 0 && (data.histogram ?? null) !== hist) setHist(data.histogram ?? null)
+  // And how much of the result a sort covered (only ever less than all with the log store).
+  const [sortWindow, setSortWindow] = useState<number | null>(null)
+  if (data && data.total >= 0 && (data.sortWindow ?? null) !== sortWindow) setSortWindow(data.sortWindow ?? null)
   const pickSlice = (from: number, to: number) => update({ range: "all", chips: { ...chips, from: String(from), to: String(to) } })
 
   const chipValue = (k: ChipKey, v: string) => (k === "from" || k === "to" ? dt.format(new Date(Number(v))) : v)
@@ -234,13 +253,13 @@ function EventsView() {
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="w-28">{t("时间")}</TableHead>
-                <TableHead className="hidden w-24 sm:table-cell">{t("协议")}</TableHead>
-                <TableHead className="w-36">{t("来源")}</TableHead>
-                <TableHead className="hidden w-28 md:table-cell">{t("状态")}</TableHead>
-                <TableHead className="hidden w-20 text-right md:table-cell">{t("字节")}</TableHead>
-                <TableHead>{t("详情")}</TableHead>
-                <TableHead className="hidden w-48 xl:table-cell">{t("服务")}</TableHead>
+                {head("time", "时间", "w-28")}
+                {head("protocol", "协议", "hidden w-24 sm:table-cell")}
+                {head("source", "来源", "w-36")}
+                {head("status", "状态", "hidden w-28 md:table-cell")}
+                {head("bytes", "字节", "hidden w-20 md:table-cell", "right")}
+                {head("details", "详情")}
+                {head("service", "服务", "hidden w-48 xl:table-cell")}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -312,7 +331,10 @@ function EventsView() {
         </div>
 
         <div className="flex items-center justify-end gap-2 text-sm text-muted-foreground">
-          {t("第 {page} / {pages} 页", { page: page + 1, pages: Math.max(1, Math.ceil(total / 50)).toLocaleString(locale) })}
+          {sortWindow !== null && (
+            <span className="mr-auto text-xs">{t("排序仅覆盖最新的 {n} 条匹配事件", { n: sortWindow.toLocaleString(locale) })}</span>
+          )}
+          {t("第 {page} / {pages} 页", { page: page + 1, pages: Math.max(1, Math.ceil(Math.min(total, sortWindow ?? total) / 50)).toLocaleString(locale) })}
           <Button variant="outline" size="icon-sm" disabled={page === 0} onClick={() => setCursors((c) => c.slice(0, -1))} aria-label={t("上一页")}>
             <ChevronLeftIcon />
           </Button>
