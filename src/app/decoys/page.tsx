@@ -1,6 +1,8 @@
 "use client"
 
-import { AlertTriangleIcon, SparklesIcon } from "lucide-react"
+import { AlertTriangleIcon } from "lucide-react"
+import { BaitCatalogue } from "@/components/decoys/bait-catalogue"
+import { BaitContext } from "@/components/decoys/bait-select"
 import { ContentPanel } from "@/components/decoys/content-panel"
 import { FtpFilesEditor, ftpInvalid, ftpUpdate } from "@/components/decoys/ftp-files-editor"
 import { HttpResponsesEditor, responseInvalid, responseUpdate } from "@/components/decoys/http-responses-editor"
@@ -8,8 +10,8 @@ import { PackBrowser } from "@/components/decoys/pack-browser"
 import { useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
 import { RestartButton } from "@/components/restart-button"
-import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { BaitState } from "@/lib/bait/types"
 import { useApi } from "@/lib/fetcher"
 import type { ServiceFile } from "@/lib/types"
 
@@ -17,8 +19,10 @@ export default function DecoysPage() {
   const t = useT()
   const { data, error, reload } = useApi<{ services: ServiceFile[] }>("/api/config/services")
 
+  const { data: bait, error: baitError } = useApi<BaitState>("/api/config/bait")
+
   return (
-    <>
+    <BaitContext value={bait}>
       <PageHeader title={t("诱饵内容")} description={t("攻击者在蜜罐中看到的文件和响应")}>
         <RestartButton />
       </PageHeader>
@@ -29,30 +33,27 @@ export default function DecoysPage() {
         </p>
         {error && <p className="text-sm text-destructive">{t(error)}</p>}
         {/* Panels stay mounted, so unsaved edits survive switching tabs. */}
-        <Tabs defaultValue="pack">
-          <TabsList>
+        <Tabs defaultValue="pack" className="min-w-0">
+          <TabsList className="max-w-full justify-start overflow-x-auto">
             <TabsTrigger value="pack">{t("诱饵包")}</TabsTrigger>
+            <TabsTrigger value="bait">{t("诱饵模板库")}</TabsTrigger>
             <TabsTrigger value="ftp">{t("FTP 文件")}</TabsTrigger>
             <TabsTrigger value="http">{t("HTTP 响应")}</TabsTrigger>
           </TabsList>
           <TabsContent value="pack" keepMounted className="pt-2">
             <PackBrowser services={data?.services} onAdded={reload} />
           </TabsContent>
-          <TabsContent value="ftp" keepMounted className="pt-2">
+          <TabsContent value="bait" className="pt-2">
+            {baitError ? <p className="text-sm text-destructive">{t(baitError)}</p> : <BaitCatalogue bait={bait} />}
+          </TabsContent>
+          <TabsContent value="ftp"keepMounted className="pt-2">
             <ContentPanel services={data?.services} protocol="ftp" Editor={FtpFilesEditor} update={ftpUpdate} invalid={ftpInvalid} onSaved={reload} />
           </TabsContent>
           <TabsContent value="http" keepMounted className="pt-2">
             <ContentPanel services={data?.services} protocol="http" Editor={HttpResponsesEditor} update={responseUpdate} invalid={responseInvalid} onSaved={reload} />
           </TabsContent>
         </Tabs>
-        {/* Placeholder: waits for a gideon endpoint that generates bait. */}
-        <section aria-label={t("生成诱饵文件")} className="grid gap-1 rounded-lg border border-dashed p-4 text-muted-foreground">
-          <h2 className="flex items-center gap-2 text-sm font-medium">
-            <SparklesIcon className="size-4" /> {t("生成诱饵文件")} <Badge variant="outline">{t("尚不可用")}</Badge>
-          </h2>
-          <p className="text-xs">{t("计划中的功能：由 gideon 生成合成的诱饵文件。需要 gideon 先提供相应接口。")}</p>
-        </section>
       </div>
-    </>
+    </BaitContext>
   )
 }

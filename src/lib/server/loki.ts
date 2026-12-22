@@ -1,8 +1,9 @@
 import type { GideonEvent, Counted, Stats } from "@/lib/types"
 import { ANNOTATION_MSGS } from "@/lib/analysis"
 import { ARTIFACT_MSG } from "@/lib/artifacts"
+import { BAIT_FIELD } from "@/lib/bait/types"
 import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
-import { RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
+import { BAIT_READS, RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
 import { gideonEnv } from "./paths"
 import { annotateKinds, llmServiceDescriptions } from "./kinds"
 import { isLlmKind, LLM_PLUGIN, LLM_SUFFIX } from "@/lib/protocols"
@@ -94,7 +95,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<strin
   const last = Math.floor((now - start) / bucket) * bucket + start
   const r = range
 
-  const [events, ips, creds, cmds, sessions, timelineRaw, protocols, topIps, topUsers, topPasswords, topCommands, topUris, topUserAgents, services] =
+  const [events, ips, creds, cmds, sessions, timelineRaw, protocols, topIps, topUsers, topPasswords, topCommands, topUris, topUserAgents, services, baitReads] =
     await Promise.all([
       instant(`sum(count_over_time(${SEL} [${r}]))`).then(num),
       instant(`count(sum by (f) (count_over_time(${SEL} ${field("f", "SourceIp")} [${r}])))`).then(num).catch(() => 0),
@@ -116,6 +117,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<strin
       topk(SEL, "RequestURI", r),
       topk(SEL, "UserAgent", r, 8),
       topk(SEL, "Description", r),
+      topk(`${SEL} |= \`"${BAIT_FIELD}":\``, `Metadata.${BAIT_FIELD}`, r, BAIT_READS),
     ])
 
   // Loki stamps each window by its end; shift to window start to match the file source.
@@ -151,6 +153,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<strin
     topUris,
     topUserAgents,
     services,
+    baitReads,
   }
 }
 

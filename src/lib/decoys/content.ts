@@ -13,17 +13,24 @@ export interface FtpFile {
   path?: string
   directory?: boolean
   content?: string
+  /** The bait template that gives the content, instead of `content` and `size`. */
+  bait?: string
   size?: number
   modified?: string
   [key: string]: unknown
 }
 
-/** A new handler for one rule. `regex` and `was` are what the browser loaded. */
+/**
+ * A new response for one rule: a handler or a bait template. `regex`, `was` and `wasBait`
+ * are what the browser loaded.
+ */
 export interface ResponseEdit {
   rule: number | "fallback"
   regex?: string
   was?: string
+  wasBait?: string
   handler?: string
+  bait?: string
 }
 
 export type ContentUpdate = { files: FtpFile[]; base: FtpFile[] } | { responses: ResponseEdit[] }
@@ -74,7 +81,7 @@ function modifiedError(v: unknown, t: T): string | null {
   return ok ? null : t("格式应为 2026-03-14 或 2026-03-14T02:10:00Z")
 }
 
-export type FtpFileField = "path" | "directory" | "content" | "size" | "modified"
+export type FtpFileField = "path" | "directory" | "content" | "bait" | "size" | "modified"
 export type FtpFileErrors = Partial<Record<FtpFileField, string>>
 
 /** Errors per entry (by index), and one about the tree as a whole. */
@@ -90,11 +97,13 @@ export function checkFtpFiles(files: FtpFile[], t: T = zh): { entries: Map<numbe
       path: pathError(f.path, dir, t),
       directory: f.directory == null || typeof f.directory === "boolean" ? null : t("必须是 true 或 false"),
       content: tooLong(f.content, CONTENT_LIMITS.contentBytes, t),
+      bait: f.bait == null || typeof f.bait === "string" ? null : t("必须是文本"),
       size: intError(f.size, t, 0, CONTENT_LIMITS.claimedSize),
       modified: modifiedError(f.modified, t),
     }
     if (dir && byteLength(f.content)) errors.content ??= t("目录不能有内容")
     if (dir && f.size) errors.size ??= t("目录不能有大小")
+    if (f.bait && (dir || byteLength(f.content) || f.size)) errors.bait ??= t("诱饵模板不能与目录、内容或大小同时使用")
     if (!errors.path && first.get(f.path!) !== f) errors.path = t("路径重复")
     if (!errors.path) {
       for (let at = f.path!.lastIndexOf("/"); at > 0; at = f.path!.lastIndexOf("/", at - 1)) {

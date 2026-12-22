@@ -559,6 +559,7 @@ describe("overview page", () => {
       topUris: top,
       topUserAgents: top,
       services: top,
+      baitReads: top,
       extra: {
         prevTotals: { events: 5, uniqueIps: 2, sessions: 1, credentials: 1, commands: 1 },
         spark: { events: [1, 2], uniqueIps: [1, 1], sessions: [0, 1], credentials: [1, 2], commands: [0, 2] },

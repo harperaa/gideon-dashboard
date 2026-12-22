@@ -63,6 +63,8 @@ export interface Command {
   regex?: string
   methods?: string[]
   handler?: string
+  /** HTTP: the bait template that gives the response body, instead of `handler` and `plugin`. */
+  bait?: string
   headers?: string[]
   statusCode?: number
   plugin?: string
@@ -320,5 +322,7 @@ export interface Stats {
   topUris: Counted[]
   topUserAgents: Counted[]
   services: Counted[]
+  /** Reads of bait files per bait template. */
+  baitReads: Counted[]
   extra?: StatsExtra
 }

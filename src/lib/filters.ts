@@ -3,6 +3,7 @@
 import type { GideonEvent } from "@/lib/types"
 import { analysisOf } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
+import { BAIT_FIELD, baitTemplateOf } from "@/lib/bait/types"
 import { kindOf } from "@/lib/protocols"
 import { normalizeQuery, searchMatcher } from "@/lib/search"
 
@@ -17,7 +18,9 @@ export const FIELD_FILTERS = {
   ua: { field: "UserAgent", label: "User-Agent" },
   service: { field: "Description", label: "服务" },
   session: { field: "ID", label: "会话" },
-} as const satisfies Record<string, { field: keyof GideonEvent; label: string }>
+  // In the event's Metadata.
+  bait: { field: BAIT_FIELD, label: "诱饵模板" },
+} as const satisfies Record<string, { field: keyof GideonEvent | typeof BAIT_FIELD; label: string }>
 export type FieldFilterKey = keyof typeof FIELD_FILTERS
 export const FIELD_FILTER_KEYS = Object.keys(FIELD_FILTERS) as FieldFilterKey[]
 
@@ -92,6 +95,7 @@ export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeo
   const search = f.q ? searchMatcher(f.q, qGeoIps) : null
   const fieldChecks = Object.entries(f.fields).map(([k, v]) => {
     const field = FIELD_FILTERS[k as FieldFilterKey].field
+    if (field === BAIT_FIELD) return (e: GideonEvent) => baitTemplateOf(e) === v
     return k === "command"
       ? (e: GideonEvent) => String(e[field] ?? "").trim() === v.trim()
       : (e: GideonEvent) => String(e[field] ?? "") === v

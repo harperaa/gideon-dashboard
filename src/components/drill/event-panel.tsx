@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { BaitBadge } from "@/components/bait-badge"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { AnalysisView, EnrichmentView } from "@/components/analysis"
 import { analysisOf, enrichmentOf } from "@/lib/analysis"
@@ -84,6 +85,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
         <div className="flex flex-wrap items-center gap-2">
           {kind && <ProtocolBadge protocol={kind} />}
           <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
+          <BaitBadge event={event} />
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
         </div>
         <div className="flex flex-wrap gap-2">

@@ -271,8 +271,11 @@ export async function writeService(
   if (!opts.trusted) {
     const clash = ownPortError(parsed.config, st)
     if (clash) throw new Error(`ftp.passivePorts: ${clash}`)
-    if (loc) {
-      const disk = parseDisk(await fs.readFile(loc.path, "utf8"), file)
+    const raw = loc && (await fs.readFile(loc.path, "utf8"))
+    const { checkBait } = await import("./bait") // imports this module, like ./llm below
+    await checkBait(parsed.config, raw === null ? null : parseService(raw).config)
+    if (raw !== null) {
+      const disk = parseDisk(raw, file)
       const doc = YAML.parseDocument(content)
       // The form's YAML has no anchors, so aliased secrets are restored by value.
       const source = typeof input.raw === "string" ? disk : plainDoc(disk.toJS())

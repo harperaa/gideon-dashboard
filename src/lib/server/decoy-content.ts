@@ -77,11 +77,12 @@ function setFiles(doc: Document, files: FtpFile[], base: unknown) {
 const resolveJs = (doc: Document, node: unknown) => (YAML.isNode(node) ? node.toJS(doc) : node)
 
 function setResponses(doc: Document, edits: ResponseEdit[]) {
-  for (const { rule, regex, was, handler } of edits) {
+  for (const { rule, regex, was, wasBait, handler, bait } of edits) {
     const name = rule === "fallback" ? "fallbackCommand" : `commands #${Number(rule) + 1}`
     if (rule !== "fallback" && !(Number.isInteger(rule) && rule >= 0)) throw new Error(st("请求无效"))
     const error = isEmpty(handler) || typeof handler === "string" ? handlerError(handler, st) : st("必须是文本")
     if (error) throw new Error(`${name} handler: ${error}`)
+    // `bait` is checked by writeService.
 
     const commands = resolve(doc, doc.get("commands", true))
     const node = rule === "fallback" ? doc.get("fallbackCommand", true) : isSeq(commands) ? commands.items[rule] : undefined
@@ -89,9 +90,13 @@ function setResponses(doc: Document, edits: ResponseEdit[]) {
     if (isAlias(node)) throw new Error(st("{rule} 使用了 YAML 锚点，请在服务编辑器的 YAML 模式下修改", { rule: name }))
     if (!isMap(node)) throw new StaleContent()
     const current = node.toJS(doc) as Record<string, unknown>
-    if ((current.regex ?? "") !== (regex ?? "") || (current.handler ?? "") !== (was ?? "")) throw new StaleContent()
-    if (isEmpty(handler)) node.delete("handler")
-    else setValue(doc, node, "handler", handler)
+    if ((current.regex ?? "") !== (regex ?? "") || (current.handler ?? "") !== (was ?? "") || (current.bait ?? "") !== (wasBait ?? "")) {
+      throw new StaleContent()
+    }
+    for (const [key, value] of Object.entries({ handler, bait })) {
+      if (isEmpty(value)) node.delete(key)
+      else setValue(doc, node, key, value)
+    }
   }
 }
 

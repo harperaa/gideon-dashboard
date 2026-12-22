@@ -1,5 +1,6 @@
 "use client"
 
+import { BaitSelect } from "@/components/decoys/bait-select"
 import type { EditorProps } from "@/components/decoys/content-panel"
 import { TextAreaField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
@@ -9,7 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { byteLength, CONTENT_LIMITS, handlerError, usesHandler, type ResponseEdit } from "@/lib/decoys/content"
 import type { Command } from "@/lib/types"
 
-/** Changed handlers by rule: its position, or "fallback". */
+/** Changed responses by rule: its position, or "fallback". */
 export type ResponseDraft = Record<string, ResponseEdit>
 
 export const responseUpdate = (draft: ResponseDraft) => ({ responses: Object.values(draft) })
@@ -21,11 +22,12 @@ export function HttpResponsesEditor({ config, draft, onDraft }: EditorProps<Resp
   const rules: { rule: ResponseEdit["rule"]; command: Command }[] = (config.commands ?? []).map((command, rule) => ({ rule, command }))
   if (config.fallbackCommand) rules.push({ rule: "fallback", command: config.fallbackCommand })
 
-  const change = ({ rule, command }: (typeof rules)[number], handler: string | undefined) => {
-    const was = draft?.[rule] ? draft[rule].was : command.handler
+  const loaded = ({ rule, command: c }: (typeof rules)[number]) => draft?.[rule] ?? { regex: c.regex, was: c.handler, wasBait: c.bait }
+  const change = (r: (typeof rules)[number], { handler, bait }: Pick<ResponseEdit, "handler" | "bait">) => {
+    const { regex, was, wasBait } = loaded(r)
     const next = { ...draft }
-    if ((handler ?? "") === (was ?? "")) delete next[rule]
-    else next[rule] = { rule, regex: draft?.[rule] ? draft[rule].regex : command.regex, was, handler }
+    if ((handler ?? "") === (was ?? "") && (bait ?? "") === (wasBait ?? "")) delete next[r.rule]
+    else next[r.rule] = { rule: r.rule, regex, was, wasBait, handler, bait }
     onDraft(Object.keys(next).length ? next : undefined)
   }
 
@@ -35,7 +37,7 @@ export function HttpResponsesEditor({ config, draft, onDraft }: EditorProps<Resp
       {rules.map((r) => {
         const { rule, command: c } = r
         const edit = draft?.[rule]
-        const handler = edit ? edit.handler : c.handler
+        const { handler, bait } = edit ?? c
         return (
           <AccordionItem key={rule} value={String(rule)} className="px-3">
             <AccordionTrigger className="min-w-0 gap-2 hover:no-underline">
@@ -44,17 +46,22 @@ export function HttpResponsesEditor({ config, draft, onDraft }: EditorProps<Resp
                 {c.methods?.map((m) => <Badge key={m} variant="outline">{m}</Badge>)}
                 {c.statusCode != null && <Badge variant="outline">{c.statusCode}</Badge>}
                 {c.plugin && <Badge variant="secondary">{c.plugin}</Badge>}
+                {bait && <Badge variant="secondary">{t("诱饵模板")}: <Printable text={String(bait)} /></Badge>}
                 {edit && <Badge>{t("已修改")}</Badge>}
               </span>
             </AccordionTrigger>
-            <AccordionContent className="pb-4">
-              {usesHandler(c) ? (
+            <AccordionContent className="grid gap-4 pb-4">
+              {!c.plugin && (
+                // A template replaces the body; without one, the body the rule had comes back.
+                <BaitSelect value={bait} onChange={(v) => change(r, v ? { bait: v } : { handler: loaded(r).was })} />
+              )}
+              {bait ? null : usesHandler(c) ? (
                 <TextAreaField
                   label={t("响应体")}
                   yamlKey="handler"
                   rows={12}
                   value={handler}
-                  onChange={(v) => change(r, v)}
+                  onChange={(v) => change(r, { handler: v })}
                   error={handlerError(handler, t)}
                   hint={t("{n} / {max} 字节", { n: byteLength(handler), max: CONTENT_LIMITS.handlerBytes })}
                 />
