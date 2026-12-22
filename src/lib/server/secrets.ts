@@ -1,63 +1,70 @@
 import YAML, { isAlias, isCollection, isMap, isNode, isScalar, isSeq, type Document, type Node } from "yaml"
+import { isSecretStatus, REDACTED, secretStatus } from "@/lib/secrets"
 import type { SecretStatus } from "@/lib/types"
 import { stringifyOpts } from "@/lib/yaml"
 
-// Secrets in gideon.yaml never leave the host. Everything the browser gets goes
-// through redactCore / describeSecrets, and everything it sends back goes through
-// restoreSecrets, which puts the on-disk values in place again.
-
-/** Stands in for a literal secret in the YAML text sent to the browser. */
-export const REDACTED = "<redacted>"
-
-/** Secret settings of gideon's configuration reference. */
-const KNOWN_SECRETS = [
-  "core.gideon-cloud.auth-token",
-  "core.mcp-deploy.auth-token",
-  "core.analyst.apiKey",
-  "core.analyst.chat.bearerToken",
-  "core.detonation.api.bearerToken",
-  "core.tracings.liveEvents.bearerToken",
-  "core.tracings.rabbit-mq.uri",
-]
-
-/** Backstop for settings this list does not know yet. */
-const SECRET_NAME = /token|secret|passw|passphrase|credential|(api|private|access)[-_]?key/i
-/** A URL with userinfo, or with a key or token in its query. */
-const SECRET_URL = /[a-z][\w+.-]*:\/\/\S*@|[a-z][\w+.-]*:\/\/\S*[?&][^=&\s]*(token|secret|passw|key|signature)[^=&\s]*=[^&\s]/i
-/** Only a bare reference: "${VAR:-default}" carries a literal default. */
-const ENV_REF = /^\$\{([A-Za-z_]\w*)\}$/
+// Secrets in gideon.yaml and the service files never leave the host. Everything the
+// browser gets goes through redactYaml / describeSecrets, and everything it sends back
+// goes through restoreSecrets, which puts the on-disk values in place again.
 
 type Path = unknown[]
 
+/** What counts as a secret in one kind of file. */
+export interface SecretRules {
+  /** Secret settings of gideon's configuration reference. */
+  known: string[]
+  /** Text shown to attackers. URLs with credentials there are bait, not secrets. */
+  isDecoy?: (path: Path) => boolean
+}
+
+export const CORE_SECRETS: SecretRules = {
+  known: [
+    "core.gideon-cloud.auth-token",
+    "core.mcp-deploy.auth-token",
+    "core.analyst.apiKey",
+    "core.analyst.chat.bearerToken",
+    "core.detonation.api.bearerToken",
+    "core.tracings.liveEvents.bearerToken",
+    "core.tracings.rabbit-mq.uri",
+  ],
+}
+
+const DECOY_SECTIONS = ["description", "serverName", "serverVersion", "banner", "commands", "fallbackCommand", "tools", "ftp"]
+
+export const SERVICE_SECRETS: SecretRules = {
+  known: ["plugin.openAISecretKey"],
+  isDecoy: (path) => DECOY_SECTIONS.includes(String(path[0])) || (path[0] === "plugin" && /prompt$/i.test(String(path.at(-1)))),
+}
+
+/** Backstop for settings the lists do not know yet. */
+const SECRET_NAME = /token|secret|passw|passphrase|credential|(api|private|access)[-_]?key/i
+/** passwordRegex says which logins a decoy accepts. */
+const NOT_SECRET_NAME = /regex$/i
+/** A URL with userinfo, or with a key or token in its query. */
+const SECRET_URL = /[a-z][\w+.-]*:\/\/\S*@|[a-z][\w+.-]*:\/\/\S*[?&][^=&\s]*(token|secret|passw|key|signature)[^=&\s]*=[^&\s]/i
+
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 
-const isStatus = (v: unknown): boolean =>
-  isObj(v) && typeof v.set === "boolean" && Object.keys(v).every((k) => k === "set" || k === "source" || k === "var")
-
-function isSecretPath(path: Path) {
+function isSecretPath(path: Path, rules: SecretRules) {
   const p = path.filter((k) => k !== "<<")
-  return KNOWN_SECRETS.includes(p.join(".")) || SECRET_NAME.test(String(p.at(-1) ?? ""))
+  const name = String(p.at(-1) ?? "")
+  return rules.known.includes(p.join(".")) || (SECRET_NAME.test(name) && !NOT_SECRET_NAME.test(name))
 }
 
 /** Status of the value at `path`, or null when it is not a secret. */
-function statusOf(path: Path, value: unknown): SecretStatus | null {
+function statusOf(path: Path, value: unknown, rules: SecretRules): SecretStatus | null {
   if (value === REDACTED) return { set: true, source: "literal" }
   const secret =
-    isSecretPath(path) &&
+    isSecretPath(path, rules) &&
     typeof value !== "boolean" &&
     // Limits such as maxResponseTokens.
     !(typeof value === "number" && /tokens$/i.test(String(path.at(-1))))
-  if (!secret && !isStatus(value) && !(typeof value === "string" && SECRET_URL.test(value))) return null
-  if (value === null || value === undefined) return { set: false }
-  if (typeof value === "object" && Object.keys(value).length === 0) return { set: false }
-  if (typeof value === "string") {
-    const text = value.trim()
-    if (!text) return { set: false }
-    const ref = ENV_REF.exec(text)
-    if (ref) return { set: true, source: "env", var: ref[1] }
-  }
-  return { set: true, source: "literal" }
+  const secretUrl = typeof value === "string" && !rules.isDecoy?.(path) && SECRET_URL.test(value)
+  return secret || secretUrl || isSecretStatus(value) ? secretStatus(value) : null
 }
+
+/** A URL for the browser: hidden when it carries credentials. */
+export const hideSecretUrl = (url: string) => (SECRET_URL.test(url) ? REDACTED : url)
 
 const keyOf = (key: unknown) => (isScalar(key) ? key.value : key)
 
@@ -65,12 +72,12 @@ const keyOf = (key: unknown) => (isScalar(key) ? key.value : key)
  * The nodes holding secrets. Aliases are followed, so a secret defined under an
  * unrelated key and referenced with *name is found where it is defined, too.
  */
-function findSecrets(doc: Document): Map<unknown, SecretStatus> {
+function findSecrets(doc: Document, rules: SecretRules): Map<unknown, SecretStatus> {
   const found = new Map<unknown, SecretStatus>()
   const walk = (node: unknown, path: Path, parents: unknown[]) => {
     const target = isAlias(node) ? node.resolve(doc) : node
     if (!isNode(target) || parents.includes(target)) return
-    const status = path.length ? statusOf(path, isScalar(target) ? target.value : target.toJS(doc)) : null
+    const status = path.length ? statusOf(path, isScalar(target) ? target.value : target.toJS(doc), rules) : null
     if (status) {
       found.set(node, status)
       found.set(target, status)
@@ -89,8 +96,8 @@ function findSecrets(doc: Document): Map<unknown, SecretStatus> {
  * reported as the whole list: entries have no identity, so after a reorder a
  * secret could otherwise be put back next to another entry's host.
  */
-function secretPaths(doc: Document): Path[] {
-  const found = findSecrets(doc)
+function secretPaths(doc: Document, rules: SecretRules): Path[] {
+  const found = findSecrets(doc, rules)
   const out: Path[] = []
   const walk = (node: unknown, path: Path, list: Path | null) => {
     if (found.has(node)) out.push(list ?? path)
@@ -127,10 +134,10 @@ function literalTexts(value: unknown): string[] {
 }
 
 /** Hides secrets in a comment line: known values, URLs and commented-out settings. */
-function redactComment(line: string, literals: string[]): string {
+function redactComment(line: string, literals: string[], rules: SecretRules): string {
   let out = line
   for (const l of literals) out = out.split(l).join(REDACTED)
-  out = out.replace(/[a-z][\w+.-]*:\/\/\S+/gi, (url) => (SECRET_URL.test(url) ? REDACTED : url))
+  out = out.replace(/[a-z][\w+.-]*:\/\/\S+/gi, hideSecretUrl)
   const m = /^(\s*(?:-\s+)?["']?([\w.-]+)["']?\s*[:=]\s*)(\S.*)$/.exec(out)
   if (!m) return out
   let value: unknown = m[3]
@@ -139,12 +146,12 @@ function redactComment(line: string, literals: string[]): string {
   } catch {
     // Not YAML: judge the text itself.
   }
-  const status = value === REDACTED ? null : statusOf([m[2]], value)
+  const status = value === REDACTED ? null : statusOf([m[2]], value, rules)
   return status?.set && status.source === "literal" ? `${m[1]}"${REDACTED}"` : out
 }
 
-function redactDoc(doc: Document): { changed: boolean; comments: Map<string, string[]> } {
-  const found = findSecrets(doc)
+function redactDoc(doc: Document, rules: SecretRules): { changed: boolean; comments: Map<string, string[]> } {
+  const found = findSecrets(doc, rules)
   const literals: string[] = []
   let changed = false
   YAML.visit(doc, {
@@ -166,7 +173,7 @@ function redactDoc(doc: Document): { changed: boolean; comments: Map<string, str
   literals.sort((a, b) => b.length - a.length)
   const comments = new Map<string, string[]>()
   const commentsChanged = mapComments(doc, (line) => {
-    const out = redactComment(line, literals)
+    const out = redactComment(line, literals, rules)
     if (out !== line) comments.set(out, [...(comments.get(out) ?? []), line])
     return out
   })
@@ -178,25 +185,37 @@ function redactDoc(doc: Document): { changed: boolean; comments: Map<string, str
  * REDACTED. "${VAR}" references, comments and all other settings are kept.
  * The value is read from the redacted document, never from the original.
  */
-export function redactCore(source: Document, raw: string): { raw: string; value: unknown } {
+export function redactYaml(source: Document, raw: string, rules: SecretRules): { raw: string; value: unknown } {
   const doc = source.clone()
-  const { changed } = redactDoc(doc)
+  const { changed } = redactDoc(doc, rules)
   return { raw: changed ? doc.toString(stringifyOpts) : raw, value: doc.toJS() }
 }
 
 /** Replaces every secret of a redacted config by its SecretStatus. */
-export function describeSecrets(value: unknown, path: Path = []): unknown {
-  const status = path.length ? statusOf(path, value) : null
+export function describeSecrets(value: unknown, rules: SecretRules, path: Path = []): unknown {
+  const status = path.length ? statusOf(path, value, rules) : null
   if (status) return status
-  if (Array.isArray(value)) return value.map((v, i) => describeSecrets(v, [...path, i]))
+  if (Array.isArray(value)) return value.map((v, i) => describeSecrets(v, rules, [...path, i]))
   if (!isObj(value)) return value
-  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, describeSecrets(v, [...path, k])]))
-  for (const known of KNOWN_SECRETS) {
+  const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, describeSecrets(v, rules, [...path, k])]))
+  for (const known of rules.known) {
     const cut = known.lastIndexOf(".")
     const key = known.slice(cut + 1)
     if (known.slice(0, cut) === path.join(".") && !(key in out)) out[key] = { set: false } satisfies SecretStatus
   }
   return out
+}
+
+/** Path of the first secret that is not a "${VAR}" reference, for refusing a new file. */
+export function findLiteralSecret(value: unknown, rules: SecretRules, path: Path = []): string | null {
+  const status = path.length ? statusOf(path, value, rules) : null
+  if (status) return status.set && status.source === "literal" ? path.join(".") : null
+  if (!value || typeof value !== "object") return null
+  for (const [k, v] of Object.entries(value)) {
+    const hit = findLiteralSecret(v, rules, [...path, k])
+    if (hit) return hit
+  }
+  return null
 }
 
 function sameValue(a: unknown, b: unknown) {
@@ -210,9 +229,9 @@ function sameValue(a: unknown, b: unknown) {
  * written back; a secret that is not on disk is not added. This also covers
  * comment lines that were redacted. Returns true when `doc` was changed.
  */
-export function restoreSecrets(doc: Document, disk: Document): boolean {
+export function restoreSecrets(doc: Document, disk: Document, rules: SecretRules): boolean {
   let changed = false
-  for (const path of [...secretPaths(disk), ...secretPaths(doc)]) {
+  for (const path of [...secretPaths(disk, rules), ...secretPaths(doc, rules)]) {
     const kept = disk.getIn(path, true)
     const current = doc.getIn(path, true)
     if (!isNode(kept)) {
@@ -235,7 +254,7 @@ export function restoreSecrets(doc: Document, disk: Document): boolean {
     doc.setIn(path, node)
     changed = true
   }
-  const { comments } = redactDoc(disk.clone())
+  const { comments } = redactDoc(disk.clone(), rules)
   const commentsChanged = mapComments(doc, (line) => (line.includes(REDACTED) ? (comments.get(line)?.shift() ?? line) : line))
   return changed || commentsChanged
 }

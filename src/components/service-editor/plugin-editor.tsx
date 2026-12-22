@@ -3,8 +3,9 @@
 import Link from "next/link"
 import { Label } from "@/components/ui/label"
 import { SimpleSelect } from "@/components/simple-select"
-import { NumberField, SwitchField, TextAreaField, TextField } from "@/components/form-fields"
+import { NumberField, SecretField, SwitchField, TextAreaField, TextField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
+import { editorSecret, isHidden } from "@/lib/secrets"
 import type { PluginConfig } from "@/lib/types"
 
 const PROVIDERS = [
@@ -30,7 +31,7 @@ export function PluginEditor({
       {managed ? (
         <div className="rounded-lg border border-dashed p-3 text-sm">
           {t("模型")} <code className="text-xs">{plugin.llmProvider} · {plugin.llmModel}</code>
-          {plugin.host && <code className="ml-1 text-xs text-muted-foreground">{plugin.host}</code>}
+          {plugin.host && !isHidden(plugin.host) && <code className="ml-1 text-xs text-muted-foreground">{String(plugin.host)}</code>}
           {t("、API Key 与限流由")}{" "}
           <Link href="/llm" className="underline">{t("LLM 模型")}</Link> {t("页统一管理。如需单独设置，请在该页关闭此服务的「跟随全局」。")}
         </div>
@@ -43,16 +44,20 @@ export function PluginEditor({
         </div>
         <TextField label={t("模型")} yamlKey="llmModel" mono value={plugin.llmModel} onChange={(v) => set("llmModel", v)} placeholder={provider === "ollama" ? "llama3" : "gpt-4o"} />
         {provider === "openai" && (
-          <TextField label="API Key" yamlKey="openAISecretKey" type="password" mono value={plugin.openAISecretKey} onChange={(v) => set("openAISecretKey", v)} placeholder="sk-..." />
+          <SecretField label="API Key" yamlKey="openAISecretKey" status={editorSecret(plugin.openAISecretKey)} />
         )}
-        <TextField
-          label={t("API 地址")}
-          yamlKey="host"
-          mono
-          value={plugin.host}
-          onChange={(v) => set("host", v)}
-          placeholder={provider === "ollama" ? "http://localhost:11434/api/chat" : t("留空使用 OpenAI 官方地址")}
-        />
+        {isHidden(plugin.host) ? (
+          <SecretField label={t("API 地址")} yamlKey="host" status={editorSecret(plugin.host)} />
+        ) : (
+          <TextField
+            label={t("API 地址")}
+            yamlKey="host"
+            mono
+            value={plugin.host as string | undefined}
+            onChange={(v) => set("host", v)}
+            placeholder={provider === "ollama" ? "http://localhost:11434/api/chat" : t("留空使用 OpenAI 官方地址")}
+          />
+        )}
       </div>
       </>
       )}

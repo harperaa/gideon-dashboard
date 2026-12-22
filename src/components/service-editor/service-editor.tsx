@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useT } from "@/components/i18n"
 import { api, useApi } from "@/lib/fetcher"
 import type { LlmResponse } from "@/lib/llm"
+import { statusesToText } from "@/lib/secrets"
 import type { ServiceConfig } from "@/lib/types"
 import { parseYaml, serviceToYaml } from "@/lib/yaml"
 
@@ -49,7 +50,7 @@ export function ServiceEditor({ file }: { file: string }) {
         setLoaded(r)
         setRaw(r.raw)
         setConfig(r.config)
-        // A file we can't parse can only be fixed in the YAML editor.
+        // Without a config there is no form: the file is empty, or broken (see `error`).
         if (!r.config) setMode("yaml")
       })
       .catch((e) => setLoadError(e.message))
@@ -62,14 +63,14 @@ export function ServiceEditor({ file }: { file: string }) {
     return () => window.removeEventListener("beforeunload", h)
   }, [dirty])
 
-  const preview = useMemo(() => (config ? serviceToYaml(config) : ""), [config])
+  const preview = useMemo(() => (config ? serviceToYaml(statusesToText(config)) : ""), [config])
   const yamlError = mode === "yaml" ? parseYaml<ServiceConfig>(raw).error : null
   const hasComments = /^\s*#/m.test(loaded?.raw ?? "")
 
   const switchMode = (next: Mode) => {
     if (next === mode) return
     if (next === "yaml") {
-      if (dirty === "visual" && config) setRaw(serviceToYaml(config))
+      if (dirty === "visual" && config) setRaw(serviceToYaml(statusesToText(config)))
     } else {
       const { value, error } = parseYaml<ServiceConfig>(raw)
       if (!value) {
@@ -168,6 +169,7 @@ export function ServiceEditor({ file }: { file: string }) {
 
         {loaded && mode === "yaml" && (
           <div className="grid gap-2">
+            {loaded.error && <p className="text-sm text-destructive">{t(loaded.error)}</p>}
             <div className="flex items-center gap-2 text-xs">
               {yamlError ? (
                 <Badge variant="destructive">{t("YAML 错误")}</Badge>

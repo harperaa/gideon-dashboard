@@ -21,6 +21,7 @@ import type { ServiceConfig } from "@/lib/types"
 import { st } from "./lang"
 import { atomicWrite, listServices, readService, writeService } from "./config"
 import { gideonEnv } from "./paths"
+import { hideSecretUrl } from "./secrets"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const SETTINGS_FILE = path.join(/*turbopackIgnore: true*/ DIR, "llm.json")
@@ -232,7 +233,7 @@ async function syncServices(settings: LlmSettings) {
     if (!cur) continue
     const next = await applyGlobalLlm(svc.file, cur.raw, settings)
     if (next !== cur.raw) {
-      await writeService(svc.file, { raw: next })
+      await writeService(svc.file, { raw: next }, { trusted: true })
       applied.push(svc.file)
     }
   }
@@ -259,7 +260,7 @@ export async function getLlm(): Promise<LlmResponse> {
       follows: !!saved && !settings.excluded.includes(s.file),
       provider: s.config?.plugin?.llmProvider,
       model: s.config?.plugin?.llmModel,
-      host: s.config?.plugin?.host,
+      host: typeof s.config?.plugin?.host === "string" ? hideSecretUrl(s.config.plugin.host) : undefined,
       inlineKey: !!s.config?.plugin?.openAISecretKey && !isEnvRef(s.config.plugin.openAISecretKey),
       envManaged: { host: isEnvRef(s.config?.plugin?.host), model: isEnvRef(s.config?.plugin?.llmModel) },
     }))

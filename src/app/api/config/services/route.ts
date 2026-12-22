@@ -1,11 +1,11 @@
 import { connection, NextRequest, NextResponse } from "next/server"
-import { listServices, writeService } from "@/lib/server/config"
+import { listServicesRedacted, writeService } from "@/lib/server/config"
 import { guardOrigin } from "@/lib/server/guard"
 import { SERVICES_DIR } from "@/lib/server/paths"
 
 export async function GET() {
   await connection() // always read the files at request time
-  return NextResponse.json({ dir: SERVICES_DIR, services: await listServices() })
+  return NextResponse.json({ dir: SERVICES_DIR, services: await listServicesRedacted() })
 }
 
 export async function POST(req: NextRequest) {

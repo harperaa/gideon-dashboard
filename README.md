@@ -62,7 +62,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - MCP tools and their parameters.
   - The LLM plugin.
 
-  A live YAML preview sits beside the form. You can also switch to raw YAML editing, which keeps comments.
+  A live YAML preview sits beside the form. You can also switch to raw YAML editing, which keeps comments. Secrets such as an LLM key in the file are hidden and read-only, and a new service can only hold them as `${VAR}` references.
 - **LLM**:
   - **Settings**: one place to set the provider, model, endpoint and rate limit for every LLMHoneypot service.
   - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.

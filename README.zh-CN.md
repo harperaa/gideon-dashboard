@@ -37,7 +37,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - MCP 工具及其参数
   - LLM 插件
 
-  右侧实时预览 YAML，也可以切换到原始 YAML 编辑（保留注释）。
+  右侧实时预览 YAML，也可以切换到原始 YAML 编辑（保留注释）。文件中的密钥（如 LLM Key）会隐藏且只读；新建服务时密钥只能写成 `${VAR}` 引用。
 - **LLM 模型**：
   - 统一配置所有 LLMHoneypot 服务的 provider、模型、接口地址和限流，内置 OpenAI、DeepSeek、通义千问、Kimi、OpenRouter、Ollama 预设，可测试连接。
   - 保存时原地改写各服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。
