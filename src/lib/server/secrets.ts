@@ -1,5 +1,5 @@
 import YAML, { isAlias, isCollection, isMap, isNode, isScalar, isSeq, type Document, type Node } from "yaml"
-import { isSecretStatus, REDACTED, secretStatus } from "@/lib/secrets"
+import { isSecretStatus, REDACTED, SECRET_URL, secretStatus } from "@/lib/secrets"
 import type { SecretStatus } from "@/lib/types"
 import { stringifyOpts } from "@/lib/yaml"
 
@@ -40,8 +40,6 @@ export const SERVICE_SECRETS: SecretRules = {
 const SECRET_NAME = /token|secret|passw|passphrase|credential|(api|private|access)[-_]?key/i
 /** passwordRegex says which logins a decoy accepts. */
 const NOT_SECRET_NAME = /regex$/i
-/** A URL with userinfo, or with a key or token in its query. */
-const SECRET_URL = /[a-z][\w+.-]*:\/\/\S*@|[a-z][\w+.-]*:\/\/\S*[?&][^=&\s]*(token|secret|passw|key|signature)[^=&\s]*=[^&\s]/i
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 

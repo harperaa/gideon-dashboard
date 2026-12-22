@@ -337,14 +337,95 @@ describe("settings page", () => {
     return { container, sent }
   }
 
+  /** Text of the field with this YAML key; fails when it holds an input. */
+  function statusLine(key: string) {
+    const field = screen.getByText(key, { selector: "code" }).parentElement!.parentElement!
+    expect(field.querySelector("input, textarea, button")).toBeNull()
+    return field.textContent
+  }
+  const input = (key: string) =>
+    screen.getByText(key, { selector: "code" }).parentElement!.parentElement!.querySelector("input") as HTMLInputElement
+  const saveButton = () => screen.getAllByRole("button", { name: "Save" })[0]
+
+  it.each([
+    ["both variables", `ABUSEIPDB_API_KEY=${SECRET}-11\nexport GREYNOISE_API_KEY="${SECRET}-12"\n`, true, true],
+    ["one empty variable", `ABUSEIPDB_API_KEY=${SECRET}-11\nGREYNOISE_API_KEY=""\n# GREYNOISE_API_KEY=${SECRET}-12\n`, true, false],
+    ["no variable", "OTHER=1\n", false, false],
+    ["no env file", null, null, null],
+  ])("shows only whether the env-only keys are defined: %s", async (_, env, abuse, grey) => {
+    const envFile = path.join(dir, "gideon.env")
+    if (env === null) await fs.rm(envFile, { force: true })
+    else await fs.writeFile(envFile, env)
+    vi.stubEnv("GIDEON_ENV_FILE", envFile)
+    vi.resetModules()
+    route = await import("@/app/api/config/core/route")
+
+    const { text, body } = await get("core: {}\n")
+    expect(text).not.toContain(SECRET)
+    expect((body as unknown as { envKeys: unknown }).envKeys).toEqual(
+      env === null ? null : { ABUSEIPDB_API_KEY: abuse, GREYNOISE_API_KEY: grey },
+    )
+    const { container } = await renderPage("core: {}\n")
+    const expected = (name: string, on: boolean | null) =>
+      on === null ? "Configured on the server" : on ? `Set via env \${${name}}` : "Not set"
+    expect(statusLine("ABUSEIPDB_API_KEY")).toContain(expected("ABUSEIPDB_API_KEY", abuse))
+    expect(statusLine("GREYNOISE_API_KEY")).toContain(expected("GREYNOISE_API_KEY", grey))
+    expect(container.innerHTML).not.toContain(SECRET)
+  })
+
+  it("enables a feature, edits and clears its settings, and keeps everything else", async () => {
+    const { sent } = await renderPage(LITERAL)
+    expect(screen.queryByText("artifacts.queueSize")).toBeNull()
+    fireEvent.click(screen.getByText("artifacts.enabled", { selector: "code" }))
+    fireEvent.click(screen.getByText("analyst.enabled", { selector: "code" }))
+    fireEvent.change(input("artifacts.queueSize"), { target: { value: "128" } })
+    fireEvent.change(input("analyst.maxResponseTokens"), { target: { value: "" } })
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await waitFor(async () => expect(YAML.parse(await fs.readFile(file, "utf8")).core.artifacts).toEqual({ enabled: true, queueSize: 128 }))
+    const saved = YAML.parse(await fs.readFile(file, "utf8")) as Core
+    expect(at(saved.core, ["analyst", "enabled"])).toBe(true)
+    expect(at(saved.core, ["analyst"])).not.toHaveProperty("maxResponseTokens")
+    expect(at(saved.core, ["future", "unknown"])).toBe("kept")
+    expect(saved["extra-top-level"]).toBe("kept")
+    expectSecretsKept(saved)
+    expect(sent.join()).not.toContain(SECRET)
+  })
+
+  it("does not send a value that is out of range or a URL with credentials", async () => {
+    const { sent } = await renderPage("core:\n  analyst:\n    enabled: true\n")
+    fireEvent.change(input("analyst.maxPromptBytes"), { target: { value: "1000" } })
+    expect(screen.getByText(/from 1024 to 262144/)).toBeTruthy()
+    fireEvent.click(saveButton())
+    fireEvent.change(input("analyst.maxPromptBytes"), { target: { value: "2048" } })
+    fireEvent.change(input("analyst.host"), { target: { value: "https://user:pass@model.example.com/v1" } })
+    expect(screen.getByText(/must not contain credentials/)).toBeTruthy()
+    fireEvent.click(saveButton())
+    expect(sent).toEqual([])
+    fireEvent.change(input("analyst.host"), { target: { value: "https://model.example.com/v1" } })
+    fireEvent.click(saveButton())
+    await waitFor(async () => expect(YAML.parse(await fs.readFile(file, "utf8")).core.analyst.host).toBe("https://model.example.com/v1"))
+    expect(sent).toHaveLength(1)
+  })
+
+  it("shows a hidden setting as a status, not as an input", async () => {
+    await renderPage(`core:\n  analyst:\n    enabled: true\n    host: "https://user:${SECRET}-1@model.example.com/v1"\n`)
+    expect(statusLine("analyst.host")).toContain("Set in config file (hidden)")
+  })
+
   it.each([
     ["a literal", LITERAL, "Set in config file (hidden)"],
     ["a reference", ENV, "Set via env ${GIDEON_RABBITMQ_URI}"],
     ["no value", "core: {}\n", "Not set"],
   ])("shows a read-only status for %s", async (_, yaml, text) => {
     const { container } = await renderPage(yaml)
-    expect(screen.getByText(text)).toBeTruthy()
-    expect(screen.getByText(/env file on the server/)).toBeTruthy()
+    expect(statusLine("uri")).toContain(text)
+    expect(statusLine("uri")).toMatch(/env file on the server/)
+    // The other secrets of gideon's reference, each with its own variable.
+    for (const s of SECRETS.slice(0, 6)) {
+      const line = statusLine(s.path.join("."))
+      expect(line).toContain(text.replace("GIDEON_RABBITMQ_URI", s.env))
+    }
     expect(container.querySelector('input[type="password"]')).toBeNull()
     expect(container.innerHTML).not.toContain(SECRET)
     for (const input of container.querySelectorAll("input")) expect(input.value).not.toContain(SECRET)

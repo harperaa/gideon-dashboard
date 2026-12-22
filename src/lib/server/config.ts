@@ -1,8 +1,10 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import YAML from "yaml"
+import { coreProblems, ENV_ONLY_KEYS, FORM_KEYS, trimLists, type EnvOnlyKey } from "@/lib/core-fields"
 import type { CoreConfig, ServiceConfig, ServiceFile } from "@/lib/types"
 import { serviceToYaml, stringifyOpts } from "@/lib/yaml"
+import { envKeysDefined } from "./env-file"
 import { st } from "./lang"
 import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
 import { CORE_SECRETS, describeSecrets, findLiteralSecret, redactYaml, restoreSecrets, SERVICE_SECRETS } from "./secrets"
@@ -43,28 +45,46 @@ export async function atomicWrite(file: string, content: string, mode?: number) 
   }
 }
 
+const isPlainObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v)
+
 /**
- * Fills the sections the dashboard edits with defaults. Keys the dashboard does
- * not know about (other core sections, other tracings, other top-level keys) are
- * kept as they are, taken from `input` first and then from `keep` (the file on
- * disk), so saving the form never drops settings gideon reads.
+ * `input` plus every key of `keep` it lacks, at any depth, in the order of `keep`. A
+ * setting of the form (FORM_KEYS) that is missing next to submitted ones was cleared
+ * there, so it is not brought back.
+ */
+function keepUnknown(input: Obj, keep: Obj, path: string[] = []): Obj {
+  const out: Obj = {}
+  for (const [key, kept] of Object.entries(keep)) {
+    const at = [...path, key]
+    if (!Object.hasOwn(input, key) || input[key] === undefined) {
+      if (at[0] !== "core" || !FORM_KEYS.has(at.slice(1).join("."))) out[key] = kept
+    } else {
+      const value = input[key]
+      // A whole section is never replaced by a single value or null.
+      out[key] = isPlainObj(kept) ? keepUnknown(asObj(value), kept, at) : value
+    }
+  }
+  for (const [key, value] of Object.entries(input)) if (!Object.hasOwn(keep, key)) out[key] = value
+  return out
+}
+
+/**
+ * Fills logging, Prometheus and RabbitMQ with defaults; the other sections are left
+ * as they are, because gideon has its own defaults for what is missing. Keys the
+ * dashboard does not know about are kept, taken from `input` first and then from
+ * `keep` (the file on disk), so saving the form never drops settings gideon reads.
  */
 export function mergeCore(input: unknown, keep: unknown = null): CoreConfig {
-  const src = asObj(input)
-  const base = asObj(keep)
+  const src = keepUnknown(asObj(input), asObj(keep))
   const c = asObj(src.core)
-  const baseCore = asObj(base.core)
   const tracings = asObj(c.tracings)
   const d = DEFAULT_CORE.core
   return {
-    ...base,
     ...src,
     core: {
-      ...baseCore,
       ...c,
       logging: { ...d.logging, ...asObj(c.logging) },
       tracings: {
-        ...asObj(baseCore.tracings),
         ...tracings,
         "rabbit-mq": { ...d.tracings["rabbit-mq"], ...asObj(tracings["rabbit-mq"]) },
       },
@@ -95,13 +115,20 @@ export async function readCore(): Promise<{ config: CoreConfig }> {
 
 /**
  * The configuration for the browser: `config` has a SecretStatus in place of each
- * secret, `raw` a placeholder in place of each literal one.
+ * secret, `raw` a placeholder in place of each literal one. `envKeys` tells which of
+ * the secrets without a setting are in gideon's env file; null when that is unknown.
  */
-export async function readCoreRedacted(): Promise<{ config: CoreConfig; raw: string; path: string }> {
+export async function readCoreRedacted(): Promise<{
+  config: CoreConfig
+  raw: string
+  path: string
+  envKeys: Record<EnvOnlyKey, boolean> | null
+}> {
   const file = coreConfigPath()
   const raw = await readRaw(file)
   const safe = redactYaml(parseDisk(raw), raw, CORE_SECRETS)
-  return { config: describeSecrets(mergeCore(safe.value), CORE_SECRETS) as CoreConfig, raw: safe.raw, path: file }
+  const config = describeSecrets(mergeCore(safe.value), CORE_SECRETS) as CoreConfig
+  return { config, raw: safe.raw, path: file, envKeys: await envKeysDefined(ENV_ONLY_KEYS) }
 }
 
 /**
@@ -121,11 +148,14 @@ export async function writeCore(input: { config?: CoreConfig; raw?: string }) {
     content = restoreSecrets(doc, disk, CORE_SECRETS) ? doc.toString(stringifyOpts) : input.raw
   } else {
     const onDisk = disk.toJS()
-    const doc = plainDoc(mergeCore(input.config ?? null, onDisk))
+    const merged = mergeCore(input.config ?? null, onDisk)
+    const doc = plainDoc({ ...merged, core: trimLists(merged.core) })
     restoreSecrets(doc, plainDoc(onDisk), CORE_SECRETS)
     content = doc.toString(stringifyOpts)
   }
-  parseDisk(content) // validate
+  // Checked with the secrets back in place, so a message must not repeat a value.
+  const problem = coreProblems(asObj(parseDisk(content).toJS()).core)[0]
+  if (problem) throw new Error(`core.${problem.path}: ${st(problem.message, problem.vars)}`)
   await atomicWrite(file, content)
 }
 

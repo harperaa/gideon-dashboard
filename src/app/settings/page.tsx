@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { SaveIcon } from "lucide-react"
 import { toast } from "sonner"
+import { CoreSectionCard } from "@/components/core-section-card"
 import { PageHeader } from "@/components/page-header"
 import { PurgeIdentifiersCard } from "@/components/purge-identifiers-card"
 import { RestartButton } from "@/components/restart-button"
@@ -11,10 +12,12 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
+import { CORE_FORM, coreProblems, setSetting, typedCredentials, type EnvOnlyKey } from "@/lib/core-fields"
 import { api } from "@/lib/fetcher"
 import type { CoreConfig, CoreSections, SecretStatus } from "@/lib/types"
 
 interface CoreResponse {
+  envKeys: Record<EnvOnlyKey, boolean> | null
   config: CoreConfig
   raw: string
   path: string
@@ -40,7 +43,14 @@ export default function SettingsPage() {
     setDirty(true)
   }
 
+  const problems = cfg ? [...typedCredentials(cfg.core), ...coreProblems(cfg.core)] : []
+
   const save = async () => {
+    if (problems.length) {
+      const [p] = problems
+      toast.error(t("保存失败"), { description: `core.${p.path}: ${t(p.message, p.vars)}` })
+      return
+    }
     setSaving(true)
     try {
       const r = await api<CoreResponse>("/api/config/core", { method: "PUT", body: JSON.stringify({ config: cfg }) })
@@ -121,6 +131,20 @@ export default function SettingsPage() {
                 <SecretField label={t("连接 URI")} yamlKey="uri" status={rabbit?.uri as SecretStatus | undefined} />
               </CardContent>
             </Card>
+
+            {CORE_FORM.map((section) => (
+              <CoreSectionCard
+                key={section.title}
+                section={section}
+                core={c}
+                problems={problems}
+                envKeys={data?.envKeys ?? null}
+                onChange={(path, value) => {
+                  setCfg((prev) => prev && { ...prev, core: setSetting(prev.core, path, value) })
+                  setDirty(true)
+                }}
+              />
+            ))}
           </>
         )}
         {/* Saved separately from gideon.yaml; needs no restart. */}

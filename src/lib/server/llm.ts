@@ -20,17 +20,15 @@ import {
 import type { ServiceConfig } from "@/lib/types"
 import { st } from "./lang"
 import { atomicWrite, listServices, readService, writeService } from "./config"
+import { ENV_FILE, parseEnvValue } from "./env-file"
 import { gideonEnv } from "./paths"
 import { hideSecretUrl } from "./secrets"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const SETTINGS_FILE = path.join(/*turbopackIgnore: true*/ DIR, "llm.json")
-/**
- * gideon's .env. When set, each profile's API key is kept there under the profile's
- * keyVar (never in llm.json or service YAML) and services reference the active one as
- * openAISecretKey: "${<keyVar>}".
- */
-const ENV_FILE = gideonEnv("ENV_FILE")
+// With ENV_FILE, each profile's API key is kept there under the profile's keyVar (never
+// in llm.json or service YAML) and services reference the active one as
+// openAISecretKey: "${<keyVar>}".
 /**
  * Key variable of the pre-profiles single setting, used for the migrated "Default"
  * profile. GIDEON_LLM_KEY_VAR picks another name (gideon resolves "${NAME}" references
@@ -134,12 +132,6 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 // ---- .env handling ---------------------------------------------------------------
-
-function parseEnvValue(raw: string) {
-  const v = raw.trim()
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) return v.slice(1, -1)
-  return v
-}
 
 async function readEnvLines(): Promise<string[]> {
   if (!ENV_FILE) return []
