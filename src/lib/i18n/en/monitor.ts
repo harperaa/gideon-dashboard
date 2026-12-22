@@ -109,7 +109,8 @@ const d: Record<string, string> = {
   "蜜罐攻击态势，实时更新": "Honeypot attack activity, updated live",
   "{n} 条新事件，点击显示": "{n} new events, click to show",
 
-  // Voice alerts (spoken text is built only from these templates)
+  // Voice alerts (spoken text is built only from these templates). The "off" state
+  // label reuses "未开启" from the live events block above.
   "语音提醒": "Voice alerts",
   "已开启": "On",
   "已静音": "Muted",
