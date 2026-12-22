@@ -7,6 +7,7 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { DrillProvider } from "@/components/drill/drill"
 import { LangSync } from "@/components/i18n"
 import { LiveProvider } from "@/components/live"
+import { VoiceAlertsEngine } from "@/components/voice-alerts"
 import { SearchSync } from "@/components/search"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -41,6 +42,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
                   <DrillProvider>{children}</DrillProvider>
                 </SidebarInset>
               </SidebarProvider>
+              <VoiceAlertsEngine />
             </LiveProvider>
             <Toaster richColors />
             <LangSync />

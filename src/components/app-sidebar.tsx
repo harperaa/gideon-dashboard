@@ -19,6 +19,7 @@ import {
 import { useT } from "@/components/i18n"
 import { PurgeButton } from "@/components/purge-button"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { VoiceAlertsControl } from "@/components/voice-alerts"
 
 const nav = [
   { group: "监控", items: [
@@ -82,6 +83,7 @@ export function AppSidebar() {
       </SidebarContent>
       <SidebarFooter>
         <PurgeButton />
+        <VoiceAlertsControl />
         <ThemeToggle />
       </SidebarFooter>
       <SidebarRail />
