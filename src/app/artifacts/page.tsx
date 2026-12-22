@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { UploadSample } from "@/components/upload-sample"
 import { useLocale, useT } from "@/components/i18n"
 import { ARTIFACT_DEFAULT_SORT, ARTIFACT_SORT_TYPES, artifactOf, artifactSize, type ArtifactSortKey } from "@/lib/artifacts"
 import { useApi } from "@/lib/fetcher"
@@ -81,6 +82,7 @@ function ArtifactsView() {
     <>
       <PageHeader title={t("捕获文件")} description={data ? t("共 {n} 个捕获文件", { n: totals.total.toLocaleString(locale) }) : t("加载中…")}>
         {data?.source === "demo" && <Badge variant="secondary">{t("演示数据")}</Badge>}
+        <UploadSample onUploaded={reload} />
         <Button variant="outline" size="icon" onClick={reload} aria-label={t("刷新")}>
           <RefreshCwIcon className={loading ? "animate-spin" : ""} />
         </Button>
@@ -138,18 +140,23 @@ function ArtifactsView() {
                       <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                       {relTime(e.DateTime, locale)}
                     </TableCell>
-                    <TableCell className="hidden sm:table-cell"><ProtocolBadge protocol={kindOf(e)} /></TableCell>
+                    <TableCell className="hidden sm:table-cell">{kindOf(e) ? <ProtocolBadge protocol={kindOf(e)} /> : "–"}</TableCell>
                     <TableCell className="font-mono text-xs">
-                      <button
-                        type="button"
-                        className="hover:text-chart-1 hover:underline"
-                        onClick={(ev) => {
-                          ev.stopPropagation()
-                          drill.openIp(e.SourceIp)
-                        }}
-                      >
-                        {e.SourceIp}
-                      </button>
+                      {/* Neither is known for an operator's upload. */}
+                      {e.SourceIp ? (
+                        <button
+                          type="button"
+                          className="hover:text-chart-1 hover:underline"
+                          onClick={(ev) => {
+                            ev.stopPropagation()
+                            drill.openIp(e.SourceIp)
+                          }}
+                        >
+                          {e.SourceIp}
+                        </button>
+                      ) : (
+                        "–"
+                      )}
                     </TableCell>
                     <TableCell className="hidden font-mono text-xs md:table-cell"><Printable text={a?.source || "–"} /></TableCell>
                     <TableCell className="hidden max-w-48 truncate font-mono text-xs sm:table-cell"><Printable text={a?.mimeType || "–"} /></TableCell>

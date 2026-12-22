@@ -94,6 +94,39 @@ const d: Record<string, string> = {
   "共 {n} 个捕获文件": "{n} captured files",
   "没有捕获文件": "No captured files",
 
+  // Operator sample upload
+  "上传样本": "Upload sample",
+  "上传": "Upload",
+  "上传中…": "Uploading…",
+  "样本文件": "Sample file",
+  "文件为空": "The file is empty",
+  "大小上限：{size}": "Size limit: {size}",
+  "将一个文件放入 gideon 的隔离目录，供以后分析。文件只会被计算哈希并存储":
+    "Put one file in gideon's quarantine for later analysis. It is only hashed and stored",
+  "文件会被视为活动的恶意软件：不会预览或打开。请只上传你有权保存的样本，不要在工作站上打开它":
+    "The file is treated as live malware: it is never previewed or opened here. Upload only samples you are allowed to keep, and don't open them on a workstation",
+  "文件已放入隔离目录": "The file is in the quarantine",
+  "隔离目录中已有相同内容的文件": "The quarantine already had a file with this content",
+  "新文件": "New",
+  "重复文件": "Duplicate",
+  "在捕获文件中查看": "Show in artifacts",
+  "记录可能需要几秒才会出现": "Its record can take a few seconds to appear",
+  "上传配置有误，请检查服务端的 GIDEON_UPLOAD_URL 和 GIDEON_UPLOAD_TOKEN":
+    "Uploads are misconfigured: check GIDEON_UPLOAD_URL and GIDEON_UPLOAD_TOKEN on the server",
+  "未启用样本上传": "Sample upload is not set up",
+  "文件为空或未完整送达": "The file is empty or did not arrive completely",
+  "请求必须是文件本身（application/octet-stream）": "The request must be the file itself (application/octet-stream)",
+  "请求缺少 Content-Length": "The request has no Content-Length",
+  "文件超过大小上限": "The file is larger than the size limit",
+  "上传过于频繁，请稍后再试": "Too many uploads. Try again later",
+  "gideon 正忙，请稍后再试": "gideon is busy. Try again shortly",
+  "隔离目录已满，文件未存储": "The quarantine is full: the file was not stored",
+  "gideon 拒绝了访问令牌，请检查 GIDEON_UPLOAD_TOKEN": "gideon refused the token: check GIDEON_UPLOAD_TOKEN",
+  "上传地址配置有误，请检查 GIDEON_UPLOAD_URL": "The upload address is misconfigured: check GIDEON_UPLOAD_URL",
+  "gideon 无法存储文件，原因见其日志": "gideon could not store the file; its log has the reason",
+  "无法连接 gideon 的上传接口": "Can't reach gideon's upload API",
+  "gideon 响应超时，可以重新发送同一文件": "gideon took too long to answer. It is safe to send the same file again",
+
   // analyst page
   "沙箱运行": "Sandbox run",
   "共 {n} 条分析": "{n} analyses",

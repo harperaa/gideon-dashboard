@@ -20,26 +20,39 @@ const MAX_RESPONSE_BYTES = 64 * 1024
 
 export type AskResult = { ok: true; answer: AskAnswer } | { ok: false; code: AskErrorCode; retryAfterMs?: number | null }
 
-/** Reads a body as text, or null once it is larger than `max` (the rest is not read). */
-export async function readBounded(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
-  if (!body) return ""
+/** Reads a body, or null once it is larger than `max` (the rest is not read). Throws when `signal` aborts first. */
+export async function readBytes(body: ReadableStream<Uint8Array> | null, max: number, signal?: AbortSignal): Promise<Buffer<ArrayBuffer> | null> {
+  signal?.throwIfAborted()
+  if (!body) return Buffer.alloc(0)
   const reader = body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > max) {
-      void reader.cancel().catch(() => {})
-      return null
+  const cancel = () => void reader.cancel().catch(() => {}) // ends a pending read
+  signal?.addEventListener("abort", cancel, { once: true })
+  try {
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) return Buffer.concat(chunks)
+      size += value.byteLength
+      if (size > max) {
+        cancel()
+        return null
+      }
+      chunks.push(value)
     }
-    chunks.push(value)
+  } finally {
+    signal?.removeEventListener("abort", cancel)
   }
-  return Buffer.concat(chunks).toString("utf8")
 }
 
-function parseObject(text: string | null): Record<string, unknown> | null {
+/** The same, as text. */
+export async function readBounded(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  return (await readBytes(body, max))?.toString("utf8") ?? null
+}
+
+/** A JSON object, or null for anything else. */
+export function parseObject(text: string | null): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(text ?? "")
     return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null

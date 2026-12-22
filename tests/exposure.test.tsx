@@ -101,6 +101,14 @@ describe("listeners", () => {
     expect(at({ set: true, source: "env", var: "OTHER" }, env())).toMatchObject({ token: "unknown", problems: [] })
   })
 
+  it("shows the sample upload API as control plane with its token status", () => {
+    const at = (upload: object, e: EnvKeys = env(), enabled = true) => row({ artifacts: { enabled, upload: { enabled: true, ...upload } } }, "core:artifacts.upload", [], e)
+    expect(at({})).toMatchObject({ plane: "operator", enabled: true, address: "127.0.0.1:2116", token: "unset", problems: ["noToken"] })
+    expect(at({}, env("GIDEON_UPLOAD_TOKEN"))).toMatchObject({ token: "set", problems: [] })
+    expect(at({ listenAddress: ":2116", bearerToken: { set: true, source: "literal" } })).toMatchObject({ token: "set", problems: ["exposed"] })
+    expect(at({}, env(), false)).toMatchObject({ enabled: false, problems: [] })
+  })
+
   it("treats decoys as meant to be public, except an MCP service with the deploy tool", () => {
     const tools = [{ name: "gideon:deploy" }]
     const services = [
