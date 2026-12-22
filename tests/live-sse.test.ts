@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { SseParser, type SseMessage } from "@/lib/server/live/sse"
+import { MAX_EVENT_DATA, MAX_LINE, SseParser, type SseMessage } from "@/lib/server/live/sse"
 
 /** Feeds `chunks` in order and returns every message. */
 function parse(chunks: string[]): SseMessage[] {
@@ -56,10 +56,44 @@ describe("SseParser", () => {
     expect(parse(["data:x\ndata:  y\n\n"])).toEqual([{ event: "message", data: "x\n y" }])
   })
 
-  it("strips a byte-order mark and drops an over-long line", () => {
+  it("strips a byte-order mark", () => {
     expect(parse(["\ufeffdata: x\n\n"])).toEqual([{ event: "message", data: "x" }])
+  })
+
+  it("discards the event holding an over-long line, then carries on", () => {
+    expect(MAX_LINE).toBeLessThanOrEqual(66 * 1024)
     const p = new SseParser()
-    expect(p.push("data: " + "a".repeat(1024 * 1024 + 10))).toEqual([])
-    expect(p.push("more\ndata: ok\n\n")).toEqual([{ event: "message", data: "ok" }])
+    expect(p.push("data: " + "a".repeat(MAX_LINE + 10))).toEqual([])
+    expect(p.buffered).toBe(0)
+    expect(p.push("more\ndata: rest of it\n\ndata: next\n\n")).toEqual([{ event: "message", data: "next" }])
+    expect(p.discarded).toBe(1)
+  })
+
+  it("stays bounded on an endless run of data lines with no blank line", () => {
+    const p = new SseParser()
+    const line = `data: ${"x".repeat(1000)}\n`
+    let peak = 0
+    // 50 MB of data lines, never ending the event.
+    for (let i = 0; i < 50_000; i++) {
+      expect(p.push(line)).toEqual([])
+      peak = Math.max(peak, p.buffered)
+    }
+    expect(peak).toBeLessThanOrEqual(MAX_EVENT_DATA)
+    expect(p.buffered).toBe(0)
+    // The oversized event is dropped when it finally ends; the next one parses.
+    expect(p.push("\ndata: after\n\n")).toEqual([{ event: "message", data: "after" }])
+    expect(p.discarded).toBe(1)
+  })
+
+  it("caps an event's data at MAX_EVENT_DATA UTF-8 bytes, counting the joining line breaks", () => {
+    const half = MAX_EVENT_DATA / 2
+    // Exactly at the cap: two lines plus the "\n" between them.
+    const fits = parse([`data: ${"a".repeat(half)}\ndata: ${"b".repeat(half - 1)}\n\n`])
+    expect(fits).toHaveLength(1)
+    expect(fits[0].data.length).toBe(MAX_EVENT_DATA)
+    expect(parse([`data: ${"a".repeat(half)}\ndata: ${"b".repeat(half)}\n\n`])).toEqual([])
+    // Bytes, not characters: two-byte characters reach the cap at half the length.
+    expect(parse([`data: ${"é".repeat(half + 1)}\n\n`])).toEqual([])
+    expect(parse([`data: ${"é".repeat(half)}\n\n`])).toHaveLength(1)
   })
 })

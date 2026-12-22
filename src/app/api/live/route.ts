@@ -25,14 +25,18 @@ const streams = (g.__liveStreams ??= { open: 0 })
 
 const HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
-  // no-transform: no compression, which would hold messages back.
-  "Cache-Control": "no-cache, no-transform",
+  // no-store: never cached anywhere; no-transform: no compression, which would hold messages back.
+  "Cache-Control": "no-store, no-transform",
   "X-Accel-Buffering": "no",
 }
 
 const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 
 export async function GET(req: NextRequest) {
+  // EventSource and fetch send "empty"; anything else (an <img>, <script>, <iframe>
+  // pointed here) is refused, so it can't hold a stream slot.
+  const dest = req.headers.get("sec-fetch-dest")
+  if (dest !== null && dest !== "empty") return NextResponse.json({ error: "forbidden" }, { status: 403 })
   const enc = new TextEncoder()
   if (liveConfig() === null) {
     const off: LiveStatus = { state: "off" }
@@ -41,11 +45,24 @@ export async function GET(req: NextRequest) {
   if (streams.open >= MAX_STREAMS) {
     return NextResponse.json({ error: "too many live streams" }, { status: 503, headers: { "Retry-After": "30" } })
   }
-  const q = normalizeQuery(req.nextUrl.searchParams.get("q"))
-  const matches = q ? searchMatcher(q, await searchGeoIps(q)) : null
-
+  // The slot is taken before any await, so concurrent requests can't all pass the check.
   streams.open++
-  let cleanup = () => {}
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    streams.open--
+  }
+  let matches: ((e: LiveEvent["event"]) => boolean) | null
+  try {
+    const q = normalizeQuery(req.nextUrl.searchParams.get("q"))
+    matches = q ? searchMatcher(q, await searchGeoIps(q)) : null
+  } catch (err) {
+    release()
+    throw err
+  }
+
+  let cleanup = release
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       let closed = false
@@ -58,19 +75,27 @@ export async function GET(req: NextRequest) {
         }
       }
       send("retry: 5000\n\n")
-      const unsubscribe = liveUpstream().subscribe({
-        event: (e: LiveEvent) => {
-          if (!matches || matches(e.event)) send(frame("event", e))
-        },
-        status: (s: LiveStatus) => send(frame("status", s)),
-      })
+      let unsubscribe: () => void
+      try {
+        unsubscribe = liveUpstream().subscribe({
+          event: (e: LiveEvent) => {
+            if (!matches || matches(e.event)) send(frame("event", e))
+          },
+          status: (s: LiveStatus) => send(frame("status", s)),
+        })
+      } catch (err) {
+        closed = true
+        release()
+        controller.error(err)
+        return
+      }
       const keepalive = setInterval(() => send(": keepalive\n\n"), KEEPALIVE_MS)
       cleanup = () => {
         if (closed) return
         closed = true
         clearInterval(keepalive)
         unsubscribe()
-        streams.open--
+        release()
         try {
           controller.close()
         } catch {

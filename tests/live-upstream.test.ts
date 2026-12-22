@@ -162,6 +162,18 @@ describe("LiveUpstream", () => {
     low.up.stop()
   })
 
+  it("repeated 503s back off even with Retry-After: 0 or a tiny value", async () => {
+    for (const retryAfter of ["0", "1"]) {
+      const t = setup([status(503, { "Retry-After": retryAfter })], { random: () => 0 })
+      t.up.subscribe(t.listener)
+      await tick(3 * 60_000)
+      const gaps = t.calls.slice(1).map((c, i) => c.at - t.calls[i].at)
+      // At least Retry-After (clamped to 1 s), and at least the backoff (half of 1, 2, 4 … s with this jitter), capped.
+      expect(gaps.slice(0, 8)).toEqual([1000, 1000, 2000, 4000, 8000, 16_000, 30_000, 30_000])
+      t.up.stop()
+    }
+  })
+
   it("503 without Retry-After uses the backoff", async () => {
     const t = setup([status(503), status(503), "stream"])
     t.up.subscribe(t.listener)
@@ -210,6 +222,19 @@ describe("LiveUpstream", () => {
     await t.up.flushed()
     expect(t.events.map((e) => e.event.Command)).toEqual(["cmd-1", "cmd-2", "cmd-3"])
     expect(t.events[0].geo).toEqual({ country: "DE" })
+    expect(t.up.dropped).toBe(1)
+    t.up.stop()
+  })
+
+  it("drops oversized events as they stream in and keeps going", async () => {
+    const t = setup(["stream"])
+    t.up.subscribe(t.listener)
+    await tick()
+    for (let i = 0; i < 100; i++) t.streams[0].push(`data: ${"x".repeat(1000)}\n`)
+    t.streams[0].push(`\ndata: ${EVENT(1)}\n\n`)
+    await tick()
+    await t.up.flushed()
+    expect(t.events.map((e) => e.event.Command)).toEqual(["cmd-1"])
     expect(t.up.dropped).toBe(1)
     t.up.stop()
   })

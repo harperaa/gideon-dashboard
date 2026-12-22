@@ -212,10 +212,14 @@ export class LiveUpstream {
             delay = this.o.slowRetryMs
             this.o.log(`live events: ${label} answered ${out.status}; check GIDEON_LIVE_EVENTS_URL. Retrying in ${Math.round(delay / 1000)} s`)
             break
-          case "busy":
-            delay = out.retryAfterMs !== null ? out.retryAfterMs + Math.round(this.o.random() * 1000) : this.backoff()
+          case "busy": {
+            // A busy answer counts as a failure, so repeated 503s back off even when
+            // Retry-After is 0 or tiny: the wait is the longer of the two.
+            const backoff = this.backoff()
+            delay = out.retryAfterMs !== null ? Math.max(out.retryAfterMs + Math.round(this.o.random() * 1000), backoff) : backoff
             this.o.log(`live events: ${label} is busy (503); retrying in ${Math.round(delay / 1000)} s`)
             break
+          }
           case "ended":
             if (out.openMs >= this.o.stableMs) this.failures = 0
             delay = this.backoff()
@@ -293,12 +297,16 @@ export class LiveUpstream {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       const parser = new SseParser()
+      let discarded = 0
       try {
         for (;;) {
           const { done, value } = await reader.read()
           if (done) break
           arm()
           for (const m of parser.push(decoder.decode(value, { stream: true }))) this.onMessage(m)
+          // Events the parser threw away for size count as dropped too.
+          this.dropped += parser.discarded - discarded
+          discarded = parser.discarded
         }
       } catch {
         // dropped, aborted or timed out: reconnect below

@@ -7,6 +7,13 @@ import { LiveUpstream } from "@/lib/server/live/upstream"
 const TOKEN = "tok-SECRET-9d2e"
 const UPSTREAM = "http://127.0.0.1:2113"
 
+// searchGeoIps is real unless a test makes it slow or fail.
+const geoIps = vi.hoisted(() => ({ hook: null as null | (() => Promise<ReadonlySet<string> | null>) }))
+vi.mock("@/lib/server/query", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/server/query")>()
+  return { ...real, searchGeoIps: (q: string | undefined) => (geoIps.hook ? geoIps.hook() : real.searchGeoIps(q)) }
+})
+
 type G = { __liveUpstream?: LiveUpstream; __liveStreams?: { open: number } }
 const g = globalThis as unknown as G
 
@@ -38,9 +45,9 @@ async function route() {
   return (await import("@/app/api/live/route")).GET
 }
 
-function open(q = "") {
+function open(q = "", headers: Record<string, string> = {}) {
   const ac = new AbortController()
-  const req = new NextRequest(`http://127.0.0.1:3000/api/live${q ? `?q=${encodeURIComponent(q)}` : ""}`, { signal: ac.signal })
+  const req = new NextRequest(`http://127.0.0.1:3000/api/live${q ? `?q=${encodeURIComponent(q)}` : ""}`, { signal: ac.signal, headers })
   return { req, abort: () => ac.abort() }
 }
 
@@ -73,6 +80,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  geoIps.hook = null
   g.__liveUpstream?.stop()
   vi.unstubAllEnvs()
 })
@@ -92,7 +100,7 @@ describe("GET /api/live", () => {
     const GET = await route()
     const { req, abort } = open()
     const res = await GET(req)
-    expect(res.headers.get("cache-control")).toBe("no-cache, no-transform")
+    expect(res.headers.get("cache-control")).toBe("no-store, no-transform")
     let text = await readUntil(res, (t) => t.includes('"connected"'))
     send(`data: ${event({ Command: "uname -a", Extra1: "x" })}\n\n`)
     text += await readUntil(res, (t) => t.includes("uname"))
@@ -154,6 +162,55 @@ describe("GET /api/live", () => {
     expect(g.__liveStreams?.open).toBe(0)
     expect(g.__liveUpstream?.subscribers).toBe(0)
     expect(fetches.length).toBeLessThanOrEqual(1)
+  })
+
+  it("holds the cap under concurrent requests that wait on the search lookup", async () => {
+    const GET = await route()
+    // Every request is parked in the (async) geo lookup at the same time.
+    let release!: () => void
+    const gate = new Promise<void>((ok) => (release = ok))
+    geoIps.hook = () => gate.then(() => null)
+    const reqs = Array.from({ length: 40 }, () => open("wget"))
+    const pending = reqs.map((o) => GET(o.req))
+    await new Promise((ok) => setTimeout(ok, 20))
+    release()
+    const codes = (await Promise.all(pending)).map((r) => r.status)
+    expect(codes.filter((c) => c === 200)).toHaveLength(32)
+    expect(codes.filter((c) => c === 503)).toHaveLength(8)
+    expect(g.__liveStreams?.open).toBe(32)
+    for (const o of reqs) o.abort()
+    expect(g.__liveStreams?.open).toBe(0)
+  })
+
+  it("frees the slot when the search lookup fails, or the browser leaves during it", async () => {
+    const GET = await route()
+    geoIps.hook = () => Promise.reject(new Error("geo file unreadable"))
+    await expect(GET(open("wget").req)).rejects.toThrow("geo file unreadable")
+    expect(g.__liveStreams?.open).toBe(0)
+
+    geoIps.hook = () => Promise.resolve(null)
+    const gone = open("wget")
+    const res = GET(gone.req)
+    gone.abort()
+    await res
+    expect(g.__liveStreams?.open).toBe(0)
+    expect(g.__liveUpstream?.subscribers).toBe(0)
+  })
+
+  it("refuses non-fetch destinations (an <img> or <iframe> can't hold a slot)", async () => {
+    const GET = await route()
+    for (const dest of ["image", "iframe", "document", "script"]) {
+      expect((await GET(open("", { "Sec-Fetch-Dest": dest }).req)).status).toBe(403)
+    }
+    expect(g.__liveStreams?.open).toBe(0)
+    // EventSource and fetch send "empty"; older clients send nothing.
+    const ok = open("", { "Sec-Fetch-Dest": "empty" })
+    expect((await GET(ok.req)).status).toBe(200)
+    const none = open()
+    expect((await GET(none.req)).status).toBe(200)
+    ok.abort()
+    none.abort()
+    expect(g.__liveStreams?.open).toBe(0)
   })
 })
 
