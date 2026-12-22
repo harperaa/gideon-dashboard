@@ -1,0 +1,40 @@
+// Exposure page: what gideon is configured to listen on.
+const d: Record<string, string> = {
+  "暴露面": "Exposure",
+  "gideon 配置的全部监听，只读": "Everything gideon is configured to listen on, read-only",
+  "所有网络接口": "All interfaces",
+  "仅本机": "Loopback only",
+  "指定地址": "Specific address",
+  "Unix 套接字": "Unix socket",
+  "无法识别": "Not recognised",
+  "样本上传 API": "Sample upload API",
+  "已启用但未设置访问令牌": "Enabled, but its token is not set",
+  "无法识别监听地址，不能确认只监听本机": "The listen address isn't recognised, so it may not be loopback",
+  "监听地址不是本机：应为 127.0.0.1 并设置访问令牌": "Not bound to loopback: should be 127.0.0.1 with a token",
+  "监听地址不是本机：应为 127.0.0.1": "Not bound to loopback: should be 127.0.0.1",
+  "端口 {port} 与 {name} 冲突": "Port {port} collides with {name}",
+  "文件无法解析，gideon 不会启动它": "The file can't be parsed, so gideon won't start it",
+  "环境变量会覆盖此配置：{names}": "Overridden by the environment: {names}",
+  "没有配置监听": "No listeners configured",
+  "已设置": "Set",
+  "未知": "Unknown",
+  "端口": "Port",
+  "绑定地址": "Bind address",
+  "检查结果": "Findings",
+  "被动 {ports}": "passive {ports}",
+  "不支持": "Not supported",
+  "控制面配置有误：{n} 个监听": "Control plane misconfigured: {n} listener(s)",
+  "有端口冲突，见下表": "Some ports collide, see below",
+  "配置文件中未发现问题，但部分设置无法确认，见下表": "No problems found in the files, but some settings can't be confirmed, see below",
+  "已启用的控制面监听都只在本机，未发现问题": "Every enabled control-plane listener is loopback only. No problems found",
+  "公开入口": "Public endpoint",
+  "操作员 / 控制面": "Operator / control plane",
+  "供操作员使用，不应被攻击者访问。应只监听 127.0.0.1，并设置访问令牌":
+    "For the operator; attackers should never reach these. Bind them to 127.0.0.1 and set a token",
+  "面向攻击者": "Attacker-facing",
+  "诱饵服务，本来就是给攻击者访问的": "Decoy services, meant to be reached by attackers",
+  "只根据配置文件得出，不会探测或连接任何端口。防火墙、容器端口映射，以及直接传给 gideon 进程的环境变量不在其中。改动在 gideon 重启后生效。":
+    "Derived from the configuration files only; no port is probed or connected to. Firewalls, container port mappings and variables passed directly to the gideon process aren't covered. Changes take effect after gideon restarts.",
+}
+
+export default d
