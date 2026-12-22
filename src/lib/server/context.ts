@@ -1,7 +1,7 @@
 // Joins gideon's analysis and enrichment events to the sessions, files and IPs they
 // describe. The global search is never applied: it filters lists, not what is known
 // about the item already open.
-import { ANNOTATION_MSGS, ARTIFACT_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
+import { ANNOTATION_MSGS, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
 import { readArtifact } from "@/lib/artifacts"
 import type { GideonEvent } from "@/lib/types"
 import { loadEvents } from "./events"
@@ -10,12 +10,14 @@ import { LOKI_URL, loki, reEscape, SEL, type Streams } from "./loki"
 interface Index {
   sessions: Map<string, GideonEvent>
   files: Map<string, GideonEvent>
+  detonations: Map<string, GideonEvent>
   ips: Map<string, GideonEvent>
 }
+const emptyIndex = (): Index => ({ sessions: new Map(), files: new Map(), detonations: new Map(), ips: new Map() })
 
 /** The newest event per key; `events` are newest first. */
 function buildIndex(events: readonly GideonEvent[]): Index {
-  const idx: Index = { sessions: new Map(), files: new Map(), ips: new Map() }
+  const idx = emptyIndex()
   const add = (m: Map<string, GideonEvent>, k: string | undefined, e: GideonEvent) => {
     if (k && !m.has(k)) m.set(k, e)
   }
@@ -24,11 +26,11 @@ function buildIndex(events: readonly GideonEvent[]): Index {
       if (enrichmentOf(e)) add(idx.ips, e.SourceIp, e)
       continue
     }
-    if (e.Msg !== SESSION_ANALYSIS_MSG && e.Msg !== ARTIFACT_ANALYSIS_MSG) continue
     const a = analysisOf(e)
     if (!a) continue
     if (e.Msg === ARTIFACT_ANALYSIS_MSG) add(idx.files, readArtifact(e.Artifact)?.sha256, e)
-    else for (const id of [e.ID, ...a.relatedIds]) add(idx.sessions, id, e)
+    else if (e.Msg === DETONATION_ANALYSIS_MSG) add(idx.detonations, readArtifact(e.Artifact)?.sha256, e)
+    else if (e.Msg === SESSION_ANALYSIS_MSG) for (const id of [e.ID, ...a.relatedIds]) add(idx.sessions, id, e)
   }
   return idx
 }
@@ -69,16 +71,18 @@ async function lokiIndex(msg: (typeof ANNOTATION_MSGS)[number], values: string[]
 
 export async function eventContext(want: { session?: string; sha256?: string; ip?: string }): Promise<EventContext> {
   const { session, sha256, ip } = want
-  const none: Index = { sessions: new Map(), files: new Map(), ips: new Map() }
-  const [s, f, i] = LOKI_URL
+  const none = emptyIndex()
+  const [s, f, d, i] = LOKI_URL
     ? await Promise.all([
         session ? lokiIndex(SESSION_ANALYSIS_MSG, [session], 20) : none,
         sha256 ? lokiIndex(ARTIFACT_ANALYSIS_MSG, [sha256], 20) : none,
+        sha256 ? lokiIndex(DETONATION_ANALYSIS_MSG, [sha256], 20) : none,
         ip ? lokiIndex(ENRICHMENT_MSG, [ip], 20) : none,
       ])
-    : await logIndex().then((x) => [x, x, x])
+    : await logIndex().then((x) => [x, x, x, x])
   return {
     analysis: (sha256 && f.files.get(sha256)) || (session && s.sessions.get(session)) || null,
+    detonationAnalysis: (sha256 && d.detonations.get(sha256)) || null,
     enrichment: (ip && i.ips.get(ip)) || null,
   }
 }

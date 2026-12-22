@@ -41,6 +41,8 @@ const ADDED = [
   ev({ DateTime: at(203), Msg: "IP enrichment", SourceIp: IP, Enrichment: { ASN: 64500, ASOrg: "Example Net", ReverseDNS: ["a.example.net"], Reputation: [{ Source: "list", Score: 80 }] } }),
   ev({ DateTime: at(204), Msg: "IP enrichment", SourceIp: IP, Enrichment: "malformed" }),
   ev({ DateTime: at(205), Msg: "Session analysis", ID: "ssh-1", Protocol: "SSH", Analysis: null }),
+  ev({ DateTime: at(206), Msg: "Detonation", ID: "job-1", Artifact: { SHA256: SHA }, Detonation: { Status: "completed", Verdict: "suspicious" } }),
+  ev({ DateTime: at(207), Msg: "Detonation analysis", ID: "job-1", Artifact: { SHA256: SHA }, Analysis: { Status: "ok", Summary: "ran in a sandbox" } }),
 ]
 
 let dir: string
@@ -87,7 +89,7 @@ describe("analysisOf / enrichmentOf", () => {
     expect(eventSummary(ADDED[1])).toBe("[high] second pass")
     expect(eventSummary(ADDED[4])).toBe("AS64500 Example Net · a.example.net · list 80")
     expect(eventSummary(ADDED[5])).toBe("IP enrichment")
-    expect(artifactOf(ADDED[3])).toBeNull()
+    for (const e of [ADDED[3], ADDED[7], ADDED[8]]) expect(artifactOf(e)).toBeNull()
   })
 })
 
@@ -96,6 +98,7 @@ describe("live events", () => {
     const live = toLiveEvent(ADDED[4])
     expect(live?.event.Enrichment).toEqual(ADDED[4].Enrichment)
     expect(live).not.toHaveProperty("extra")
+    expect(toLiveEvent(ADDED[8])?.event.Analysis).toEqual(ADDED[8].Analysis)
     expect(toLiveEvent(ev({ Msg: "x" }))).toBeNull()
     const zero = { events: 0, credentials: 0, commands: 0 } as Parameters<typeof addLiveTotals>[0]
     expect(addLiveTotals(zero, live!.event)).toBe(zero)
@@ -111,10 +114,12 @@ describe("joins", () => {
     expect(summary(await context("session=ssh-1"))).toBe("second pass")
     expect(summary(await context("session=req-1"))).toBe("two requests")
     expect(summary(await context("session=req-2"))).toBe("two requests")
-    expect(summary(await context(`sha256=${SHA}`))).toBe("a script")
+    const file = await context(`sha256=${SHA}`)
+    expect(summary(file)).toBe("a script") // not replaced by the newer sandbox analysis
+    expect(analysisOf(file.detonationAnalysis!)?.summary).toBe("ran in a sandbox")
     const both = await context(`session=ssh-1&ip=${IP}`)
     expect(enrichmentOf(both.enrichment!)?.asn).toBe("AS64500")
-    expect(await context("session=nope&ip=192.0.2.1")).toEqual({ analysis: null, enrichment: null })
+    expect(await context("session=nope&ip=192.0.2.1")).toEqual({ analysis: null, detonationAnalysis: null, enrichment: null })
     await get("insights/context", "", 400)
     await get("insights/context", `ip=${"x".repeat(129)}`, 400)
   })
@@ -139,7 +144,7 @@ describe("joins", () => {
     )
     expect(summary(await context("session=ssh-1"))).toBe("second pass")
     expect(queries[0]).toContain('|= `"Msg":"Session analysis"`')
-    expect(await context(`session=${encodeURIComponent('.*"} or `')}`)).toEqual({ analysis: null, enrichment: null })
+    expect(await context(`session=${encodeURIComponent('.*"} or `')}`)).toEqual({ analysis: null, detonationAnalysis: null, enrichment: null })
     expect(queries[1]).not.toContain('".*"')
   })
 })

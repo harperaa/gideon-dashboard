@@ -30,6 +30,7 @@ function Loaded({ query, session, sha256, ip }: { query: string; session?: strin
     if (about) void reload()
   })
   const analysis = data?.analysis && analysisOf(data.analysis)
+  const detonation = data?.detonationAnalysis && analysisOf(data.detonationAnalysis)
   const enrichment = data?.enrichment && enrichmentOf(data.enrichment)
   return (
     <>
@@ -37,6 +38,11 @@ function Loaded({ query, session, sha256, ip }: { query: string; session?: strin
       {analysis && (
         <Section title={t("分析")}>
           <AnalysisView analysis={analysis} />
+        </Section>
+      )}
+      {detonation && (
+        <Section title={t("沙箱运行分析")}>
+          <AnalysisView analysis={detonation} />
         </Section>
       )}
       {enrichment && (

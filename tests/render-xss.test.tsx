@@ -447,6 +447,16 @@ describe("analysis, enrichment and answers", () => {
     expect(dialog.textContent).not.toContain("Ask the analyst") // off: hidden
   })
 
+  it("a sandbox report shows as raw text, with both analyses of its file", async () => {
+    const Artifact = { SHA256: "ab".repeat(32) }
+    mockApi({ "/api/insights/context": { ...context, enrichment: null, detonationAnalysis: about({ Msg: "Detonation analysis", Analysis }) } })
+    const dialog = await openDrill((d) => d.openEvent(about({ Msg: "Detonation", Protocol: "", SourceIp: "", Artifact, Detonation: { Verdict: "suspicious", Processes: [{ Command: JS_URL }] } })))
+    await waitFor(() => expect(dialog.querySelectorAll("[data-slot=analysis]")).toHaveLength(2))
+    expect(dialog.textContent).toContain("Sandbox run analysis")
+    expect(dialog.textContent).toContain(`"Command": "${JS_URL}"`)
+    expectNoAnchors(dialog)
+  })
+
   it("an analysis event shows its own values, and malformed ones as raw text", async () => {
     mockApi({})
     const dialog = await openDrill((d) => d.openEvent(about({ Msg: "Artifact analysis", ID: "", Protocol: "", SourceIp: "", Analysis, Enrichment: [JS_URL] })))

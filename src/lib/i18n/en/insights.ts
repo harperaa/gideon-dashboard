@@ -23,6 +23,7 @@ const d: Record<string, string> = {
 
   // Analyst output, IP enrichment and questions to the analyst
   "分析": "Analysis",
+  "沙箱运行分析": "Sandbox run analysis",
   "高风险": "High risk",
   "中风险": "Medium risk",
   "低风险": "Low risk",
