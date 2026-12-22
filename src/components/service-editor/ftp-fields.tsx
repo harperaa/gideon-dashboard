@@ -2,8 +2,8 @@
 
 import { NumberField, SwitchField, TextField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
-import type { FtpConfig } from "@/lib/types"
-import { FTP_LIMITS, goRegexError, intError, ipv4Error, passivePortsError } from "@/lib/validate"
+import type { FtpConfig, ServiceConfig } from "@/lib/types"
+import { FTP_LIMITS, goRegexError, intError, ipv4Error, ownPortError, passivePortsError } from "@/lib/validate"
 
 const LIMIT_LABELS: Record<keyof typeof FTP_LIMITS, string> = {
   idleTimeoutSeconds: "空闲超时（秒）",
@@ -19,8 +19,9 @@ const LIMIT_LABELS: Record<keyof typeof FTP_LIMITS, string> = {
 }
 
 /** The `ftp` section except its file tree. Every other key of it is passed on unchanged. */
-export function FtpFields({ ftp, onChange }: { ftp: FtpConfig; onChange: (f: FtpConfig) => void }) {
+export function FtpFields({ config, onChange }: { config: ServiceConfig; onChange: (f: FtpConfig) => void }) {
   const t = useT()
+  const ftp = config.ftp ?? {}
   const set = <K extends keyof FtpConfig>(k: K, v: FtpConfig[K]) => onChange({ ...ftp, [k]: v })
 
   return (
@@ -50,7 +51,7 @@ export function FtpFields({ ftp, onChange }: { ftp: FtpConfig; onChange: (f: Ftp
           value={ftp.passivePorts}
           onChange={(v) => set("passivePorts", v)}
           placeholder="50000-50019"
-          error={passivePortsError(ftp.passivePorts, t)}
+          error={passivePortsError(ftp.passivePorts, t) ?? ownPortError(config, t)}
           hint={t("这些端口也需要对外发布；留空则随机选择")}
         />
         <TextField
