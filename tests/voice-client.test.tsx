@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { LiveProvider } from "@/components/live"
 import { saveVoiceSettings, VoiceAlertsControl, VoiceAlertsEngine } from "@/components/voice-alerts"
@@ -39,8 +39,16 @@ class FakeEventSource {
 class FakeUtterance {
   lang = ""
   volume = 1
+  rate = 1
+  pitch = 1
+  voice: { voiceURI: string } | null = null
   constructor(public text: string) {}
 }
+
+const VOICES = [
+  { voiceURI: "local-en", name: "Example Local", lang: "en-GB", localService: true },
+  { voiceURI: "online-fr", name: "Example Online", lang: "fr-FR", localService: false },
+]
 
 let spoken: FakeUtterance[] = []
 const synth = { speaking: false, pending: false, speak: vi.fn((u: FakeUtterance) => spoken.push(u)), cancel: vi.fn() }
@@ -119,6 +127,54 @@ describe("voice alerts in the browser", () => {
       expect(u.text).not.toContain("<")
       expect(u.text).not.toContain("203.0.113.66")
     }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("speak the operator's text with the chosen preset and voice, never the event's own text", async () => {
+    vi.stubGlobal("speechSynthesis", { ...synth, getVoices: () => VOICES })
+    const { es } = mount()
+    act(() =>
+      saveVoiceSettings({ ...DEFAULT_VOICE_SETTINGS, enabled: true, preset: "urgent", voice: "local-en", custom: { ...DEFAULT_VOICE_SETTINGS.custom, session: "Visitor on {protocol} from {country}" } }),
+    )
+    act(() => es.emit("event", attack({ Command: "" })))
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    expect(spoken).toMatchObject([{ text: "Visitor on SSH from Germany", rate: 1.25, pitch: 1.2, lang: "en-GB", voice: { voiceURI: "local-en" } }])
+    // A voice this browser doesn't have: its default, in the UI language.
+    act(() => saveVoiceSettings({ ...DEFAULT_VOICE_SETTINGS, enabled: true, voice: "gone" }))
+    act(() => es.emit("event", attack({ Command: "" })))
+    await act(() => vi.advanceTimersByTimeAsync(5_100))
+    expect(spoken[1]).toMatchObject({ text: "New SSH session from Germany", lang: "en-US", voice: null, rate: 1 })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("offer presets, voices and a custom text that is saved only while valid", async () => {
+    let list: typeof VOICES = []
+    let changed = () => {}
+    vi.stubGlobal("speechSynthesis", { ...synth, getVoices: () => list, addEventListener: (_: string, fn: () => void) => (changed = fn), removeEventListener: () => {} })
+    mount()
+    const saved = () => JSON.parse(localStorage.getItem(VOICE_STORAGE_KEY)!)
+    await act(async () => fireEvent.click(document.querySelector("[data-voice-state]")!))
+    fireEvent.change(screen.getByLabelText("Style"), { target: { value: "quiet" } })
+    expect(saved()).toMatchObject({ enabled: false, preset: "quiet", volume: 0.4 })
+    // Voices that arrive late.
+    expect(screen.queryByText(/Example Local/)).toBeNull()
+    list = VOICES
+    act(() => changed())
+    fireEvent.change(screen.getByLabelText("Voice"), { target: { value: "online-fr" } })
+    expect(saved().voice).toBe("online-fr")
+    expect(screen.getByText(/browser vendor's service/)).toBeTruthy()
+
+    const input = screen.getByLabelText("New session", { selector: "input[type=text], input:not([type])" })
+    const button = screen.getByRole("button", { name: "Speak custom text: New session", hidden: true }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    fireEvent.change(input, { target: { value: "{n} on {protocol} from {country}" } })
+    expect(saved().custom.session).toBe("{n} on {protocol} from {country}")
+    fireEvent.click(button)
+    expect(spoken).toMatchObject([{ text: "3 on SSH from Germany", rate: 0.9, volume: 0.4, voice: { voiceURI: "online-fr" } }])
+    fireEvent.change(input, { target: { value: "{command}" } })
+    expect(button.disabled).toBe(true)
+    expect(screen.getByRole("alert", { hidden: true }).textContent).toContain("placeholders")
+    expect(saved().custom.session).toBe("{n} on {protocol} from {country}")
     expect(fetch).not.toHaveBeenCalled()
   })
 

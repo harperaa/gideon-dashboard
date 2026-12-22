@@ -1,10 +1,11 @@
 // Voice alerts: short spoken notices for notable live events, through the browser's
 // own speechSynthesis (nothing is fetched, no external speech service).
 //
-// Safety rule: speech is built ONLY from fixed templates. The values filled in are
-// taken from closed sets (a known protocol kind, a validated two-letter country code
-// turned into a name by the browser, a count), never from attacker-controlled text
-// such as commands, usernames, passwords, paths or IPs.
+// Safety rule: speech is built ONLY from fixed templates, or from a text the operator
+// typed in this browser. Either way the values filled in are taken from closed sets (a
+// known protocol kind, a validated two-letter country code turned into a name by the
+// browser, a count), never from attacker-controlled text such as commands, usernames,
+// passwords, paths or IPs.
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import type { LiveEvent } from "@/lib/live"
 import type { T } from "@/lib/i18n"
@@ -14,6 +15,15 @@ import { kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 export const VOICE_TRIGGERS = ["privesc", "fileDrop", "session"] as const
 export type VoiceTrigger = (typeof VOICE_TRIGGERS)[number]
 
+/** Ways of speaking. Picking one also sets the volume, which can then be adjusted. */
+export const VOICE_PRESETS = {
+  standard: { rate: 1, pitch: 1, volume: 0.8 },
+  urgent: { rate: 1.25, pitch: 1.2, volume: 1 },
+  quiet: { rate: 0.9, pitch: 0.9, volume: 0.4 },
+} as const
+export type VoicePreset = keyof typeof VOICE_PRESETS
+export const VOICE_PRESET_NAMES = Object.keys(VOICE_PRESETS) as VoicePreset[]
+
 export interface VoiceSettings {
   /** Off by default: nothing is ever spoken until the user turns it on. */
   enabled: boolean
@@ -21,16 +31,47 @@ export interface VoiceSettings {
   /** 0–1 */
   volume: number
   triggers: Record<VoiceTrigger, boolean>
+  /** Sets rate and pitch. */
+  preset: VoicePreset
+  /** The voiceURI of a browser voice; "" is the browser's default. */
+  voice: string
+  /** The operator's own announcement per trigger; "" uses the fixed phrases. */
+  custom: Record<VoiceTrigger, string>
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   enabled: false,
   muted: false,
-  volume: 0.8,
+  volume: VOICE_PRESETS.standard.volume,
   triggers: { privesc: true, fileDrop: true, session: true },
+  preset: "standard",
+  voice: "",
+  custom: { privesc: "", fileDrop: "", session: "" },
 }
 
 export const VOICE_STORAGE_KEY = "gideon-dashboard.voice-alerts"
+
+// ---- Custom announcement text (typed by the operator) ----
+
+/** The only placeholders a custom text may use. */
+export const VOICE_PLACEHOLDERS = ["protocol", "country", "n"] as const
+export const MAX_CUSTOM_TEXT = 120
+const MAX_VOICE_URI = 200
+
+/** One line of plain text: control and invisible characters and runs of spaces become one space. */
+export function cleanCustomText(text: string): string {
+  return text.replace(/[\p{C}\s]+/gu, " ").trim()
+}
+
+/** Why a custom text can't be used, or null when it can. Any brace outside a known placeholder is refused. */
+export function customTextProblem(text: string): "length" | "placeholder" | null {
+  if (text.length > MAX_CUSTOM_TEXT) return "length"
+  return /[{}]/.test(text.replace(/\{(?:protocol|country|n)\}/g, "")) ? "placeholder" : null
+}
+
+function savedCustomText(v: unknown): string {
+  return typeof v === "string" && customTextProblem(v) === null ? cleanCustomText(v) : ""
+}
 
 /** Reads saved settings; anything missing or malformed falls back to the (off) defaults. */
 export function parseVoiceSettings(raw: string | null | undefined): VoiceSettings {
@@ -41,15 +82,19 @@ export function parseVoiceSettings(raw: string | null | undefined): VoiceSetting
   } catch {
     o = null
   }
-  if (typeof o !== "object" || o === null || Array.isArray(o)) return { ...d, triggers: { ...d.triggers } }
+  if (typeof o !== "object" || o === null || Array.isArray(o)) return { ...d, triggers: { ...d.triggers }, custom: { ...d.custom } }
   const r = o as Record<string, unknown>
   const tr = (typeof r.triggers === "object" && r.triggers !== null ? r.triggers : {}) as Record<string, unknown>
+  const custom = (typeof r.custom === "object" && r.custom !== null ? r.custom : {}) as Record<string, unknown>
   const vol = typeof r.volume === "number" && Number.isFinite(r.volume) ? Math.min(1, Math.max(0, r.volume)) : d.volume
   return {
     enabled: r.enabled === true,
     muted: r.muted === true,
     volume: vol,
     triggers: Object.fromEntries(VOICE_TRIGGERS.map((k) => [k, typeof tr[k] === "boolean" ? tr[k] : d.triggers[k]])) as VoiceSettings["triggers"],
+    preset: VOICE_PRESET_NAMES.find((p) => p === r.preset) ?? d.preset,
+    voice: typeof r.voice === "string" && r.voice.length <= MAX_VOICE_URI ? r.voice : d.voice,
+    custom: Object.fromEntries(VOICE_TRIGGERS.map((k) => [k, savedCustomText(custom[k])])) as VoiceSettings["custom"],
   }
 }
 
@@ -149,13 +194,36 @@ export interface VoiceUtterance {
   count: number
   /** The first of them, for the single-event wording. */
   hit: VoiceHit
+  /** The coalesced events had different protocols / countries. */
+  mixedKind?: boolean
+  mixedCountry?: boolean
+}
+
+/** The spoken name of a validated country code, or undefined. */
+function spokenCountry(country: string | undefined, regionName: (code: string) => string | undefined): string | undefined {
+  const name = country && /^[A-Z]{2}$/.test(country) ? regionName(country) : undefined
+  // Only a plain name from the browser's own region list is used.
+  return name && /^[\p{L}\p{M} .\u0027\u2019()-]{1,60}$/u.test(name) ? name : undefined
+}
+
+/** Fills an operator's text in one pass, so a filled-in value is never expanded again. */
+function customVoiceText(text: string, u: VoiceUtterance, t: T, regionName: (code: string) => string | undefined): string {
+  const values: Record<string, string> = {
+    protocol: u.mixedKind ? t("多种协议") : (spokenKind(u.hit.kind) ?? t("未知协议")),
+    country: u.mixedCountry ? t("多个国家") : (spokenCountry(u.hit.country, regionName) ?? t("未知国家")),
+    n: String(u.count),
+  }
+  return text.replace(/\{(protocol|country|n)\}/g, (_, k: string) => values[k])
 }
 
 /**
- * The sentence for an utterance, in the UI language. `regionName` turns a validated
- * country code into a name (the browser's Intl.DisplayNames); unknown codes are left out.
+ * The sentence for an utterance: the operator's `custom` text if there is a usable one,
+ * else a fixed phrase in the UI language. `regionName` turns a validated country code
+ * into a name (the browser's Intl.DisplayNames); unknown codes are left out.
  */
-export function voiceText(u: VoiceUtterance, t: T, regionName: (code: string) => string | undefined): string {
+export function voiceText(u: VoiceUtterance, t: T, regionName: (code: string) => string | undefined, custom = ""): string {
+  const own = savedCustomText(custom)
+  if (own) return customVoiceText(own, u, t, regionName)
   if (u.count > 1) {
     const n = u.count
     if (u.trigger === "session") return t("{n} 个新会话", { n })
@@ -163,10 +231,7 @@ export function voiceText(u: VoiceUtterance, t: T, regionName: (code: string) =>
     return t("{n} 次文件投放尝试", { n })
   }
   const protocol = spokenKind(u.hit.kind)
-  const code = u.hit.country && /^[A-Z]{2}$/.test(u.hit.country) ? u.hit.country : undefined
-  const name = code ? regionName(code) : undefined
-  // Only a plain name from the browser's own region list is used.
-  const country = name && /^[\p{L}\p{M} .\u0027\u2019()-]{1,60}$/u.test(name) ? name : undefined
+  const country = spokenCountry(u.hit.country, regionName)
   if (u.trigger === "session") {
     if (protocol && country) return t("来自{country}的新 {protocol} 会话", { protocol, country })
     if (protocol) return t("新的 {protocol} 会话", { protocol })
@@ -211,7 +276,7 @@ export interface VoiceQueueOptions {
 export class VoiceQueue {
   private readonly minGapMs: number
   private readonly maxAgeMs: number
-  private pending = new Map<VoiceTrigger, { count: number; hit: VoiceHit; since: number }>()
+  private pending = new Map<VoiceTrigger, Omit<VoiceUtterance, "trigger"> & { since: number }>()
   private last = -Infinity
 
   constructor(opts: VoiceQueueOptions = {}) {
@@ -226,8 +291,11 @@ export class VoiceQueue {
 
   add(hit: VoiceHit, now: number) {
     const cur = this.pending.get(hit.trigger)
-    if (cur) cur.count++
-    else this.pending.set(hit.trigger, { count: 1, hit, since: now })
+    if (cur) {
+      cur.count++
+      if (hit.kind !== cur.hit.kind) cur.mixedKind = true
+      if (hit.country !== cur.hit.country) cur.mixedCountry = true
+    } else this.pending.set(hit.trigger, { count: 1, hit, since: now })
   }
 
   /** When the next utterance may be taken (epoch ms), or null when nothing waits. */
@@ -244,7 +312,7 @@ export class VoiceQueue {
       if (!p) continue
       this.pending.delete(trigger)
       this.last = now
-      return { trigger, count: p.count, hit: p.hit }
+      return { trigger, count: p.count, hit: p.hit, mixedKind: p.mixedKind, mixedCountry: p.mixedCountry }
     }
     return null
   }

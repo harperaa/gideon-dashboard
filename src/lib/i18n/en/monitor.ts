@@ -109,7 +109,7 @@ const d: Record<string, string> = {
   "蜜罐攻击态势，实时更新": "Honeypot attack activity, updated live",
   "{n} 条新事件，点击显示": "{n} new events, click to show",
 
-  // Voice alerts (spoken text is built only from these templates). The "off" state
+  // Voice alerts (spoken text is built only from these templates or the operator's own text). The "off" state
   // label reuses "未开启" from the live events block above.
   "语音提醒": "Voice alerts",
   "已开启": "On",
@@ -127,8 +127,30 @@ const d: Record<string, string> = {
   "wget、curl、tftp、scp 等下载命令": "Download commands such as wget, curl, tftp, scp",
   "测试语音": "Test voice",
   "实时事件未连接，暂无提醒": "Live events aren't connected, so there's nothing to announce",
-  "用浏览器自带的语音朗读实时事件提醒，只读固定模板，不朗读命令、用户名或 IP。":
-    "Announces live events with the browser's built-in speech. Only fixed phrases are spoken, never commands, usernames or IPs.",
+  "用浏览器自带的语音朗读实时事件提醒，只读固定短语或你自己填写的文本，不朗读命令、用户名或 IP。":
+    "Announces live events with the browser's built-in speech. Only fixed phrases or your own text are spoken, never commands, usernames or IPs.",
+  "播报风格": "Style",
+  "标准": "Standard",
+  "紧急": "Urgent",
+  "安静": "Quiet",
+  "嗓音": "Voice",
+  "浏览器默认嗓音": "Browser default",
+  "所选嗓音不可用，使用默认": "Chosen voice unavailable, using the default",
+  "当前语言": "This language",
+  "其他语言": "Other languages",
+  "在线": "online",
+  "在线嗓音由浏览器厂商的服务合成，播报文本会发送给该服务。":
+    "Online voices are synthesised by the browser vendor's service, which receives the announcement text.",
+  "自定义播报文本": "Custom announcement text",
+  "朗读自定义文本": "Speak custom text",
+  "留空则使用固定短语": "Empty: use the fixed phrases",
+  "只能使用下列占位符，修正前不会保存": "Only the placeholders below are allowed; not saved until fixed",
+  "最多 {n} 个字符": "At most {n} characters",
+  "可用占位符": "Placeholders:",
+  "多种协议": "several protocols",
+  "未知协议": "an unknown protocol",
+  "多个国家": "several countries",
+  "未知国家": "an unknown country",
   "每 5 秒最多播报一次，短时间内的多个事件会合并播报。设置只保存在此浏览器。":
     "At most one announcement every 5 seconds; bursts are combined. Settings are saved in this browser only.",
   "此浏览器不支持语音合成": "This browser doesn't support speech synthesis",
