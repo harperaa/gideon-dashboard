@@ -180,7 +180,7 @@ describe("voice alerts in the browser", () => {
 
   it("respect the trigger checkboxes and mute", async () => {
     const { es } = mount()
-    act(() => saveVoiceSettings({ ...DEFAULT_VOICE_SETTINGS, enabled: true, triggers: { session: false, privesc: true, fileDrop: true } }))
+    act(() => saveVoiceSettings({ ...DEFAULT_VOICE_SETTINGS, enabled: true, triggers: { session: false, privesc: true, fileDrop: true, canary: true } }))
     act(() => es.emit("event", attack({ Command: "" })))
     await act(() => vi.advanceTimersByTimeAsync(6_000))
     expect(spoken).toHaveLength(0)

@@ -3,6 +3,7 @@
 import type { GideonEvent } from "@/lib/types"
 import { analysisOf, analysisSummary, enrichmentOf, enrichmentSummary, isAnnotation } from "@/lib/analysis"
 import { artifactOf, artifactSummary } from "@/lib/artifacts"
+import { canaryOf, canarySummary } from "@/lib/canary"
 import { kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
 
@@ -11,6 +12,8 @@ export function eventSummary(e: GideonEvent) {
   const artifact = artifactOf(e)
   if (artifact) return artifactSummary(artifact)
   if (isAnnotation(e)) {
+    const canary = canaryOf(e)
+    if (canary) return canarySummary(canary) || e.Msg
     const analysis = analysisOf(e)
     const enrichment = enrichmentOf(e)
     return (analysis && analysisSummary(analysis)) || (enrichment && enrichmentSummary(enrichment)) || e.Msg

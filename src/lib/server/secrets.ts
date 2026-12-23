@@ -26,6 +26,7 @@ export const CORE_SECRETS: SecretRules = {
     "core.artifacts.upload.bearerToken",
     // Whoever knows it can calculate the content of every bait file.
     "core.bait.seed",
+    "core.canaries.api.bearerToken",
     "core.detonation.api.bearerToken",
     "core.tracings.liveEvents.bearerToken",
     "core.tracings.rabbit-mq.uri",

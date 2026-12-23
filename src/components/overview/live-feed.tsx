@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
+import { CanaryBadge } from "@/components/canary-event"
 import { useDrill } from "@/components/drill/drill"
 import { useLive, useLiveEvents } from "@/components/live"
 import { isAnnotation } from "@/lib/analysis"
@@ -97,6 +98,7 @@ export function LiveFeed({ className }: { className?: string }) {
                     <span className="truncate">{e.Description || e.Msg}</span>
                   </div>
                 </div>
+                <CanaryBadge event={e} />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>
             ))}

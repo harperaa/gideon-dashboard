@@ -146,6 +146,15 @@ export const CORE_LISTENERS: CoreListener[] = [
     overrides: ["GIDEON_ARTIFACTS_ENABLED", "GIDEON_UPLOAD_ENABLED", "GIDEON_UPLOAD_LISTEN_ADDRESS"],
   },
   {
+    name: "诱饵令牌 API",
+    source: "canaries.api",
+    enabled: ["canaries.enabled", "canaries.api.enabled"],
+    address: "canaries.api.listenAddress",
+    fallback: "127.0.0.1:2117",
+    token: { path: "canaries.api.bearerToken", env: "GIDEON_CANARY_TOKEN" },
+    overrides: ["GIDEON_CANARIES_ENABLED", "GIDEON_CANARY_API_ENABLED", "GIDEON_CANARY_LISTEN_ADDRESS"],
+  },
+  {
     name: "Prometheus",
     source: "prometheus",
     enabled: ["prometheus.enabled"],

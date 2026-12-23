@@ -231,6 +231,7 @@ const TRIGGER_LABELS: Record<VoiceTrigger, { label: string; hint: string }> = {
   session: { label: "新会话", hint: "攻击者开始一个新会话时" },
   privesc: { label: "提权尝试", hint: "命令中出现 su、sudo、chmod +s、passwd 等" },
   fileDrop: { label: "文件投放", hint: "wget、curl、tftp、scp 等下载命令" },
+  canary: { label: "诱饵令牌被使用", hint: "有人使用了诱饵中的虚假密钥" },
 }
 
 const PRESET_LABELS: Record<VoicePreset, string> = { standard: "标准", urgent: "紧急", quiet: "安静" }

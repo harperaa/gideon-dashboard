@@ -7,12 +7,13 @@
 // browser, a count), never from attacker-controlled text such as commands, usernames,
 // passwords, paths or IPs.
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
+import { canaryOf } from "@/lib/canary"
 import type { LiveEvent } from "@/lib/live"
 import type { T } from "@/lib/i18n"
 import { kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 
 /** What can trigger a voice alert, in priority order (most urgent first). */
-export const VOICE_TRIGGERS = ["privesc", "fileDrop", "session"] as const
+export const VOICE_TRIGGERS = ["canary", "privesc", "fileDrop", "session"] as const
 export type VoiceTrigger = (typeof VOICE_TRIGGERS)[number]
 
 /** Ways of speaking. Picking one also sets the volume, which can then be adjusted. */
@@ -43,10 +44,10 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   enabled: false,
   muted: false,
   volume: VOICE_PRESETS.standard.volume,
-  triggers: { privesc: true, fileDrop: true, session: true },
+  triggers: { canary: true, privesc: true, fileDrop: true, session: true },
   preset: "standard",
   voice: "",
-  custom: { privesc: "", fileDrop: "", session: "" },
+  custom: { canary: "", privesc: "", fileDrop: "", session: "" },
 }
 
 export const VOICE_STORAGE_KEY = "gideon-dashboard.voice-alerts"
@@ -147,6 +148,7 @@ const hasAny = (words: Set<string>, list: readonly string[]) => list.some((w) =>
 export function classifyVoice(e: LiveEvent): Set<VoiceTrigger> {
   const out = new Set<VoiceTrigger>()
   const ev = e.event
+  if (canaryOf(ev)) out.add("canary")
   if (ev.Status === "Start") out.add("session")
   const cmd = typeof ev.Command === "string" ? ev.Command.slice(0, 4096) : ""
   if (cmd) {
@@ -228,6 +230,7 @@ export function voiceText(u: VoiceUtterance, t: T, regionName: (code: string) =>
     const n = u.count
     if (u.trigger === "session") return t("{n} 个新会话", { n })
     if (u.trigger === "privesc") return t("{n} 次提权尝试", { n })
+    if (u.trigger === "canary") return t("{n} 次诱饵令牌使用", { n })
     return t("{n} 次文件投放尝试", { n })
   }
   const protocol = spokenKind(u.hit.kind)
@@ -239,6 +242,7 @@ export function voiceText(u: VoiceUtterance, t: T, regionName: (code: string) =>
     return t("新会话")
   }
   if (u.trigger === "privesc") return protocol ? t("{protocol} 上的提权尝试", { protocol }) : t("提权尝试")
+  if (u.trigger === "canary") return protocol ? t("{protocol} 上的诱饵令牌被使用", { protocol }) : t("诱饵令牌被使用")
   return protocol ? t("{protocol} 上的文件投放尝试", { protocol }) : t("文件投放尝试")
 }
 

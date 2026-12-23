@@ -3,6 +3,7 @@
 import { AlertTriangleIcon } from "lucide-react"
 import { BaitCatalogue } from "@/components/decoys/bait-catalogue"
 import { BaitContext } from "@/components/decoys/bait-select"
+import { Canaries } from "@/components/decoys/canaries"
 import { ContentPanel } from "@/components/decoys/content-panel"
 import { FtpFilesEditor, ftpInvalid, ftpUpdate } from "@/components/decoys/ftp-files-editor"
 import { HttpResponsesEditor, responseInvalid, responseUpdate } from "@/components/decoys/http-responses-editor"
@@ -20,6 +21,7 @@ export default function DecoysPage() {
   const { data, error, reload } = useApi<{ services: ServiceFile[] }>("/api/config/services")
 
   const { data: bait, error: baitError } = useApi<BaitState>("/api/config/bait")
+  const { data: canaries } = useApi<{ enabled: boolean; ready: boolean }>("/api/canaries/status")
 
   return (
     <BaitContext value={bait}>
@@ -39,6 +41,7 @@ export default function DecoysPage() {
             <TabsTrigger value="bait">{t("诱饵模板库")}</TabsTrigger>
             <TabsTrigger value="ftp">{t("FTP 文件")}</TabsTrigger>
             <TabsTrigger value="http">{t("HTTP 响应")}</TabsTrigger>
+            {canaries?.enabled && <TabsTrigger value="canaries">{t("诱饵令牌")}</TabsTrigger>}
           </TabsList>
           <TabsContent value="pack" keepMounted className="pt-2">
             <PackBrowser services={data?.services} onAdded={reload} />
@@ -52,6 +55,11 @@ export default function DecoysPage() {
           <TabsContent value="http" keepMounted className="pt-2">
             <ContentPanel services={data?.services} protocol="http" Editor={HttpResponsesEditor} update={responseUpdate} invalid={responseInvalid} onSaved={reload} />
           </TabsContent>
+          {canaries?.enabled && (
+            <TabsContent value="canaries" className="pt-2">
+              <Canaries ready={canaries.ready} />
+            </TabsContent>
+          )}
         </Tabs>
       </div>
     </BaitContext>

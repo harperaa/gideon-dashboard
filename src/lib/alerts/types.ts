@@ -1,5 +1,6 @@
 // Shared (client + server) alerting model.
 // Labels are Chinese i18n keys: render them through t() (see @/lib/i18n).
+import { CANARY_MSG } from "@/lib/canary"
 import { zh, type T } from "@/lib/i18n"
 
 /** Event fields a condition or group-by can reference (tracer.Event keys). */
@@ -184,6 +185,21 @@ export function describeRule(r: AlertRule, t: T = zh) {
 
 /** Starter rules offered in the UI. */
 export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channels"> }[] = [
+  {
+    label: "诱饵令牌被使用",
+    rule: {
+      name: "诱饵令牌被使用",
+      enabled: true,
+      severity: "critical",
+      conditions: [{ field: "Msg", op: "eq", value: CANARY_MSG }],
+      window: "5m",
+      thresholdOp: "gte",
+      threshold: 1,
+      groupBy: "SourceIp",
+      intervalSeconds: 60,
+      cooldownMinutes: 30,
+    },
+  },
   {
     label: "SSH/TELNET 登录成功",
     rule: {

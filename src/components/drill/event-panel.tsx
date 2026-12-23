@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
+import { CanaryBadge, CanaryView } from "@/components/canary-event"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { AnalysisView, EnrichmentView } from "@/components/analysis"
 import { analysisOf, enrichmentOf } from "@/lib/analysis"
 import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
+import { canaryOf } from "@/lib/canary"
 import { kindOf } from "@/lib/protocols"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -31,7 +33,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Detonation"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Detonation", "Canary"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -53,6 +55,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const artifact = readArtifact(event.Artifact)
   const analysis = analysisOf(event)
   const enrichment = enrichmentOf(event)
+  const canary = canaryOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
   // Only what gideon analyses; the session itself is asked about in its replay.
   const askSession = !artifact && event.ID && (event.Protocol.toUpperCase() === "HTTP" || analysis) ? event.ID : undefined
@@ -62,6 +65,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   if (artifact) listed.add("Artifact")
   if (analysis) listed.add("Analysis")
   if (enrichment) listed.add("Enrichment")
+  if (canary) listed.add("Canary")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
   const groups = [
     ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
@@ -86,6 +90,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           {kind && <ProtocolBadge protocol={kind} />}
           <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
           <BaitBadge event={event} />
+          <CanaryBadge event={event} />
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -109,6 +114,11 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           </Button>
         </div>
       </div>
+      {canary && (
+        <Section title={t("诱饵令牌")}>
+          <CanaryView canary={canary} />
+        </Section>
+      )}
       {analysis && (
         <Section title={t("分析")}>
           <AnalysisView analysis={analysis} />
