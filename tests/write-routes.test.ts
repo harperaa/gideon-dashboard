@@ -42,6 +42,7 @@ const CASES: Case[] = [
   { route: "config/services/[file]", method: "PATCH", json: true },
   { route: "config/services/[file]", method: "DELETE", json: false },
   { route: "gideon/restart", method: "POST", json: false },
+  { route: "infrastructure", method: "POST", json: true },
   { route: "llm", method: "PUT", json: true, limit: { n: 30, body: { global: {} } } },
   { route: "llm/profiles", method: "POST", json: true, limit: { n: 30, body: {} } },
   { route: "llm/profiles/[id]", method: "PUT", json: true, limit: { n: 30, body: {} } },

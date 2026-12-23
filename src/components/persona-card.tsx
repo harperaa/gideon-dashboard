@@ -126,7 +126,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
                     {t("不是内置画像：gideon 从 core.persona.directory 读取它。换成其他画像后，只能在 gideon.yaml 中重新选择它。")}
                   </p>,
                 )}
-              {data.personas.map((p) => option(p.id, p.company, <Preview persona={p} />))}
+              {data.personas.map((p) => option(p.id, p.company, <PersonaPreview persona={p} />))}
             </fieldset>
           </CardContent>
           <CardFooter className="justify-end gap-2">
@@ -150,7 +150,7 @@ function Warning({ children }: { children: ReactNode }) {
 }
 
 /** The values gideon fills in where a service has none. */
-function Preview({ persona: p }: { persona: PersonaInfo }) {
+export function PersonaPreview({ persona: p }: { persona: PersonaInfo }) {
   const t = useT()
   const v = p.versions
   const rows: [string, string][] = [

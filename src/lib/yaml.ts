@@ -25,9 +25,9 @@ export const stringifyOpts = { lineWidth: 0 } as const
  * in binary TCP decoys, as they are; Go's parser refuses them. It always puts them in
  * double quotes, where an escape means the same.
  */
-export function docToYaml(doc: YAML.Document): string {
+export function docToYaml(doc: YAML.Document, opts: YAML.ToStringOptions = {}): string {
   return doc
-    .toString(stringifyOpts)
+    .toString({ ...stringifyOpts, ...opts })
     .replace(/[\x7f-\x9f]/g, (c) => `\\x${c.charCodeAt(0).toString(16)}`)
 }
 

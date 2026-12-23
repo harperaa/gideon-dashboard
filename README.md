@@ -70,6 +70,11 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Browse gideon's 19 bait templates by category (their source, shown as text, and how often attackers read each one in the last 7 days), and choose one for an FTP file or an HTTP response (`bait: <template>`) instead of writing the content. Your own templates in `core.bait.templatesDirectory` are offered too, by name only. Unknown names are refused.
   - Create and revoke canaries when gideon's canary API is set up (see below).
   - Saving changes only the bait. Comments and all other settings of the file are kept, and nothing is written if the bait changed on the server in the meantime.
+- **Infrastructure builder**: compose a whole decoy environment as a spec for `gideon infra build`.
+  - Choose modules (with count, port, banner and bait files), a company persona and canary references. A reference is an ID or a label, never a value.
+  - The spec is checked against gideon's own schema and rules, both in the browser and on the server. Ports that a current service uses are shown as warnings, because the two only conflict on the same host.
+  - Specs are saved to `specs/` in gideon's directory (`GIDEON_DIR`). An existing file is replaced only after you confirm it. The current services and `gideon.yaml` are not touched.
+  - Shows the exact command to copy, with `--force` as an explained option. The dashboard never runs gideon or any other program.
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
   - The fallback response and TLS settings.
