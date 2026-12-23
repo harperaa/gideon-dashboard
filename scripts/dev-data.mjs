@@ -813,6 +813,38 @@ const line = (e) => JSON.stringify({ event: e, level: "info", msg: "New Event", 
 const startupLines = (t) =>
   Object.values(SERVICES).map((s) => JSON.stringify({ level: "info", msg: `Init service ${s.protocol}`, port: s.address, time: iso(t) }))
 
+/** A spec for the Infrastructure builder. The MySQL port is also used by a service above. */
+const INFRA_SPEC = `# Example environment for the Infrastructure builder.
+apiVersion: v1
+persona:
+  name: fintech
+  overrides:
+    description: Example company for the preview, on 192.0.2.0/24
+ports:
+  basePort: 18000
+  reserved: [18003]
+modules:
+  - module: wordpress
+    name: website
+    port: 8088
+    bait:
+      - template: env
+  - module: ssh-jumphost
+    count: 3
+    port: 12200
+  - module: ftp-fileserver
+    name: files
+    port: 12121
+  - module: mysql
+    port: 3306
+  - module: redis
+canaries:
+  - label: Example app database
+    type: credential
+    service: files
+    path: /it/access.txt
+`
+
 function writeFile(rel, content) {
   const p = path.join(OUT, rel)
   fs.mkdirSync(path.dirname(p), { recursive: true })
@@ -822,6 +854,7 @@ function writeFile(rel, content) {
 fs.rmSync(path.join(OUT, "gideon"), { recursive: true, force: true })
 writeFile("gideon/configurations/gideon.yaml", CORE_YAML)
 for (const [key, svc] of Object.entries(SERVICES)) writeFile(`gideon/configurations/services/${svc.file}`, SERVICE_YAML[key])
+writeFile("gideon/specs/example.yaml", INFRA_SPEC)
 
 const cut1 = NOW - (DAYS - 3) * 86400_000
 const cut2 = NOW - (DAYS - 1) * 86400_000
