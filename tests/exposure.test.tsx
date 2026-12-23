@@ -69,6 +69,7 @@ describe("listeners", () => {
       ["core:analyst.chat", "127.0.0.1:2114", false, "operator"],
       ["core:detonation.api", "127.0.0.1:2115", false, "operator"],
       ["core:artifacts.upload", "127.0.0.1:2116", false, "operator"],
+      ["core:canaries.api", "127.0.0.1:2117", false, "operator"],
       ["core:prometheus", ":2112", false, "operator"],
     ])
     expect(rows.flatMap((l) => l.problems)).toEqual([])
@@ -106,6 +107,14 @@ describe("listeners", () => {
     expect(at({})).toMatchObject({ plane: "operator", enabled: true, address: "127.0.0.1:2116", token: "unset", problems: ["noToken"] })
     expect(at({}, env("GIDEON_UPLOAD_TOKEN"))).toMatchObject({ token: "set", problems: [] })
     expect(at({ listenAddress: ":2116", bearerToken: { set: true, source: "literal" } })).toMatchObject({ token: "set", problems: ["exposed"] })
+    expect(at({}, env(), false)).toMatchObject({ enabled: false, problems: [] })
+  })
+
+  it("shows the canary API as control plane with its token status", () => {
+    const at = (api: object, e: EnvKeys = env(), enabled = true) => row({ canaries: { enabled, api: { enabled: true, ...api } } }, "core:canaries.api", [], e)
+    expect(at({})).toMatchObject({ plane: "operator", enabled: true, address: "127.0.0.1:2117", token: "unset", problems: ["noToken"] })
+    expect(at({}, env("GIDEON_CANARY_TOKEN"))).toMatchObject({ token: "set", problems: [] })
+    expect(at({ listenAddress: ":2117", bearerToken: { set: true, source: "literal" } })).toMatchObject({ token: "set", problems: ["exposed"] })
     expect(at({}, env(), false)).toMatchObject({ enabled: false, problems: [] })
   })
 

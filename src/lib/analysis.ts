@@ -4,6 +4,7 @@
 // The values are written by a language model that read attacker input, or come from
 // systems the attacker controls (reverse DNS), and arrive as unchecked JSON. Every field
 // is checked here, and the UI shows all of it as escaped text, never as links.
+import { CANARY_MSG } from "@/lib/canary"
 import type { GideonEvent } from "@/lib/types"
 
 export const SESSION_ANALYSIS_MSG = "Session analysis"
@@ -12,12 +13,13 @@ export const DETONATION_ANALYSIS_MSG = "Detonation analysis"
 export const ENRICHMENT_MSG = "IP enrichment"
 /** Report of a sandbox run of a captured file. It names the file, but isn't another capture. */
 export const DETONATION_MSG = "Detonation"
-export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG] as const
+export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG] as const
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
 /**
  * An event gideon added about other events, rather than something a client did. These are
- * left out of traffic counts, session replays and attacker profiles.
+ * left out of traffic counts, session replays and attacker profiles. A used canary is one:
+ * the login, request or command it was used in is logged, and counted, as its own event.
  */
 export const isAnnotation = (e: { Msg?: string }) => MSGS.has(e.Msg ?? "")
 

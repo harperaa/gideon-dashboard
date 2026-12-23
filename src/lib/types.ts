@@ -181,6 +181,8 @@ export interface GideonEvent {
   Analysis?: unknown
   /** What is known about SourceIp. Unchecked JSON: read it with enrichmentOf (lib/analysis). */
   Enrichment?: unknown
+  /** The canary a client used. Unchecked JSON: read it with canaryOf (lib/canary). */
+  Canary?: unknown
   /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
   Detonation?: unknown
   /**

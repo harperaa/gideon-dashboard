@@ -54,7 +54,7 @@ const STRING_FIELDS = [
 const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw"] as const satisfies readonly (keyof GideonEvent)[]
 const STRING_SET = new Set<string>([...STRING_FIELDS, ...OPTIONAL_STRING_FIELDS])
 /** Known fields that aren't plain strings, and the derived one gideon never sends. */
-const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Kind"])
+const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Canary", "Kind"])
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
@@ -92,8 +92,8 @@ export function toLiveEvent(raw: unknown): Pick<LiveEvent, "event" | "extra"> | 
     const v = src[k]
     if (typeof v === "string" && v) event[k] = v
   }
-  // Their contents are checked where they are used (lib/artifacts, lib/analysis).
-  for (const k of ["Artifact", "Analysis", "Enrichment"] as const) if (isObject(src[k])) event[k] = src[k]
+  // Their contents are checked where they are used (lib/artifacts, lib/analysis, lib/canary).
+  for (const k of ["Artifact", "Analysis", "Enrichment", "Canary"] as const) if (isObject(src[k])) event[k] = src[k]
   if (Array.isArray(src.ArtifactURLs)) event.ArtifactURLs = src.ArtifactURLs
   let extra: Record<string, unknown> | undefined
   for (const [k, v] of Object.entries(src)) {

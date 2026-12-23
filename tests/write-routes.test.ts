@@ -30,6 +30,9 @@ const CASES: Case[] = [
   { route: "alerts/test-rule", method: "POST", json: true },
   { route: "analyst/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "artifacts/upload", method: "POST", json: false, type: "application/octet-stream", limit: { n: 6, body: "" } },
+  { route: "canaries", method: "POST", json: true, limit: { n: 10, body: {} } },
+  { route: "canaries/[id]", method: "DELETE", json: true, limit: { n: 10, body: {} } },
+  { route: "canaries/status", method: "DELETE", json: true, limit: { n: 10, body: {} } },
   { route: "config/core", method: "PUT", json: true },
   { route: "config/decoys", method: "POST", json: true },
   { route: "config/persona", method: "PUT", json: true },
@@ -49,8 +52,14 @@ const CASES: Case[] = [
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
 ]
 
-/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, upload.test.ts). */
-const EXEMPT = new Set(["dev/mock-llm POST", "dev/mock-analyst/[mode]/analyst/ask POST", "dev/mock-upload/[mode]/artifacts POST"])
+/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, upload.test.ts, canary.test.ts). */
+const EXEMPT = new Set([
+  "dev/mock-llm POST",
+  "dev/mock-analyst/[mode]/analyst/ask POST",
+  "dev/mock-canary/canaries/[[...path]] DELETE",
+  "dev/mock-canary/canaries/[[...path]] POST",
+  "dev/mock-upload/[mode]/artifacts POST",
+])
 
 const API = path.join(process.cwd(), "src/app/api")
 async function discover(dir = API): Promise<string[]> {
@@ -99,6 +108,8 @@ async function load(c: Case): Promise<Handler> {
     GIDEON_ANALYST_TOKEN: "test-token",
     GIDEON_UPLOAD_URL: "http://127.0.0.1:9",
     GIDEON_UPLOAD_TOKEN: "test-token",
+    GIDEON_CANARY_URL: "http://127.0.0.1:9",
+    GIDEON_CANARY_TOKEN: "test-token",
   }
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   // No route may reach the network in these checks.

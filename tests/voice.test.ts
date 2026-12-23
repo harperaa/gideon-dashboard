@@ -41,7 +41,7 @@ describe("voice settings", () => {
   it("keep valid saved values and clamp the volume", () => {
     const s = parseVoiceSettings(JSON.stringify({ enabled: true, muted: true, volume: 7, triggers: { session: false, privesc: "no" } }))
     // Settings saved before presets, voices and custom texts existed keep working.
-    expect(s).toEqual({ ...DEFAULT_VOICE_SETTINGS, enabled: true, muted: true, volume: 1, triggers: { session: false, privesc: true, fileDrop: true } })
+    expect(s).toEqual({ ...DEFAULT_VOICE_SETTINGS, enabled: true, muted: true, volume: 1, triggers: { session: false, privesc: true, fileDrop: true, canary: true } })
     expect(parseVoiceSettings('{"volume":-1}').volume).toBe(0)
     expect(parseVoiceSettings('{"volume":"loud"}').volume).toBe(DEFAULT_VOICE_SETTINGS.volume)
   })
@@ -53,8 +53,8 @@ describe("voice settings", () => {
     expect(parse({ voice: "Example Voice" }).voice).toBe("Example Voice")
     for (const voice of ["x".repeat(201), 5, null]) expect(parse({ voice }).voice).toBe("")
     const max = "x".repeat(MAX_CUSTOM_TEXT)
-    expect(parse({ custom: { session: max, privesc: max + "x", fileDrop: "{user}" } }).custom).toEqual({ session: max, privesc: "", fileDrop: "" })
-    expect(parse({ custom: { session: " a\u0000\n\u202e b ", privesc: 3 } }).custom).toEqual({ session: "a b", privesc: "", fileDrop: "" })
+    expect(parse({ custom: { session: max, privesc: max + "x", fileDrop: "{user}" } }).custom).toEqual({ session: max, privesc: "", fileDrop: "", canary: "" })
+    expect(parse({ custom: { session: " a\u0000\n\u202e b ", privesc: 3 } }).custom).toEqual({ session: "a b", privesc: "", fileDrop: "", canary: "" })
     expect(parse({ custom: "x" }).custom).toEqual(DEFAULT_VOICE_SETTINGS.custom)
   })
 
@@ -128,6 +128,14 @@ describe("classifyVoice", () => {
     expect(triggers(live({ ...stor, Metadata: { ftp_upload_captured: "true" } }))).toEqual([])
     expect(triggers(live({ ...stor, Protocol: "SSH" }))).toEqual([])
     expect(triggers(live({}, undefined, { SomethingElse: "x" }))).toEqual([])
+  })
+
+  it("flags a used canary, and speaks nothing of it but the protocol", () => {
+    const e = live({ Msg: "Canary triggered", Status: "Stateless", Canary: { CanaryID: "app-database", Label: "secret label", Where: "ssh_login" } })
+    expect(triggers(e)).toEqual(["canary"])
+    expect(voiceText({ trigger: "canary", count: 1, hit: voiceHit("canary", e) }, en, names)).toBe("Canary used on SSH")
+    expect(voiceText({ trigger: "canary", count: 3, hit: voiceHit("canary", e) }, en, names)).toBe("3 canary uses")
+    expect(triggers(live({ Canary: { CanaryID: "x" } }))).toEqual([])
   })
 
   it("can match several triggers at once", () => {

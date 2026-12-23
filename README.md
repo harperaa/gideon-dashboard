@@ -29,7 +29,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - It matches literal text, ignoring case, in IPs, Host header, TLS server name, User-Agent, username, password, command, path, protocol, service, headers, country and ASN/organisation.
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
-- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template.
+- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
@@ -49,8 +49,8 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 
     Every channel has a "send test" button.
   - **History**: the last 500 alerts are kept, with the delivery result of each.
-  - **Built-in presets**: successful login, payload download, high-frequency scan from a single IP, MCP tool call, and honeypot gone silent.
-- **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, Prometheus, and any MCP service with the deploy tool).
+  - **Built-in presets**: canary used, successful login, payload download, high-frequency scan from a single IP, MCP tool call, and honeypot gone silent.
+- **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, canary API, Prometheus, and any MCP service with the deploy tool).
   - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
   - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.
 
@@ -68,6 +68,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Edit the file tree of an FTP service: at most 2,000 entries, 64 KiB of content per file and 1 MiB per tree.
   - Edit the response bodies of an HTTP service, up to 256 KiB each.
   - Browse gideon's 19 bait templates by category (their source, shown as text, and how often attackers read each one in the last 7 days), and choose one for an FTP file or an HTTP response (`bait: <template>`) instead of writing the content. Your own templates in `core.bait.templatesDirectory` are offered too, by name only. Unknown names are refused.
+  - Create and revoke canaries when gideon's canary API is set up (see below).
   - Saving changes only the bait. Comments and all other settings of the file are kept, and nothing is written if the bait changed on the server in the meantime.
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
@@ -126,7 +127,7 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
 - New events then appear at once in the overview feed, counts and map, and the events table offers an "N new events" bar.
 - The header shows Live / Reconnecting / Off. Whenever the stream isn't connected, pages refresh by polling as before.
 - The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
-- **Voice alerts** (sidebar → Voice alerts, off by default): the browser's built-in speech announces new sessions, privilege escalation attempts and file drops from live events.
+- **Voice alerts** (sidebar → Voice alerts, off by default): the browser's built-in speech announces new sessions, privilege escalation attempts, file drops and used canaries from live events.
   - Only fixed phrases (e.g. "New SSH session from Germany") or your own text are spoken, never commands, usernames or IPs.
   - Pick a style (Standard, Urgent, Quiet) and one of the browser's voices. Voices marked "online" are synthesised by the browser vendor's service, which receives the announcement text.
   - Each trigger can have a custom text of up to 120 characters. It may use `{protocol}`, `{country}` and `{n}` (the number of events), and a button speaks it with sample values.
@@ -150,6 +151,16 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
 - The size limit is `artifacts.maxArtifactBytes` from `gideon.yaml` (5 MiB by default), but at most 10 MiB, the largest request body the dashboard keeps in memory. An override in gideon's environment isn't seen here; gideon still applies it.
 - Cross-site requests are refused. Each client can upload 6 files per minute, all clients together 10, and two at a time.
 - For local development, `/api/dev/mock-upload/<ok|markup|full|limited|busy|large>` hashes the file and stores nothing, under `next dev` with `DASHBOARD_DEV_MOCK_UPLOAD=1` (404 otherwise).
+
+**Canaries** (optional): fake secrets to plant in bait. When a client uses one, gideon logs a "Canary triggered" event. When gideon's canary API is turned on, set `GIDEON_CANARY_URL` (e.g. `http://127.0.0.1:2117`) and `GIDEON_CANARY_TOKEN`. Decoy Content then gets a "Canaries" tab, where you can create them (username and password, API key or URL path), revoke them, and see where each one was used.
+
+- A new canary's value is shown once, right after it is created. The dashboard never stores, caches or logs it, and it can't be shown again.
+- Revoking is final, and a name can't be used again. Later uses are still logged, marked as revoked.
+- The places you enter are only a note; gideon doesn't write the value into the bait for you.
+- The browser only talks to the dashboard's `/api/canaries`, behind the dashboard's own auth. The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
+- Cross-site writes are refused. Each client can create or revoke 10 canaries and make 20 reads per minute, all clients together 20 and 30. gideon has its own limit too, 30 requests per minute by default for reads and writes together.
+- "Canary triggered" events don't count as traffic in the statistics: the login, request or command itself is already counted.
+- For local development, `/api/dev/mock-canary` keeps canaries in memory, under `next dev` with `DASHBOARD_DEV_MOCK_CANARY=1` (404 otherwise).
 
 ## Quick start
 
@@ -256,6 +267,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_ANALYST_TOKEN` | Bearer token for the operator chat (server-side only); required with the URL | — |
 | `GIDEON_UPLOAD_URL` | gideon's operator upload API (base URL or `…/artifacts`, http or https); empty hides the upload button | — |
 | `GIDEON_UPLOAD_TOKEN` | Bearer token for the upload API (server-side only); required with the URL | — |
+| `GIDEON_CANARY_URL` | gideon's canary API (base URL or `…/canaries`, http or https); empty hides the Canaries tab | — |
+| `GIDEON_CANARY_TOKEN` | Bearer token for the canary API (server-side only); required with the URL | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |

@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } from "lucide-react"
 import { EnrichmentLine } from "@/components/analysis"
 import { BaitBadge } from "@/components/bait-badge"
+import { CanaryBadge } from "@/components/canary-event"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { enrichmentOf, enrichmentSummary } from "@/lib/analysis"
 import { useLive, useLiveEvents } from "@/components/live"
@@ -360,6 +361,7 @@ function EventsView() {
                       <span className="flex items-center gap-2">
                         <span className="truncate"><Printable text={summary(e)} /></span>
                         <BaitBadge event={e} />
+                        <CanaryBadge event={e} />
                       </span>
                     </TableCell>
                     <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>

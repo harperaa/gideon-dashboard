@@ -1,5 +1,6 @@
 import alerts from "./alerts"
 import bait from "./bait"
+import canaries from "./canaries"
 import common from "./common"
 import config from "./config"
 import decoys from "./decoys"
@@ -10,5 +11,5 @@ import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries }
 export default en
