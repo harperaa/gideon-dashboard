@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon } from "lucide-react"
+import { ArrowUpRightIcon, WaypointsIcon } from "lucide-react"
 import { ArtifactCard } from "@/components/artifacts"
 import { RankList } from "@/components/overview/bar-list"
 import { artifactOf } from "@/lib/artifacts"
@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components
 import { eventSummary } from "@/lib/event-sort"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { Sort, SortColumns } from "@/lib/sort"
+import { threadHref } from "@/lib/threads/types"
 import type { CredentialCount, GideonEvent, IpProfile, IpSession } from "@/lib/types"
 import { AddedContext } from "./context"
 import { useDrill } from "./drill"
@@ -58,9 +59,14 @@ export function IpPanel({ ip }: { ip: string }) {
       <div className="space-y-3 px-4 py-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-mono text-lg font-semibold">{data.ip}</div>
-          <Button size="sm" variant="outline" nativeButton={false} render={<Link href={href({})} onClick={drill.close} />}>
-            {t("查看全部事件")} <ArrowUpRightIcon />
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(ip)} onClick={drill.close} />}>
+              <WaypointsIcon /> {t("打开攻击者线索")}
+            </Button>
+            <Button size="sm" variant="outline" nativeButton={false} render={<Link href={href({})} onClick={drill.close} />}>
+              {t("查看全部事件")} <ArrowUpRightIcon />
+            </Button>
+          </div>
         </div>
         <GeoLine geo={data.geo} />
         <div className="flex flex-wrap gap-1.5">

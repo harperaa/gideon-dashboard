@@ -30,6 +30,13 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
 - **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
+- **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
+  - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, uploads and canary use. Search works here too.
+  - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
+  - Stages follow fixed rules, listed on the page and in `src/lib/threads/stages.ts`. The log has no HTTP response codes, so a path scan is recognised by many different paths in a short time.
+  - SSH, Telnet, FTP and TCP sessions use the log's ID. HTTP and MCP requests each have their own ID, so their sessions are inferred: same IP and service, with no gap over `DASHBOARD_SESSION_GAP_MINUTES`.
+  - IPs that used the same client or credentials are listed as a hint, never merged.
+  - It covers the events kept in memory, and needs the log-file source; with Loki the page only says so.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
@@ -264,6 +271,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
 | `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped | `67108864` |
 | `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory; time ranges only cover the events kept | `100000` |
+| `DASHBOARD_SESSION_GAP_MINUTES` | Sessions page: an HTTP or MCP session ends when no request came for this many minutes (1 to 1440) | `30` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
 | `GIDEON_LOKI_URL` | Loki URL; when set, Loki is used as the data source | — |
 | `GIDEON_LOKI_SELECTOR` | Stream selector for gideon's logs | `{container="gideon"}` |

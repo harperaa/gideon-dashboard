@@ -2,9 +2,13 @@ import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/typ
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { kindOf } from "@/lib/protocols"
+import { searchMatcher } from "@/lib/search"
+import { isInferredId } from "@/lib/threads/types"
 import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
-import { collectEvents } from "./query"
+import { LOKI_URL } from "./loki"
+import { collectEvents, searchGeoIps } from "./query"
+import { inferredSession } from "./threads"
 import { sessionTurns } from "./turns"
 
 const DAY = 86400_000
@@ -85,11 +89,10 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
 
 /** `q`: the global search query; when set, only matching events of the session are returned. */
 export async function sessionDetail(id: string, q?: string): Promise<SessionDetail | null> {
-  const [found, geo] = await Promise.all([collectEvents({ fields: { session: id }, q: q || undefined }, "all", 2000), loadGeo()])
+  const [found, geo] = await Promise.all([isInferredId(id) ? inferredEvents(id, q) : loggedEvents(id, q), loadGeo()])
   // An analysis follows the session under the same ID; it isn't a step of it.
-  const events = found.events.filter((e) => !isAnnotation(e))
-  if (!events.length) return null
-  const ordered = [...events].reverse()
+  const ordered = found.events.filter((e) => !isAnnotation(e))
+  if (!ordered.length) return null
   // An artifact event may be logged before the session event it belongs to.
   const first = ordered.find((e) => !artifactOf(e)) ?? ordered[0]
   const pick = (k: "User" | "Password" | "Client") => ordered.find((e) => e[k])?.[k] ?? ""
@@ -105,5 +108,23 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     start: ordered[0].DateTime,
     end: ordered[ordered.length - 1].DateTime,
     events: ordered,
+    ...(found.analyses && { inferred: true, analyses: found.analyses }),
   }
+}
+
+/** Events shown of one session (its newest). */
+const MAX_SESSION_EVENTS = 2000
+type Found = { events: GideonEvent[]; analyses?: GideonEvent[] }
+
+async function loggedEvents(id: string, q?: string): Promise<Found> {
+  const { events } = await collectEvents({ fields: { session: id }, q: q || undefined }, "all", MAX_SESSION_EVENTS)
+  return { events: events.reverse() }
+}
+
+/** HTTP and MCP requests put together by time (see ./threads). With Loki there are none. */
+async function inferredEvents(id: string, q?: string): Promise<Found> {
+  const [s, ips] = await Promise.all([LOKI_URL ? null : inferredSession(id), searchGeoIps(q)])
+  if (!s) return { events: [] }
+  const events = q ? s.events.filter(searchMatcher(q, ips)) : s.events
+  return { events: events.slice(-MAX_SESSION_EVENTS), analyses: [...s.analyses] }
 }

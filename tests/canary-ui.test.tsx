@@ -129,7 +129,7 @@ describe("canaries tab", () => {
     expect(hit.textContent).toContain("constructor")
     expect(hit.textContent).toContain(SCRIPT)
     assertNoLiveMarkup(document.body)
-    for (const a of document.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^\/events\?/)
+    for (const a of document.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^\/(?:events|sessions)\?/)
   })
 })
 
