@@ -66,6 +66,7 @@ function DecoyPack({ services, initial = [], onDone, onClose }: Props) {
       const files = writing.map((d) => d.file)
       await api("/api/config/decoys", {
         method: "POST",
+        timeoutMs: 60_000, // writes many files
         body: JSON.stringify({ files, overwrite: files.filter((f) => existing.has(f)) }),
       })
       toast.success(t("已写入 {n} 个服务", { n: files.length }), { description: t("点击「应用并重启」使其生效") })

@@ -47,7 +47,8 @@ interface Result {
 }
 
 const CLI = "node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped"
-const post = <T,>(body: object) => api<T>("/api/purge", { method: "POST", body: JSON.stringify(body) })
+/** Reads all log files, rotated ones too, which takes a while. */
+const post = <T,>(body: object) => api<T>("/api/purge", { method: "POST", body: JSON.stringify(body), timeoutMs: 180_000 })
 
 /** Sidebar footer item: preview and confirm removal of the owner's own test traffic. */
 export function PurgeButton() {

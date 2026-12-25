@@ -75,7 +75,7 @@ export default function AlertsPage() {
 function AlertsView() {
   const t = useT()
   const fmt = useFmt()
-  const { data, setData, reload } = useApi<ConfigResponse>("/api/alerts", 30_000)
+  const { data, error, setData, reload } = useApi<ConfigResponse>("/api/alerts", 30_000)
   const q = useSearchQuery()
   const history = useApi<HistoryEntry[]>(withSearch("/api/alerts/history", q), 30_000)
   const [severity, setSeverity] = useState<Severity | null>(null)
@@ -164,7 +164,9 @@ function AlertsView() {
             }}
           />
         )}
-        {!data ? (
+        {!data && error ? (
+          <p className="text-sm text-destructive">{t(error)}</p>
+        ) : !data ? (
           <div className="grid gap-4">
             <div className="grid gap-4 lg:grid-cols-[2fr_3fr]">
               <Skeleton className="h-48 rounded-xl" />

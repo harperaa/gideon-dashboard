@@ -37,6 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
 import { useT } from "@/components/i18n"
+import { useUnsaved } from "@/components/unsaved"
 import { SortHeader, useSort } from "@/components/sortable"
 import type { SortColumns } from "@/lib/sort"
 import { api, useApi } from "@/lib/fetcher"
@@ -50,18 +51,21 @@ import {
 } from "@/lib/llm"
 import { cn } from "cn"
 
+/** The server itself waits up to 30 s for the model. */
+const TEST_TIMEOUT_MS = 60_000
+
 type TestResult = { ok: boolean; latencyMs: number; reply?: string; model?: string; error?: string }
 type Mutation = LlmResponse & { applied: string[]; keyChanged: boolean }
 
 export default function LlmPage() {
-  const { data, setData } = useApi<LlmResponse>("/api/llm")
+  const { data, error, setData } = useApi<LlmResponse>("/api/llm")
   const t = useT()
   return (
     <>
       <PageHeader title={t("LLM 模型")} description={t("统一配置所有 LLM 蜜罐服务使用的大模型")}>
         <RestartButton />
       </PageHeader>
-      {data ? <LlmView data={data} onChange={setData} /> : <Skeleton className="m-6 h-96" />}
+      {data ? <LlmView data={data} onChange={setData} /> : error ? <p className="p-6 text-sm text-destructive">{t(error)}</p> : <Skeleton className="m-6 h-96" />}
     </>
   )
 }
@@ -110,7 +114,7 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
   const test = async (p: LlmProfileView) => {
     setTests((x) => ({ ...x, [p.id]: "running" }))
     try {
-      const r = await api<TestResult>("/api/llm/test", { method: "POST", body: JSON.stringify({ profileId: p.id }) })
+      const r = await api<TestResult>("/api/llm/test", { method: "POST", body: JSON.stringify({ profileId: p.id }), timeoutMs: TEST_TIMEOUT_MS })
       setTests((x) => ({ ...x, [p.id]: r }))
     } catch (e) {
       setTests((x) => ({ ...x, [p.id]: { ok: false, latencyMs: 0, error: t((e as Error).message) } }))
@@ -377,6 +381,7 @@ function ProfileDialog({
     try {
       setTest(
         await api<TestResult>("/api/llm/test", {
+          timeoutMs: TEST_TIMEOUT_MS,
           method: "POST",
           body: JSON.stringify({ profileId: cur?.id, settings: { provider: f.provider, model: f.model, host: f.host }, apiKey: f.apiKey || null }),
         }),
@@ -464,6 +469,7 @@ function GlobalSettings({ data, activeName, onSaved }: { data: LlmResponse; acti
   const t = useT()
   const [g, setG] = useState<LlmGlobal>(data.global)
   const [dirty, setDirty] = useState(false)
+  useUnsaved(dirty, t("LLM 模型"))
   const [saving, setSaving] = useState(false)
   const set = <K extends keyof LlmGlobal>(k: K, v: LlmGlobal[K]) => {
     setG((x) => ({ ...x, [k]: v }))

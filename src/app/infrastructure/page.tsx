@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { FilePlusIcon, InfoIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Field, TextField } from "@/components/form-fields"
@@ -26,7 +26,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useApi } from "@/lib/fetcher"
+import { useUnsaved } from "@/components/unsaved"
+import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import { arrange, pointer, type SpecIssue } from "@/lib/infra/schema"
 import { checkSpec, portWarnings, SPEC_FILE, specToYaml, type InfraState, type OpenedSpec, type PortWarning, type Spec } from "@/lib/infra/spec"
 
@@ -72,12 +73,7 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
     return { ...checked, yaml: specToYaml(tidy), warnings: portWarnings(checked.services, state.listeners) }
   }, [spec, state, t])
 
-  useEffect(() => {
-    if (!dirty) return
-    const h = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener("beforeunload", h)
-    return () => window.removeEventListener("beforeunload", h)
-  }, [dirty])
+  useUnsaved(dirty, t("基础设施构建器"))
 
   const change = (s: Spec) => {
     setSpec(s)
@@ -95,16 +91,16 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
     let hasComments = false
     if (from) {
       setBusy(true)
-      const res = await fetch(`/api/infrastructure/${encodeURIComponent(from)}`, { cache: "no-store" }).catch(() => null)
-      const body = await res?.json().catch(() => null)
+      const r = await request(`/api/infrastructure/${encodeURIComponent(from)}`).catch((e: Error) => e)
       setBusy(false)
-      if (!res?.ok || !body) {
-        setFailure({ error: t("无法打开 {file}：{error}", { file: from, error: body?.error ?? t("请求失败") }), issues: body?.issues ?? [] })
+      const body = r instanceof Error ? null : (r.body as (Partial<OpenedSpec> & { error?: string; issues?: SpecIssue[] }) | null)
+      if (r instanceof Error || !r.res.ok || !body?.spec) {
+        const error = r instanceof TimeoutError ? r.message : (body?.error ?? t("请求失败"))
+        setFailure({ error: t("无法打开 {file}：{error}", { file: from, error }), issues: body?.issues ?? [] })
         return
       }
-      const opened = body as OpenedSpec
-      next = opened.spec
-      hasComments = opened.hasComments
+      next = body.spec
+      hasComments = !!body.hasComments
     }
     setSpec(next)
     setFile(from)
@@ -121,12 +117,13 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
     setFailure(null)
     setBusy(true)
     try {
-      const res = await fetch("/api/infrastructure", {
+      const r = await request("/api/infrastructure", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ file: target, spec: arrange(spec), overwrite }),
       })
-      const body = (await res.json().catch(() => ({}))) as { error?: string; issues?: SpecIssue[]; warnings?: PortWarning[] }
+      const res = r.res
+      const body = (r.body ?? {}) as { error?: string; issues?: SpecIssue[]; warnings?: PortWarning[] }
       if (res.status === 409) return setConfirm({ overwrite: target })
       if (!res.ok) return setFailure({ error: body.error ?? res.statusText, issues: body.issues ?? [] })
       setFile(target)
@@ -136,8 +133,8 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
         description: body.warnings?.length ? t("有 {n} 个端口已被当前的服务使用", { n: body.warnings.length }) : t("复制构建命令并在服务器上运行"),
       })
       void reload()
-    } catch {
-      setFailure({ error: t("请求失败"), issues: [] })
+    } catch (e) {
+      setFailure({ error: e instanceof TimeoutError ? e.message : t("请求失败"), issues: [] })
     } finally {
       setBusy(false)
     }

@@ -73,7 +73,7 @@ function ChannelForm({ initial, onClose, onSave }: { initial: Channel; onClose: 
   const test = async () => {
     setBusy("test")
     try {
-      const r = await api<Delivery>("/api/alerts/test-channel", { method: "POST", body: JSON.stringify(final()) })
+      const r = await api<Delivery>("/api/alerts/test-channel", { method: "POST", body: JSON.stringify(final()), timeoutMs: 45_000 })
       if (r.ok) toast.success(t("测试消息已发送"))
       else toast.error(t("发送失败"), { description: r.error })
     } catch (e) {

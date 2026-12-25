@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { useT } from "@/components/i18n"
+import { useUnsaved } from "@/components/unsaved"
 import { api, useApi } from "@/lib/fetcher"
 import type { LlmResponse } from "@/lib/llm"
 import { statusesToText } from "@/lib/secrets"
@@ -57,12 +58,7 @@ export function ServiceEditor({ file }: { file: string }) {
       .catch((e) => setLoadError(e.message))
   }, [file])
 
-  useEffect(() => {
-    if (!dirty) return
-    const h = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener("beforeunload", h)
-    return () => window.removeEventListener("beforeunload", h)
-  }, [dirty])
+  useUnsaved(!!dirty, file)
 
   const preview = useMemo(() => (config ? serviceToYaml(statusesToText(config)) : ""), [config])
   const yamlError = mode === "yaml" ? parseYaml<ServiceConfig>(raw).error : null

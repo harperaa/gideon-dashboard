@@ -7,7 +7,7 @@ import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { ASK_ERRORS, byteLength, MAX_QUESTION_BYTES, type AskAnswer, type AskFailure, type AskRequest } from "@/lib/analyst"
-import { useApi } from "@/lib/fetcher"
+import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import { Section } from "./parts"
 
 interface Turn {
@@ -56,17 +56,16 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
     setBusy(true)
     let turn: Turn
     try {
-      const res = await fetch("/api/analyst/ask", {
+      const { res, body } = await request("/api/analyst/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        cache: "no-store",
         signal: ac.signal,
         body: JSON.stringify({ question: text, ...about }),
+        timeoutMs: 90_000, // the server waits up to 30 s for the model
       })
-      const body: unknown = await res.json().catch(() => null)
       turn = res.ok ? { question: text, answer: body as AskAnswer } : { question: text, error: failureText(body as Partial<AskFailure> | null) }
-    } catch {
-      turn = { question: text, error: t(ASK_ERRORS.unreachable) }
+    } catch (e) {
+      turn = { question: text, error: e instanceof TimeoutError ? e.message : t(ASK_ERRORS.unreachable) }
     }
     if (ac.signal.aborted) return // the drawer was closed
     setTurns((prev) => [...prev, turn])

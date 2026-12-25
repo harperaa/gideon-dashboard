@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { artifactSize } from "@/lib/artifacts"
-import { useApi } from "@/lib/fetcher"
+import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import type { CoreConfig } from "@/lib/types"
 import { FILENAME_HEADER, readUploadResult, UPLOAD_ERRORS, UPLOAD_TYPE, uploadLimit, type UploadFailure, type UploadResult } from "@/lib/upload"
 
@@ -76,18 +76,18 @@ function UploadForm({ ready, onUploaded, onClose }: { ready: boolean; onUploaded
     setOutcome(null)
     let next: Outcome
     try {
-      const res = await fetch("/api/artifacts/upload", {
+      const { res, body } = await request("/api/artifacts/upload", {
         method: "POST",
         headers: { "Content-Type": UPLOAD_TYPE, [FILENAME_HEADER]: encodeName(file.name) },
-        cache: "no-store",
         signal: ac.signal,
         body: file,
+        // The server allows itself up to 160 s; the rest is for sending at 100 kB/s.
+        timeoutMs: 180_000 + Math.ceil(file.size / 100),
       })
-      const body: unknown = await res.json().catch(() => null)
       const result = readUploadResult(res.ok ? body : (body as Partial<UploadFailure> | null)?.result) ?? undefined
       next = { name: file.name, result, ...(res.ok && result ? {} : { error: failureText(body as Partial<UploadFailure> | null) }) }
-    } catch {
-      next = { name: file.name, error: t(UPLOAD_ERRORS.unreachable) }
+    } catch (e) {
+      next = { name: file.name, error: e instanceof TimeoutError ? e.message : t(UPLOAD_ERRORS.unreachable) }
     }
     if (ac.signal.aborted) return // the dialog was closed
     setOutcome(next)
