@@ -154,7 +154,8 @@ const isTcp = (e: GideonEvent) => baseProtocol(e) === "TCP" && !!e.Command
 const NOT_TEXT = /[\u0000-\u0008\u000e-\u001f\ufffd]|^(GET|HEAD|OPTIONS) \S* HTTP\//
 const TCP_QUESTION = /^\s*(info|help|\?|status|version|users|stats|ping|show|describe|select\s+@@|select\s+version)\b|^\s*(\?|select\s+@@)/i
 
-const isMcpCall = (e: GideonEvent) => baseProtocol(e) === "MCP" && /tool call/i.test(text(e.Msg))
+/** gideon logs "New MCP tool invocation". */
+const isMcpCall = (e: GideonEvent) => baseProtocol(e) === "MCP" && /tool (call|invocation)/i.test(text(e.Msg))
 
 /** A file read from a decoy, as opposed to a command that names one. */
 export const isDownload = (e: GideonEvent) => !isAnnotation(e) && (ftpVerb(e) === "RETR" || e.Handler === "sensitive-download" || baitTemplateOf(e) !== "")

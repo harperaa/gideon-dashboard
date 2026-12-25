@@ -71,7 +71,7 @@ export function demoEvents(): GideonEvent[] {
     } else if (kind < 0.98) {
       out.push({ ...base, Protocol: "TELNET", Status: "Interaction", Msg: "New TELNET Terminal Session", User: pick(USERS), Command: pick(SSH_CMDS), Description: "TELNET interactive" })
     } else {
-      out.push({ ...base, Protocol: "MCP", Status: "Stateless", Msg: "New MCP tool call", Command: "tool:user-account-manager", Description: "MCP Honeypot" })
+      out.push({ ...base, Protocol: "MCP", Status: "Stateless", Msg: "New MCP tool invocation", Command: "tool:user-account-manager", Description: "MCP Honeypot" })
     }
   }
   out.sort((a, b) => b.DateTime.localeCompare(a.DateTime))
