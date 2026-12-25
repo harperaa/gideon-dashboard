@@ -182,7 +182,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon 根目录（包含 `configurations/`） | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | 单独覆盖各路径 | 从 `GIDEON_DIR` 推导 |
-| `GIDEON_LOG_MAX_BYTES` | 日志文件最多读取的末尾字节数 | `67108864` |
+| `GIDEON_LOG_MAX_BYTES` | 日志文件最多读取并保留在内存中的末尾字节数。新增的行会增量读取，移出该窗口的事件会被丢弃 | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数，最旧的先丢弃。调低可减少内存占用；时间范围只覆盖保留的事件 | `100000` |
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |
 | `GIDEON_LOKI_URL` | Loki 地址；设置后改用 Loki 数据源 | — |
 | `GIDEON_LOKI_SELECTOR` | gideon 日志流的选择器 | `{container="gideon"}` |
