@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import Link from "next/link"
 import { PencilIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -9,6 +9,7 @@ import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useUnsaved } from "@/components/unsaved"
 import type { ContentUpdate } from "@/lib/decoys/content"
 import { api } from "@/lib/fetcher"
 import type { ServiceConfig, ServiceFile } from "@/lib/types"
@@ -46,14 +47,8 @@ export function ContentPanel<D>({
   const [saving, setSaving] = useState(false)
   const list = (services ?? []).filter((s) => s.config?.protocol === protocol)
   const service = list.find((s) => s.file === picked) ?? list[0]
-  const unsaved = Object.values(drafts).some((d) => d !== undefined)
-
-  useEffect(() => {
-    if (!unsaved) return
-    const h = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener("beforeunload", h)
-    return () => window.removeEventListener("beforeunload", h)
-  }, [unsaved])
+  const unsaved = Object.keys(drafts).filter((f) => drafts[f] !== undefined)
+  useUnsaved(unsaved.length > 0, unsaved.join(", "))
 
   if (!services) return <Skeleton className="h-96" />
   if (!service?.config) {

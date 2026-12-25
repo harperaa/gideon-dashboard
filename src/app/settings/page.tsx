@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useT } from "@/components/i18n"
+import { useUnsaved } from "@/components/unsaved"
 import { CORE_FORM, coreProblems, getSetting, setSetting, typedCredentials, type EnvOnlyKey } from "@/lib/core-fields"
 import { api } from "@/lib/fetcher"
 import type { CoreConfig, CoreSections, SecretStatus } from "@/lib/types"
@@ -26,17 +27,21 @@ interface CoreResponse {
 
 export default function SettingsPage() {
   const [data, setData] = useState<CoreResponse | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [cfg, setCfg] = useState<CoreConfig | null>(null)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const t = useT()
 
   useEffect(() => {
-    api<CoreResponse>("/api/config/core").then((r) => {
-      setData(r)
-      setCfg(r.config)
-    })
+    api<CoreResponse>("/api/config/core")
+      .then((r) => {
+        setData(r)
+        setCfg(r.config)
+      })
+      .catch((e) => setLoadError((e as Error).message))
   }, [])
+  useUnsaved(dirty, t("核心配置"))
 
   /** Immutable update of a nested section of `core`; other keys are kept. */
   function update<S extends keyof CoreSections>(section: S, patch: Partial<CoreSections[S]>) {
@@ -80,7 +85,7 @@ export default function SettingsPage() {
 
       <div className="grid max-w-4xl gap-4 p-4 md:p-6">
         {!c ? (
-          <Skeleton className="h-96" />
+          loadError ? <p className="text-sm text-destructive">{t(loadError)}</p> : <Skeleton className="h-96" />
         ) : (
           <>
             {/* Read-only: it is chosen on the Services page, and saving this form keeps it. */}

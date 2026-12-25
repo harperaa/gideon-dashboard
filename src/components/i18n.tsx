@@ -38,6 +38,9 @@ export function useT() {
   return useMemo(() => translator(lang), [lang])
 }
 
+/** The translator for code outside of components. Text made with it does not follow a later language change. */
+export const currentT = () => translator(read())
+
 export function useLocale() {
   return localeOf(useLang())
 }

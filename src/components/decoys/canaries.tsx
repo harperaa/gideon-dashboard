@@ -237,7 +237,7 @@ function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: 
     setError(null)
     const body: MintRequest = { type, label: label.trim(), ...(type === "credential" && username ? { username } : {}), placements }
     try {
-      const made = readMinted(await api<unknown>("/api/canaries", { method: "POST", body: JSON.stringify(body) }))
+      const made = readMinted(await api<unknown>("/api/canaries", { method: "POST", body: JSON.stringify(body), timeoutMs: 60_000 /* the value is in this answer only */ }))
       if (made) setMinted(made)
       else setError(CANARY_ERRORS.misconfigured)
       onCreated()

@@ -62,7 +62,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Warns about port conflicts.
   - Create a service from a template, or delete one.
   - Add the profiles of `gideon scaffold` (web-stack, database, devops, enterprise), or single files of gideon's decoy pack. Existing files are kept unless you confirm each one, and port conflicts are shown first. The files are bundled in `src/lib/decoys/pack/`; every secret in them is a synthetic example.
-  - Choose a company persona (`core.persona.name`): one of gideon's six built-in invented companies, or none. The picker previews the host name, system and software versions gideon fills in where a service leaves them empty; a service's own values always win. Your own persona files and `core.persona.overrides` are kept and shown, but edited in `gideon.yaml`.
+  - Choose a company persona (`core.persona.name`): one of gideon's six built-in invented companies, or none. The picker previews the host name, system and software versions gideon fills in where a service leaves them empty; a service's own values always win. Your own persona files and `core.persona.overrides` are kept and shown, but edited in `gideon.yaml`. **Save & restart** also restarts gideon, waits up to 60 s for it to log that its services have started, and says how it ended.
 - **Decoy Content**: the bait attackers see. Use only synthetic secrets or your own canary tokens in it.
   - Browse the decoy pack (ports, bait paths and responses, shown as text) and add a file as a service.
   - Edit the file tree of an FTP service: at most 2,000 entries, 64 KiB of content per file and 1 MiB per tree.
@@ -89,7 +89,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
   - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
 - **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
-- **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)).
+- **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
 ## Screenshots
 

@@ -35,6 +35,12 @@ const d: Record<string, string> = {
   "几秒后新配置生效": "The new configuration takes effect in a few seconds",
   "点击「应用并重启」使其生效": "Click “Apply & restart” to put it into effect",
   "未配置 GIDEON_RESTART_TRIGGER": "GIDEON_RESTART_TRIGGER is not configured",
+  "无法写入重启触发文件（{code}）": "Can't write the restart trigger file ({code})",
+  "重启失败": "Restart failed",
+  "服务器在 {n} 秒内没有响应": "The server did not answer in {n} s",
+  "有未保存的更改": "There are unsaved changes",
+  "这些更改还没有保存，重启后不会生效。请先取消并保存：": "These changes are not saved, so the restart will not apply them. Cancel and save them first:",
+  "不保存，直接重启": "Restart without them",
 
   // services list
   "新建服务": "New service",

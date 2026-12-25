@@ -53,7 +53,7 @@ interface ListResponse {
 }
 
 export default function ServicesPage() {
-  const { data, reload } = useApi<ListResponse>("/api/config/services")
+  const { data, error, reload } = useApi<ListResponse>("/api/config/services")
   // Live traffic per service (matched by description) for the last 24 h.
   const q = useSearchQuery()
   const { data: stats } = useApi<Stats>(withSearch("/api/stats?range=24h", q), 30_000)
@@ -97,7 +97,7 @@ export default function ServicesPage() {
 
   return (
     <>
-      <PageHeader title={t("蜜罐服务")} description={data ? data.dir : t("加载中…")}>
+      <PageHeader title={t("蜜罐服务")} description={data ? data.dir : error ? undefined : t("加载中…")}>
         <RestartButton />
         <Button variant="outline" disabled={!data} onClick={() => setAdding(true)}>
           <LayersIcon /> {t("添加诱饵")}
@@ -112,7 +112,8 @@ export default function ServicesPage() {
       </div>
 
       <div className="grid gap-4 p-4 md:grid-cols-2 md:p-6 xl:grid-cols-3">
-        {!data && [0, 1, 2].map((i) => <Skeleton key={i} className="h-44" />)}
+        {!data && error && <p className="text-sm text-destructive">{t(error)}</p>}
+        {!data && !error && [0, 1, 2].map((i) => <Skeleton key={i} className="h-44" />)}
         {data?.services.length === 0 && (
           <Card className="md:col-span-2 xl:col-span-3">
             <CardHeader>

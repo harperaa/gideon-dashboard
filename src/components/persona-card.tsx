@@ -1,15 +1,17 @@
 "use client"
 
 import { useState, type ReactNode } from "react"
-import { AlertTriangleIcon, Building2Icon, SaveIcon } from "lucide-react"
+import { AlertTriangleIcon, Building2Icon, RotateCwIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { useT } from "@/components/i18n"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useUnsaved } from "@/components/unsaved"
 import { api, useApi } from "@/lib/fetcher"
 import { usesPersona, type PersonaInfo, type PersonaState } from "@/lib/personas/types"
+import { savePersonaAndRestart } from "@/lib/restart"
 import type { ServiceFile } from "@/lib/types"
 
 /** Selects the organization that all services pretend to belong to (core.persona.name). */
@@ -18,7 +20,9 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
   /** The choice while the picker is open; null when it is closed. */
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const { data: restart } = useApi<{ available: boolean }>("/api/gideon/restart")
   const t = useT()
+  useUnsaved(draft !== null && draft !== data?.name, t("公司画像"))
 
   if (error && !data) {
     return (
@@ -37,16 +41,47 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
   const choice = draft ?? data.name
   const orphans = choice || data.env ? [] : services.filter((s) => s.enabled && usesPersona(s.config)).map((s) => s.file)
 
+  const saved = (s: PersonaState) => {
+    setData(s)
+    setDraft(null)
+  }
+
   const save = async () => {
     setSaving(true)
     try {
-      setData(await api<PersonaState>("/api/config/persona", { method: "PUT", body: JSON.stringify({ name: draft }) }))
-      setDraft(null)
+      saved(await api<PersonaState>("/api/config/persona", { method: "PUT", body: JSON.stringify({ name: draft }) }))
       toast.success(t("公司画像已保存"), { description: t("点击「应用并重启」使其生效") })
     } catch (e) {
       toast.error(t("保存失败"), { description: t((e as Error).message) })
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** One toast from start to end. It outlives the page, so leaving it does not lose the result. */
+  const saveAndRestart = async () => {
+    if (draft === null) return
+    setSaving(true)
+    const id = toast.loading(t("正在保存公司画像…"), { description: null })
+    const r = await savePersonaAndRestart(draft, {
+      saved,
+      restarting: () => toast.loading(t("已保存，正在重启 gideon…"), { id, description: t("最多等待 60 秒") }),
+    })
+    setSaving(false)
+    const end = { id, duration: 10_000 }
+    if (r.kind === "live") {
+      toast.success(r.state.env ? t("公司画像已保存，gideon 已重启") : t("公司画像已保存并生效"), {
+        ...end,
+        description: r.state.env
+          ? t("gideon 的环境变量文件设置了 GIDEON_PERSONA_NAME，它优先于这里的选择。")
+          : t("gideon 已重启，{total} 个服务中有 {started} 个已启动", { started: r.started, total: r.total }),
+      })
+    } else if (r.kind === "not-saved") {
+      toast.error(t("公司画像未保存"), { ...end, description: t(r.reason) })
+    } else if (r.kind === "restart-failed") {
+      toast.error(t("已保存，但重启失败"), { ...end, description: t(r.reason) })
+    } else {
+      toast.warning(t("已保存，但 gideon 在 60 秒后仍未恢复"), { ...end, description: t("请在服务器上检查 gideon 的日志。") })
     }
   }
 
@@ -84,7 +119,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
         </CardDescription>
         {draft === null && (
           <CardAction>
-            <Button variant="outline" size="sm" onClick={() => setDraft(data.name)}>
+            <Button variant="outline" size="sm" disabled={saving} onClick={() => setDraft(data.name)}>
               {t(data.name ? "更换画像" : "选择画像")}
             </Button>
           </CardAction>
@@ -129,11 +164,17 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
               {data.personas.map((p) => option(p.id, p.company, <PersonaPreview persona={p} />))}
             </fieldset>
           </CardContent>
-          <CardFooter className="justify-end gap-2">
+          <CardFooter className="flex-wrap justify-end gap-2">
+            {restart?.available && <p className="mr-auto text-xs text-muted-foreground">{t("重启期间（几秒）蜜罐端口不可用，进行中的会话会断开。")}</p>}
             <Button variant="outline" disabled={saving} onClick={() => setDraft(null)}>{t("取消")}</Button>
-            <Button disabled={saving || draft === data.name} onClick={save}>
-              <SaveIcon /> {t("保存")}
+            <Button variant={restart?.available ? "outline" : "default"} disabled={saving || draft === data.name} onClick={save}>
+              <SaveIcon /> {restart?.available ? t("仅保存") : t("保存")}
             </Button>
+            {restart?.available && (
+              <Button disabled={saving || draft === data.name} onClick={saveAndRestart}>
+                <RotateCwIcon /> {t("保存并重启")}
+              </Button>
+            )}
           </CardFooter>
         </>
       )}
