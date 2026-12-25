@@ -216,13 +216,13 @@ describe("IP drawer", () => {
     const dialog = await openDrill((d) => d.openIp(ATTR_BREAK))
     await waitFor(() => expect(dialog.textContent).toContain(CSV_FORMULA))
     expectEscapedText(dialog)
-    // Links only ever go to the events page, with the value in the query string
+    // Links only ever go to the events and sessions pages, with the value in the query string
     // (plus the fixed geo-data attribution, shown because this IP has a geo entry).
     expect(geoAttributionLinks(dialog)).toHaveLength(1)
     for (const a of otherLinks(dialog)) {
       const url = new URL(a.href)
       expect(url.protocol).toBe("http:")
-      expect(url.pathname).toBe("/events")
+      expect(["/events", "/sessions"]).toContain(url.pathname)
     }
     assertNoLiveMarkup(document.body)
   })
@@ -254,7 +254,7 @@ describe("session replay", () => {
     await waitFor(() => expect(dialog.textContent).toContain(`${ATTR_BREAK}; ${JS_URL}`))
     expectEscapedText(dialog)
     expect(geoAttributionLinks(dialog)).toHaveLength(1)
-    for (const a of otherLinks(dialog)) expect(new URL(a.href).pathname).toBe("/events")
+    for (const a of otherLinks(dialog)) expect(["/events", "/sessions"]).toContain(new URL(a.href).pathname)
     assertNoLiveMarkup(document.body)
   })
 })

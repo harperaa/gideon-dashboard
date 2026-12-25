@@ -45,6 +45,7 @@ import {
 import { api, useApi } from "@/lib/fetcher"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { threadHref } from "@/lib/threads/types"
 
 /** Formats a time gideon sent, which may be missing. */
 function useWhen() {
@@ -200,6 +201,7 @@ function Hits({ canary }: { canary: Canary }) {
             <div className="font-mono break-all">
               <Link href={eventsHref({ ip: h.ip, range: "all" })} className="hover:underline"><Printable text={h.ip} /></Link>
               {h.port && <>:<Printable text={h.port} /></>}
+              {h.ip && <Link href={threadHref(h.ip)} className="ml-3 font-sans font-medium hover:underline">{t("打开攻击者线索")}</Link>}
             </div>
             <div className="break-all text-muted-foreground">
               <Printable text={[h.protocol, h.service].filter(Boolean).join(" · ")} />

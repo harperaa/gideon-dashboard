@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
-import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { threadHref, threadSearchHref } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { AskAnalyst } from "./ask-analyst"
 import { AddedContext } from "./context"
@@ -102,6 +103,12 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           {inSession && event.ID && (
             <Button size="sm" variant="outline" onClick={() => drill.openSession(event.ID)}>
               <PlayIcon /> {t("会话回放")}
+            </Button>
+          )}
+          {/* The analysis of a file has no source IP: the attackers who left that file. */}
+          {(event.SourceIp || fileHash) && (
+            <Button size="sm" variant="outline" onClick={() => { drill.close(); router.push(event.SourceIp ? threadHref(event.SourceIp) : threadSearchHref(fileHash!)) }}>
+              <WaypointsIcon /> {t("打开攻击者线索")}
             </Button>
           )}
           {event.SourceIp && (

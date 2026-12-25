@@ -300,6 +300,10 @@ export interface SessionDetail {
   end: string
   /** Oldest first. */
   events: GideonEvent[]
+  /** Separate requests put together by time, because their protocol has no session ID. */
+  inferred?: boolean
+  /** Of an inferred session: a logged one is found by its ID. */
+  analyses?: GideonEvent[]
 }
 
 export interface Stats {

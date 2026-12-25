@@ -1,0 +1,209 @@
+// Answers of /api/threads/*, and the query parameters they share with the Sessions page.
+import { normalizeQuery } from "@/lib/search"
+import { parseSort, type Sort, type SortType } from "@/lib/sort"
+import type { GeoInfo, GideonEvent } from "@/lib/types"
+import type { Totals } from "./score"
+import { ATTACK_STAGES, isStage, type Stage } from "./stages"
+
+export interface ServiceRef {
+  name: string
+  /** Protocol kind, e.g. SSH-LLM. */
+  kind: string
+}
+
+export interface AttackerRow extends Totals {
+  ip: string
+  geo: GeoInfo | null
+  score: number
+  /** The first few services by name; `services` has the count. */
+  serviceList: ServiceRef[]
+}
+
+export interface SessionRow extends Totals {
+  /** The logged session ID, or an inferred one (see isInferredId). */
+  id: string
+  ip: string
+  /** Put together from separate requests by time, because their protocol has no session ID. */
+  inferred: boolean
+  service: ServiceRef
+  user: string
+  score: number
+}
+
+/** With Loki there is no thread index. */
+export interface ThreadsOff {
+  unavailable: "loki"
+}
+export const isOff = (v: object): v is ThreadsOff => "unavailable" in v
+
+export interface ThreadPage<T> {
+  source: "log" | "demo"
+  /** Minutes without a request after which an inferred session ends. */
+  gapMinutes: number
+  total: number
+  items: T[]
+  nextCursor: string | null
+}
+
+/** Where a session showed a stage first, and how often. */
+export interface Mark {
+  stage: Stage
+  /** Epoch ms. */
+  at: number
+  n: number
+  /** The rule that recognised it (see RULES). */
+  rule: string
+}
+
+/** One bar of a lane: a session, or several short ones too close together to draw apart. */
+export interface LaneItem {
+  /** Set for a single session. */
+  id?: string
+  sessions: number
+  start: number
+  end: number
+  events: number
+  mask: number
+  /** Overlapping sessions of a lane are drawn below each other. */
+  track: number
+  /** For a single session. */
+  marks?: Mark[]
+}
+
+export interface Lane {
+  service: ServiceRef
+  sessions: number
+  tracks: number
+  items: LaneItem[]
+}
+
+export interface Thread {
+  source: "log" | "demo"
+  gapMinutes: number
+  ip: string
+  geo: GeoInfo | null
+  /** Null when nothing matches. */
+  totals: Totals | null
+  score: number
+  serviceList: ServiceRef[]
+  /** gideon's raw `Enrichment` of the IP; read it with enrichmentOf. */
+  enrichment: unknown
+  /** The part of the time axis the lanes show. */
+  from: number
+  to: number
+  lanes: Lane[]
+  /** Services beyond the ones in `lanes`. */
+  moreLanes: number
+  /** Events over the whole thread, for the overview strip. */
+  histogram: { start: number; bucket: number; counts: number[] } | null
+}
+
+export interface Step {
+  event: GideonEvent
+  /** The session it belongs to; "" when that is no longer in the log. */
+  session: string
+  stages: Stage[]
+  /** The rules that recognised them. */
+  rules: string[]
+}
+
+/** A value this attacker shares with other source IPs. Never enough to call them the same. */
+export interface SharedValue {
+  kind: "userAgent" | "client" | "credential"
+  value: string
+  /** How many other IPs used it. */
+  ips: number
+  /** Some of them. */
+  sample: string[]
+}
+
+// ---- Sorting ----
+
+const COUNTS = {
+  score: "number", stage: "number", services: "number", events: "number", commands: "number", credentials: "number", uploads: "number",
+  canaries: "number", baitReads: "number", duration: "number", first: "time", last: "time", ip: "ip",
+} as const satisfies Record<string, SortType>
+export const ATTACKER_SORT_TYPES = { ...COUNTS, sessions: "number" } as const satisfies Record<string, SortType>
+export const SESSION_SORT_TYPES = { ...COUNTS, service: "text" } as const satisfies Record<string, SortType>
+export type AttackerSortKey = keyof typeof ATTACKER_SORT_TYPES
+export type SessionSortKey = keyof typeof SESSION_SORT_TYPES
+export const THREAD_DEFAULT_SORT: Sort = { key: "score", dir: "desc" }
+
+// ---- Query ----
+
+export type ThreadView = "attackers" | "sessions"
+export const THREAD_RANGES = ["1h", "24h", "7d", "30d", "all"] as const
+export type ThreadRange = (typeof THREAD_RANGES)[number]
+
+export interface ThreadFilter {
+  range: ThreadRange
+  /** Epoch ms: only sessions that overlap this. */
+  from?: number
+  to?: number
+  ip?: string
+  /** Protocol kind. */
+  protocol?: string
+  service?: string
+  /** At least this far. */
+  stage?: Stage
+  upload: boolean
+  canary: boolean
+  q?: string
+}
+
+const clip = (v: string | null, max: number) => (v ? v.slice(0, max) : undefined)
+
+export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
+  const range = sp.get("range") as ThreadRange
+  const time = (k: string) => {
+    const n = Number(sp.get(k))
+    return Number.isFinite(n) && n > 0 ? n : undefined
+  }
+  const stage = sp.get("stage")
+  const protocol = clip(sp.get("protocol"), 32)?.toUpperCase()
+  return {
+    range: THREAD_RANGES.includes(range) ? range : "7d",
+    from: time("from"),
+    to: time("to"),
+    ip: clip(sp.get("ip")?.trim() ?? null, 128),
+    protocol: protocol === "ALL" ? undefined : protocol,
+    service: clip(sp.get("service"), 2000),
+    stage: isStage(stage) && ATTACK_STAGES.includes(stage) ? stage : undefined,
+    upload: sp.get("upload") === "1",
+    canary: sp.get("canary") === "1",
+    q: normalizeQuery(sp.get("q")) || undefined,
+  }
+}
+
+/** The parameters parseThreadFilter reads `f` back from. */
+export function threadParams(f: ThreadFilter): URLSearchParams {
+  const sp = new URLSearchParams({ range: f.range })
+  for (const k of ["from", "to", "ip", "protocol", "service", "stage", "q"] as const) if (f[k]) sp.set(k, String(f[k]))
+  if (f.upload) sp.set("upload", "1")
+  if (f.canary) sp.set("canary", "1")
+  return sp
+}
+
+export const parseThreadView =(sp: URLSearchParams): ThreadView => (sp.get("view") === "sessions" ? "sessions" : "attackers")
+
+export const parseThreadSort = (sp: URLSearchParams, view: ThreadView): Sort =>
+  parseSort(view === "sessions" ? SESSION_SORT_TYPES : ATTACKER_SORT_TYPES, sp.get("sort"), sp.get("dir")) ?? THREAD_DEFAULT_SORT
+
+/** A link to one attacker's thread, over all time (values are encoded, never interpreted). */
+export const threadHref = (ip: string) => `/sessions?${new URLSearchParams({ ip, range: "all" })}`
+/** The attackers whose thread has this value, e.g. a file hash. */
+export const threadSearchHref = (q: string) => `/sessions?${new URLSearchParams({ range: "all", q })}`
+
+// ---- Inferred sessions ----
+
+const INFERRED = "~"
+/**
+ * The ID of an inferred session names one of its events and the IP. It is looked up as "the
+ * session with this event", so a link keeps working when the session grows.
+ */
+export const inferredId = (e: Pick<GideonEvent, "ID" | "DateTime">, ip: string) => `${INFERRED}${e.ID || `@${e.DateTime}`}${INFERRED}${ip}`
+export const isInferredId = (id: string) => id.startsWith(INFERRED)
+export function parseInferredId(id: string): { event: string; ip: string } | null {
+  const cut = id.lastIndexOf(INFERRED)
+  return isInferredId(id) && cut > 1 ? { event: id.slice(1, cut), ip: id.slice(cut + 1) } : null
+}

@@ -11,6 +11,7 @@ import monitor from "./monitor"
 import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
+import sessions from "./sessions"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...infra }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...infra, ...sessions }
 export default en

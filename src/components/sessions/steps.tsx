@@ -1,0 +1,181 @@
+"use client"
+
+import { useMemo, useState } from "react"
+import Link from "next/link"
+import { ArrowUpRightIcon } from "lucide-react"
+import { RiskBadge } from "@/components/analysis"
+import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { useDrill } from "@/components/drill/drill"
+import { useLocale, useT } from "@/components/i18n"
+import { Printable } from "@/components/printable"
+import { SimpleSelect } from "@/components/simple-select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { analysisOf } from "@/lib/analysis"
+import { artifactOf, artifactUrls, readArtifact } from "@/lib/artifacts"
+import { eventSummary } from "@/lib/event-sort"
+import { useApi } from "@/lib/fetcher"
+import { dateTime } from "@/lib/format"
+import { kindOf, protocolColor } from "@/lib/protocols"
+import { isStage, RULES, STAGE_LABELS, STAGES } from "@/lib/threads/stages"
+import { isOff, threadHref, threadParams, type SharedValue, type Step, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
+import type { GideonEvent } from "@/lib/types"
+import { usePages } from "./ranked"
+import { ruleAbout, StageBadge } from "./stages"
+
+/** The files of one hash on the artifacts page. */
+const artifactsHref = (sha256: string) => `/artifacts?${new URLSearchParams({ range: "all", q: sha256 })}`
+
+/** Every event of the thread in time order across services, with the stages each one shows. */
+export function Steps({ filter }: { filter: ThreadFilter }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const dt = useMemo(() => dateTime(locale), [locale])
+  const [stage, setStage] = useState("")
+  const query = threadParams(filter)
+  if (stage) query.set("only", stage)
+  const { data, error, pager } = usePages<Step>("/api/threads/events", query.toString(), 50, 30_000)
+  return (
+    <div className="space-y-2">
+      <SimpleSelect
+        value={stage}
+        onChange={(v) => setStage(isStage(v) ? v : "")}
+        options={[{ value: "", label: t("全部阶段") }, ...STAGES.map((s) => ({ value: s, label: t(STAGE_LABELS[s]) }))]}
+        className="w-44"
+      />
+      {error && <p role="alert" className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>}
+      <div className="overflow-hidden rounded-lg border">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableHead className="w-40">{t("时间")}</TableHead>
+              <TableHead className="hidden w-48 md:table-cell">{t("服务")}</TableHead>
+              <TableHead>{t("详情")}</TableHead>
+              <TableHead className="w-56">{t("阶段")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data?.items.length === 0 && (
+              <TableRow><TableCell colSpan={4} className="h-16 text-center text-muted-foreground">{t("没有匹配的事件")}</TableCell></TableRow>
+            )}
+            {data?.items.map(({ event: e, stages, rules }, i) => (
+              <TableRow key={`${e.ID} ${e.DateTime} ${i}`} className="cursor-pointer" onClick={() => drill.openEvent(e)}>
+                <TableCell className="relative text-xs whitespace-nowrap tabular-nums text-muted-foreground">
+                  <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
+                  {dt.format(new Date(e.DateTime))}
+                </TableCell>
+                <TableCell className="hidden max-w-48 truncate text-xs text-muted-foreground md:table-cell"><Printable text={e.Description || kindOf(e)} /></TableCell>
+                <TableCell className="max-w-0 min-w-48">
+                  <button type="button" className="block w-full truncate text-left font-mono text-xs hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openEvent(e) }}>
+                    <Printable text={eventSummary(e)} />
+                  </button>
+                </TableCell>
+                <TableCell>
+                  <span className="flex flex-wrap gap-1">
+                    {stages.map((s) => <StageBadge key={s} stage={s} title={rules.filter((id) => RULES.some((r) => r.id === id && r.stage === s)).map((id) => t(ruleAbout(id))).join("; ")} />)}
+                  </span>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      {pager}
+    </div>
+  )
+}
+
+/** Files the attacker left and what the analyst said, for the whole thread. */
+export function Findings({ filter }: { filter: ThreadFilter }) {
+  const t = useT()
+  const url = (only: string) => {
+    const query = threadParams(filter)
+    query.set("only", only)
+    return `/api/threads/events?${query}&pageSize=20`
+  }
+  const uploads = useApi<ThreadPage<Step> | ThreadsOff>(url("upload"), 60_000).data
+  const verdicts = useApi<ThreadPage<Step> | ThreadsOff>(url("verdict"), 60_000).data
+  // One card per file, however often it was captured.
+  const files = new Map<string, GideonEvent>()
+  const urls = new Set<string>()
+  for (const { event } of uploads && !isOff(uploads) ? uploads.items : []) {
+    const file = artifactOf(event)
+    if (file && !files.has(file.sha256)) files.set(file.sha256, event)
+    for (const u of artifactUrls(event)) urls.add(u)
+  }
+  const analyses = new Set((verdicts && !isOff(verdicts) ? verdicts.items : []).map((s) => s.event))
+  if (!files.size && !urls.size && !analyses.size) return null
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      {(files.size > 0 || urls.size > 0) && (
+        <section className="space-y-2 rounded-xl border bg-card p-4">
+          <h2 className="text-sm font-semibold">{t("上传的文件")}</h2>
+          {[...files].map(([sha256, event]) => (
+            <ArtifactCard
+              key={sha256}
+              artifact={artifactOf(event)!}
+              compact
+              header={
+                <Link href={artifactsHref(sha256)} className="inline-flex items-center gap-0.5 font-medium hover:underline">
+                  {t("在捕获文件中查看")} <ArrowUpRightIcon className="size-3" />
+                </Link>
+              }
+            />
+          ))}
+          <ArtifactUrlList urls={[...urls]} />
+        </section>
+      )}
+      {analyses.size > 0 && (
+        <section className="space-y-2 rounded-xl border bg-card p-4">
+          <h2 className="text-sm font-semibold">{t("分析结论")}</h2>
+          {[...analyses].map((e, i) => <Verdict key={i} event={e} />)}
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Verdict({ event }: { event: GideonEvent }) {
+  const t = useT()
+  const drill = useDrill()
+  const a = analysisOf(event)
+  if (!a) return null
+  const file = readArtifact(event.Artifact)
+  return (
+    <button type="button" onClick={() => drill.openEvent(event)} className="block w-full space-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-left hover:border-ring">
+      <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <RiskBadge risk={a.risk} />
+        <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
+      </span>
+      <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
+    </button>
+  )
+}
+
+const SHARED_LABELS: Record<SharedValue["kind"], string> = { userAgent: "User-Agent", client: "客户端", credential: "凭据" }
+
+/** Values other source IPs used too: a hint, shown and never merged. */
+export function Shared({ ip }: { ip: string }) {
+  const t = useT()
+  const { data } = useApi<{ items: SharedValue[] } | ThreadsOff>(`/api/threads/related?${new URLSearchParams({ ip })}`)
+  if (!data || isOff(data) || !data.items.length) return null
+  return (
+    <section className="space-y-2 rounded-xl border bg-card p-4">
+      <h2 className="text-sm font-semibold">{t("可能相关的来源")}</h2>
+      <p className="text-xs text-muted-foreground">{t("其他 IP 使用过的相同客户端或凭据，少见的在前。这只是线索，不代表是同一攻击者，也不会合并。")}</p>
+      <ul className="divide-y">
+        {data.items.map((s, i) => (
+          <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-xs">
+            <span className="w-24 shrink-0 text-muted-foreground">{t(SHARED_LABELS[s.kind])}</span>
+            <span className="min-w-0 flex-1 basis-64 font-mono break-all"><Printable text={s.value} /></span>
+            <span className="text-muted-foreground">{t("{n} 个其他 IP", { n: s.ips })}</span>
+            <span className="flex flex-wrap gap-x-2 font-mono">
+              {s.sample.map((other) => <Link key={other} href={threadHref(other)} className="hover:text-chart-1 hover:underline"><Printable text={other} /></Link>)}
+              {s.ips > s.sample.length && "…"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}

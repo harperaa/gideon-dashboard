@@ -61,14 +61,27 @@ interface Tail {
 // On globalThis: route handlers and background jobs can be bundled separately, and must
 // not each keep a copy of the log.
 const g = globalThis as unknown as {
-  __eventsCache?: { tail: Tail | null; epoch: number; inflight: { epoch: number; result: Promise<LogEvents> } | null }
+  __eventsCache?: { tail: Tail | null; epoch: number; inflight: { epoch: number; result: Promise<LogEvents> } | null; derived?: Map<string, unknown> }
 }
 const cache = (g.__eventsCache ??= { tail: null, epoch: 0, inflight: null })
+
+/**
+ * For data derived from the events that is carried from one array to the next (the thread
+ * index). It is emptied whenever the parsed log is let go (rotation, rewrite, purge), so
+ * nothing in it keeps old events in memory next to the new ones.
+ */
+export const derivedFromEvents = (cache.derived ??= new Map<string, unknown>())
+
+function dropTail() {
+  if (cache.tail) derivedFromEvents.clear()
+  cache.tail = null
+}
 const demoKinds: { kindSig?: string; events?: GideonEvent[] } = {}
 
 /** Drops the parsed-log cache so the next read goes back to disk (used after a purge). */
 export function invalidateEventsCache() {
-  cache.tail = null
+  dropTail()
+  derivedFromEvents.clear()
   cache.epoch++ // a read in progress must not bring the old content back
 }
 
@@ -193,7 +206,7 @@ async function readLog(file: string, prev: Tail | null, epoch: number): Promise<
     // Rotated, truncated or rewritten (or the first read). The old events are let go before
     // the new ones are parsed, so the two are not in memory together.
     prev = null
-    if (cache.epoch === epoch) cache.tail = null
+    if (cache.epoch === epoch) dropTail()
     const start = Math.max(0, stat.size - MAX_BYTES)
     return extend(null, await scan(handle, start, stat.size, { bytes: NO_BYTES, skip: start > 0 }, NO_BYTES), stat, file)
   } finally {
@@ -205,7 +218,7 @@ async function load(epoch: number): Promise<LogEvents> {
   const file = await resolveLogFile()
   const stat = await fs.stat(file).catch(() => null)
   if (!stat || !stat.isFile()) {
-    if (cache.epoch === epoch) cache.tail = null
+    if (cache.epoch === epoch) dropTail()
     if (gideonEnv("DEMO") === "false") return { events: [], source: "log", file }
     const events = demoEvents()
     if (demoKinds.events !== events) demoKinds.kindSig = undefined

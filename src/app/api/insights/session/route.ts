@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server"
 import { sessionDetail } from "@/lib/server/insights"
 import { normalizeQuery } from "@/lib/search"
+import { isInferredId } from "@/lib/threads/types"
 
-/** All events of one session (SSH, TELNET, TCP, FTP), oldest first (only those matching `q`, if given). */
+/**
+ * All events of one session, oldest first (only those matching `q`, if given). `id` is the
+ * logged one (SSH, TELNET, TCP, FTP) or that of an inferred session (HTTP, MCP).
+ */
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id")?.trim()
-  if (!id || id.length > 128) return NextResponse.json({ error: "id required" }, { status: 400 })
+  if (!id || id.length > (isInferredId(id) ? 256 : 128)) return NextResponse.json({ error: "id required" }, { status: 400 })
   try {
     const detail = await sessionDetail(id, normalizeQuery(req.nextUrl.searchParams.get("q")))
     if (!detail) return NextResponse.json({ error: "not found" }, { status: 404 })

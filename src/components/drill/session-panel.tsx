@@ -2,7 +2,8 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
+import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
@@ -15,6 +16,8 @@ import { eventsHref } from "@/lib/filters"
 import { dateTime, duration } from "@/lib/format"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
+import { analysisOf } from "@/lib/analysis"
+import { threadHref } from "@/lib/threads/types"
 import type { SessionDetail } from "@/lib/types"
 import { LLM_SUFFIX } from "@/lib/protocols"
 import { AskAnalyst } from "./ask-analyst"
@@ -55,6 +58,8 @@ export function SessionPanel({ id }: { id: string }) {
 
   const start = Date.parse(data.start)
   const commands = data.events.filter((e) => e.Command).length
+  // An inferred session has no ID to filter by: its IP, service and time instead.
+  const events = eventsHref(data.inferred ? { ip: data.ip, service: data.service, from: start, to: Date.parse(data.end) + 1000, range: "all" } : { session: data.id, range: "all" })
   return (
     <div className="divide-y">
       <div className="space-y-3 px-4 py-4">
@@ -67,10 +72,16 @@ export function SessionPanel({ id }: { id: string }) {
           <Button size="sm" variant="outline" onClick={() => drill.openIp(data.ip)}>
             <UserSearchIcon /> <span className="font-mono">{data.ip}</span>
           </Button>
-          <Button size="sm" variant="ghost" nativeButton={false} render={<Link href={eventsHref({ session: data.id, range: "all" })} onClick={drill.close} />}>
+          {data.ip && (
+            <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(data.ip)} onClick={drill.close} />}>
+              <WaypointsIcon /> {t("打开攻击者线索")}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" nativeButton={false} render={<Link href={events} onClick={drill.close} />}>
             {t("在事件日志中查看")} <ArrowUpRightIcon />
           </Button>
         </div>
+        {data.inferred && <p className="text-xs text-muted-foreground">{t("按时间推断：此协议的日志没有会话 ID")}</p>}
         <GeoLine geo={data.geo} />
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Fact label={t("用户名")} value={data.user || "—"} mono />
@@ -81,8 +92,16 @@ export function SessionPanel({ id }: { id: string }) {
         {data.client && <p className="font-mono text-xs text-muted-foreground">{data.client}</p>}
       </div>
 
-      <AddedContext session={data.id} ip={data.ip} />
-      {ANALYSED.has(data.protocol.toUpperCase().replace(LLM_SUFFIX, "")) && <AskAnalyst sessionId={data.id} />}
+      <AddedContext session={data.inferred ? undefined : data.id} ip={data.ip} />
+      {!!data.analyses?.length && (
+        <Section title={t("分析")}>
+          {data.analyses.map((e, i) => {
+            const analysis = analysisOf(e)
+            return analysis && <AnalysisView key={i} analysis={analysis} />
+          })}
+        </Section>
+      )}
+      {!data.inferred && ANALYSED.has(data.protocol.toUpperCase().replace(LLM_SUFFIX, "")) && <AskAnalyst sessionId={data.id} />}
 
       <Section title={t("会话时间线")}>
         <ol className="relative space-y-3 border-l pl-5">
@@ -99,6 +118,11 @@ export function SessionPanel({ id }: { id: string }) {
                     <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
                     <span>{e.Msg}</span>
                   </div>
+                  {e.RequestURI && (
+                    <div className="mt-1 font-mono text-xs break-all">
+                      {e.HTTPMethod} <Printable text={e.RequestURI} />
+                    </div>
+                  )}
                   {e.Command ? (
                     <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
                       <div className="px-3 py-1.5 break-all whitespace-pre-wrap">

@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { Suspense, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { ArtifactFlags, ShortHash } from "@/components/artifacts"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
@@ -48,7 +49,9 @@ function ArtifactsView() {
   const drill = useDrill()
   const q = useSearchQuery()
   const dt = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" }), [locale])
-  const [range, setRange] = useState("7d")
+  // A link can bring its own range, e.g. for a file from an older thread.
+  const linked = useSearchParams().get("range")
+  const [range, setRange] = useState(RANGES.some((r) => r.value === linked) ? linked! : "7d")
   const [sort, setSort] = useState<Sort>(ARTIFACT_DEFAULT_SORT)
   // cursors[i] loads page i (page 0 has none); any change of view returns to the first page.
   const [cursors, setCursors] = useState<string[]>([""])
@@ -204,7 +207,9 @@ function ArtifactsView() {
 export default function ArtifactsPage() {
   return (
     <DrillProvider>
-      <ArtifactsView />
+      <Suspense>
+        <ArtifactsView />
+      </Suspense>
     </DrillProvider>
   )
 }
