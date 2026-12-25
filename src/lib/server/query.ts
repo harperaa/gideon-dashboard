@@ -66,6 +66,8 @@ async function cachedSort(key: string, make: () => Promise<Omit<SortedList, "at"
   const hit = sortCache.get(key)
   if (hit && now - hit.at < SORT_TTL) return hit
   const fresh = { ...(await make()), at: now }
+  // Expired lists go now: each one keeps events alive that the log cache has let go.
+  for (const [k, v] of sortCache) if (now - v.at >= SORT_TTL) sortCache.delete(k)
   sortCache.delete(key)
   sortCache.set(key, fresh)
   while (sortCache.size > SORT_CACHE_MAX) sortCache.delete(sortCache.keys().next().value!)

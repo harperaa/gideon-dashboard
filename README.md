@@ -262,7 +262,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon root directory (contains `configurations/`) | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
-| `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read | `67108864` |
+| `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory; time ranges only cover the events kept | `100000` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
 | `GIDEON_LOKI_URL` | Loki URL; when set, Loki is used as the data source | — |
 | `GIDEON_LOKI_SELECTOR` | Stream selector for gideon's logs | `{container="gideon"}` |
