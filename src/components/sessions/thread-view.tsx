@@ -17,7 +17,7 @@ import { isOff, THREAD_DEFAULT_SORT, threadParams, type Mark, type Step, type Th
 import { RankedTable } from "./ranked"
 import { ScoreBar, ScoreHelp } from "./score"
 import { StageLegend, StageTrack } from "./stages"
-import { Findings, Shared, Steps } from "./steps"
+import { Findings, LoginLinks, Shared, Steps } from "./steps"
 import { Swimlane } from "./swimlane"
 import { ZoomStrip } from "./zoom-strip"
 
@@ -113,9 +113,14 @@ export function ThreadView({ filter, onZoom, off }: {
         <Swimlane thread={data} onSession={drill.openSession} onMark={(id, m) => void openMark(id, m)} onZoom={zoom} />
         {data.moreLanes > 0 && <p className="text-xs text-muted-foreground">{t("还有 {n} 个服务未显示，请按服务筛选", { n: data.moreLanes })}</p>}
         {data.histogram && <ZoomStrip hist={data.histogram} from={data.from} to={data.to} onZoom={onZoom} />}
-        <p className="text-xs text-muted-foreground">{t("HTTP 和 MCP 的每个请求都有自己的 ID，因此其会话按时间推断：{n} 分钟内没有请求即结束。", { n: data.gapMinutes })}</p>
+        <p className="text-xs text-muted-foreground">{t("没有会话 ID 的 HTTP 和 MCP 请求按时间归为会话：{n} 分钟内没有请求即结束。", { n: data.gapMinutes })}</p>
       </Panel>
 
+      {data.links.length > 0 && (
+        <Panel title={t("登录 → shell")}>
+          <LoginLinks links={data.links} more={data.moreLinks} />
+        </Panel>
+      )}
       <Findings filter={filter} />
       <Panel title={zoomed ? t("所选时间内的会话") : t("会话数")}>
         <RankedTable view="sessions" filter={filter} sort={sort} onSort={setSort} />

@@ -156,6 +156,43 @@ describe("an attacker's thread", () => {
     expect(thread.map((u) => u.searchParams.get("ip"))).toContain(A)
   })
 
+  it("shows the session ID of a web session the log names", async () => {
+    set(http({ DateTime: at(90), RequestURI: "/first", SessionID: "0123456789abcdef" }), http({ DateTime: at(8), RequestURI: "/second", SessionID: "0123456789abcdef" }))
+    await open(`range=all&ip=${A}`)
+    await waitFor(() => expect(document.querySelectorAll("[data-slot=thread-session]")).toHaveLength(1))
+    await act(async () => void fireEvent.click(document.querySelector("[data-slot=thread-session]")!))
+    const dialog = await screen.findByRole("dialog")
+    await waitFor(() => expect(dialog.textContent).toContain("Session ID: 0123456789abcdef"))
+    expect(dialog.textContent).toContain("/first")
+    expect(document.body.textContent).not.toContain("Put together by time")
+  })
+
+  it("links a login to its shell, each opening its own session", async () => {
+    set(
+      ev({ ID: "login", DateTime: iso(NOW - 9 * MIN), Status: "Stateless", User: SCRIPT, Password: "example" }),
+      ev({ ID: "shell", SessionID: SCRIPT, DateTime: iso(NOW - 9 * MIN + 2000), Status: "Start", User: SCRIPT }),
+      ev({ ID: "shell", SessionID: SCRIPT, DateTime: at(8), User: SCRIPT, Command: "uname -a" }),
+    )
+    await open(`range=all&ip=${A}`)
+    await screen.findByText("Login → shell")
+    const [link, ...rest] = document.querySelectorAll<HTMLElement>("[data-slot=login-link]")
+    expect(rest).toEqual([])
+    expect(link.textContent).toContain(SCRIPT)
+    expect(document.querySelectorAll("[data-slot=thread-session]")).toHaveLength(2)
+    assertNoLiveMarkup(document.body)
+    await act(async () => void fireEvent.click(within(link).getByRole("button", { name: /^shell/ })))
+    const dialog = await screen.findByRole("dialog")
+    await waitFor(() => expect(dialog.textContent).toContain("uname -a"))
+    assertNoLiveMarkup(document.body)
+  })
+
+  it("has no login panel without a link", async () => {
+    set(...CHAIN)
+    await open(`range=all&ip=${A}`)
+    await waitFor(() => expect(marks().length).toBeGreaterThan(0))
+    expect(screen.queryByText("Login → shell")).toBeNull()
+  })
+
   it("says so when the IP has no events", async () => {
     set(...CHAIN)
     await open(`range=all&ip=${B}`)

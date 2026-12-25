@@ -190,12 +190,12 @@ describe("live events", () => {
   const base = { Protocol: "FTP", DateTime: "2026-01-02T03:04:05Z" }
   it("pass artifact fields through as known fields", () => {
     const Artifact = { SHA256: sha("a") }
-    const e = toLiveEvent({ ...base, Artifact, ArtifactURLs: ["http://192.0.2.1/a"], Severity: "high", CommandRaw: "STOR x" })
-    expect(e?.event).toMatchObject({ Artifact, ArtifactURLs: ["http://192.0.2.1/a"], Severity: "high", CommandRaw: "STOR x" })
+    const e = toLiveEvent({ ...base, Artifact, ArtifactURLs: ["http://192.0.2.1/a"], Severity: "high", CommandRaw: "STOR x", SessionID: "s1", Stage: "upload" })
+    expect(e?.event).toMatchObject({ Artifact, ArtifactURLs: ["http://192.0.2.1/a"], Severity: "high", CommandRaw: "STOR x", SessionID: "s1", Stage: "upload" })
     expect(e?.extra).toBeUndefined()
   })
   it("drop ones of the wrong type", () => {
-    const e = toLiveEvent({ ...base, Artifact: "x", ArtifactURLs: "y", Severity: 1, CommandRaw: "" })
-    for (const k of ["Artifact", "ArtifactURLs", "Severity", "CommandRaw"]) expect(e?.event).not.toHaveProperty(k)
+    const e = toLiveEvent({ ...base, Artifact: "x", ArtifactURLs: "y", Severity: 1, CommandRaw: "", SessionID: 7, Stage: ["scan"] })
+    for (const k of ["Artifact", "ArtifactURLs", "Severity", "CommandRaw", "SessionID", "Stage"]) expect(e?.event).not.toHaveProperty(k)
   })
 })

@@ -23,7 +23,7 @@ export interface SessionRow extends Totals {
   /** The logged session ID, or an inferred one (see isInferredId). */
   id: string
   ip: string
-  /** Put together from separate requests by time, because their protocol has no session ID. */
+  /** Put together from separate requests by time, because the log has no session ID for them. */
   inferred: boolean
   service: ServiceRef
   user: string
@@ -77,6 +77,16 @@ export interface Lane {
   items: LaneItem[]
 }
 
+/** A login session and the shell session that followed it. Two sessions, never merged. */
+export interface LoginLink {
+  service: ServiceRef
+  user: string
+  /** `at`: when the login ended, epoch ms. */
+  login: { id: string; at: number }
+  /** `at`: when the shell started. */
+  shell: { id: string; at: number }
+}
+
 export interface Thread {
   source: "log" | "demo"
   gapMinutes: number
@@ -94,6 +104,10 @@ export interface Thread {
   lanes: Lane[]
   /** Services beyond the ones in `lanes`. */
   moreLanes: number
+  /** Logins and the shells they led to between `from` and `to`, newest first. */
+  links: LoginLink[]
+  /** Links beyond the ones in `links`. */
+  moreLinks: number
   /** Events over the whole thread, for the overview strip. */
   histogram: { start: number; bucket: number; counts: number[] } | null
 }
@@ -194,12 +208,25 @@ export const threadHref = (ip: string) => `/sessions?${new URLSearchParams({ ip,
 /** The attackers whose thread has this value, e.g. a file hash. */
 export const threadSearchHref = (q: string) => `/sessions?${new URLSearchParams({ range: "all", q })}`
 
+// ---- Session IDs ----
+
+const MAX_SESSION_ID = 128
+const SESSION_ID = /^[\w.:+/=-]+$/
+/**
+ * The event's SessionID, or "" when it has none that can be used. For HTTP and MCP the
+ * client sends it, so anything long or odd is ignored rather than cut: two cut values
+ * could become the same.
+ */
+export const sessionIdOf = ({ SessionID: v }: Pick<GideonEvent, "SessionID">): string =>
+  typeof v === "string" && v.length <= MAX_SESSION_ID && SESSION_ID.test(v) ? v : ""
+
 // ---- Inferred sessions ----
 
 const INFERRED = "~"
 /**
- * The ID of an inferred session names one of its events and the IP. It is looked up as "the
- * session with this event", so a link keeps working when the session grows.
+ * The ID of a session whose events have no common `ID` names one of them and the IP. It is
+ * looked up as "the session with this event", so a link keeps working when the session
+ * grows, and never holds a SessionID the client chose.
  */
 export const inferredId = (e: Pick<GideonEvent, "ID" | "DateTime">, ip: string) => `${INFERRED}${e.ID || `@${e.DateTime}`}${INFERRED}${ip}`
 export const isInferredId = (id: string) => id.startsWith(INFERRED)

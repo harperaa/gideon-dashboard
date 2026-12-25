@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest"
 import en from "@/lib/i18n/en"
 import { interest, partPoints, SCORE_PARTS, type Totals } from "@/lib/threads/score"
 import {
-  classifyEvent, eventRules, furthestStage, RULES, SCAN_SERVICES, sessionStages, STAGE_LABELS, stageBit, stageRank, STAGES, stagesIn, type AttackerRule, type SessionFacts,
+  classifyEvent, eventRules, furthestStage, LOGGED_STAGES, RULES, SCAN_SERVICES, sessionStages, STAGE_LABELS, stageBit, stageRank, STAGES, stagesIn, type AttackerRule, type SessionFacts,
 } from "@/lib/threads/stages"
-import { inferredId, isInferredId, parseInferredId, parseThreadFilter, threadHref } from "@/lib/threads/types"
+import { inferredId, isInferredId, parseInferredId, parseThreadFilter, sessionIdOf, threadHref } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { A, analysis, canary, ev, http, SHA } from "./thread-events"
 
@@ -37,6 +37,7 @@ const EXAMPLES: Record<string, Partial<GideonEvent>[]> = {
   "ftp-upload": [{ ...FTP, Command: "STOR x.sh" }],
   "canary-used": [canary({})],
   analysed: [analysis({})],
+  ...Object.fromEntries([...LOGGED_STAGES.keys()].map((Stage) => [`logged-${Stage}`, [{ Stage, Command: "wget x" }]])),
 }
 
 describe("event rules", () => {
@@ -82,6 +83,33 @@ describe("event rules", () => {
   })
 })
 
+describe("a stage named in the log", () => {
+  it.each([
+    ["connect", "connect"], ["scan", "scan"], ["enumeration", "enumerate"], ["credential", "credentials"],
+    ["command", "execute"], ["download", "download"], ["upload", "upload"], ["canary", "canary"],
+  ])("%s replaces what the rules say", (Stage, stage) => {
+    // On its own this command is recon, and the client a scanner.
+    const e = ev({ Command: "uname -a", Client: "SSH-2.0-Nmap-SSH", Stage })
+    expect(stagesIn(classifyEvent(e))).toEqual([stage])
+    expect(eventRules(e).map((r) => [r.id, r.stage])).toEqual([[`logged-${Stage}`, stage]])
+  })
+
+  it.each([undefined, null, "", "Command", "command ", "verdict", "enumerate", "__proto__", "constructor", 3, ["command"], { command: 1 }])("ignores %j", (Stage) => {
+    expect(rules({ Command: "uname -a", Stage })).toEqual(["recon-command"])
+  })
+
+  it("does not hide what gideon added about the event", () => {
+    expect(rules(canary({ Stage: "credential" }))).toEqual(["canary-used"])
+    expect(rules(analysis({ Stage: "command" }))).toEqual(["analysed"])
+  })
+})
+
+describe("sessionIdOf", () => {
+  it.each(["0123456789abcdef", "3f1c2a4e-0000-4000-8000-000000000001", "mcp:a.b_c+d/e==", "a".repeat(128)])("takes %s", (id) => expect(sessionIdOf({ SessionID: id })).toBe(id))
+  it.each([undefined, null, "", " ", "a b", "a\n", "a\0b", "~a~192.0.2.1", "<b>", "é", "a".repeat(129), "a".repeat(1e6), 7, ["a"], { length: 1 }])("ignores what is not one", (id) =>
+    expect(sessionIdOf({ SessionID: id })).toBe(""))
+})
+
 describe("session and attacker rules", () => {
   const stages = (f: Partial<SessionFacts>) => stagesIn(sessionStages(facts(f)))
   it("connects by default", () => expect(stages({})).toEqual(["connect"]))
@@ -97,7 +125,11 @@ describe("session and attacker rules", () => {
   })
   it("sees a scan in three services", () => {
     const [rule] = RULES.filter((r): r is AttackerRule => r.scope === "attacker")
-    expect([rule.stage, rule.test({ services: SCAN_SERVICES }), rule.test({ services: SCAN_SERVICES - 1 })]).toEqual(["scan", true, false])
+    expect([rule.stage, rule.test({ services: SCAN_SERVICES, paths: 0 }), rule.test({ services: SCAN_SERVICES - 1, paths: 0 })]).toEqual(["scan", true, false])
+  })
+  it("sees a sweep over several sessions", () => {
+    const rule = RULES.find((r): r is AttackerRule => r.id === "path-sweep-sessions")!
+    expect([rule.stage, rule.test({ services: 1, paths: 10 }), rule.test({ services: 1, paths: 9 })]).toEqual(["scan", true, false])
   })
 })
 

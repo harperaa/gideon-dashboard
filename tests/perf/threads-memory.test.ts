@@ -1,10 +1,10 @@
 // Memory and latency of the thread index at the log reader's limit of 100,000 events (vitest project "perf").
 import fs from "node:fs/promises"
 import path from "node:path"
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import type { ThreadIndex } from "@/lib/server/threads"
 import { parseThreadFilter } from "@/lib/threads/types"
-import { syntheticLine, writeSyntheticLog } from "./synthetic-log"
+import { manySessionsLine, syntheticLine, writeSyntheticLog } from "./synthetic-log"
 
 const MB = 1024 * 1024
 const EVENTS = 100_000
@@ -23,28 +23,31 @@ async function timed<T>(fn: () => Promise<T>): Promise<[T, number]> {
   return [await fn(), performance.now() - t]
 }
 
-let next = 0
-const append = async (n: number) => {
-  let text = ""
-  for (let i = 0; i < n; i++) text += syntheticLine(next++, Date.now()) + "\n"
-  await fs.appendFile(log, text)
-}
-
-beforeAll(async () => {
-  next = (await writeSyntheticLog(log, (syntheticLine(0, Date.now()).length + 1) * EVENTS * 1.05)).lines
+/** Writes a log of these lines for the reader; returns what appends more of them. */
+async function start(line: typeof syntheticLine) {
+  let next = (await writeSyntheticLog(log, (line(0, Date.now()).length + 1) * EVENTS * 1.05, { line })).lines
   vi.stubEnv("GIDEON_LOG_FILE", log)
   vi.stubEnv("GIDEON_LOG_MAX_BYTES", String(256 * MB)) // so that the number of events is the limit
   vi.stubEnv("GIDEON_DEMO", "false")
   vi.stubEnv("GIDEON_SERVICES_DIR", path.join(dir, "services"))
   vi.stubEnv("DASHBOARD_DATA_DIR", dir)
   vi.resetModules()
-})
-afterAll(async () => {
+  return async (n: number) => {
+    let text = ""
+    for (let i = 0; i < n; i++) text += line(next++, Date.now()) + "\n"
+    await fs.appendFile(log, text)
+  }
+}
+afterEach(async () => {
   vi.unstubAllEnvs()
   await fs.rm(dir, { recursive: true, force: true })
 })
 
-it("indexes 100,000 events in bounded memory and keeps up with appends", async () => {
+it.each([
+  ["", syntheticLine, 120],
+  ["with a SessionID each, half from one IP, ", manySessionsLine, 250],
+])("indexes 100,000 events %sin bounded memory and keeps up with appends", async (kind, line, maxMb) => {
+  const append = await start(line)
   const { loadEvents, derivedFromEvents } = await import("@/lib/server/events")
   const threads = await import("@/lib/server/threads")
   const opts = { sort: { key: "score", dir: "desc" as const }, limit: 25 }
@@ -81,14 +84,14 @@ it("indexes 100,000 events in bounded memory and keeps up with appends", async (
   times.sort((a, b) => a - b)
 
   console.log(
-    `thread index: ${count} events, ${first.total} attackers; build + first list ${buildMs.toFixed(0)} ms, +${built.toFixed(0)} MB on ${base.toFixed(0)} MB; after 20,300 appended +${steady.toFixed(0)} MB; ` +
+    `thread index: ${count} events, ${kind}${first.total} attackers; build + first list ${buildMs.toFixed(0)} ms, +${built.toFixed(0)} MB on ${base.toFixed(0)} MB; after 20,300 appended +${steady.toFixed(0)} MB; ` +
       `sessions ${sessionsMs.toFixed(0)} ms, thread ${threadMs.toFixed(0)} ms, steps ${stepsMs.toFixed(0)} ms, shared values ${relatedMs.toFixed(0)} ms, repeated list ${repeatMs.toFixed(1)} ms; ` +
       `20 events appended + 5 requests: median ${times[7].toFixed(0)} ms, max ${times[14].toFixed(0)} ms`,
   )
   expect(count).toBeGreaterThanOrEqual(EVENTS)
   expect(rebuilds).toBe(1)
   expect(updates).toBe(15)
-  expect(built).toBeLessThan(120)
+  expect(built).toBeLessThan(maxMb)
   expect(steady).toBeLessThan(built + 40)
   // Several times what a laptop needs; CI runners are slower.
   expect(buildMs).toBeLessThan(8000)

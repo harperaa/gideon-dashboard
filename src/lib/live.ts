@@ -51,7 +51,7 @@ const STRING_FIELDS = [
   "SourceIp", "SourcePort", "TLSServerName", "Handler",
 ] as const satisfies readonly (keyof GideonEvent)[]
 /** Sent only when they have a value. */
-const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw"] as const satisfies readonly (keyof GideonEvent)[]
+const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw", "SessionID", "Stage"] as const satisfies readonly (keyof GideonEvent)[]
 const STRING_SET = new Set<string>([...STRING_FIELDS, ...OPTIONAL_STRING_FIELDS])
 /** Known fields that aren't plain strings, and the derived one gideon never sends. */
 const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Canary", "Kind"])

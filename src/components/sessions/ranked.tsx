@@ -168,7 +168,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                   <TableCell className="max-w-64">
                     <button type="button" title={t("会话回放")} className="flex max-w-full items-center gap-1.5 text-left hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openSession(r.id) }}>
                       <ServiceName service={r.service} />
-                      {r.inferred && <Badge variant="outline" className="text-[10px]" title={t("按时间推断：此协议的日志没有会话 ID")}>{t("推断")}</Badge>}
+                      {r.inferred && <Badge variant="outline" className="text-[10px]" title={t("按时间推断：日志中没有会话 ID")}>{t("推断")}</Badge>}
                     </button>
                   </TableCell>
                 )}
