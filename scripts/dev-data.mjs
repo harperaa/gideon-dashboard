@@ -840,6 +840,35 @@ function multiStage() {
   files(three, NOW - 4 * 60 * MIN, ["backup", "backup"], [["LIST /incoming"], drop("arm7")])
 }
 
+// SessionID and Stage, as newer versions of gideon log them: only on events of the last days,
+// so the log is a mix, and Stage is often empty. Runs before annotate(), whose events have neither.
+function nameSessions() {
+  const since = iso(NOW - Math.min(5, DAYS / 2) * 86400_000)
+  const STAGE_OF = { Start: "connect", End: "" }
+  const cookies = new Map()
+  const requests = new Map() // a file or canary use has the SessionID of its request
+  for (const e of events) {
+    if (e.DateTime < since) continue
+    if (e.Protocol === "MCP") e.SessionID = e.Metadata.session
+    else if (e.Protocol === "HTTP") {
+      // Most clients send the decoy's cookie back; the rest get a new value per connection.
+      const visitor = `${e.SourceIp} ${e.Description} ${e.DateTime.slice(0, 13)}`
+      if (!cookies.has(visitor)) cookies.set(visitor, chance(0.7) ? hex(16) : null)
+      if (!requests.has(e.ID)) requests.set(e.ID, cookies.get(visitor) ?? hex(16))
+      e.SessionID = requests.get(e.ID)
+    } else e.SessionID = e.ID
+    e.Stage = ""
+    if (chance(0.5)) continue
+    if (e.Canary) e.Stage = "canary"
+    else if (e.Artifact || e.Handler === "upload") e.Stage = "upload"
+    else if (e.Handler === "sensitive-download") e.Stage = "download"
+    else if (e.Password) e.Stage = "credential"
+    else if (/^(uname|whoami|id|ls|ps|netstat|LIST)\b/.test(e.Command)) e.Stage = "enumeration"
+    else if (e.Command && (e.Protocol === "SSH" || e.Protocol === "TELNET")) e.Stage = "command"
+    else e.Stage = STAGE_OF[e.Status] ?? ""
+  }
+}
+
 // What gideon adds about sessions, files and source IPs: separate events, joined by ID,
 // SHA256 and SourceIp. Texts are canned; one indicator and one host name look hostile.
 function annotate() {
@@ -894,6 +923,7 @@ while (events.length < TARGET) {
   visit(a, sampleTime(a))
 }
 multiStage()
+nameSessions()
 annotate()
 events.sort((x, y) => (x.DateTime < y.DateTime ? -1 : x.DateTime > y.DateTime ? 1 : 0))
 const live = events.filter((e) => Date.parse(e.DateTime) <= NOW)

@@ -152,6 +152,13 @@ export interface GideonEvent {
   Status: string
   Msg: string
   ID: string
+  /**
+   * The session of the event, in newer logs; the client can influence it (a cookie or
+   * header). Unchecked: read it with sessionIdOf (lib/threads/types).
+   */
+  SessionID?: unknown
+  /** What gideon took the event for, in newer logs. Unchecked: read it with loggedStage (lib/threads/stages). */
+  Stage?: unknown
   Environ: string
   User: string
   Password: string
@@ -300,8 +307,10 @@ export interface SessionDetail {
   end: string
   /** Oldest first. */
   events: GideonEvent[]
-  /** Separate requests put together by time, because their protocol has no session ID. */
+  /** Separate requests put together by the dashboard: their own IDs all differ. */
   inferred?: boolean
+  /** The logged SessionID they share; without one they were put together by time. */
+  sessionId?: string
   /** Of an inferred session: a logged one is found by its ID. */
   analyses?: GideonEvent[]
 }

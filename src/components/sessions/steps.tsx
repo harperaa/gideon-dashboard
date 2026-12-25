@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon } from "lucide-react"
+import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react"
 import { RiskBadge } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { SimpleSelect } from "@/components/simple-select"
+import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { analysisOf } from "@/lib/analysis"
 import { artifactOf, artifactUrls, readArtifact } from "@/lib/artifacts"
@@ -16,11 +17,11 @@ import { eventSummary } from "@/lib/event-sort"
 import { useApi } from "@/lib/fetcher"
 import { dateTime } from "@/lib/format"
 import { kindOf, protocolColor } from "@/lib/protocols"
-import { isStage, RULES, STAGE_LABELS, STAGES } from "@/lib/threads/stages"
-import { isOff, threadHref, threadParams, type SharedValue, type Step, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
+import { isStage, RULES, STAGE_LABELS, STAGES, type Stage } from "@/lib/threads/stages"
+import { isOff, threadHref, threadParams, type LoginLink, type SharedValue, type Step, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
-import { usePages } from "./ranked"
-import { ruleAbout, StageBadge } from "./stages"
+import { ServiceName, usePages } from "./ranked"
+import { ruleAbout, StageBadge, StageIcon } from "./stages"
 
 /** The files of one hash on the artifacts page. */
 const artifactsHref = (sha256: string) => `/artifacts?${new URLSearchParams({ range: "all", q: sha256 })}`
@@ -149,6 +150,36 @@ function Verdict({ event }: { event: GideonEvent }) {
       </span>
       <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
     </button>
+  )
+}
+
+/** Logins and the shell session each one led to; both open on their own. */
+export function LoginLinks({ links, more }: { links: LoginLink[]; more: number }) {
+  const t = useT()
+  const locale = useLocale()
+  const drill = useDrill()
+  const dt = useMemo(() => dateTime(locale), [locale])
+  const open = (label: string, stage: Stage, { id, at }: { id: string; at: number }) => (
+    <Button size="sm" variant="outline" onClick={() => drill.openSession(id)}>
+      <StageIcon stage={stage} /> {label} <span className="tabular-nums text-muted-foreground">{dt.format(at)}</span>
+    </Button>
+  )
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">{t("同一 IP 在同一服务上登录后一分钟内开始的 shell 会话。按时间关联，两个会话不会合并。")}</p>
+      <ul className="max-h-80 divide-y overflow-y-auto">
+        {links.map(({ service, user, login, shell }) => (
+          <li key={`${login.id} ${shell.id}`} data-slot="login-link" className="flex flex-wrap items-center gap-2 py-2 text-xs">
+            {open(t("登录"), "credentials", login)}
+            <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+            {open("shell", "execute", shell)}
+            <ServiceName service={service} />
+            {user && <span className="font-mono break-all"><Printable text={user} /></span>}
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <p className="text-xs text-muted-foreground">{t("还有 {n} 个较早的未显示，请放大时间线查看", { n: more.toLocaleString(locale) })}</p>}
+    </>
   )
 }
 

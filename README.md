@@ -34,7 +34,9 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, uploads and canary use. Search works here too.
   - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
   - Stages follow fixed rules, listed on the page and in `src/lib/threads/stages.ts`. The log has no HTTP response codes, so a path scan is recognised by many different paths in a short time.
-  - SSH, Telnet, FTP and TCP sessions use the log's ID. HTTP and MCP requests each have their own ID, so their sessions are inferred: same IP and service, with no gap over `DASHBOARD_SESSION_GAP_MINUTES`.
+    When gideon names the stage of an event (`Stage`), that is used instead of the rules for single events.
+  - Events are grouped by the log's `SessionID`, per IP and service. In older logs, SSH, Telnet, FTP and TCP sessions use `ID`, and HTTP and MCP sessions are inferred: same IP and service, with no gap over `DASHBOARD_SESSION_GAP_MINUTES`. A `SessionID` over 128 characters or with unusual characters is ignored.
+  - An SSH or Telnet login is linked to the shell session that followed it within a minute, from the same IP on the same service ("Login → shell"). The two stay separate sessions.
   - IPs that used the same client or credentials are listed as a hint, never merged.
   - It covers the events kept in memory, and needs the log-file source; with Loki the page only says so.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.

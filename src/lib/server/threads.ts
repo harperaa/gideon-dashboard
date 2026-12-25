@@ -5,10 +5,14 @@
 // only the sessions with new or evicted events are touched. It holds references to the
 // parsed events plus counters, never copies, and goes when the events go.
 //
-// Sessions:
-//   SSH, TELNET, FTP, TCP   the logged ID, the same for a whole connection
-//   HTTP, MCP, no ID        inferred: requests of one IP to one service, until none came for
-//                           GAP_MS (every request has an ID of its own)
+// Sessions, always of one IP and one service:
+//   any, with a SessionID   the events that share it (newer logs; see sessionIdOf)
+//   SSH, TELNET, FTP, TCP   the logged ID, the same for a whole connection. Their SessionID
+//                           equals it, so old and new events of a connection stay together
+//   HTTP, MCP, no ID        inferred by time: until no request came for GAP_MS (every
+//                           request has an ID of its own)
+//
+// A login and the shell session after it can be two sessions; loginLinks finds such pairs.
 //
 // Updates are synchronous, so concurrent requests can't run two of them: the first one
 // after a change brings the index up to date and the others find it done.
@@ -26,8 +30,8 @@ import {
   SWEEP_PATHS, SWEEP_WINDOW, type Rule, type SessionFacts, type Stage,
 } from "@/lib/threads/stages"
 import {
-  ATTACKER_SORT_TYPES, inferredId, parseInferredId, SESSION_SORT_TYPES, type AttackerRow, type LaneItem, type Mark, type ServiceRef, type SessionRow, type SharedValue,
-  type Step, type Thread, type ThreadFilter, type ThreadPage,
+  ATTACKER_SORT_TYPES, inferredId, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type LaneItem, type LoginLink, type Mark, type ServiceRef,
+  type SessionRow, type SharedValue, type Step, type Thread, type ThreadFilter, type ThreadPage,
 } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { derivedFromEvents, loadEvents } from "./events"
@@ -42,7 +46,8 @@ export const GAP_MINUTES = Number.isFinite(rawGap) && rawGap >= 1 && rawGap <= 1
 const GAP_MS = GAP_MINUTES * 60_000
 
 const REAL_IDS = new Set(["SSH", "TELNET", "FTP", "TCP"])
-const inferred = (e: GideonEvent) => !e.ID || !REAL_IDS.has(baseProtocol(e))
+/** What the events of a session have in common, within one IP and service; "" when only time tells. */
+const groupId = (e: GideonEvent): string => sessionIdOf(e) || (REAL_IDS.has(baseProtocol(e)) && e.ID) || ""
 const timeOf = (e: GideonEvent) => Date.parse(e.DateTime) || 0
 
 // ---- Counting the events of a session ----
@@ -67,8 +72,13 @@ interface Tally {
   /** Stages shown by single events. */
   eventMask: number
   paths: Paths | null
+  /** It has a login attempt; it was opened or got a command. For loginLinks. */
+  login: boolean
+  opened: boolean
 }
-const newTally = (): Tally => ({ start: 0, end: 0, events: 0, inputs: 0, commands: 0, credentials: 0, uploads: 0, canaries: 0, baitReads: 0, eventMask: 0, paths: null })
+const newTally = (): Tally => ({
+  start: 0, end: 0, events: 0, inputs: 0, commands: 0, credentials: 0, uploads: 0, canaries: 0, baitReads: 0, eventMask: 0, paths: null, login: false, opened: false,
+})
 
 function countPath(c: Tally, uri: string, at: number) {
   const p = (c.paths ??= { all: new Set(), recent: new Map(), burst: 0 })
@@ -99,6 +109,8 @@ function count(c: Tally, e: GideonEvent, at: number, mask: number) {
   if (isCommand(e)) c.commands++
   if (e.Command || artifactOf(e)) c.inputs++
   if (isCredential(e)) c.credentials++
+  if (e.Status === "Start" || e.Command) c.opened = true
+  else if (e.Status !== "End" && isCredential(e)) c.login = true
   if (isUpload(e)) c.uploads++
   if (baitTemplateOf(e)) c.baitReads++
   if (e.RequestURI && baseProtocol(e) === "HTTP") countPath(c, e.RequestURI, at)
@@ -110,7 +122,7 @@ const factsOf = (c: Tally, protocol: string): SessionFacts => ({ protocol, event
 
 interface Session extends Tally {
   attacker: Attacker
-  /** The logged ID; "" when inferred. */
+  /** See groupId; "" when inferred by time. */
   id: string
   service: string
   protocol: string
@@ -120,8 +132,8 @@ interface Session extends Tally {
   verdicts: GideonEvent[] | null
   /** It, or a file captured in it, was analysed. */
   judged: boolean
-  /** One of several services this IP connected to at once. */
-  scanning: boolean
+  /** Which of ATTACKER_RULES it is part of, a bit each. */
+  scans: number
   mask: number
   /** Built when first shown. */
   marks: Mark[] | null
@@ -130,7 +142,9 @@ interface Session extends Tally {
 interface Attacker {
   ip: string
   sessions: Session[]
-  /** Inferred sessions per service, in time order. */
+  /** Sessions with an ID, per service (laneKey), so that no ID can join two services. */
+  groups: Map<string, Map<string, Session>>
+  /** Sessions inferred by time per service, in time order. */
   lanes: Map<string, Session[]>
   totals: Totals
 }
@@ -138,8 +152,8 @@ interface Attacker {
 export interface ThreadIndex {
   events: GideonEvent[]
   attackers: Map<string, Attacker>
-  /** By logged ID; an ID that another IP also used is under `ip\0ID`. */
-  byId: Map<string, Session>
+  /** By logged ID, only for the protocols in REAL_IDS: gideon makes those, not the client. */
+  byId: Map<string, Session[]>
   /** Where each session analysis went. */
   attached: Map<GideonEvent, Session[]>
   /** Analyses of captured files, by SHA256. */
@@ -184,10 +198,7 @@ export function diffEvents(prev: GideonEvent[], next: GideonEvent[]): { added: G
 
 const laneKey = (e: GideonEvent) => `${baseProtocol(e)}\0${e.Description ?? ""}`
 
-function findById(idx: ThreadIndex, ip: string, id: string): Session | undefined {
-  const s = idx.byId.get(id)
-  return s?.attacker.ip === ip ? s : idx.byId.get(`${ip}\0${id}`)
-}
+const findById = (idx: ThreadIndex, ip: string, id: string): Session[] => idx.byId.get(id)?.filter((s) => s.attacker.ip === ip) ?? []
 
 /** One update of the index: collects what it touches, then recounts only that. */
 class Update {
@@ -238,19 +249,30 @@ class Update {
     if (!e.SourceIp) return // e.g. an operator's upload
     let a = this.idx.attackers.get(e.SourceIp)
     if (!a) {
-      a = { ip: e.SourceIp, sessions: [], lanes: new Map(), totals: sum([]) }
+      a = { ip: e.SourceIp, sessions: [], groups: new Map(), lanes: new Map(), totals: sum([]) }
       this.idx.attackers.set(e.SourceIp, a)
     }
-    if (inferred(e)) this.addToLane(a, laneKey(e), e)
-    else this.insert(findById(this.idx, a.ip, e.ID) ?? this.open(a, e, e.ID), e)
+    const id = groupId(e)
+    if (!id) this.addToLane(a, laneKey(e), e)
+    else this.insert(a.groups.get(laneKey(e))?.get(id) ?? this.open(a, e, id), e)
   }
 
   private open(a: Attacker, e: GideonEvent, id: string): Session {
     const s: Session = {
-      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, judged: false, scanning: false, mask: 0, marks: null, dead: false,
+      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, judged: false, scans: 0, mask: 0, marks: null, dead: false,
     }
     a.sessions.push(s)
-    if (id) this.idx.byId.set(this.idx.byId.has(id) ? `${a.ip}\0${id}` : id, s)
+    if (id) {
+      const key = serviceKey(s)
+      const group = a.groups.get(key)
+      if (group) group.set(id, s)
+      else a.groups.set(key, new Map([[id, s]]))
+      if (REAL_IDS.has(s.protocol)) {
+        const same = this.idx.byId.get(id)
+        if (same) same.push(s)
+        else this.idx.byId.set(id, [s])
+      }
+    }
     return s
   }
 
@@ -271,8 +293,6 @@ class Update {
   private recount(s: Session, log: GideonEvent[]) {
     Object.assign(s, newTally())
     s.log = log
-    s.service = log[0].Description ?? ""
-    s.protocol = baseProtocol(log[0])
     for (const e of log) count(s, e, timeOf(e), classifyEvent(e))
     this.touch(s)
   }
@@ -309,7 +329,14 @@ class Update {
     s.dead = true
     s.log = [] // an analysis may still point at it
     this.attackers.add(s.attacker)
-    for (const k of [s.id, `${s.attacker.ip}\0${s.id}`]) if (s.id && this.idx.byId.get(k) === s) this.idx.byId.delete(k)
+    if (!s.id) return
+    const { groups } = s.attacker
+    const group = groups.get(serviceKey(s))
+    group?.delete(s.id)
+    if (!group?.size) groups.delete(serviceKey(s))
+    const same = this.idx.byId.get(s.id)?.filter((x) => x !== s)
+    if (same?.length) this.idx.byId.set(s.id, same)
+    else this.idx.byId.delete(s.id)
   }
 
   private remove(removed: Set<GideonEvent>) {
@@ -335,13 +362,14 @@ class Update {
       const a = idx.attackers.get(e.SourceIp)
       if (!a) continue
       const at = timeOf(e)
-      const s = inferred(e) ? a.lanes.get(laneKey(e))?.find((x) => at >= x.start && at <= x.end) : findById(idx, a.ip, e.ID)
+      const id = groupId(e)
+      const s = id ? a.groups.get(laneKey(e))?.get(id) : a.lanes.get(laneKey(e))?.find((x) => at >= x.start && at <= x.end)
       if (s) hit.add(s)
     }
     const split = new Map<string, Attacker>()
     for (const s of hit) {
       const log = s.log.filter((e) => !removed.has(e))
-      const key = s.id ? "" : laneKey(s.log[0])
+      const key = serviceKey(s)
       if (!log.length) {
         this.kill(s)
         if (!s.id) this.dropFromLane(s, key)
@@ -366,9 +394,14 @@ class Update {
   private attach(e: GideonEvent) {
     const a = this.idx.attackers.get(e.SourceIp)
     const to = new Set<Session>()
-    for (const id of [e.ID, ...(analysisOf(e)?.relatedIds ?? [])]) {
-      const s = id ? (findById(this.idx, e.SourceIp, id) ?? (a && this.requests(a).get(id)) ?? this.idx.byId.get(id)) : undefined
-      if (s && !s.dead) to.add(s)
+    const ids = [e.ID, ...(analysisOf(e)?.relatedIds ?? [])]
+    for (const id of new Set([...ids, sessionIdOf(e)])) {
+      if (!id) continue
+      const logged = findById(this.idx, e.SourceIp, id)
+      const own = a && !logged.length ? (this.requests(a).get(id) ?? a.groups.get(laneKey(e))?.get(id)) : undefined
+      // Only an ID gideon made can point at the session of another IP.
+      const other = ids.includes(id) ? (this.idx.byId.get(id) ?? []) : []
+      for (const s of logged.length ? logged : own ? [own] : other) if (!s.dead) to.add(s)
     }
     for (const s of to) {
       if (s.verdicts?.includes(e)) continue
@@ -378,12 +411,12 @@ class Update {
     if (to.size) this.idx.attached.set(e, [...to])
   }
 
-  /** Inferred session per request ID; made once per update, and only for IPs with an analysis. */
+  /** Session per HTTP or MCP request ID; made once per update, and only for IPs with an analysis. */
   private requests(a: Attacker) {
     let ids = this.requestIds.get(a)
     if (!ids) {
       ids = new Map()
-      for (const lane of a.lanes.values()) for (const s of lane) for (const e of s.log) if (e.ID) ids.set(e.ID, s)
+      for (const s of a.sessions) if (!s.dead && !(s.id && REAL_IDS.has(s.protocol))) for (const e of s.log) if (e.ID) ids.set(e.ID, s)
       this.requestIds.set(a, ids)
     }
     return ids
@@ -408,34 +441,48 @@ function insertByTime(log: GideonEvent[], e: GideonEvent): GideonEvent[] {
   return [...log.slice(0, i), e, ...log.slice(i)]
 }
 
+/** The laneKey of all events of a session. */
 const serviceKey = (s: Session) => `${s.protocol}\0${s.service}`
 
-/** Marks the sessions that make up a scan across services; `sessions` in time order. */
-function markScans(sessions: Session[]) {
+/** The sessions that start within `window` of each other and have enough different keys between them; `sessions` in time order. */
+function together(sessions: readonly Session[], window: number, keysOf: (s: Session) => Iterable<string>, enough: (keys: number) => boolean): Set<Session> {
   const inWindow = new Map<string, number>()
-  const scanning = new Set<Session>()
+  const found = new Set<Session>()
   let from = 0
   let marked = 0
   for (let i = 0; i < sessions.length; i++) {
-    const s = sessions[i]
-    inWindow.set(serviceKey(s), (inWindow.get(serviceKey(s)) ?? 0) + 1)
-    while (s.start - sessions[from].start > SCAN_WINDOW) {
-      const k = serviceKey(sessions[from++])
-      const n = inWindow.get(k)! - 1
-      if (n) inWindow.set(k, n)
-      else inWindow.delete(k)
+    for (const k of keysOf(sessions[i])) inWindow.set(k, (inWindow.get(k) ?? 0) + 1)
+    while (sessions[i].start - sessions[from].start > window) {
+      for (const k of keysOf(sessions[from++])) {
+        const n = inWindow.get(k)! - 1
+        if (n) inWindow.set(k, n)
+        else inWindow.delete(k)
+      }
     }
-    if (ATTACKER_RULES.some((r) => r.test({ services: inWindow.size }))) {
-      for (marked = Math.max(marked, from); marked <= i; marked++) scanning.add(sessions[marked])
-    }
+    if (enough(inWindow.size)) for (marked = Math.max(marked, from); marked <= i; marked++) found.add(sessions[marked])
   }
+  return found
+}
+
+/** Marks the sessions that make up a scan between them; `sessions` in time order. */
+function markScans(sessions: Session[]) {
+  const short = sessions.filter((s) => s.paths && s.end - s.start <= SWEEP_WINDOW)
+  const services = new Set(sessions.map(serviceKey)).size
+  const found: [Set<Session>, number][] = []
+  ATTACKER_RULES.forEach((r, i) => {
+    // Only what could be enough at all is looked at in detail.
+    if (r.test({ services, paths: 0 })) found.push([together(sessions, SCAN_WINDOW, (s) => [serviceKey(s)], (n) => r.test({ services: n, paths: 0 })), 1 << i])
+    if (r.test({ services: 0, paths: short.length * ENUM_PATHS })) found.push([together(short, SWEEP_WINDOW, (s) => s.paths!.all, (n) => r.test({ services: 0, paths: n })), 1 << i])
+  })
   for (const s of sessions) {
-    if (s.scanning !== scanning.has(s)) s.marks = null
-    s.scanning = scanning.has(s)
+    let scans = 0
+    for (const [set, bit] of found) if (set.has(s)) scans |= bit
+    if (s.scans !== scans) s.marks = null
+    s.scans = scans
   }
 }
-const SCAN_MASK = ATTACKER_RULES.reduce((m, r) => m | stageBit(r.stage), 0)
-const maskOf = (s: Session) => s.mask | (s.scanning ? SCAN_MASK : 0) | (s.judged ? stageBit("verdict") : 0)
+const scanRules = (s: Session) => (s.scans ? ATTACKER_RULES.filter((_, i) => s.scans & (1 << i)) : [])
+const maskOf = (s: Session) => scanRules(s).reduce((m, r) => m | stageBit(r.stage), s.mask) | (s.judged ? stageBit("verdict") : 0)
 
 /** Totals over sessions of one attacker. */
 function sum(sessions: readonly Session[]): Totals {
@@ -528,7 +575,9 @@ function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | n
 /** The filters on how far a row got. */
 const reached = (f: ThreadFilter) => {
   const rank = f.stage ? STAGES.indexOf(f.stage) : 0
-  return (mask: number) => stageRank(mask) >= rank && (!f.upload || !!(mask & stageBit("upload"))) && (!f.canary || !!(mask & stageBit("canary")))
+  // A logged stage can call an event with a file something else, so what was counted is asked too.
+  return (mask: number, t: Pick<Totals, "uploads" | "canaries">) =>
+    stageRank(mask) >= rank && (!f.upload || t.uploads > 0 || !!(mask & stageBit("upload"))) && (!f.canary || t.canaries > 0 || !!(mask & stageBit("canary")))
 }
 
 const sessionTotals = (s: Session): Totals => ({
@@ -576,7 +625,7 @@ export async function listAttackers(f: ThreadFilter, o: PageOptions): Promise<Th
   const [{ idx, source }, geo, qIps] = await Promise.all([loadThreads(), loadGeo(), searchGeoIps(f.q)])
   const rows = view(idx, `a\0${JSON.stringify([f, o.sort])}`, () => {
     const ok = reached(f)
-    const all = select(idx, f, qIps).filter((m) => ok(m.totals.mask)).sort((a, b) => b.totals.end - a.totals.end)
+    const all = select(idx, f, qIps).filter((m) => ok(m.totals.mask, m.totals)).sort((a, b) => b.totals.end - a.totals.end)
     const { key, dir } = o.sort
     const value = ({ totals: t, attacker }: Match) => sortValue(key, t, key === "score" ? interest(t) : 0, attacker.ip)
     return sortRows(all, value, ATTACKER_SORT_TYPES[key as keyof typeof ATTACKER_SORT_TYPES], dir)
@@ -593,7 +642,7 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
   const rows = view(idx, `s\0${JSON.stringify([f, o.sort])}`, () => {
     const ok = reached(f)
-    const all = select(idx, f, qIps).flatMap((m) => m.sessions).filter((s) => ok(maskOf(s)))
+    const all = select(idx, f, qIps).flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s))
     all.sort((a, b) => b.end - a.end)
     const { key, dir } = o.sort
     const value = (s: Session) => {
@@ -611,20 +660,24 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
   }
 }
 
-const idOf = (s: Session) => s.id || inferredId(s.log[0], s.attacker.ip)
+/** The logged ID when it finds all events of the session, else one that names an event (see inferredId). */
+const idOf = (s: Session) => (s.id && s.id === s.log[0].ID && REAL_IDS.has(s.protocol) ? s.id : inferredId(s.log[0], s.attacker.ip))
 
 function sessionById(idx: ThreadIndex, ip: string, id: string): Session | undefined {
   const ref = parseInferredId(id)
-  if (!ref) return findById(idx, ip, id)
+  if (!ref) return findById(idx, ip, id)[0]
   const a = idx.attackers.get(ref.ip)
-  return a?.sessions.find((s) => !s.id && s.log.some((e) => (e.ID ? e.ID === ref.event : `@${e.DateTime}` === ref.event)))
+  return a?.sessions.find((s) => s.log.some((e) => (e.ID ? e.ID === ref.event : `@${e.DateTime}` === ref.event)))
 }
 
-/** The events of an inferred session, oldest first, and its analyses; null when it is not in the log (any more). */
-export async function inferredSession(id: string): Promise<{ events: readonly GideonEvent[]; analyses: readonly GideonEvent[] } | null> {
+/**
+ * The events of a session with an inferred ID, oldest first, its analyses and its SessionID
+ * ("" when put together by time); null when it is not in the log (any more).
+ */
+export async function inferredSession(id: string): Promise<{ events: readonly GideonEvent[]; analyses: readonly GideonEvent[]; sessionId: string } | null> {
   const { idx } = await loadThreads()
   const s = sessionById(idx, "", id)
-  return s ? { events: s.log, analyses: s.verdicts ?? [] } : null
+  return s ? { events: s.log, analyses: s.verdicts ?? [], sessionId: s.id } : null
 }
 
 // ---- One attacker ----
@@ -642,7 +695,7 @@ function replay(s: Session, onMark: (rule: Rule, e: GideonEvent) => void) {
   const waiting = SESSION_RULES.filter((r) => r.test(factsOf(s, s.protocol)))
   const c = newTally()
   s.log.forEach((e, i) => {
-    if (i === 0 && s.scanning) for (const r of ATTACKER_RULES) onMark(r, e)
+    if (i === 0) for (const r of scanRules(s)) onMark(r, e)
     count(c, e, timeOf(e), 0)
     const facts = factsOf(c, s.protocol)
     for (let k = waiting.length - 1; k >= 0; k--) if (waiting[k].test(facts)) onMark(waiting.splice(k, 1)[0], e)
@@ -714,13 +767,64 @@ function histogram(sessions: readonly Session[], start: number, end: number): Th
   return { start, bucket, counts }
 }
 
+// ---- Login → shell ----
+
+const SHELLS = new Set(["SSH", "TELNET"])
+/** A shell belongs to a login that ended at most this long before it started. */
+export const LOGIN_WINDOW = 60_000
+/** Logins tried per shell, newest first: someone can make thousands within the window. */
+const MAX_TRIED = 200
+const MAX_LINKS = 50
+
+type Pair = { login: Session; shell: Session; user: string }
+
+/**
+ * SSH and Telnet sessions that were only a login, each with the shell session on the same
+ * service that followed it within LOGIN_WINDOW, for the sessions of one IP. Of several
+ * logins the last one counts, unless it was for another user; each is used once. A shell
+ * session with a login of its own needs none.
+ */
+function loginLinks(sessions: readonly Session[]): Pair[] {
+  const services = new Map<string, { logins: Session[]; shells: Session[] }>()
+  for (const s of sessions) {
+    if (!SHELLS.has(s.protocol) || s.login === s.opened) continue
+    const key = serviceKey(s)
+    let of = services.get(key)
+    if (!of) services.set(key, (of = { logins: [], shells: [] }))
+    ;(s.login ? of.logins : of.shells).push(s)
+  }
+  const byId = (a: Session, b: Session) => (a.id < b.id ? -1 : 1) // the same order however the index was updated
+  const pairs: Pair[] = []
+  for (const { logins, shells } of services.values()) {
+    if (!logins.length || !shells.length) continue
+    logins.sort((a, b) => a.end - b.end || byId(a, b))
+    shells.sort((a, b) => a.start - b.start || byId(a, b))
+    const used = new Set<Session>()
+    let after = 0 // the first login that ended after this shell started
+    for (const shell of shells) {
+      while (after < logins.length && logins[after].end <= shell.start) after++
+      const user = shell.log.find((e) => e.User)?.User ?? ""
+      for (let i = after - 1; i >= Math.max(0, after - MAX_TRIED) && shell.start - logins[i].end <= LOGIN_WINDOW; i--) {
+        const login = logins[i]
+        if (used.has(login)) continue
+        const tried = login.log.findLast((e) => e.User)?.User ?? ""
+        if (user && tried && user !== tried) continue
+        used.add(login)
+        pairs.push({ login, shell, user: user || tried })
+        break
+      }
+    }
+  }
+  return pairs.sort((a, b) => b.shell.start - a.shell.start || byId(a.shell, b.shell))
+}
+
 /** One attacker's thread. `from` / `to` zoom the lanes in; the totals and histogram stay whole. */
 export async function attackerThread(f: ThreadFilter & { ip: string }): Promise<Thread> {
   const [{ idx, source }, geo, qIps] = await Promise.all([loadThreads(), loadGeo(), searchGeoIps(f.q)])
   return view(idx, `t\0${JSON.stringify(f)}`, (): Thread => {
     const [m] = select(idx, { ...f, from: undefined, to: undefined }, qIps)
     const base = { source, gapMinutes: GAP_MINUTES, ip: f.ip, geo: geo?.get(f.ip) ?? null, enrichment: idx.enrichment.get(f.ip)?.Enrichment ?? null }
-    if (!m) return { ...base, totals: null, score: 0, serviceList: [], from: 0, to: 0, lanes: [], moreLanes: 0, histogram: null }
+    if (!m) return { ...base, totals: null, score: 0, serviceList: [], from: 0, to: 0, lanes: [], moreLanes: 0, links: [], moreLinks: 0, histogram: null }
     // A little room on both sides, and at least a minute.
     const pad = Math.max(30_000, (m.totals.end - m.totals.start) * 0.01)
     const from = Math.max(f.from ?? 0, m.totals.start - pad)
@@ -736,8 +840,15 @@ export async function attackerThread(f: ThreadFilter & { ip: string }): Promise<
       const shown = all.filter((s) => s.end >= from && s.start <= to)
       return { service: serviceRef(all[0]), sessions: shown.length, ...laneItems(idx, shown, to - from) }
     })
+    // Found among all sessions, so a filter can't pair a shell with another login.
+    const selected = new Set(m.sessions)
+    const links = loginLinks(m.attacker.sessions).filter(({ login, shell }) => (selected.has(login) || selected.has(shell)) && shell.start >= from && login.end <= to)
     return {
       ...base, totals: m.totals, score: interest(m.totals), serviceList: serviceList(m.sessions, MAX_LANES), from, to, lanes,
+      links: links.slice(0, MAX_LINKS).map(({ login, shell, user }): LoginLink => ({
+        service: serviceRef(shell), user, login: { id: idOf(login), at: login.end }, shell: { id: idOf(shell), at: shell.start },
+      })),
+      moreLinks: Math.max(0, links.length - MAX_LINKS),
       moreLanes: Math.max(0, byService.size - MAX_LANES), histogram: histogram(m.sessions, m.totals.start, m.totals.end),
     }
   })
@@ -768,7 +879,8 @@ export async function threadSteps(
     return out
       .filter(({ e, rules }) => {
         const at = timeOf(e)
-        return at >= from && at < to && (!only.stage || rules.some((r) => r.stage === only.stage))
+        // An event with a file is always among the uploads, whatever stage the log names.
+        return at >= from && at < to && (!only.stage || rules.some((r) => r.stage === only.stage) || (only.stage === "upload" && !isAnnotation(e) && isUpload(e)))
       })
       .sort((a, b) => timeOf(a.e) - timeOf(b.e))
   })

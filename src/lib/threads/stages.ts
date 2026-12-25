@@ -8,6 +8,10 @@
 //   session   the events of a session so far (SessionFacts)
 //   attacker  all sessions of one source IP (AttackerFacts)
 //
+// Newer logs can name the stage of an event (`Stage`). One of the values in LOGGED_STAGES
+// then replaces the event rules for that event; anything else is ignored. Session and
+// attacker rules still apply: they are about several events together.
+//
 // gideon's log has no HTTP status codes, so a sweep for missing pages can't be told by its
 // 404s: it is recognised by many different paths in a short time instead.
 //
@@ -156,6 +160,14 @@ const isMcpCall = (e: GideonEvent) => baseProtocol(e) === "MCP" && /tool call/i.
 export const isDownload = (e: GideonEvent) => !isAnnotation(e) && (ftpVerb(e) === "RETR" || e.Handler === "sensitive-download" || baitTemplateOf(e) !== "")
 export const isUpload = (e: GideonEvent) => artifactOf(e) !== null || (!isAnnotation(e) && artifactUrls(e).length > 0)
 
+/** The values of `Stage` gideon logs, and the stage each one is here. */
+export const LOGGED_STAGES: ReadonlyMap<unknown, Stage> = new Map<unknown, Stage>([
+  ["connect", "connect"], ["scan", "scan"], ["enumeration", "enumerate"], ["credential", "credentials"],
+  ["command", "execute"], ["download", "download"], ["upload", "upload"], ["canary", "canary"],
+])
+/** The stage gideon logged for the event, if it is a known one. */
+export const loggedStage = (e: Pick<GideonEvent, "Stage">): Stage | undefined => LOGGED_STAGES.get(e.Stage)
+
 // ---- The rules ----
 
 /** Counted while the events of a session are read, oldest first. */
@@ -173,6 +185,8 @@ export interface SessionFacts {
 export interface AttackerFacts {
   /** Different services connected to within SCAN_WINDOW. */
   services: number
+  /** Different HTTP paths requested within SWEEP_WINDOW in short sessions of their own. */
+  paths: number
 }
 
 interface RuleBase {
@@ -186,11 +200,20 @@ export type SessionRule = RuleBase & { scope: "session"; test: (f: SessionFacts)
 export type AttackerRule = RuleBase & { scope: "attacker"; test: (f: AttackerFacts) => boolean }
 export type Rule = EventRule | SessionRule | AttackerRule
 
+/** One rule per logged stage. On an event with one of them, no other event rule is tried. */
+const LOGGED_RULES = [...LOGGED_STAGES].map(([value, stage]): EventRule => (
+  { id: `logged-${value}`, stage, scope: "event", about: "日志中注明了此阶段", test: (e) => e.Stage === value }
+))
+
 export const RULES: readonly Rule[] = [
+  ...LOGGED_RULES,
+
   { id: "first-event", stage: "connect", scope: "session", about: "会话的第一个事件", test: () => true },
 
   { id: "many-services", stage: "scan", scope: "attacker", about: "5 分钟内连接 3 个或更多服务", test: (f) => f.services >= SCAN_SERVICES },
   { id: "path-sweep", stage: "scan", scope: "session", about: "1 分钟内请求 10 个或更多不同路径", test: (f) => f.burst >= SWEEP_PATHS },
+  // A client that keeps no cookie gets a new session ID with every connection.
+  { id: "path-sweep-sessions", stage: "scan", scope: "attacker", about: "1 分钟内在多个短会话中请求 10 个或更多不同路径", test: (f) => f.paths >= SWEEP_PATHS },
   { id: "banner-only", stage: "scan", scope: "session", about: "TCP 连接没有发送任何内容", test: (f) => f.protocol === "TCP" && f.events > 0 && f.inputs === 0 },
   { id: "wrong-protocol", stage: "scan", scope: "event", about: "向 TCP 服务发送二进制数据或其他协议的握手", test: (e) => isTcp(e) && NOT_TEXT.test(text(e.Command)) },
   { id: "scanner-client", stage: "scan", scope: "event", about: "客户端标识为已知扫描工具", test: (e) => SCANNER.test(text(e.UserAgent)) || SCANNER.test(text(e.Client)) },
@@ -223,21 +246,22 @@ export const RULES: readonly Rule[] = [
 ]
 
 const byScope = <S extends Rule["scope"]>(scope: S) => RULES.filter((r): r is Extract<Rule, { scope: S }> => r.scope === scope)
-const EVENT_RULES = byScope("event")
-/** The two rules for what gideon adds; its other fields repeat the event it is about. */
+const EVENT_RULES = byScope("event").filter((r) => !LOGGED_RULES.includes(r))
+/** The two rules for what gideon adds; its other fields, `Stage` too, repeat the event it is about. */
 const ADDED_RULES = EVENT_RULES.filter((r) => r.stage === "canary" || r.stage === "verdict")
 export const SESSION_RULES = byScope("session")
 export const ATTACKER_RULES = byScope("attacker")
 
+/** The rules to try on an event. */
+const rulesFor = (e: GideonEvent) => (isAnnotation(e) ? ADDED_RULES : loggedStage(e) ? LOGGED_RULES : EVENT_RULES)
+
 /** The event rules that match, in stage order. */
-export function eventRules(e: GideonEvent): EventRule[] {
-  return (isAnnotation(e) ? ADDED_RULES : EVENT_RULES).filter((r) => r.test(e))
-}
+export const eventRules = (e: GideonEvent): EventRule[] => rulesFor(e).filter((r) => r.test(e))
 
 /** The stages one event shows on its own, as a mask. */
 export function classifyEvent(e: GideonEvent): number {
   let mask = 0
-  for (const r of isAnnotation(e) ? ADDED_RULES : EVENT_RULES) if (!(mask & stageBit(r.stage)) && r.test(e)) mask |= stageBit(r.stage)
+  for (const r of rulesFor(e)) if (!(mask & stageBit(r.stage)) && r.test(e)) mask |= stageBit(r.stage)
   return mask
 }
 

@@ -108,23 +108,23 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     start: ordered[0].DateTime,
     end: ordered[ordered.length - 1].DateTime,
     events: ordered,
-    ...(found.analyses && { inferred: true, analyses: found.analyses }),
+    ...(found.analyses && { inferred: true, sessionId: found.sessionId || undefined, analyses: found.analyses }),
   }
 }
 
 /** Events shown of one session (its newest). */
 const MAX_SESSION_EVENTS = 2000
-type Found = { events: GideonEvent[]; analyses?: GideonEvent[] }
+type Found = { events: GideonEvent[]; analyses?: GideonEvent[]; sessionId?: string }
 
 async function loggedEvents(id: string, q?: string): Promise<Found> {
   const { events } = await collectEvents({ fields: { session: id }, q: q || undefined }, "all", MAX_SESSION_EVENTS)
   return { events: events.reverse() }
 }
 
-/** HTTP and MCP requests put together by time (see ./threads). With Loki there are none. */
+/** HTTP and MCP requests put together by SessionID or time (see ./threads). With Loki there are none. */
 async function inferredEvents(id: string, q?: string): Promise<Found> {
   const [s, ips] = await Promise.all([LOKI_URL ? null : inferredSession(id), searchGeoIps(q)])
   if (!s) return { events: [] }
   const events = q ? s.events.filter(searchMatcher(q, ips)) : s.events
-  return { events: events.slice(-MAX_SESSION_EVENTS), analyses: [...s.analyses] }
+  return { events: events.slice(-MAX_SESSION_EVENTS), analyses: [...s.analyses], sessionId: s.sessionId }
 }

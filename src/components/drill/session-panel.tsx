@@ -58,7 +58,7 @@ export function SessionPanel({ id }: { id: string }) {
 
   const start = Date.parse(data.start)
   const commands = data.events.filter((e) => e.Command).length
-  // An inferred session has no ID to filter by: its IP, service and time instead.
+  // The events of an inferred session have no common ID to filter by: its IP, service and time instead.
   const events = eventsHref(data.inferred ? { ip: data.ip, service: data.service, from: start, to: Date.parse(data.end) + 1000, range: "all" } : { session: data.id, range: "all" })
   return (
     <div className="divide-y">
@@ -81,7 +81,11 @@ export function SessionPanel({ id }: { id: string }) {
             {t("在事件日志中查看")} <ArrowUpRightIcon />
           </Button>
         </div>
-        {data.inferred && <p className="text-xs text-muted-foreground">{t("按时间推断：此协议的日志没有会话 ID")}</p>}
+        {data.inferred && (
+          <p className="text-xs break-all text-muted-foreground">
+            {data.sessionId ? <>{t("会话 ID")}: <span className="font-mono"><Printable text={data.sessionId} /></span></> : t("按时间推断：日志中没有会话 ID")}
+          </p>
+        )}
         <GeoLine geo={data.geo} />
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Fact label={t("用户名")} value={data.user || "—"} mono />

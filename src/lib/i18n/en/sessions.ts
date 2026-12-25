@@ -21,7 +21,7 @@ const d: Record<string, string> = {
   "{n} 个会话": "{n} session(s)",
   "{n} 个攻击者": "{n} attacker(s)",
   "推断": "inferred",
-  "按时间推断：此协议的日志没有会话 ID": "Put together by time: the log has no session ID for this protocol",
+  "按时间推断：日志中没有会话 ID": "Put together by time: the log has no session ID for it",
   "仅在使用日志文件数据源时可用": "Available with the log-file source",
   "此页面需要完整的日志来把事件归入会话。当前数据源是 Loki；请改用 GIDEON_LOG_FILE。事件日志页面仍可使用。":
     "This page needs the whole log to group events into sessions. The current source is Loki; use GIDEON_LOG_FILE instead. The Event Log page still works.",
@@ -39,10 +39,12 @@ const d: Record<string, string> = {
   "触发诱饵令牌": "Canary triggered",
   "分析结论": "Analyst verdict",
 
+  "日志中注明了此阶段": "The log names this stage for the event",
   "会话的第一个事件": "First event of a session",
   "5 分钟内连接 3 个或更多服务": "3 or more services within 5 minutes",
   "1 分钟内请求 10 个或更多不同路径": "10 or more different paths within a minute",
-  "TCP 连接没有发送任何内容": "A TCP connection that sent nothing",
+  "1 分钟内在多个短会话中请求 10 个或更多不同路径": "10 or more different paths within a minute, over several short sessions",
+  "TCP 连接没有发送任何内容":"A TCP connection that sent nothing",
   "向 TCP 服务发送二进制数据或其他协议的握手": "Binary data or another protocol's handshake sent to a TCP service",
   "客户端标识为已知扫描工具": "The client names itself as a known scanner",
   "要求 FTP 服务器连接其他地址": "FTP server asked to connect to another address",
@@ -88,8 +90,14 @@ const d: Record<string, string> = {
   "缩放时间范围": "Zoom to a time range",
   "指向或聚焦会话条和标记查看详情，点击打开会话回放": "Point at or focus a bar or marker for details; click to open the session replay",
   "还有 {n} 个服务未显示，请按服务筛选": "{n} more service(s) not shown; filter by service to see them",
-  "HTTP 和 MCP 的每个请求都有自己的 ID，因此其会话按时间推断：{n} 分钟内没有请求即结束。":
-    "Every HTTP and MCP request has an ID of its own, so their sessions are inferred: one ends when no request came for {n} minutes.",
+  "没有会话 ID 的 HTTP 和 MCP 请求按时间归为会话：{n} 分钟内没有请求即结束。":
+    "HTTP and MCP requests without a session ID are grouped by time: a session ends when no request came for {n} minutes.",
+  "会话 ID": "Session ID",
+  "登录": "Login",
+  "登录 → shell": "Login → shell",
+  "同一 IP 在同一服务上登录后一分钟内开始的 shell 会话。按时间关联，两个会话不会合并。":
+    "Shell sessions that started within a minute of a login by the same IP on the same service. Linked by time; the two sessions stay separate.",
+  "还有 {n} 个较早的未显示，请放大时间线查看": "{n} earlier one(s) not shown; zoom in on the timeline to see them",
   "所选范围和筛选条件下没有事件": "no events in the selected range and filters",
   "所选时间内的会话": "Sessions in the selected time",
   "逐步事件": "Step by step",

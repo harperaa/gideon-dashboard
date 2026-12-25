@@ -31,15 +31,22 @@ export function syntheticLine(i: number, at: number): string {
   return JSON.stringify({ event, level: "info", msg: "New Event", status: event.Status, time })
 }
 
+/** The most sessions a log can make: HTTP requests that each have a SessionID of their own, half of them from one IP. */
+export function manySessionsLine(i: number, at: number): string {
+  const line = JSON.parse(syntheticLine(i * 20 + 19, at))
+  Object.assign(line.event, { ID: `synthetic-${i}`, SessionID: i.toString(16).padStart(16, "0"), Stage: "" }, i % 2 ? {} : { SourceIp: "192.0.2.1" })
+  return JSON.stringify(line)
+}
+
 /** At least `bytes` of log ending at `now`, spread evenly over `days`. Returns its size and line count. */
-export async function writeSyntheticLog(file: string, bytes: number, { days = 5, now = Date.now() } = {}) {
+export async function writeSyntheticLog(file: string, bytes: number, { days = 5, now = Date.now(), line = syntheticLine } = {}) {
   await fs.mkdir(path.dirname(file), { recursive: true })
-  const lines = Math.ceil(bytes / (syntheticLine(0, now).length + 1)) + 1
+  const lines = Math.ceil(bytes / (line(0, now).length + 1)) + 1
   const out = createWriteStream(file)
   const BATCH = 500
   for (let i = 0; i < lines; i += BATCH) {
     let chunk = ""
-    for (let j = i; j < Math.min(lines, i + BATCH); j++) chunk += syntheticLine(j, now - Math.floor(((lines - 1 - j) / lines) * days * DAY)) + "\n"
+    for (let j = i; j < Math.min(lines, i + BATCH); j++) chunk += line(j, now - Math.floor(((lines - 1 - j) / lines) * days * DAY)) + "\n"
     if (!out.write(chunk)) await once(out, "drain")
   }
   out.end()
