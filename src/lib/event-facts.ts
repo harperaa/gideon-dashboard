@@ -7,8 +7,8 @@ export function isCredential(e: GideonEvent): boolean {
   if (artifactOf(e)) return false
   if (e.Password) return true
   if (!e.User || e.Command || e.Protocol === "HTTP") return false
-  // Every FTP event after USER repeats the user name; only the login attempt is a credential.
-  return e.Protocol !== "FTP" || e.Status === "Stateless"
+  // The start of a shell and every FTP event after USER repeat the user name; only the login attempt is a credential.
+  return e.Status === "Stateless"
 }
 export const isCommand = (e: GideonEvent) => !!(e.Command && e.Protocol !== "HTTP")
 /** An event of an interactive session, as the stats count sessions. */

@@ -181,6 +181,12 @@ describe("FTP facts", () => {
     expect(isCredential(file(f, { SHA256: sha("a") }))).toBe(false)
   })
 
+  it.each(["SSH", "TELNET"])("counts a %s login once, not again when its shell starts", (Protocol) => {
+    const e = { Protocol, User: "root", Password: "", Command: "" }
+    expect(isCredential(ev({ ...e, Status: "Stateless" }))).toBe(true)
+    for (const Status of ["Start", "Interaction", "End"]) expect(isCredential(ev({ ...e, Status }))).toBe(false)
+  })
+
   it("summarises a captured file by type, size and hash", () => {
     expect(eventSummary(file({ User: "ftp" }, { SHA256: sha("a"), Size: 2048 }))).toBe(`text/plain · 2.0 KB · ${sha("a")}`)
   })

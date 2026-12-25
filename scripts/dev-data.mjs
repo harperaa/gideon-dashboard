@@ -694,7 +694,7 @@ function mcpVisit(a, t) {
     t += int(300, 4000)
     emit(a, t, SERVICES.mcp, {
       Status: "Stateless",
-      Msg: call.method === "tools/call" ? "New MCP tool call" : "New MCP request",
+      Msg: call.method === "tools/call" ? "New MCP tool invocation" : "New MCP request",
       Command: call.tool || call.method,
       Body: JSON.stringify({ jsonrpc: "2.0", id: int(1, 99), method: call.method, params: call.params }),
       UserAgent: "probe-client/0.3",
@@ -1024,7 +1024,7 @@ const RULES = [
   },
   {
     id: "rule-mcp", name: "MCP tool invoked", enabled: true, severity: "warning",
-    conditions: [{ field: "Protocol", op: "eq", value: "MCP" }, { field: "Msg", op: "eq", value: "New MCP tool call" }],
+    conditions: [{ field: "Protocol", op: "eq", value: "MCP" }, { field: "Msg", op: "eq", value: "New MCP tool invocation" }],
     window: "1h", thresholdOp: "gte", threshold: 1, groupBy: null, intervalSeconds: 300, cooldownMinutes: 120, channels: [],
   },
 ]
@@ -1033,7 +1033,7 @@ const matchers = {
   "rule-login": (e) => /^(SSH|TELNET)$/.test(e.Protocol) && e.Status === "Start",
   "rule-brute": (e) => e.Protocol === "SSH" && e.Password !== "",
   "rule-secrets": (e) => /\.(env|git|aws)/.test(e.RequestURI),
-  "rule-mcp": (e) => e.Protocol === "MCP" && e.Msg === "New MCP tool call",
+  "rule-mcp": (e) => e.Protocol === "MCP" && e.Msg === "New MCP tool invocation",
 }
 const history = []
 for (const rule of RULES) {
