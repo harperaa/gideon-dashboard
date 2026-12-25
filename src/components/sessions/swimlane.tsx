@@ -94,7 +94,8 @@ export function Swimlane({ thread, onSession, onMark, onZoom }: {
 
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto">
+      {/* Isolated, so that the sticky lane names stay below the page header. */}
+      <div className="isolate overflow-x-auto">
         <div className="grid min-w-3xl grid-cols-[8rem_minmax(0,1fr)] sm:grid-cols-[11rem_minmax(0,1fr)]">
           <div className="border-b" />
           <div ref={ref} className="relative h-6 border-b text-[10px] tabular-nums text-muted-foreground" aria-hidden>
