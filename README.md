@@ -102,6 +102,15 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
+### Help
+
+- **Documentation** (`/docs`, bottom of the sidebar): how to use the dashboard, in both languages and without loading anything from outside.
+  - Concepts with diagrams: how data flows, the stages of an attack, and how events are grouped into sessions and attackers.
+  - A searchable glossary of every label in the UI, with where it appears and why it matters. Each term has a link, such as `/docs#term-sha256`.
+  - Walkthroughs: triage the sessions, follow one attacker, read an artifact, decide what to detonate.
+  - "Ask about this page", when the operator chat is set up (see below).
+  - The content is data in `src/lib/docs`. A test fails when a label in the UI has no glossary entry: add it to the `labels` of an entry, or to `tests/docs-not-terms.ts` when there is nothing to explain.
+
 ## Screenshots
 
 | Events | Services |
@@ -165,6 +174,7 @@ It is shown as plain text, at most 500 strings of 256 characters each and 100 in
 
 - The browser only talks to the dashboard's `/api/analyst/ask`, behind the dashboard's own auth. The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
 - Cross-site requests are refused. Each client can ask 6 questions per minute, all clients together 20.
+- The Documentation page asks through `/api/docs/ask`, which shares that limit. It accepts only a question of up to 800 bytes. The server adds fixed instructions and the matching parts of the docs, and names no session or file, so gideon adds no captured data. An answer over 2,400 characters is cut; the token limit is gideon's own `core.analyst.maxResponseTokens`.
 - Answers are shown as plain text. They are written by a language model that read attacker input, so treat them with care.
 - Stored files also get a "Re-run analysis" button. After a confirmation, it asks gideon to analyse the file again (`POST /analyst/artifacts/<sha256>/reanalyze` on the same address, with the same token). The analysis model gets the file's static report, not the file. `gideon analyze` has to be running. The open panel looks for the new result for 2 minutes; gideon logs nothing when an analysis fails, so after that it says there is no new result yet. Each client can do this 3 times per minute, all clients together 6. A gideon version without this endpoint is reported as such.
 - For local development, `/api/dev/mock-analyst/<ok|limited|busy|unavailable>` gives canned answers under `next dev` with `DASHBOARD_DEV_MOCK_ANALYST=1` (404 otherwise). For re-runs, `ok` accepts the file, `running` says it is being analysed already, `limited` and `busy` refuse it, `unavailable` has no worker, and `old` acts as a gideon without the endpoint; nothing is analysed.
