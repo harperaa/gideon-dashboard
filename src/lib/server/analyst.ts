@@ -97,6 +97,16 @@ async function callAnalyst({ url, token, label }: Endpoint, payload: unknown, lo
   }
 }
 
+/** The codes gideon gives with a 502 or 503 (`{"error": …}`). Older versions send other text. */
+const ASK_CODES: Record<string, AskErrorCode> = {
+  model_unavailable: "model_unavailable",
+  model_timeout: "model_timeout",
+  model_rate_limited: "model_rate_limited",
+  model_empty_reply: "model_bad_reply",
+  model_reply_too_large: "model_bad_reply",
+  analysis_unavailable: "analysis_unavailable",
+}
+
 export async function askAnalyst(ask: AskRequest, opts: CallOptions = {}): Promise<AskResult> {
   const cfg = opts.config === undefined ? analystConfig() : opts.config
   const log = opts.log ?? ((m: string) => console.log(m))
@@ -119,8 +129,13 @@ export async function askAnalyst(ask: AskRequest, opts: CallOptions = {}): Promi
     const text = (v: unknown) => (typeof v === "string" ? v : "")
     return { ok: true, answer: { answer: body.answer, provider: text(body.provider), model: text(body.model) } }
   }
-  // The status only: an upstream error text is neither logged nor passed on.
-  log(`analyst: ${label} answered ${status}`)
+  const upstream = (status === 502 || status === 503) && typeof body?.error === "string" && Object.hasOwn(ASK_CODES, body.error) ? body.error : null
+  // The status and a known code only: any other upstream text is neither logged nor passed on.
+  log(`analyst: ${label} answered ${status}${upstream ? ` (${upstream})` : ""}`)
+  if (upstream) {
+    const code = ASK_CODES[upstream]
+    return { ok: false, code, ...(code === "model_rate_limited" ? { retryAfterMs: parseRetryAfter(retryAfter) } : {}) }
+  }
   switch (status) {
     case 400:
       return { ok: false, code: "invalid" }

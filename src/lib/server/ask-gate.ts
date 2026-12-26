@@ -20,6 +20,7 @@ const allow = clientLimiter(6, 20)
 const STATUS: Record<AskErrorCode, number> = {
   off: 404, invalid: 400, too_large: 413, rate_limited: 429, busy: 503, unauthorized: 502,
   misconfigured: 502, not_found: 404, model_failed: 502, unreachable: 502, timeout: 504,
+  model_unavailable: 502, model_timeout: 504, model_rate_limited: 503, model_bad_reply: 502, analysis_unavailable: 503,
 }
 
 export function askFailure(code: AskErrorCode, retryAfterMs?: number | null) {

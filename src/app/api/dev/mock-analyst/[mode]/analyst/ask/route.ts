@@ -12,13 +12,17 @@ import { QUESTION_MARK } from "@/lib/docs/ask"
  *   ok           an answer with markup, a URL and a control character in it (must show as text)
  *   limited      429 with Retry-After: 60
  *   busy         503 with Retry-After: 5
- *   unavailable  502, as when the model can't be reached
+ *   unavailable  502 with a text instead of a code, as from an older gideon
+ *   model_unavailable, model_timeout, model_rate_limited (with Retry-After: 30),
+ *   model_empty_reply, model_reply_too_large   502 with that code
+ *   analysis_unavailable   503 with that code
  *   running, old as ok here; they are about analysing a file again (see artifacts/[sha256]/reanalyze)
  * A question from the docs page (/api/docs/ask) is answered with the names of its excerpts.
  * The token must equal GIDEON_ANALYST_TOKEN (Bearer header only), else 401. A session or
  * file ID starting with "0" is "not found".
  */
 const enabled = () => process.env.NODE_ENV === "development" && process.env.DASHBOARD_DEV_MOCK_ANALYST === "1"
+const MODEL_CODES = ["model_unavailable", "model_timeout", "model_rate_limited", "model_empty_reply", "model_reply_too_large"]
 const fail = (error: string, status: number, retryAfter?: string) =>
   NextResponse.json({ error }, { status, headers: retryAfter ? { "Retry-After": retryAfter } : {} })
 
@@ -30,6 +34,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ mod
   if (mode === "limited") return fail("too many questions", 429, "60")
   if (mode === "busy") return fail("busy", 503, "5")
   if (mode === "unavailable") return fail("model unavailable", 502)
+  if (MODEL_CODES.includes(mode)) return fail(mode, 502, mode === "model_rate_limited" ? "30" : undefined)
+  if (mode === "analysis_unavailable") return fail(mode, 503)
   if (!["ok", "running", "old"].includes(mode)) return fail("not found", 404)
   const { question, sessionId, sha256 } = (await req.json().catch(() => ({}))) as Record<string, unknown>
   if (typeof question !== "string" || !question.trim()) return fail("question is required", 400)

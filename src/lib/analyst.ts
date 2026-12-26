@@ -35,6 +35,11 @@ export const ASK_ERRORS = {
   misconfigured: "分析员地址配置有误，请检查 GIDEON_ANALYST_URL",
   not_found: "分析员没有此会话或文件的记录（可能已过期或尚未分析）",
   model_failed: "模型不可用或回答无效",
+  model_unavailable: "目前无法连接模型服务，请稍后再试",
+  model_timeout: "模型响应时间过长，请缩短问题或稍后再试",
+  model_rate_limited: "模型服务限制了请求频率，请稍后再试",
+  model_bad_reply: "模型的回答为空或过长，请换一种问法",
+  analysis_unavailable: "gideon 无法读取此会话或文件已存储的分析",
   unreachable: "无法连接分析员",
   timeout: "分析员响应超时",
 } as const

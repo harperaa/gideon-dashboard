@@ -113,6 +113,21 @@ describe("/docs", () => {
     expect(screen.getByText(/may be wrong/)).toBeTruthy()
   })
 
+  it.each([
+    ["model_unavailable", undefined, "The model provider can't be reached right now. Try again later"],
+    ["model_timeout", undefined, "The model took too long. Ask a shorter question, or try again later"],
+    ["model_rate_limited", 7, "The model provider is limiting requests. Try again later (try again in 7 s)"],
+    ["model_bad_reply", undefined, "The model's answer was empty or too long. Try rephrasing the question"],
+    ["analysis_unavailable", undefined, "gideon can't read the stored analysis of this session or file"],
+  ])("explains %s", async (code, retryAfter, message) => {
+    reply = () => Response.json({ error: "x", code, retryAfter }, { status: 502 })
+    const { container } = await show()
+    await waitFor(() => expect(question(container)).not.toBeNull())
+    fireEvent.change(question(container)!, { target: { value: "What is entropy?" } })
+    fireEvent.click(screen.getByText("Ask"))
+    await waitFor(() => expect(container.querySelector("[role=alert]")?.textContent).toBe(message))
+  })
+
   it("shows a note instead of the chat when the analyst isn't set up", async () => {
     status = { enabled: false, ready: false }
     const { container } = await show()

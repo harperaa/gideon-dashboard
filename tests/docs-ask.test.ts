@@ -152,6 +152,15 @@ describe("POST /api/docs/ask", () => {
     },
   )
 
+  it.each([
+    [502, "model_unavailable", 502, "model_unavailable"], [502, "model_timeout", 504, "model_timeout"], [502, "model_rate_limited", 503, "model_rate_limited"],
+    [502, "model_empty_reply", 502, "model_bad_reply"], [502, "model_reply_too_large", 502, "model_bad_reply"], [503, "analysis_unavailable", 503, "analysis_unavailable"],
+  ])("passes on gideon's %i %s as %i %s", async (from, error, to, code) => {
+    upstream(async () => Response.json({ error }, { status: from, headers: error === "model_rate_limited" ? { "Retry-After": "7" } : {} }))
+    const { res, json } = await ask({ question: "x" })
+    expect([res.status, json.code, json.retryAfter]).toEqual([to, code, error === "model_rate_limited" ? 7 : undefined])
+  })
+
   it("reports an unreachable or misconfigured analyst, and is 404 when off", async () => {
     const f = upstream(async () => {
       throw new TypeError(`${UPSTREAM_TEXT} ${TOKEN}`)

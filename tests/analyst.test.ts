@@ -106,6 +106,35 @@ describe("POST /api/analyst/ask", () => {
     expect(logs.join("\n")).not.toMatch(new RegExp(`${TOKEN}|${UPSTREAM_TEXT}`))
   })
 
+  it.each([
+    [502, "model_unavailable", 502, "model_unavailable"], [502, "model_timeout", 504, "model_timeout"], [502, "model_rate_limited", 503, "model_rate_limited"],
+    [502, "model_empty_reply", 502, "model_bad_reply"], [502, "model_reply_too_large", 502, "model_bad_reply"], [503, "analysis_unavailable", 503, "analysis_unavailable"],
+  ])("maps gideon's %i %s to %i %s", async (from, error, to, code) => {
+    upstream(async () => Response.json({ error, detail: UPSTREAM_TEXT }, { status: from, headers: { "Retry-After": "7" } }))
+    const { res, json } = await ask({ question: "x", sessionId: "s" })
+    expect([res.status, json.code]).toEqual([to, code])
+    // Only a rate limit says when to come back.
+    expect([res.headers.get("retry-after"), json.retryAfter]).toEqual(code === "model_rate_limited" ? ["7", 7] : [null, undefined])
+    expect(logs.join("\n")).toContain(`answered ${from} (${error})`)
+    expect(logs.join("\n")).not.toMatch(new RegExp(`${TOKEN}|${UPSTREAM_TEXT}`))
+  })
+
+  it("has no wait for a model rate limit without Retry-After", async () => {
+    upstream(async () => Response.json({ error: "model_rate_limited" }, { status: 502 }))
+    const { res, json } = await ask({ question: "x" })
+    expect([json.code, json.retryAfter, res.headers.get("retry-after")]).toEqual(["model_rate_limited", undefined, null])
+  })
+
+  it.each([
+    [502, { error: "model_exploded" }, "model_failed"], [502, { error: "analysis unavailable" }, "model_failed"], [502, { error: "toString" }, "model_failed"],
+    [502, { error: ["model_timeout"] }, "model_failed"], [500, { error: "model_timeout" }, "model_failed"], [503, {}, "busy"], [503, { error: "other" }, "busy"],
+    [429, { error: "model_timeout" }, "rate_limited"],
+  ])("goes by the status alone for %i %j", async (status, body, code) => {
+    upstream(async () => Response.json(body, { status }))
+    expect((await ask({ question: "x" })).json.code).toBe(code)
+    expect(logs.join("\n")).toMatch(new RegExp(`answered ${status}$`))
+  })
+
   it("treats a 404 that isn't gideon's as a wrong address", async () => {
     upstream(async () => new Response("<html>", { status: 404 }))
     expect((await ask({ question: "x", sessionId: "s" })).json.code).toBe("misconfigured")
@@ -183,5 +212,10 @@ describe("dev mock analyst", () => {
     expect((await (await mock("ok")).json()).answer).toContain("Canned answer to: Hi")
     expect((await mock("limited")).headers.get("retry-after")).toBe("60")
     expect([(await mock("busy")).status, (await mock("unavailable")).status, (await mock("nope")).status]).toEqual([503, 502, 404])
+    for (const code of ["model_unavailable", "model_timeout", "model_rate_limited", "model_empty_reply", "model_reply_too_large", "analysis_unavailable"]) {
+      const res = await mock(code)
+      expect([res.status, await res.json()]).toEqual([code === "analysis_unavailable" ? 503 : 502, { error: code }])
+      expect(res.headers.get("retry-after")).toBe(code === "model_rate_limited" ? "30" : null)
+    }
   })
 })
