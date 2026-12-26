@@ -243,6 +243,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 ## 安全
 
+部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）：仅限私有网络访问、密钥管理、容器加固和上线前检查清单。
+
 - 仪表盘能改写蜜罐配置和 LLM API Key，**务必设置 `DASHBOARD_USER` / `DASHBOARD_PASSWORD`**，并且只在受信网络或带 HTTPS 的反向代理后面暴露。
 - 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
 - Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
