@@ -15,17 +15,53 @@ services:
       GIDEON_DIR: /gideon
       GIDEON_LOKI_URL: http://loki:3100
       GIDEON_LOKI_SELECTOR: '{container="gideon"}'
-      GIDEON_RESTART_TRIGGER: /trigger/restart
-      # Unified LLM API key lives in gideon's .env as OPEN_AI_SECRET_KEY
-      GIDEON_ENV_FILE: /gideon/.env
+      # The log is found through core.logging.logsPath in gideon.yaml, relative to /gideon.
+      # Set logsPath to a file inside the mounted logs/, such as ./logs/gideon.log:
+      # gideon's default, ./logs, is the log file itself and not a directory. If
+      # logsPath is an absolute path, name the file as this container sees it:
+      # GIDEON_LOG_FILE: /gideon/logs/gideon.log
       # Alert rules/history and LLM settings
       DASHBOARD_DATA_DIR: /app/data
       # Used for links in alert notifications
       DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
+      # Off by default. Each one also needs the mount with the same number below.
+      # GIDEON_ENV_FILE: /gideon-env/.env         # (3)
+      # GIDEON_RESTART_TRIGGER: /trigger/restart  # (4)
+      # GIDEON_PURGE_TRIGGER: /trigger/purge      # (4)
+      # GIDEON_PURGE_FILE: /purge/purge.yaml      # (5)
+    # Keeps the rest of /gideon read-only, so that saving to a directory that isn't
+    # mounted fails with an error instead of being lost with the container.
+    tmpfs: ["/gideon:ro,size=64k,mode=0755"]
     volumes:
-      - /opt/gideon:/gideon
+      # Everything of gideon's is read-only. Never mount all of /opt/gideon or the
+      # quarantine: the dashboard never reads captured samples.
+      - /opt/gideon/configurations:/gideon/configurations:ro
+      - /opt/gideon/logs:/gideon/logs:ro
       - ./data:/app/data
-      - ./trigger:/trigger
+
+      # Off by default. Uncomment only what you use.
+      # (1) Save the core config, services, persona, decoys and LLM settings from the
+      #     browser. Replaces the read-only configurations line above.
+      # - /opt/gideon/configurations:/gideon/configurations
+      # (2) Infrastructure builder: list, open and save specs.
+      # - /opt/gideon/specs:/gideon/specs
+      # (3) Save LLM API keys to gideon's .env. The file is replaced by renaming, so its
+      #     directory must be writable: move .env to a directory of its own, and point
+      #     env_file in gideon's compose file at it. Needs (1) too.
+      # - /opt/gideon/env:/gideon-env
+      # (4) "Apply & restart" and the raw-log purge. Needs the systemd units in deploy/.
+      # - ./trigger:/trigger
+      # (5) Purge identifiers. With ":ro", purging works but editing the list doesn't.
+      # - ./purge:/purge
+      # (6) Purge the raw log from inside this container, as deploy/examples/ does.
+      #     Replaces the read-only logs line above. Running the purge command on the
+      #     host needs no mount.
+      # - /opt/gideon/logs:/gideon/logs
+      # (7) Names of your own bait templates (core.bait.templatesDirectory).
+      # - /opt/gideon/bait:/gideon/bait:ro
+      # (8) Static analysis without the analyst API (GIDEON_ANALYST_URL), which is the
+      #     better source. Must be readable by this container's user.
+      # - /opt/gideon/reports:/gideon/reports:ro
     mem_limit: 512m
     logging:
       driver: json-file

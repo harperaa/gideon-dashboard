@@ -412,7 +412,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
       DASHBOARD_DATA_DIR: /app/data
     volumes:
       - ./configurations:/gideon/configurations
-      - ./logs:/gideon/logs
+      - ./logs:/gideon/logs:ro
       - ./dashboard-data:/app/data
     ports: ["127.0.0.1:3000:3000"]   # 仅限本机，请保留地址
 ```
@@ -421,10 +421,14 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
 
 [`deploy/`](deploy) 里有一份更完整的配置：
 
-- `docker-compose.yml`：使用 Loki 数据源，挂载 gideon 目录（包括 `.env`），并启用重启触发文件。
+- `docker-compose.yml`：
+  - 使用 Loki 数据源。
+  - 只挂载 gideon 的 `configurations/` 和 `logs/`，均为只读。只有仪表盘自己的数据目录可写。
+  - 因此默认只能监控：保存配置、服务、诱饵、LLM 设置、API Key 和 specs 会失败或不可用，**应用并重启** 和清除数据也不可用。文件中为每项功能准备了注释掉的配置行，按需启用。
+  - 日志应为 `logs/` 中的文件，例如 `logsPath: ./logs/gideon.log`。
 - `gideon-restart.path` / `gideon-restart.service`：systemd 单元，监听触发文件并重建 gideon 容器，让 `.env` 和配置的改动生效。
 
-安装 systemd 单元：
+要使用 **应用并重启**，请在 `docker-compose.yml` 中启用触发文件，并安装 systemd 单元：
 
 ```bash
 cp deploy/gideon-restart.* /etc/systemd/system/
@@ -476,7 +480,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间文件发生变化时，该文件保持不变并以失败退出。`--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。
+[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。
 
 **审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量，从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
 
