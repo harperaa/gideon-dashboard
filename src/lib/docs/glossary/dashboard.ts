@@ -1,0 +1,213 @@
+import type { GlossaryEntry } from "../types.ts"
+
+/** gideon's own configuration, what it exposes, and the dashboard's chrome. */
+export const DASHBOARD: readonly GlossaryEntry[] = [
+  {
+    id: "core-config", group: "config", term: ["gideon 核心配置", "Core config"], places: ["core"],
+    labels: ["核心配置", "配置", "在服务器上配置"],
+    def: ["gideon 本身的设置，与各个诱饵无关：日志、捕获、分析员、引爆等。密钥只在服务器上设置。", "Settings of gideon itself rather than of one decoy: logging, capture, analyst, detonation and so on. Secrets are set on the server only."],
+    why: ["视图中缺少内容时，先看这里：对应的功能可能没有启用。", "When a view is missing something, look here first: the feature behind it may be off."],
+    also: "gideon.yaml settings",
+  },
+  {
+    id: "logging", group: "config", term: ["日志设置", "Logging"], places: ["core"],
+    labels: ["日志", "日志文件路径", "调试日志", "记录调用位置", "禁用时间戳"],
+    def: ["gideon 把事件写到哪里，以及写入多少额外的调试信息。仪表盘从这个文件读取事件。", "Where gideon writes events, and how much debug detail it adds. The dashboard reads its events from this file."],
+    why: ["日志是你唯一的证据。更改路径后，仪表盘在找到新文件之前会显示为空。", "The log is your only evidence. Move it, and the dashboard stays empty until it finds the new file."],
+    also: "log file debug",
+  },
+  {
+    id: "token", group: "config", term: ["访问令牌（token）", "Access token"], places: ["core", "exposure"],
+    labels: ["访问令牌", "已设置", "未设置", "通过环境变量 {var} 设置"],
+    def: ["程序访问控制接口时必须出示的密钥。仪表盘只显示是否已设置，从不显示值。", "The secret a program must present to use a control interface. The dashboard shows only whether one is set, never its value."],
+    why: ["没有令牌的控制接口对任何能连接的人开放，应视为需要立即修复的问题。", "A control interface without one is open to anyone who can reach it. Treat that as something to fix now."],
+    also: "bearer secret auth",
+  },
+  {
+    id: "queue-size", group: "config", term: ["处理队列长度", "Queue size"], places: ["core"],
+    labels: ["队列长度"],
+    def: ["最多有多少条目等待处理。队列满后，新条目会被丢弃。", "How many entries may wait to be processed. Once it is full, new ones are dropped."],
+    why: ["大规模扫描时可能缺少分析或文件。缺失不一定表示没有发生。", "During a big scan, analyses or files can be missing. Absent doesn't always mean it didn't happen."],
+    also: "dropped buffer",
+  },
+  {
+    id: "outputs", group: "config", term: ["事件输出（Prometheus、RabbitMQ、Cloud）", "Event outputs (Prometheus, RabbitMQ, Cloud)"], places: ["core", "exposure"],
+    labels: ["Prometheus", "RabbitMQ", "连接 URI", "轮询间隔（秒）"],
+    def: ["gideon 把数据发送给其他系统的方式：Prometheus 计数器、RabbitMQ 消息队列和 Gideon Cloud。", "Ways gideon passes data to other systems: counters for Prometheus, a RabbitMQ message queue, and Gideon Cloud."],
+    why: ["事件包含捕获的密码。只发送到你信任的系统。", "Events contain captured passwords. Send them only to systems you trust."],
+    also: "metrics queue gideon cloud export",
+  },
+  {
+    id: "deploy-tool", group: "config", term: ["部署工具（gideon:deploy）", "Deploy tool"], places: ["core", "exposure"],
+    labels: ["部署工具"],
+    def: ["可以在运行时启动新诱饵服务的 MCP 工具。需要令牌。", "An MCP tool that can start new decoy services while gideon runs. It needs a token."],
+    why: ["它是真正的控制功能，不是诱饵。如果放在公开的 MCP 服务上，访客就能打开端口。", "It is a real control, not bait. On a public MCP service, visitors could open ports on your host."],
+    also: "mcp gideon:deploy",
+  },
+  {
+    id: "model-settings", group: "config", term: ["模型与接口设置", "Model and endpoint"], places: ["llm", "editor", "core"],
+    labels: ["模型", "接口地址", "API 地址", "提供方", "OpenAI 兼容", "Ollama", "本地 (Ollama)", "API Key", "未配置模型"],
+    def: ["使用哪个语言模型、它在哪里，以及访问它的密钥。本地（Ollama）模型在你自己的机器上运行。", "Which language model is used, where it is, and the key for it. A local (Ollama) model runs on a machine of your own."],
+    why: ["使用远程服务时，捕获的内容会离开你的网络。更换模型也会改变诱饵的说话方式。", "With a remote service, captured content leaves your network. Changing the model also changes how the decoy talks."],
+    also: "openai ollama provider endpoint api key",
+  },
+  {
+    id: "provider-profile", group: "config", term: ["模型提供方配置", "Provider profile"], places: ["llm"],
+    labels: ["提供方配置", "正在使用", "启用此配置", "未设置 Key", "由环境变量管理", "当前配置"],
+    def: ["已保存的一组模型设置。同一时间只启用一套，跟随全局的服务使用它。", "A saved set of model settings. One is active at a time, and services that follow the global settings use it."],
+    why: ["切换后，会话的长度或质量可能变化。比较前后数据时请记下日期。", "After a switch, sessions may get longer or shorter. Note the date when you compare before and after."],
+    also: "active switch key",
+  },
+  {
+    id: "follow-global", group: "config", term: ["服务跟随全局设置", "Follow global"], places: ["llm", "editor"],
+    labels: ["跟随全局", "应用到服务"],
+    def: ["该服务使用 LLM 页面上的模型和限流，而不是自己的。", "The service uses the model and rate limit of the LLM page instead of its own."],
+    why: ["如果某个诱饵的回答与其他的不同，它可能没有跟随全局。", "If one decoy answers differently from the rest, it may not be following."],
+  },
+  {
+    id: "test-connection", group: "config", term: ["测试模型连接", "Test connection"], places: ["llm"],
+    labels: ["测试连接", "连接成功"],
+    def: ["向模型发送一个简短的真实请求，并显示耗时和回复。", "Sends the model one short, real request and shows how long it took and what it said."],
+    why: ["回答超过几秒的模型会让 SSH 会话显得可疑，因为真实的 shell 会立即回应。", "A model that needs several seconds makes an SSH session suspicious: a real shell answers at once."],
+    also: "latency ms",
+  },
+  {
+    id: "apply-restart", group: "config", term: ["应用更改并重启", "Apply & restart"], places: ["services", "llm", "core", "persona"],
+    labels: ["应用并重启", "重启", "保存并重启", "仅保存", "保存并应用", "有未保存的更改"],
+    def: ["重新启动 gideon，使保存的更改生效。端口会中断几秒，进行中的会话会断开。", "Restarts gideon so that saved changes take effect. Ports are down for a few seconds and active sessions are dropped."],
+    why: ["许多会话同时结束可能是你的重启。攻击者正在活动时请稍后再做。", "Many sessions ending at the same moment may be your restart. Wait if an attacker is active right now."],
+    also: "reload",
+  },
+
+  // ---- Exposure ----
+  {
+    id: "exposure", group: "exposure", term: ["暴露面检查", "Exposure"], places: ["exposure"],
+    labels: ["暴露面", "检查结果", "没有配置监听"],
+    def: ["根据配置文件列出 gideon 监听的所有内容，并指出问题。它不会探测任何端口，也不知道防火墙的情况。", "Everything gideon is set to listen on, from its config files, with what is wrong. No port is probed, and firewalls aren't known."],
+    why: ["每次修改后都检查一遍，确保只有诱饵能从外部访问。", "Check it after every change, to be sure that only the decoys can be reached from outside."],
+    also: "attack surface listeners findings",
+  },
+  {
+    id: "attacker-facing", group: "exposure", term: ["面向攻击者的服务", "Attacker-facing"], places: ["exposure"],
+    labels: ["面向攻击者"],
+    def: ["本来就应该被攻击者访问的诱饵服务。", "Decoy services, which attackers are meant to reach."],
+    why: ["这里列出所有网络接口是正常的；没有访客的诱饵没有用处。", "“All interfaces” is fine in this list. A decoy nobody can reach is of no use."],
+    also: "public decoy",
+  },
+  {
+    id: "control-plane", group: "exposure", term: ["操作员控制面", "Operator / control plane"], places: ["exposure"],
+    labels: ["操作员 / 控制面"],
+    def: ["供你使用的接口：实时事件、分析员问答、上传、引爆和诱饵令牌。攻击者不应访问它们。", "The interfaces meant for you: live events, analyst chat, uploads, detonation and canaries. Attackers should never reach them."],
+    why: ["它们应只监听本机并设置令牌。这里的任何警告都比诱饵上的事件更紧急。", "They belong on loopback with a token. A warning here is more urgent than anything on a decoy."],
+    also: "admin management operator",
+  },
+  {
+    id: "bind-address", group: "exposure", term: ["绑定范围", "Bind address"], places: ["exposure"],
+    labels: ["绑定地址", "所有网络接口", "仅本机", "指定地址", "Unix 套接字", "无法识别"],
+    def: ["谁能访问一个监听：所有网络接口（任何人）、仅本机、某个指定地址，或本机上的 Unix 套接字。", "Who can reach a listener: all interfaces (anyone), loopback only (this machine), one specific address, or a Unix socket on this machine."],
+    why: ["「无法识别」表示无法确认只监听本机，因此请自行检查这个值。", "“Not recognised” means it can't be confirmed as loopback, so check the value yourself."],
+    also: "loopback interface 127.0.0.1 unix socket",
+  },
+  {
+    id: "port-conflict", group: "exposure", term: ["端口冲突（重复使用）", "Port conflict"], places: ["exposure", "services", "infra"],
+    labels: ["端口已在使用", "没有端口冲突"],
+    def: ["两个服务设置了同一个端口，因此无法同时启动。", "Two services are set to the same port, so they can't both start."],
+    why: ["没有启动的诱饵看起来就像没有人攻击它。", "A decoy that never started looks exactly like one that nobody attacks."],
+    also: "collision",
+  },
+  {
+    id: "public-endpoint", group: "exposure", term: ["对外的入口名称", "Public endpoint"], places: ["exposure"],
+    labels: ["公开入口"],
+    def: ["操作员对蜜罐对外入口的说明，仅为文本。仪表盘不会连接它。", "The operator's own note of how the honeypot is reached from outside, as text. The dashboard never connects to it."],
+    why: ["它提醒你事件是从哪个入口来的。请保密：公开后，访客就会知道这是诱饵。", "It reminds you which door the events came through. Keep it private: once known, visitors know it is a decoy."],
+  },
+  {
+    id: "unknown-value", group: "exposure", term: ["未知或不支持", "Unknown / not supported"], places: ["exposure", "infra"],
+    labels: ["未知", "不支持"],
+    def: ["仪表盘无法从配置文件中确定该值，或该接口没有这个功能。", "The dashboard can't tell the value from the config files, or the interface doesn't have that feature."],
+    why: ["「未知」不等于「正常」。在服务器上确认后再排除它。", "Unknown isn't the same as fine. Confirm it on the server before you rule it out."],
+  },
+
+  // ---- Infrastructure builder ----
+  {
+    id: "infra-spec", group: "config", term: ["环境配置文件（spec）", "Infrastructure spec"], places: ["infra"],
+    labels: ["基础设施构建器", "已保存的配置", "构建命令", "覆盖已有文件"],
+    def: ["描述整个诱饵环境的文件：服务、画像、诱饵和诱饵令牌。gideon 用构建命令把它变成配置。", "A file that describes a whole decoy environment: services, persona, bait and canaries. A build command on the server turns it into configuration."],
+    why: ["保存它可以在以后重建完全相同的环境，从而公平地比较两个时期。", "Keep it to rebuild exactly the same environment later, so that two periods can be compared fairly."],
+    also: "builder build environment",
+  },
+  {
+    id: "infra-module", group: "config", term: ["环境模块", "Module"], places: ["infra"],
+    labels: ["模块", "模块类型"],
+    def: ["环境中的一种诱饵服务，可以用连续的端口重复多次。", "One kind of decoy service in an environment. It can be repeated on consecutive ports."],
+    why: ["同一服务的两个副本能区分扫描者（两个都访问）与有目标的访客。", "Two copies of a service separate scanners, who hit both, from visitors who came for one."],
+  },
+  {
+    id: "port-plan", group: "config", term: ["端口分配计划", "Port plan"], places: ["infra"],
+    labels: ["起始端口", "保留端口", "按模块名称指定的端口", "端口计划和高级设置"],
+    def: ["如何为没有指定端口的服务分配端口，以及哪些端口永远不使用。", "How services without a port of their own get one, and which ports are never used."],
+    why: ["诱饵放在常用端口（SSH 用 22）上访客最多。非常用端口只会吸引全端口扫描。", "Decoys on the usual port (22 for SSH) get the most visitors. Odd ports only attract full port scans."],
+    also: "reserved first",
+  },
+
+  // ---- The dashboard itself ----
+  {
+    id: "overview", group: "dashboard", term: ["概览页面", "Overview"], places: ["overview"],
+    labels: ["概览", "监控", "对比上一周期：{n}"],
+    def: ["所选范围的总数、排行和图表，并与之前同样长的时期比较。", "Totals, top lists and charts for the selected range, compared with the equally long period before it."],
+    why: ["用它发现变化，而不是得出结论。突然的高峰是打开「攻击会话」页面的理由。", "Use it to notice change, not to draw conclusions. A sudden peak is a reason to open Sessions."],
+    also: "kpi dashboard start",
+  },
+  {
+    id: "attack-timeline", group: "dashboard", term: ["趋势与分布图", "Attack timeline and distribution"], places: ["overview", "events"],
+    labels: ["攻击趋势", "事件分布"],
+    def: ["每个时间段的事件数。点击某个时间段可查看其中的事件。", "Events per slot of time. Click a slot to see the events in it."],
+    why: ["一种协议的尖峰常是一个来源。点击它，再看哪个 IP 占多数。", "A spike in one protocol is often a single source. Click it and see which IP dominates."],
+    also: "chart histogram graph trend",
+  },
+  {
+    id: "activity-heatmap", group: "dashboard", term: ["每小时活动热力图", "Activity heatmap"], places: ["overview"],
+    labels: ["活动热力图", "更少", "更多"],
+    def: ["最近 7 天每小时的事件数，颜色越深越多，使用你的本地时间。", "Events in each hour of the last 7 days, darker for more, in your local time."],
+    why: ["每天同一小时的深色格是定时任务。只在工作时间出现的活动可能是人。", "A dark cell at the same hour each day is a scheduled job. Activity only in office hours may be people."],
+    also: "hour week",
+  },
+  {
+    id: "search", group: "dashboard", term: ["全局搜索框", "Search"], places: ["header"],
+    labels: ["全局搜索"],
+    def: ["按页眉中的文本筛选每个视图，不区分大小写：IP、用户名、命令、路径、哈希等。", "Narrows every view to the text in the header box, ignoring case: IPs, usernames, commands, paths, hashes and more."],
+    why: ["搜索一个哈希或密码，就能看到所有用过它的来源。结束后记得清除：它会一直筛选。", "Search a hash or password to see every source that used it. Clear it when you're done: it keeps filtering."],
+    also: "find filter query",
+  },
+  {
+    id: "live", group: "dashboard", term: ["实时连接状态", "Live events"], places: ["header", "overview", "core"],
+    labels: ["实时事件", "实时", "实时推送", "实时事件流", "连接中", "重连中", "未开启"],
+    def: ["事件是否在发生时就推送到页面。显示关闭或重连时，页面改为定时刷新。", "Whether events are pushed to the page as they happen. When it is off or reconnecting, pages refresh on a timer instead."],
+    why: ["攻击者正在活动时，实时视图让你看到每一步。「未开启」时内容会晚几秒，但不会丢失。", "With an attacker active, live view shows each step. When it is Off you see things a few seconds late, but nothing is lost."],
+    also: "stream connected reconnecting off refresh",
+  },
+  {
+    id: "demo-data", group: "dashboard", term: ["演示用数据", "Demo data"], places: ["overview", "events", "sessions", "artifacts", "analyst"],
+    labels: ["演示数据"],
+    def: ["编造的事件，在找不到日志时显示，让你可以试用仪表盘。", "Invented events, shown when no log was found so that you can try the dashboard."],
+    why: ["看到此标记时，页面上的任何内容都没有真正发生。请检查日志路径。", "While this badge is there, nothing on the page really happened. Check the log path."],
+    also: "sample fake example",
+  },
+  {
+    id: "voice-alerts", group: "dashboard", term: ["语音播报", "Voice alerts"], places: ["voice"],
+    labels: [
+      "语音提醒", "启用语音提醒", "已开启", "已静音", "音量", "提醒内容", "新会话", "提权尝试", "文件投放", "文件投放尝试","播报风格", "标准", "紧急", "安静", "嗓音", "浏览器默认嗓音",
+      "当前语言", "其他语言", "在线", "自定义播报文本", "朗读自定义文本", "测试语音",
+    ],
+    def: ["浏览器朗读新会话、提权尝试、文件投放和诱饵令牌使用。只读固定短语或你自己的文本。", "The browser speaks up for new sessions, privilege escalation attempts, file drops and used canaries. Only fixed phrases or your own text are spoken."],
+    why: ["提权是指用 sudo 等命令获取管理员权限；文件投放是下载命令。两者都说明有人正在行动。", "Privilege escalation is trying to become administrator, such as with sudo; a file drop is a download command. Both mean someone is acting now."],
+    also: "speech sound spoken sudo",
+  },
+  {
+    id: "purge", group: "dashboard", term: ["清除自己的测试数据（purge）", "Purge own test data"], places: ["purge", "core"],
+    labels: ["清除自己的测试数据", "类别", "当前日志", "轮转日志", "文本子串", "合计（去重）", "精确匹配"],
+    def: ["删除与你列出的 IP、用户名、User-Agent 或文本匹配的事件，包括较旧的（轮转）日志文件。", "Deletes the events that match the IPs, usernames, User-Agents or texts you listed, in older (rotated) log files too."],
+    why: ["你自己的测试会使统计失真。但删除无法恢复，所以先查看预览中的数量：过大说明模式太宽。", "Your own tests distort the numbers. Deleting is final, so check the counts first: a large one means a pattern is too broad."],
+    also: "delete remove identifiers own traffic",
+  },
+]

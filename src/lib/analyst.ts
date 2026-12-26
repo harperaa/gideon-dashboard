@@ -3,6 +3,8 @@
 /** gideon's own limits. */
 export const MAX_QUESTION_BYTES = 4000
 export const MAX_SESSION_ID_BYTES = 128
+/** Of a question on the docs page; the server fills the rest of MAX_QUESTION_BYTES with docs excerpts. */
+export const MAX_DOCS_QUESTION_BYTES = 800
 export const isSha256 = (v: string) => /^[0-9a-f]{64}$/.test(v)
 
 export const byteLength = (s: string) => new TextEncoder().encode(s).length
@@ -18,6 +20,8 @@ export interface AskAnswer {
   answer: string
   provider: string
   model: string
+  /** Set when the dashboard shows only the start of it (docs questions). */
+  clipped?: boolean
 }
 
 /** Why a question got no answer, with the message shown for it. */
