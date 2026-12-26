@@ -6,7 +6,7 @@ import { useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
-import { ASK_ERRORS, byteLength, MAX_QUESTION_BYTES, type AskAnswer, type AskFailure, type AskRequest } from "@/lib/analyst"
+import { ASK_ERRORS, byteLength, MAX_DOCS_QUESTION_BYTES, MAX_QUESTION_BYTES, type AskAnswer, type AskFailure, type AskRequest } from "@/lib/analyst"
 import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import { Section } from "./parts"
 
@@ -18,25 +18,26 @@ interface Turn {
 
 /**
  * Asks gideon's analyst about the open session or captured file, or a general question
- * without one, through the dashboard's own API. When the analyst isn't set up it is
- * hidden, or replaced by `offNote`. Answers come from a model that read attacker input:
- * plain escaped text, no markdown, no links.
+ * without one, through the dashboard's own API. With `docs` it asks about the docs page:
+ * the server adds the excerpts. When the analyst isn't set up it is hidden, or replaced by
+ * `offNote`. Answers come from a model that read attacker input: plain escaped text, no
+ * markdown, no links.
  */
-export function AskAnalyst({ sessionId, sha256, offNote }: { sessionId?: string; sha256?: string; offNote?: string }) {
+export function AskAnalyst({ sessionId, sha256, offNote, docs = false }: { sessionId?: string; sha256?: string; offNote?: string; docs?: boolean }) {
   const t = useT()
   const { data } = useApi<{ enabled: boolean; ready: boolean }>("/api/analyst/ask")
   if (!data) return null
   if (!data.enabled) {
     return offNote ? (
-      <Section title={t("询问分析员")}>
+      <Section title={t(docs ? "询问此页面" : "询问分析员")}>
         <p className="text-sm text-muted-foreground">{offNote}</p>
       </Section>
     ) : null
   }
-  return <Chat key={`${sessionId ?? ""}|${sha256 ?? ""}`} about={{ ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }} ready={data.ready} />
+  return <Chat key={`${sessionId ?? ""}|${sha256 ?? ""}`} about={{ ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }} ready={data.ready} docs={docs} />
 }
 
-function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: boolean }) {
+function Chat({ about, ready, docs }: { about: Omit<AskRequest, "question">; ready: boolean; docs: boolean }) {
   const t = useT()
   const [question, setQuestion] = useState("")
   const [turns, setTurns] = useState<Turn[]>([])
@@ -46,7 +47,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
 
   const general = !about.sessionId && !about.sha256
   const text = question.trim()
-  const tooLong = byteLength(text) > MAX_QUESTION_BYTES
+  const tooLong = byteLength(text) > (docs ? MAX_DOCS_QUESTION_BYTES : MAX_QUESTION_BYTES)
   const canSend = ready && !busy && !!text && !tooLong
 
   async function send() {
@@ -56,7 +57,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
     setBusy(true)
     let turn: Turn
     try {
-      const { res, body } = await request("/api/analyst/ask", {
+      const { res, body } = await request(docs ? "/api/docs/ask" : "/api/analyst/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: ac.signal,
@@ -79,10 +80,12 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
   }
 
   return (
-    <Section title={t("询问分析员")}>
+    <Section title={t(docs ? "询问此页面" : "询问分析员")}>
       {general && (
         <p className="text-xs text-muted-foreground">
-          {t("一般性问题：模型只看到你的问题，看不到你的事件。要询问某个会话或文件，请从列表中打开它")}
+          {docs
+            ? t("分析员根据本页中与问题相关的段落和一般安全知识回答，看不到你的事件。与其他分析员问题共用次数限制")
+            : t("一般性问题：模型只看到你的问题，看不到你的事件。要询问某个会话或文件，请从列表中打开它")}
         </p>
       )}
       {turns.length > 0 && (
@@ -95,6 +98,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
                   <p className="text-sm break-words whitespace-pre-wrap">
                     <Printable text={x.answer.answer} multiline />
                   </p>
+                  {x.answer.clipped && <p className="text-xs text-muted-foreground">{t("回答过长，仅显示开头部分")}</p>}
                   <p className="font-mono text-[11px] text-muted-foreground">
                     <Printable text={[x.answer.provider, x.answer.model].filter(Boolean).join(" / ")} />
                   </p>
@@ -119,7 +123,7 @@ function Chat({ about, ready }: { about: Omit<AskRequest, "question">; ready: bo
           disabled={!ready || busy}
           aria-label={t("问题")}
           aria-invalid={tooLong}
-          placeholder={general ? t("例如：技术 T1105 是什么？") : t("例如：攻击者想做什么？")}
+          placeholder={docs ? t("例如：为什么被截断的文件哈希不可信？") : general ? t("例如：技术 T1105 是什么？") : t("例如：攻击者想做什么？")}
         />
         <div className="flex items-center justify-between gap-3">
           <p className={`text-xs ${!ready || tooLong ? "text-destructive" : "text-muted-foreground"}`}>

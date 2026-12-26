@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
+import { byteLength, MAX_QUESTION_BYTES } from "@/lib/analyst"
+import { QUESTION_MARK } from "@/lib/docs/ask"
 
 /**
  * Local-dev stand-in for gideon's operator chat, so the proxy and its UI can be used
@@ -11,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server"
  *   limited      429 with Retry-After: 60
  *   busy         503 with Retry-After: 5
  *   unavailable  502, as when the model can't be reached
+ * A question from the docs page (/api/docs/ask) is answered with the names of its excerpts.
  * The token must equal GIDEON_ANALYST_TOKEN (Bearer header only), else 401. A session or
  * file ID starting with "0" is "not found".
  */
@@ -29,6 +32,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ mod
   if (mode !== "ok") return fail("not found", 404)
   const { question, sessionId, sha256 } = (await req.json().catch(() => ({}))) as Record<string, unknown>
   if (typeof question !== "string" || !question.trim()) return fail("question is required", 400)
+  if (byteLength(question.trim()) > MAX_QUESTION_BYTES) return fail("question is too long", 400)
+  // From the docs page: answer the operator's own words, and name the excerpts that came along.
+  const docs = question.lastIndexOf(QUESTION_MARK)
+  if (docs >= 0) {
+    const names = [...question.slice(0, docs).matchAll(/^- ([^:\n]+)/gm)].map((m) => m[1])
+    return NextResponse.json({
+      answer:
+        `Canned answer to: ${question.slice(docs + QUESTION_MARK.length)}\n\nDocs excerpts received: ${names.join(", ") || "none"}.\n` +
+        `<b>This markup</b> and this byte \u0007 must show as plain text.`,
+      provider: "mock",
+      model: "mock-model",
+    })
+  }
   if (String(sessionId ?? "").startsWith("0")) return fail("session not found", 404)
   if (String(sha256 ?? "").startsWith("0")) return fail("report not found", 404)
   return NextResponse.json({

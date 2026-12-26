@@ -3,7 +3,7 @@
 import { Suspense } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ActivityIcon, BellRingIcon, BlocksIcon, BotMessageSquareIcon, BrainCircuitIcon, BugIcon, FileSearchIcon, FolderTreeIcon, LayoutDashboardIcon, NetworkIcon, ServerIcon, SettingsIcon, WaypointsIcon } from "lucide-react"
+import { ActivityIcon, BellRingIcon, BlocksIcon, BookOpenIcon, BotMessageSquareIcon, BrainCircuitIcon, BugIcon, FileSearchIcon, FolderTreeIcon, LayoutDashboardIcon, NetworkIcon, ServerIcon, SettingsIcon, WaypointsIcon } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -64,6 +64,24 @@ function ActiveNavGroups() {
   return <NavGroups pathname={usePathname()} />
 }
 
+function DocsLink({ pathname }: { pathname: string }) {
+  const t = useT()
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton isActive={pathname === "/docs"} tooltip={t("使用文档")} render={<Link href="/docs" />}>
+          <BookOpenIcon />
+          <span>{t("使用文档")}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  )
+}
+
+function ActiveDocsLink() {
+  return <DocsLink pathname={usePathname()} />
+}
+
 export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
@@ -88,6 +106,9 @@ export function AppSidebar() {
         </Suspense>
       </SidebarContent>
       <SidebarFooter>
+        <Suspense fallback={<DocsLink pathname="" />}>
+          <ActiveDocsLink />
+        </Suspense>
         <PurgeButton />
         <VoiceAlertsControl />
         <ThemeToggle />
