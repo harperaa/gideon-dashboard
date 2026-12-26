@@ -13,6 +13,9 @@ export const NO_STORE = { "Cache-Control": "no-store" }
 /** One bucket: a question counts the same whichever page it was asked on. */
 const allow = clientLimiter(6, 20)
 
+/** Counts one more question of a request that asks several. 0 when allowed, else the milliseconds to wait. */
+export const countAsk = (req: Request) => allow(clientOf(req))
+
 /**
  * gideon rejecting our token is a 502 here, never a 401: to the browser that would mean
  * its own dashboard login.

@@ -10,10 +10,11 @@ import exposure from "./exposure"
 import infra from "./infra"
 import insights from "./insights"
 import monitor from "./monitor"
+import notebook from "./notebook"
 import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
 import sessions from "./sessions"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...infra, ...sessions, ...attack, ...docs }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...infra, ...sessions, ...attack, ...notebook, ...docs }
 export default en
