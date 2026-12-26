@@ -9,7 +9,23 @@ const configured = () => !!process.env.DASHBOARD_USER && !!process.env.DASHBOARD
  * The escape for local development. NODE_ENV is spelled out so that `next build` fixes it to
  * "production": setting it when the built server starts doesn't open the dashboard.
  */
-const noAuthAllowed = () => process.env.NODE_ENV !== "production" && process.env.DASHBOARD_ALLOW_NO_AUTH === "1"
+const noAuthRequested = () => process.env.NODE_ENV !== "production" && process.env.DASHBOARD_ALLOW_NO_AUTH === "1"
+
+/** 127.0.0.0/8 or ::1, also written as IPv4 in IPv6. Anything else, or unknown, is not loopback. */
+const isLoopback = (address: string | undefined) => !!address && /^(?:(?:::ffff:)?127(?:\.\d{1,3}){3}|::1)$/i.test(address)
+
+/**
+ * Only for a server on loopback. scripts/serve.mjs sets DASHBOARD_HOST to the address it
+ * passes to Next.js; a bare `next dev` doesn't, and listens on every interface.
+ */
+const noAuthAllowed = () => noAuthRequested() && (process.env.DASHBOARD_HOST === "localhost" || isLoopback(process.env.DASHBOARD_HOST))
+
+/**
+ * Whether a server that really listens on `address` must refuse everything, although
+ * DASHBOARD_HOST says loopback. For the body gate, which knows the address. The check above is
+ * still needed: Next.js accepts requests a moment before the gate is installed.
+ */
+export const noAuthExposed = (address: string | undefined) => !configured() && noAuthAllowed() && !isLoopback(address)
 
 /** Constant-time for any two strings: digests have the same length. */
 function same(a: string, b: string) {
@@ -50,9 +66,12 @@ export function loginWarnings(): string[] {
     warnings.push("DASHBOARD_ALLOW_NO_AUTH is ignored in production: the dashboard is never served without a login.")
   }
   if (!configured()) {
+    if (noAuthRequested() && !noAuthAllowed()) {
+      warnings.push(`DASHBOARD_ALLOW_NO_AUTH is refused: it needs a loopback address, and DASHBOARD_HOST is ${process.env.DASHBOARD_HOST || "not set"}. Use \`pnpm dev:local\`.`)
+    }
     warnings.push(
       noAuthAllowed()
-        ? "DASHBOARD_ALLOW_NO_AUTH=1: the dashboard is open to everyone who can reach this port. For local development only."
+        ? "DASHBOARD_ALLOW_NO_AUTH=1: the dashboard is open to everyone on this computer. For local development only."
         : "The dashboard login is not configured: every request gets a 503 until DASHBOARD_USER and DASHBOARD_PASSWORD are set.",
     )
   }

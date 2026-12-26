@@ -6,9 +6,9 @@ Dashboard for [Gideon](https://github.com/harperaa/gideon), the AI-powered decep
 | --- | --- | --- |
 | [Key features](#key-features) | [Why use it](#why-use-it) | [Configuration reference](#configuration-reference) |
 | [Quick start](#quick-start) | [Feature details](#feature-details) | [API notes](#api-notes) |
-| [Security](#security) | [Screenshots](#screenshots) | [Purging your own test data](#purging-your-own-test-data) |
-| [Docker](#docker) | [Architecture](#architecture) | [Troubleshooting](#troubleshooting) |
-| | [Chinese UI](#chinese-ui) | [Development](#development) |
+| [Install](#install) | [Screenshots](#screenshots) | [Purging your own test data](#purging-your-own-test-data) |
+| [Security](#security) | [Architecture](#architecture) | [Troubleshooting](#troubleshooting) |
+| [Docker](#docker) | [Chinese UI](#chinese-ui) | [Development](#development) |
 
 English | [简体中文](README.zh-CN.md)
 
@@ -47,7 +47,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 
 ## Quick start
 
-Requires Node.js 22+ and pnpm.
+Requires Node.js 22+ and pnpm. [Install](#install) has the same steps in full, with checks.
 
 ```bash
 cp .env.example .env.local   # set at least GIDEON_DIR and the login password
@@ -56,7 +56,149 @@ pnpm dev                     # development: http://localhost:3000
 pnpm build && pnpm start     # production
 ```
 
-The dashboard needs a login (see [Security](#security)). For local development without one, run `pnpm dev:local`, which listens on `127.0.0.1` only, or set `DASHBOARD_ALLOW_NO_AUTH=1` in `.env.local` for `pnpm dev`, which listens on every interface. `pnpm dev:data` generates synthetic data to look at.
+Both servers listen on `127.0.0.1` only, unless you set `DASHBOARD_HOST` (see [Install](#install)).
+
+The dashboard needs a login (see [Security](#security)). For local development without one, run `pnpm dev:local`, or set `DASHBOARD_ALLOW_NO_AUTH=1` in `.env.local` for `pnpm dev`. Both work on a loopback address only. `pnpm dev:data` generates synthetic data to look at.
+
+## Install
+
+These steps run the dashboard on the machine that runs gideon, reachable from that machine only. Run them in order, in one shell. Replace only the values written as `<...>`.
+
+### 1. Check the prerequisites
+
+| Needed | Version | Check |
+| --- | --- | --- |
+| Node.js | 22 or later (the Docker image and CI use 22) | `node --version` |
+| pnpm | 9.12.1, set by `packageManager` in `package.json` | `pnpm --version`; install it with `npm install -g pnpm@9.12.1` |
+| git, curl, openssl | any | `git --version` |
+| [Gideon](https://github.com/harperaa/gideon) | running, with its directory on this machine | `ls <gideon directory>/configurations/gideon.yaml` |
+
+The dashboard's user must be able to read gideon's `configurations/` and event log, and to write `configurations/` if you want to edit it in the browser.
+
+The basic dashboard uses only these files. Each optional feature needs one more part of gideon, turned on in `gideon.yaml`:
+
+| Feature | Dashboard variables | gideon's listener (default) | Settings under `core` in `gideon.yaml` |
+| --- | --- | --- | --- |
+| Live events | `GIDEON_LIVE_EVENTS_URL`, `GIDEON_LIVE_EVENTS_TOKEN` | `127.0.0.1:2113` | `tracings.liveEvents.enabled` |
+| Questions to the analyst, "Re-run analysis" | `GIDEON_ANALYST_URL`, `GIDEON_ANALYST_TOKEN` | `127.0.0.1:2114` | `analyst.enabled` and `analyst.chat.enabled` |
+| Sample upload | `GIDEON_UPLOAD_URL`, `GIDEON_UPLOAD_TOKEN` | `127.0.0.1:2116` | `artifacts.enabled` and `artifacts.upload.enabled` |
+| Canaries | `GIDEON_CANARY_URL`, `GIDEON_CANARY_TOKEN` | `127.0.0.1:2117` | `canaries.enabled` and `canaries.api.enabled` |
+| Loki as the data source | `GIDEON_LOKI_URL`, `GIDEON_LOKI_SELECTOR` | none: the address of your Loki | none |
+
+Each token must equal the token gideon uses for that listener. By default, gideon reads it from the environment variable of the same name.
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/harperaa/gideon-dashboard.git
+cd gideon-dashboard
+pnpm install --frozen-lockfile
+```
+
+### 3. Create `.env.local`
+
+This writes the three required variables and generates the password. Replace `<gideon directory>` with an absolute path first.
+
+```bash
+install -m 600 /dev/null .env.local
+cat > .env.local <<EOF
+GIDEON_DIR=<gideon directory>
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=$(openssl rand -base64 24)
+EOF
+```
+
+Show the password when you need it:
+
+```bash
+sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local
+```
+
+For each optional feature you turned on in gideon, add its lines to `.env.local`. Leave out the others: a feature without its variables is off.
+
+```dotenv
+# Live events
+GIDEON_LIVE_EVENTS_URL=http://127.0.0.1:2113
+GIDEON_LIVE_EVENTS_TOKEN=<gideon's live events token>
+# Questions to the analyst
+GIDEON_ANALYST_URL=http://127.0.0.1:2114
+GIDEON_ANALYST_TOKEN=<gideon's analyst token>
+# Sample upload
+GIDEON_UPLOAD_URL=http://127.0.0.1:2116
+GIDEON_UPLOAD_TOKEN=<gideon's upload token>
+# Canaries
+GIDEON_CANARY_URL=http://127.0.0.1:2117
+GIDEON_CANARY_TOKEN=<gideon's canary token>
+# Loki instead of the log file
+GIDEON_LOKI_URL=<http address of your Loki>
+GIDEON_LOKI_SELECTOR={container="gideon"}
+```
+
+All other variables are in the [configuration reference](#configuration-reference).
+
+### 4. Build and start
+
+```bash
+pnpm build
+pnpm start
+```
+
+`pnpm start` keeps running in this shell and prints `Local: http://127.0.0.1:3000`. It listens on `127.0.0.1` only. Run step 5 in a second shell, in the same directory.
+
+### 5. Verify
+
+Without the login, the answer must be `401`:
+
+```bash
+curl -i http://127.0.0.1:3000/
+```
+
+With it, this must print `200`:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -u "admin:$(sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local)" http://127.0.0.1:3000/
+```
+
+Then open <http://127.0.0.1:3000> in a browser on the same machine and log in as `admin`. The header must not say that the data is demo data. A `503` means that the login isn't set.
+
+### If something fails
+
+| You see | Cause | Fix |
+| --- | --- | --- |
+| `503` on every request | `DASHBOARD_USER` or `DASHBOARD_PASSWORD` is missing or empty | Set both in `.env.local`, then restart `pnpm start` |
+| `401` again and again, with the right password | The server runs with other values | Restart it after every change to `.env.local`. Variables set in the shell win over the file: `unset DASHBOARD_USER DASHBOARD_PASSWORD`. In a password of your own, write `$` as `\$` and avoid `#`; in the user name, avoid `:` |
+| `EADDRINUSE` | Port 3000 is taken | `PORT=3001 pnpm start`, and use port 3001 in step 5. `PORT` has no effect in `.env.local` |
+| Demo data in the header | No events were found: the log is empty, somewhere else or not readable | Check `GIDEON_DIR`, or set `GIDEON_LOG_FILE` to the log's absolute path. Run the dashboard as a user who can read it. `GIDEON_DEMO=false` turns demo data off |
+| No question box, upload button or Canaries tab | The URL or the token of that feature isn't set | Set both, then restart |
+| The feature is there but answers with an error | gideon's listener is off or not reachable, or the tokens differ | Check the settings and the listener in step 1, and compare the tokens |
+
+### Listen on another address
+
+Only `DASHBOARD_HOST` changes the address, and only from the environment of the command, not from `.env.local`:
+
+```bash
+DASHBOARD_HOST=0.0.0.0 pnpm start
+```
+
+This serves plain HTTP on every IPv4 interface. **Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you make the dashboard reachable from anywhere but localhost.** It keeps this address and puts an HTTPS proxy in front.
+
+### With Docker instead
+
+Do steps 1 to 3 without `pnpm install`, then run this instead of step 4. Replace `<gideon directory>` twice. It expects the log in `logs/` of that directory.
+
+```bash
+docker build -t gideon-dashboard:local .
+docker run -d --name gideon-dashboard --restart unless-stopped \
+  --env-file .env.local \
+  -e GIDEON_DIR=/gideon -e DASHBOARD_DATA_DIR=/app/data \
+  -v "<gideon directory>/configurations:/gideon/configurations" \
+  -v "<gideon directory>/logs:/gideon/logs:ro" \
+  -v gideon-dashboard-data:/app/data \
+  -p 127.0.0.1:3000:3000 \
+  gideon-dashboard:local
+```
+
+Verify it with step 5. Inside the container the server listens on `0.0.0.0`, because Docker can't forward to a container's own loopback. `-p 127.0.0.1:3000:3000` is what keeps it on localhost, so never shorten it to `-p 3000:3000`. `127.0.0.1` in a `GIDEON_*_URL` means the container itself here; use an address of gideon that the container can reach. For Compose, see [Docker](#docker).
 
 ## Security
 
@@ -66,8 +208,9 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 <summary>How the dashboard protects itself</summary>
 
 - The dashboard can rewrite honeypot configs and the LLM API key, so it is never served without a login. **Until both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set, every request except static build assets gets a 503**, and the server logs a warning when it starts.
-- Expose it only on a trusted network or behind a reverse proxy with HTTPS. `deploy/docker-compose.yml` publishes the port on `127.0.0.1` only; put a private-network proxy in front.
-- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `next dev` and only while no login is set. A production build ignores it and logs a warning.
+- `pnpm dev` and `pnpm start` listen on `127.0.0.1` only. Any other address has to be set with `DASHBOARD_HOST`.
+- Expose it only on a trusted network or behind a reverse proxy with HTTPS. The Docker image listens on `0.0.0.0` inside its container, and `deploy/docker-compose.yml` publishes the port on the host's `127.0.0.1` only; put a private-network proxy in front.
+- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `pnpm dev`, only on a loopback address and only while no login is set. On any other address every request gets a 503, and the server logs a warning. A production build ignores it and logs a warning.
 - Request bodies:
   - A request with a body but without the right login is refused (401) from its headers alone. Its body isn't read into memory.
   - After login, sample uploads may be up to 10 MiB and all other requests up to 4 MiB (413 above that). A body must declare its `Content-Length` (411 otherwise).
@@ -116,7 +259,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
 ### Safe by default
 
-- **What it is**: without a login configured, everything except static assets answers 503; without the right credentials, 401. Request bodies are capped, and the bundled compose file publishes the port on `127.0.0.1` only.
+- **What it is**: without a login configured, everything except static assets answers 503; without the right credentials, 401. The server listens on `127.0.0.1` unless you choose another address, request bodies are capped, and the bundled compose file publishes the port on `127.0.0.1` only.
 - **Why it matters**: the dashboard shows captured credentials and can rewrite the honeypot, so a mistake in the setup should close it, not open it. Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy.
 
 </details>
@@ -358,8 +501,10 @@ The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`
       - ./configurations:/gideon/configurations
       - ./logs:/gideon/logs
       - ./dashboard-data:/app/data
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]   # localhost only; keep the address
 ```
+
+Start it with `docker compose up -d --build dashboard`.
 
 [`deploy/`](deploy) holds a fuller setup:
 
@@ -455,7 +600,9 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CANARY_URL` | gideon's canary API (base URL or `…/canaries`, http or https); empty hides the Canaries tab | — |
 | `GIDEON_CANARY_TOKEN` | Bearer token for the canary API (server-side only); required with the URL | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials. Required: without both, every request except static assets gets a 503 | — |
-| `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `next dev`; ignored in production | — |
+| `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `pnpm dev`, on a loopback address only; ignored in production | — |
+| `DASHBOARD_HOST` | Address `pnpm dev` and `pnpm start` listen on. Set it in the environment; `.env.local` has no effect | `127.0.0.1` (Docker image: `0.0.0.0`) |
+| `PORT` | Port to listen on. Set it in the environment; `.env.local` has no effect | `3000` |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |

@@ -4,14 +4,15 @@ import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parse } from "yaml"
 import { proxy } from "@/proxy"
-import { loginWarnings } from "@/lib/server/login"
+import { loginWarnings, noAuthExposed } from "@/lib/server/login"
 
 // The dashboard is never served without a login, except under `next dev` on request.
 
 const basic = (user: string, password: string) => ({ authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` })
 const visit = (url = "/events", headers: Record<string, string> = {}) => proxy(new NextRequest(`http://localhost${url}`, { headers }))
 
-function env(vars: { user?: string; password?: string; allow?: string; mode?: string }) {
+function env(vars: { user?: string; password?: string; allow?: string; mode?: string; host?: string }) {
+  vi.stubEnv("DASHBOARD_HOST", "host" in vars ? vars.host : "127.0.0.1") // what scripts/serve.mjs sets
   vi.stubEnv("DASHBOARD_USER", vars.user)
   vi.stubEnv("DASHBOARD_PASSWORD", vars.password)
   vi.stubEnv("DASHBOARD_ALLOW_NO_AUTH", vars.allow)
@@ -60,6 +61,12 @@ describe("DASHBOARD_ALLOW_NO_AUTH", () => {
     env({ ...vars, allow: "1", mode: "production" })
     expect(visit().status).toBe(503)
   })
+  it("is refused unless the server is started on a loopback address", () => {
+    const status = (host: string | undefined, mode = "development") => (env({ allow: "1", mode, host }), visit().status)
+    for (const host of ["127.0.0.1", "127.1.2.3", "::1", "localhost"]) expect([status(host), status(host, "production")]).toEqual([200, 503])
+    // Without DASHBOARD_HOST it is a bare `next dev`, which listens on every interface.
+    for (const host of ["0.0.0.0", "::", "192.0.2.10", "2001:db8::1", "dashboard.example.com", "localhost.example.com", "", undefined]) expect(status(host)).toBe(503)
+  })
   it("needs exactly 1", () => {
     for (const allow of ["", "0", "false", "true"]) {
       env({ allow, mode: "development" })
@@ -70,6 +77,21 @@ describe("DASHBOARD_ALLOW_NO_AUTH", () => {
     env({ user: "admin", password: "pw", allow: "1", mode: "development" })
     expect(visit().status).toBe(401)
     expect(visit("/", basic("admin", "pw")).status).toBe(200)
+  })
+})
+
+describe("noAuthExposed", () => {
+  const LOOPBACK = ["127.0.0.1", "127.1.2.3", "::1", "::ffff:127.0.0.1"]
+  const OTHER = ["0.0.0.0", "::", "192.0.2.10", "2001:db8::1", "::ffff:192.0.2.10", "1270.0.0.1", "", undefined]
+  it("catches a development server without a login that listens elsewhere than DASHBOARD_HOST says", () => {
+    env({ allow: "1", mode: "development" })
+    expect(LOOPBACK.map(noAuthExposed)).toEqual(LOOPBACK.map(() => false))
+    expect(OTHER.map(noAuthExposed)).toEqual(OTHER.map(() => true))
+    // The login, or the plain 503, decides in all other cases.
+    for (const vars of [{ allow: "1", mode: "production" }, { mode: "development" }, { allow: "1", mode: "development", user: "admin", password: "pw" }]) {
+      env(vars)
+      expect(OTHER.map(noAuthExposed)).toEqual(OTHER.map(() => false))
+    }
   })
 })
 
@@ -97,7 +119,11 @@ describe("startup warnings", () => {
     env({ user: "admin", password: "pw", allow: "1" })
     expect(loginWarnings()).toEqual([expect.stringContaining("DASHBOARD_ALLOW_NO_AUTH is ignored")])
     env({ allow: "1", mode: "development" })
-    expect(loginWarnings()).toEqual([expect.stringContaining("open to everyone")])
+    expect(loginWarnings()).toEqual([expect.stringContaining("open to everyone on this computer")])
+    for (const host of ["0.0.0.0", undefined]) {
+      env({ allow: "1", mode: "development", host })
+      expect(loginWarnings()).toEqual([expect.stringContaining(`refused: it needs a loopback address, and DASHBOARD_HOST is ${host ?? "not set"}`), expect.stringContaining("503")])
+    }
     env({ user: "admin", password: "pw" })
     expect(loginWarnings()).toEqual([])
   })

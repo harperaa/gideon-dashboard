@@ -17,7 +17,8 @@ Each section separates **what the dashboard does** (behaviour in this repository
 
 ### What the dashboard does
 
-- Serves plain HTTP on port 3000, on all interfaces of the machine or container it runs in. It has no TLS of its own.
+- Serves plain HTTP on port 3000. It has no TLS of its own.
+- Listens on `127.0.0.1` only when started with `pnpm start` or `pnpm dev`. Only the environment variable `DASHBOARD_HOST` changes that. The Docker image sets it to `0.0.0.0`, because Docker can't forward a port to a container's own loopback: there, the address the port is published on decides who can reach it. Running `next start` directly bypasses this default and listens on every interface.
 - Checks the login from the headers alone. A request with a body but without the right login is refused before any of the body is read into memory.
 - After login, limits request bodies to 10 MiB for sample uploads and 4 MiB for everything else (413 above that). A body without a `Content-Length` gets a 411.
 - Sends a strict Content-Security-Policy, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` with every response. It doesn't send `Strict-Transport-Security`.
@@ -26,7 +27,7 @@ Each section separates **what the dashboard does** (behaviour in this repository
 
 **Never expose the dashboard to the internet**, not even with a password. Reach it only over a private network such as Tailscale.
 
-1. Publish the port on localhost only. Without a container, run `pnpm start -H 127.0.0.1`. With Docker, always write the address:
+1. Keep the port on localhost only. Without a container, run `pnpm start` and leave `DASHBOARD_HOST` unset. With Docker, always write the address:
 
    ```yaml
    ports: ["127.0.0.1:3000:3000"]
@@ -79,7 +80,7 @@ Finally, test it from outside: the port must not answer on the machine's public 
 
 - **Login: HTTP Basic auth only**, with one shared account from `DASHBOARD_USER` and `DASHBOARD_PASSWORD`. It covers every page and API route. Only static build files (`/_next/static`, `favicon.ico`) are served without it. User name and password are compared in constant time.
 - **If either variable is missing or empty, nobody gets in.** Every request except those static files gets a 503, and the server logs a warning when it starts.
-- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, but only under `next dev` and only while no login is set. A production build ignores it and logs a warning.
+- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, but only under `pnpm dev`, only on a loopback address and only while no login is set. On any other address every request gets a 503, and the server logs a warning. A production build ignores it and logs a warning.
 - **There are no sessions and no session cookies**, so there are no cookie flags to set, no logout and no session expiry. The browser remembers the password until it is closed. The only cookie stores whether the sidebar is open.
 - There are no user accounts, roles or two-factor login, and failed logins are neither limited nor logged. Everyone who can log in can do everything.
 - **Secrets come from environment variables only.** The dashboard doesn't support `*_FILE` variables and doesn't read `/run/secrets`.
@@ -133,7 +134,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
         set -e
         DASHBOARD_PASSWORD="$$(cat /run/secrets/dashboard_password)"
         export DASHBOARD_PASSWORD="$${DASHBOARD_PASSWORD:?is empty}"
-        exec node_modules/.bin/next start
+        exec node scripts/serve.mjs start
 ```
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.

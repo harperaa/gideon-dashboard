@@ -6,9 +6,9 @@
 | --- | --- | --- |
 | [主要功能](#主要功能) | [为什么使用它](#为什么使用它) | [配置参考](#配置参考) |
 | [快速开始](#快速开始) | [功能详解](#功能详解) | [接口说明](#接口说明) |
-| [安全](#安全) | [截图](#截图) | [清除自己的测试数据](#清除自己的测试数据) |
-| [Docker 部署](#docker-部署) | [架构](#架构) | [故障排查](#故障排查) |
-| | [中文界面](#中文界面) | [开发](#开发) |
+| [安装](#安装) | [截图](#截图) | [清除自己的测试数据](#清除自己的测试数据) |
+| [安全](#安全) | [架构](#架构) | [故障排查](#故障排查) |
+| [Docker 部署](#docker-部署) | [中文界面](#中文界面) | [开发](#开发) |
 
 [English](README.md) | 简体中文
 
@@ -40,7 +40,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 ## 快速开始
 
-需要 Node.js 22+ 和 pnpm。
+需要 Node.js 22+ 和 pnpm。[安装](#安装)一节给出同样步骤的完整版本和检查方法。
 
 ```bash
 cp .env.example .env.local   # 至少修改 GIDEON_DIR 和登录密码
@@ -49,7 +49,149 @@ pnpm dev                     # 开发：http://localhost:3000
 pnpm build && pnpm start     # 生产
 ```
 
-仪表盘必须设置登录（见[安全](#安全)）。本地开发时如需免登录，可运行只监听 `127.0.0.1` 的 `pnpm dev:local`，或在 `.env.local` 中设置 `DASHBOARD_ALLOW_NO_AUTH=1` 后运行监听所有网络接口的 `pnpm dev`。`pnpm dev:data` 可生成用于查看的合成数据。
+两者都只监听 `127.0.0.1`，除非设置了 `DASHBOARD_HOST`（见[安装](#安装)）。
+
+仪表盘必须设置登录（见[安全](#安全)）。本地开发时如需免登录，可运行 `pnpm dev:local`，或在 `.env.local` 中设置 `DASHBOARD_ALLOW_NO_AUTH=1` 后运行 `pnpm dev`；两者都只在监听本机回环地址时有效。`pnpm dev:data` 可生成用于查看的合成数据。
+
+## 安装
+
+以下步骤在运行 gideon 的机器上安装仪表盘，且只能从这台机器访问。请在同一个 shell 中按顺序执行，只替换写成 `<...>` 的值。
+
+### 1. 检查前提条件
+
+| 需要 | 版本 | 检查 |
+| --- | --- | --- |
+| Node.js | 22 或更高（Docker 镜像和 CI 使用 22） | `node --version` |
+| pnpm | 9.12.1，由 `package.json` 的 `packageManager` 指定 | `pnpm --version`；安装：`npm install -g pnpm@9.12.1` |
+| git、curl、openssl | 任意 | `git --version` |
+| [Gideon](https://github.com/harperaa/gideon) | 正在运行，且其目录在本机上 | `ls <gideon 目录>/configurations/gideon.yaml` |
+
+运行仪表盘的用户必须能读取 gideon 的 `configurations/` 和事件日志；要在浏览器中编辑配置，还需要对 `configurations/` 有写权限。
+
+基本功能只使用这些文件。每项可选功能还需要在 `gideon.yaml` 中开启 gideon 的对应部分：
+
+| 功能 | 仪表盘变量 | gideon 的监听（默认） | `gideon.yaml` 中 `core` 下的设置 |
+| --- | --- | --- | --- |
+| 实时事件流 | `GIDEON_LIVE_EVENTS_URL`、`GIDEON_LIVE_EVENTS_TOKEN` | `127.0.0.1:2113` | `tracings.liveEvents.enabled` |
+| 向分析员提问、「重新分析」 | `GIDEON_ANALYST_URL`、`GIDEON_ANALYST_TOKEN` | `127.0.0.1:2114` | `analyst.enabled` 和 `analyst.chat.enabled` |
+| 上传样本 | `GIDEON_UPLOAD_URL`、`GIDEON_UPLOAD_TOKEN` | `127.0.0.1:2116` | `artifacts.enabled` 和 `artifacts.upload.enabled` |
+| 诱饵令牌 | `GIDEON_CANARY_URL`、`GIDEON_CANARY_TOKEN` | `127.0.0.1:2117` | `canaries.enabled` 和 `canaries.api.enabled` |
+| 以 Loki 为数据源 | `GIDEON_LOKI_URL`、`GIDEON_LOKI_SELECTOR` | 无：你的 Loki 地址 | 无 |
+
+每个令牌必须与 gideon 为该监听使用的令牌相同。默认情况下，gideon 从同名环境变量读取它。
+
+### 2. 获取代码
+
+```bash
+git clone https://github.com/harperaa/gideon-dashboard.git
+cd gideon-dashboard
+pnpm install --frozen-lockfile
+```
+
+### 3. 创建 `.env.local`
+
+以下命令写入三个必填变量并生成密码。请先把 `<gideon 目录>` 替换为绝对路径。
+
+```bash
+install -m 600 /dev/null .env.local
+cat > .env.local <<EOF
+GIDEON_DIR=<gideon 目录>
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=$(openssl rand -base64 24)
+EOF
+```
+
+需要时显示密码：
+
+```bash
+sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local
+```
+
+对于已在 gideon 中开启的每项可选功能，把对应的行加入 `.env.local`。其余的不要写入：没有设置变量的功能处于关闭状态。
+
+```dotenv
+# 实时事件流
+GIDEON_LIVE_EVENTS_URL=http://127.0.0.1:2113
+GIDEON_LIVE_EVENTS_TOKEN=<gideon 的实时事件流令牌>
+# 向分析员提问
+GIDEON_ANALYST_URL=http://127.0.0.1:2114
+GIDEON_ANALYST_TOKEN=<gideon 的分析员令牌>
+# 上传样本
+GIDEON_UPLOAD_URL=http://127.0.0.1:2116
+GIDEON_UPLOAD_TOKEN=<gideon 的上传令牌>
+# 诱饵令牌
+GIDEON_CANARY_URL=http://127.0.0.1:2117
+GIDEON_CANARY_TOKEN=<gideon 的诱饵令牌接口令牌>
+# 使用 Loki 代替日志文件
+GIDEON_LOKI_URL=<你的 Loki 的 http 地址>
+GIDEON_LOKI_SELECTOR={container="gideon"}
+```
+
+其他变量见[配置参考](#配置参考)。
+
+### 4. 构建并启动
+
+```bash
+pnpm build
+pnpm start
+```
+
+`pnpm start` 会在当前 shell 中持续运行，并显示 `Local: http://127.0.0.1:3000`。它只监听 `127.0.0.1`。请在另一个 shell 的同一目录中执行第 5 步。
+
+### 5. 验证
+
+不带登录信息时，必须返回 `401`：
+
+```bash
+curl -i http://127.0.0.1:3000/
+```
+
+带登录信息时，必须输出 `200`：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -u "admin:$(sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local)" http://127.0.0.1:3000/
+```
+
+然后在同一台机器的浏览器中打开 <http://127.0.0.1:3000>，以 `admin` 登录。页面顶部不应提示正在使用演示数据。返回 `503` 表示没有设置登录。
+
+### 出现问题时
+
+| 现象 | 原因 | 解决方法 |
+| --- | --- | --- |
+| 所有请求都返回 `503` | `DASHBOARD_USER` 或 `DASHBOARD_PASSWORD` 缺失或为空 | 在 `.env.local` 中同时设置两者，然后重启 `pnpm start` |
+| 密码正确却反复返回 `401` | 服务使用的是其他值 | 每次修改 `.env.local` 后都要重启。shell 中的变量优先于该文件：`unset DASHBOARD_USER DASHBOARD_PASSWORD`。自定义密码中的 `$` 要写成 `\$`，并避免使用 `#`；用户名中不要使用 `:` |
+| `EADDRINUSE` | 端口 3000 已被占用 | `PORT=3001 pnpm start`，并在第 5 步中使用端口 3001。`PORT` 写在 `.env.local` 中无效 |
+| 页面顶部提示演示数据 | 没有找到事件：日志为空、在其他位置或无法读取 | 检查 `GIDEON_DIR`，或把 `GIDEON_LOG_FILE` 设为日志的绝对路径，并以能读取它的用户运行仪表盘。`GIDEON_DEMO=false` 可关闭演示数据 |
+| 没有提问框、上传按钮或「诱饵令牌」标签页 | 没有设置该功能的地址或令牌 | 同时设置两者，然后重启 |
+| 功能可见，但返回错误 | gideon 的监听未开启或无法访问，或令牌不一致 | 检查第 1 步中的设置和监听，并核对令牌 |
+
+### 监听其他地址
+
+只有 `DASHBOARD_HOST` 能改变监听地址，而且只能在命令的环境中设置，写在 `.env.local` 中无效：
+
+```bash
+DASHBOARD_HOST=0.0.0.0 pnpm start
+```
+
+这会在所有 IPv4 网络接口上以明文 HTTP 提供服务。**在让本机以外的任何地方访问仪表盘之前，请先阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）。** 指南中的做法是保留默认地址，并在前面放置 HTTPS 代理。
+
+### 改用 Docker
+
+执行第 1 至 3 步（不需要 `pnpm install`），然后用以下命令代替第 4 步。`<gideon 目录>` 需要替换两处。日志应位于该目录的 `logs/` 中。
+
+```bash
+docker build -t gideon-dashboard:local .
+docker run -d --name gideon-dashboard --restart unless-stopped \
+  --env-file .env.local \
+  -e GIDEON_DIR=/gideon -e DASHBOARD_DATA_DIR=/app/data \
+  -v "<gideon 目录>/configurations:/gideon/configurations" \
+  -v "<gideon 目录>/logs:/gideon/logs:ro" \
+  -v gideon-dashboard-data:/app/data \
+  -p 127.0.0.1:3000:3000 \
+  gideon-dashboard:local
+```
+
+用第 5 步验证。服务在容器内监听 `0.0.0.0`，因为 Docker 无法转发到容器自己的回环地址。让它只在本机可访问的是 `-p 127.0.0.1:3000:3000`，因此不要缩写为 `-p 3000:3000`。此时 `GIDEON_*_URL` 中的 `127.0.0.1` 指容器自身，请改用容器能访问到的 gideon 地址。使用 Compose 时见 [Docker 部署](#docker-部署)。
 
 ## 安全
 
@@ -59,8 +201,9 @@ pnpm build && pnpm start     # 生产
 <summary>仪表盘如何保护自己</summary>
 
 - 仪表盘能改写蜜罐配置和 LLM API Key，因此没有登录就不提供服务。**`DASHBOARD_USER` 和 `DASHBOARD_PASSWORD` 未同时设置时，除静态构建资源外的所有请求都返回 503**，服务启动时也会在日志中给出警告。
-- 只在受信网络或带 HTTPS 的反向代理后面暴露。`deploy/docker-compose.yml` 只在 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
-- `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `next dev` 下且未设置登录时生效。生产构建会忽略它，并在日志中给出警告。
+- `pnpm dev` 和 `pnpm start` 只监听 `127.0.0.1`。其他地址必须通过 `DASHBOARD_HOST` 设置。
+- 只在受信网络或带 HTTPS 的反向代理后面暴露。Docker 镜像在容器内监听 `0.0.0.0`，`deploy/docker-compose.yml` 只在宿主机的 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
+- `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `pnpm dev` 下、监听本机回环地址且未设置登录时生效。监听其他地址时，所有请求都返回 503，并在日志中给出警告。生产构建会忽略它，并在日志中给出警告。
 - 请求体：
   - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
   - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
@@ -104,7 +247,7 @@ pnpm build && pnpm start     # 生产
 
 ### 默认安全
 
-- **是什么**：未设置登录时，除静态资源外一律返回 503；凭据不正确时返回 401。请求体有大小上限，自带的 compose 文件只在 `127.0.0.1` 上发布端口。
+- **是什么**：未设置登录时，除静态资源外一律返回 503；凭据不正确时返回 401。除非另行指定地址，服务只监听 `127.0.0.1`；请求体有大小上限，自带的 compose 文件只在 `127.0.0.1` 上发布端口。
 - **为什么重要**：仪表盘会显示捕获到的凭据，也能改写蜜罐配置，因此配置出错时应当关闭访问，而不是放开。部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）。
 
 </details>
@@ -271,8 +414,10 @@ pnpm build && pnpm start     # 生产
       - ./configurations:/gideon/configurations
       - ./logs:/gideon/logs
       - ./dashboard-data:/app/data
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]   # 仅限本机，请保留地址
 ```
+
+用 `docker compose up -d --build dashboard` 启动。
 
 [`deploy/`](deploy) 里有一份更完整的配置：
 
@@ -365,7 +510,9 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CANARY_URL` | gideon 的诱饵令牌接口（基础地址或 `…/canaries`，http 或 https）；留空则不显示「诱饵令牌」标签页 | — |
 | `GIDEON_CANARY_TOKEN` | 诱饵令牌接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic 认证，必填：未同时设置时，除静态资源外的所有请求都返回 503 | — |
-| `DASHBOARD_ALLOW_NO_AUTH` | 设为 `1` 时，在 `next dev` 下可以不登录访问；生产环境忽略 | — |
+| `DASHBOARD_ALLOW_NO_AUTH` | 设为 `1` 时，在 `pnpm dev` 下可以不登录访问，仅限监听本机回环地址时；生产环境忽略 | — |
+| `DASHBOARD_HOST` | `pnpm dev` 和 `pnpm start` 的监听地址。请在环境中设置，写在 `.env.local` 中无效 | `127.0.0.1`（Docker 镜像为 `0.0.0.0`） |
+| `PORT` | 监听端口。请在环境中设置，写在 `.env.local` 中无效 | `3000` |
 | `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置的存储目录 | `./data` |
 | `DASHBOARD_PUBLIC_URL` | 告警消息里链接的前缀 | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | 「暴露面」页面显示的公开入口说明，纯文本，不会被访问或变成链接 | — |
