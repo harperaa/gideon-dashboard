@@ -325,6 +325,8 @@ If the channel has a secret, each request carries an `X-Gideon-Signature: sha256
 
 ## Security
 
+Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy: private network access, secrets, container hardening and a checklist. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 - The dashboard can rewrite honeypot configs and the LLM API key. **Always set `DASHBOARD_USER` / `DASHBOARD_PASSWORD`**, and expose it only on a trusted network or behind a reverse proxy with HTTPS.
 - Service file names must match `[A-Za-z0-9._-]+.yaml`, which blocks path traversal.
 - Every write goes to a temp file first and is then renamed into place, so gideon never reads a half-written file.

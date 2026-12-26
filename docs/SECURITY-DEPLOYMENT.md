@@ -1,0 +1,397 @@
+# Security deployment guide
+
+How to run the Gideon dashboard without turning it into a way into your honeypot.
+
+The dashboard can rewrite the honeypot's configuration and shows data written by attackers. Treat it as an admin tool: private network only, one trusted group of operators, as few permissions as possible.
+
+Each section separates **what the dashboard does** (behaviour in this repository) from **what you should configure** (your job; nothing enforces it). All names, addresses and paths are placeholders. Replace them with your own.
+
+1. [Network exposure](#1-network-exposure)
+2. [Authentication and secrets](#2-authentication-and-secrets)
+3. [The link between the dashboard and gideon](#3-the-link-between-the-dashboard-and-gideon)
+4. [Container hardening](#4-container-hardening)
+5. [Operator-only features](#5-operator-only-features)
+6. [Updates and the pre-exposure checklist](#6-updates-and-the-pre-exposure-checklist)
+
+## 1. Network exposure
+
+### What the dashboard does
+
+- Serves plain HTTP on port 3000, on all interfaces of the machine or container it runs in. It has no TLS of its own.
+- Holds a request body of up to 10 MiB in memory **before** it checks the login. Anyone who can reach the port can make it use memory.
+- Sends a strict Content-Security-Policy, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer` with every response. It doesn't send `Strict-Transport-Security`.
+
+### What you should configure
+
+**Never expose the dashboard to the internet**, not even with a password. Reach it only over a private network such as Tailscale.
+
+1. Publish the port on localhost only. Without a container, run `pnpm start -H 127.0.0.1`. With Docker, always write the address:
+
+   ```yaml
+   ports: ["127.0.0.1:3000:3000"]
+   ```
+
+   `"3000:3000"` listens on every interface, and Docker's own firewall rules can bypass a host firewall such as ufw. [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) uses that form: change it before you use that file. If a decoy needs port 3000 (the Grafana one does), use another local port, such as `127.0.0.1:3900:3000`.
+
+2. Turn on MagicDNS and HTTPS certificates on the DNS page of the Tailscale admin console. Certificate names are published in public Certificate Transparency logs, so choose a machine name that gives nothing away.
+
+3. Put `tailscale serve` in front, on the same host:
+
+   ```bash
+   tailscale serve --bg --https=443 http://127.0.0.1:3000
+   tailscale serve status
+   ```
+
+   Operators then open `https://dashboard.example.ts.net`. HTTPS matters even inside the tailnet: the browser sends the dashboard password with every request.
+
+4. **Never use Tailscale Funnel**, which publishes a service on the internet. `tailscale funnel status` must show nothing for this host. Leave the `funnel` attribute out of `nodeAttrs` in your policy file for this machine.
+
+5. Allow only operators to reach the port. Access rules are deny-by-default and add up, so remove any broad "allow all" rule: a narrow rule next to it restricts nothing.
+
+   ```json
+   {
+     "groups": {
+       "group:operators": []
+     },
+     "tagOwners": {
+       "tag:operator": ["autogroup:admin"]
+     },
+     "grants": [
+       {
+         "src": ["group:operators", "tag:operator"],
+         "dst": ["192.0.2.10"],
+         "ip": ["tcp:443"]
+       }
+     ]
+   }
+   ```
+
+   Put your operators' logins in `group:operators`. `192.0.2.10` stands for the tailnet address of the dashboard's machine. The port is the one `tailscale serve` listens on, not 3000. Use `tag:operator` for shared operator machines, or leave it out.
+
+Alternatively, publish the port on the machine's tailnet address (`"192.0.2.10:3000:3000"`) and allow `tcp:3000` in the grant. Traffic is still encrypted between the machines, but the browser sees plain HTTP. `tailscale serve` is the better choice.
+
+Finally, test it from outside: the port must not answer on the machine's public IPv4 **and** IPv6 addresses.
+
+## 2. Authentication and secrets
+
+### What the dashboard does
+
+- **Login: HTTP Basic auth only**, with one shared account from `DASHBOARD_USER` and `DASHBOARD_PASSWORD`. It covers every page and API route. Only static build files (`/_next/static`, `/_next/image`, `favicon.ico`) are served without it.
+- **If either variable is missing or empty, there is no login at all.** The dashboard starts anyway and lets everyone in.
+- **There are no sessions and no session cookies**, so there are no cookie flags to set, no logout and no session expiry. The browser remembers the password until it is closed. The only cookie stores whether the sidebar is open.
+- There are no user accounts, roles or two-factor login, and failed logins are neither limited nor logged. Everyone who can log in can do everything.
+- **Secrets come from environment variables only.** The dashboard doesn't support `*_FILE` variables and doesn't read `/run/secrets`.
+- Its environment secrets are read on the server and never sent to the browser: the login, `GIDEON_LIVE_EVENTS_TOKEN`, `GIDEON_ANALYST_TOKEN`, `GIDEON_UPLOAD_TOKEN` and `GIDEON_CANARY_TOKEN`. The repository uses no `NEXT_PUBLIC_` variables.
+- Secrets in `gideon.yaml` and the service files are shown as a status only (set or not set, and the variable name of a `${VAR}` reference). They can't be changed from the browser: saving keeps the values on disk.
+
+Some sensitive values **do** reach the browser of a logged-in operator:
+
+| Value | Where |
+| --- | --- |
+| Alert channel URLs, signing secrets, Telegram chat IDs and custom headers | Alerts page. Stored in plain text in `alerts.json` |
+| Your own identifiers from `GIDEON_PURGE_FILE` | Core config page |
+| A new canary's value | Once, right after it is created |
+
+### What you should configure
+
+**Use long random values**, a different one for each secret:
+
+```bash
+openssl rand -hex 32
+```
+
+Stick to plain ASCII, with no colon in the user name.
+
+**Keep them in a file that only its owner can read.** Docker Compose reads a file named `.env` next to the compose file:
+
+```bash
+install -m 0600 /dev/null .env
+```
+
+```dotenv
+DASHBOARD_USER=operator
+DASHBOARD_PASSWORD=<random value>
+GIDEON_ANALYST_TOKEN=<random value>
+```
+
+Refer to each one as `${NAME:?message}`, as in [the example below](#compose-example). Compose then refuses to start when a value is missing, instead of starting a dashboard without a login.
+
+- Never commit the file, and never put a secret in the compose file, an image or a build argument.
+- Never give a secret a name that starts with `NEXT_PUBLIC_`: Next.js copies such variables into the JavaScript every visitor downloads.
+- Anyone who can use Docker on the host can read a container's environment with `docker inspect`. Treat Docker access as root access.
+
+**Docker or Compose secrets** need a small wrapper, because the dashboard can't read the files itself. This one stops if the file is missing or empty:
+
+```yaml
+    secrets: [dashboard_password]
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        DASHBOARD_PASSWORD="$$(cat /run/secrets/dashboard_password)"
+        export DASHBOARD_PASSWORD="$${DASHBOARD_PASSWORD:?is empty}"
+        exec node_modules/.bin/next start
+```
+
+Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
+
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700.
+
+**Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
+
+| Secret | How |
+| --- | --- |
+| Dashboard login | Change it in `.env`, then run `docker compose up -d --force-recreate dashboard`. The old password stops working at once |
+| gideon tokens | Change the token in gideon and in `.env`, restart gideon, then recreate the dashboard. The feature fails in between |
+| LLM API key | Create a new key at the provider, save it on the LLM page (needs `GIDEON_ENV_FILE`) or in gideon's `.env`, restart gideon, then revoke the old key |
+| Alert channels | Create a new webhook or secret at the provider, save it on the Alerts page, then revoke the old one |
+
+Variables are read when the process starts, and `docker compose restart` keeps the old ones. Recreate the container.
+
+## 3. The link between the dashboard and gideon
+
+### What the dashboard does
+
+The browser never talks to gideon. The dashboard's server does, with these limits:
+
+| Upstream | Setting | Token | Time limit | Largest answer read |
+| --- | --- | --- | --- | --- |
+| Analyst chat | `GIDEON_ANALYST_URL` | Required | 30 s | 64 KiB |
+| Sample upload | `GIDEON_UPLOAD_URL` | Required | 100 s | 16 KiB |
+| Canary API | `GIDEON_CANARY_URL` | Required | 15 s | 4 MiB |
+| Live events | `GIDEON_LIVE_EVENTS_URL` | Sent if set | Reconnects after 90 s of silence | Limited per event |
+| Loki | `GIDEON_LOKI_URL` | **Not supported** | 60 s | **No limit** |
+
+For the first four:
+
+- The token goes only into the `Authorization` header, to the configured address. Redirects are refused, so it can't be passed on to another host.
+- URLs that contain credentials, a query or a fragment are refused.
+- Logs name the address and the status code, never the token or gideon's error text.
+
+Files, relative to `GIDEON_DIR` unless noted:
+
+| Path | Access |
+| --- | --- |
+| The event log (`core.logging.logsPath` or `GIDEON_LOG_FILE`) | **Read only.** Only the separate purge command rewrites it |
+| `configurations/gideon.yaml` | Read. Written by Core config and the persona picker |
+| `configurations/services/` | Read. Files are created, changed, renamed and deleted by the Services, Decoy Content and LLM pages |
+| `specs/` | Read. Written by the Infrastructure builder |
+| Custom bait templates | File names only |
+| `GIDEON_ENV_FILE` | Read. Written when an LLM API key is saved or removed |
+| `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
+| `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge |
+| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, purge audit log |
+
+**Raw samples:**
+
+- The dashboard **never serves the bytes of a captured file**. There is no download button and no download API, with or without a warning. The Artifacts page shows metadata from the event log: hashes, size, type and source.
+- It never opens gideon's quarantine or report directories. Analysis results also come from the event log.
+- Uploading works in one direction. The file is passed to gideon from memory, never written to disk by the dashboard's own code and never previewed.
+
+### What you should configure
+
+- **Bind gideon's APIs to loopback or a private network**, never to a public address. The Exposure page warns about control-plane listeners that aren't on loopback or have no token.
+- **Inside a container, `127.0.0.1` is the container itself.** Put both containers on an internal Docker network and use the service name, such as `http://gideon:2114`. gideon must then listen on its container address, so the Exposure page warns; that is acceptable only while the API's port isn't published on the host.
+- Set a token for live events too, and a different token for each API. Leave the URL of a feature you don't use empty: that turns it off.
+- Use `https://` for any upstream on another machine.
+- Loki gets no credentials from the dashboard. Keep it on the private network.
+- **Mount the event log read-only.** Run the purge command on the host, not in the dashboard's container.
+- **Don't mount the quarantine or the reports.** The dashboard doesn't need them, not even read-only. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
+- **Mount the configuration read-only if you only monitor.** Everything can still be viewed, and saving fails with an error. To edit from the browser, make only `configurations/` writable.
+- Mount directories, not single files: configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable. Leave it unset unless you manage the LLM key from the dashboard.
+
+## 4. Container hardening
+
+### What the dashboard does
+
+- The [`Dockerfile`](../Dockerfile) sets no user, so **the container runs as root unless you say otherwise**. It works as the unprivileged `node` user (UID 1000) on a read-only root filesystem.
+- Next.js needs `/app/.next/cache` for its cache. Writable `/tmp` is a sensible addition. The dashboard's own data goes to `DASHBOARD_DATA_DIR`.
+- It never needs the Docker socket and never runs gideon. A restart is a small trigger file that a systemd unit on the host watches (see [`deploy/`](../deploy)).
+- Two settings limit how much of the log is kept in memory:
+
+  | Variable | Default | Limits |
+  | --- | --- | --- |
+  | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log |
+  | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept, oldest dropped first |
+
+  They don't apply to Loki. Parsed events take more memory than their size in the log.
+- There is no health check endpoint. Without a login, every page answers 401.
+
+### What you should configure
+
+- Run as a non-root user with a read-only root filesystem, no capabilities and `no-new-privileges`.
+- **Never mount `docker.sock`.** It gives control of the whole host.
+- Set a memory limit, and `--max-old-space-size` well below it. Request bodies and file buffers live outside the JavaScript heap and need the rest.
+- Lower the two log limits along with the memory. Lower them again if the container is restarted for using too much.
+
+### Compose example
+
+This one only monitors. Nothing of gideon's is writable.
+
+```yaml
+services:
+  dashboard:
+    build: .
+    image: gideon-dashboard:local
+    restart: unless-stopped
+
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /app/.next/cache:size=64m,uid=1000,gid=1000,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 256
+
+    # Localhost only. "tailscale serve" on the host goes in front of it.
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [edge, gideon-api]
+
+    environment:
+      NODE_OPTIONS: --max-old-space-size=640
+      DASHBOARD_USER: ${DASHBOARD_USER:?set DASHBOARD_USER}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:?set DASHBOARD_PASSWORD}
+      DASHBOARD_DATA_DIR: /app/data
+      GIDEON_DIR: /gideon
+      GIDEON_DEMO: "false"
+      GIDEON_LOG_MAX_BYTES: "33554432"
+      GIDEON_LOG_MAX_EVENTS: "50000"
+      # Optional features. Remove what you don't use.
+      GIDEON_ANALYST_URL: http://gideon:2114
+      GIDEON_ANALYST_TOKEN: ${GIDEON_ANALYST_TOKEN:?set GIDEON_ANALYST_TOKEN}
+
+    volumes:
+      # Remove ":ro" here to edit the configuration from the browser.
+      - ./gideon/configurations:/gideon/configurations:ro
+      - ./gideon/logs:/gideon/logs:ro
+      - ./dashboard-data:/app/data
+
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+networks:
+  edge: {}
+  # Shared with gideon's container. No route to the internet.
+  gideon-api:
+    name: gideon-api
+    internal: true
+```
+
+- Before the first start, create `dashboard-data` with owner 1000 and mode 0700. UID 1000 must also be able to read the log and the configuration. Give it that access through a group or an ACL, not by making the files readable for everyone.
+- The log is found through `core.logging.logsPath` in `gideon.yaml`, relative to `GIDEON_DIR`. The example expects a file inside `logs/`. Set `GIDEON_LOG_FILE` to its path in the container if yours is elsewhere.
+- Attach gideon's container to the `gideon-api` network as well.
+- `GIDEON_DEMO: "false"` keeps an unreadable log from being hidden behind demo data.
+- The memory figures are starting points, not guarantees. Watch real use with `docker stats`.
+- The dashboard can still reach the internet through `edge`, which alert channels and the LLM connection test need. If you use neither, block outgoing traffic from it at the host's firewall.
+
+## 5. Operator-only features
+
+### What the dashboard does
+
+**Every request that changes something passes an origin check.** Browsers send Basic auth credentials with cross-site requests too, so the dashboard also requires the request to come from its own pages (`Sec-Fetch-Site`, or `Origin` matching the host). Anything else gets 403. This stops other websites from acting through an operator's browser; it doesn't limit an operator.
+
+Limits per minute:
+
+| Feature | Per client | All clients |
+| --- | --- | --- |
+| Ask the analyst | 6 | 20 |
+| Upload a sample (two at a time, at most 10 MiB each) | 6 | 10 |
+| Canaries: create or revoke | 10 | 20 |
+| Canaries: read | 20 | 30 |
+| LLM settings | — | 30 |
+| LLM connection test | — | 10 |
+| Purge: preview or confirm | — | 5 |
+| Purge: save identifiers | — | 10 |
+| Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
+
+- Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
+- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes.
+- **Re-running an analysis** isn't part of the dashboard yet. It is planned as a rate-limited action that the operator has to confirm.
+- **The dashboard can't start a detonation.** It edits gideon's detonation settings and shows results found in the log.
+- **Only purges are audited** (time, source and counts). No record is kept of who changed the configuration, uploaded a file or asked a question.
+
+**Everything from an attacker is untrusted**: user names, passwords, commands, URLs, headers, file names, file types and session IDs.
+
+- The UI renders it as text, never as HTML or Markdown. Many views also make control characters and invisible or direction-changing characters visible.
+- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard.
+- **Model output is untrusted too.** The analyst reads attacker input, which can contain instructions meant for it. Its answers and analyses are shown as text, without links.
+- Alert messages for chat services are cut to one line per value and escaped. The generic webhook sends event data as it is.
+
+### What you should configure
+
+- Give access only to people you would let edit the honeypot's files. There is no read-only role; read-only mounts are the closest thing to one.
+- Don't act on an analysis alone. Check it against the events before you block, report or publish anything.
+- Don't copy commands or URLs from an event into a terminal or browser on your workstation.
+- Upload only samples you may store, and handle them as live malware before and after.
+- Treat the receiver of a generic webhook as a consumer of hostile data. Set a signing secret and check `X-Gideon-Signature`.
+- Enter only LLM and webhook addresses you trust: the server connects to whatever an operator types there, including private addresses.
+- Leave `GIDEON_RESTART_TRIGGER` and `GIDEON_PURGE_TRIGGER` unset unless you use them, and mount only the trigger directory for them.
+- For a record of who did what, use logs from your private network or a reverse proxy, and back up `configurations/`.
+
+## 6. Updates and the pre-exposure checklist
+
+### What the dashboard does
+
+- Dependencies are locked in `pnpm-lock.yaml`, and the image installs exactly those versions.
+- The project publishes no ready-made image: you build your own. The Dockerfile uses the tag `node:22-alpine`, not a digest, so two builds can differ.
+- It doesn't check for updates.
+
+### What you should configure
+
+- **Pin images by digest.** Find the base image's digest, then use it in both `FROM` lines of your copy of the Dockerfile:
+
+  ```bash
+  docker buildx imagetools inspect node:22-alpine
+  ```
+
+  ```dockerfile
+  FROM node:22-alpine@sha256:<digest> AS build
+  ```
+
+  If you push your build to a registry, deploy it as `<image>@sha256:<digest>`, not by tag.
+- A pinned image gets no security fixes by itself. Update the digest and rebuild at least once a month, and promptly for security releases of Node.js or Next.js.
+- Run `pnpm audit --prod` before each build. Review dependency updates, and keep the lockfile committed.
+- Update gideon, Docker, Tailscale and the host as well.
+- Keep the previous image so that you can go back, and repeat the checklist after each update.
+
+### Pre-exposure checklist
+
+**Network**
+
+- [ ] The port is published on `127.0.0.1` or the tailnet address, never as `"3000:3000"`.
+- [ ] From outside, the port doesn't answer on the public IPv4 and IPv6 addresses.
+- [ ] `tailscale serve status` shows the dashboard, and `tailscale funnel status` shows nothing.
+- [ ] Only `group:operators` or `tag:operator` can reach it, and no "allow all" rule is left. A device outside that group was refused.
+- [ ] The dashboard opens over HTTPS, and the machine name gives nothing away.
+
+**Login and secrets**
+
+- [ ] `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are both set. `curl -i http://127.0.0.1:3000/` on the host answers **401**.
+- [ ] Every secret is random, used once, and not `change-me`.
+- [ ] Secret files have mode 0600, the data directory has 0700, and neither is in Git.
+- [ ] No variable starting with `NEXT_PUBLIC_` holds a secret.
+- [ ] You know how to rotate each secret.
+
+**gideon**
+
+- [ ] gideon's APIs listen on loopback or the internal network, each with its own token, and their ports aren't published.
+- [ ] You have read every warning on the Exposure page.
+- [ ] The log is mounted read-only. The configuration is too, unless you edit it from the browser.
+- [ ] The quarantine and the reports aren't mounted.
+
+**Container**
+
+- [ ] It runs as a non-root user with a read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`.
+- [ ] `docker.sock` isn't mounted.
+- [ ] A memory limit is set, with `--max-old-space-size` below it.
+- [ ] The dashboard shows real events, not demo data.
+
+**Operation**
+
+- [ ] The base image is pinned by digest, and someone is responsible for updates.
+- [ ] `configurations/` and the data directory are backed up.
+- [ ] Every operator knows that event data, samples and model output are untrusted.
