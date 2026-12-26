@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+import { NextRequest } from "next/server"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { levelOf } from "@/components/attack-matrix"
+import { SidebarProvider } from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { AutomatedSessions, SessionRow } from "@/lib/threads/types"
+import { SCRIPT, assertNoLiveMarkup } from "./payloads"
+import { A, analysis, B, C, ev, iso, MIN, newestFirst } from "./thread-events"
+
+// The ATT&CK page, on the real API routes over events given here.
+const log = vi.hoisted(() => ({ events: [] as unknown[], derived: new Map<string, unknown>(), loki: "" }))
+vi.mock("@/lib/server/events", async (original) => ({
+  ...(await original<typeof import("@/lib/server/events")>()),
+  derivedFromEvents: log.derived,
+  loadEvents: async () => ({ events: log.events, source: "log", file: "x" }),
+}))
+vi.mock("@/lib/server/geo", async (original) => ({ ...(await original<typeof import("@/lib/server/geo")>()), loadGeo: async () => null }))
+vi.mock("@/lib/server/loki", async (original) => ({ ...(await original<typeof import("@/lib/server/loki")>()), get LOKI_URL() { return log.loki } }))
+
+const nav = vi.hoisted(() => ({ search: "", went: [] as string[] }))
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(nav.search),
+  usePathname: () => "/attack",
+  useRouter: () => ({ push: (u: string) => nav.went.push(u), replace: (u: string) => nav.went.push(u), refresh: () => {}, prefetch: () => {} }),
+}))
+
+import { GET as list } from "@/app/api/threads/route"
+import { GET as automation } from "@/app/api/threads/automation/route"
+import { GET as facets } from "@/app/api/threads/techniques/route"
+
+const ROUTES: Record<string, (req: NextRequest) => Promise<Response>> = { "/api/threads": list, "/api/threads/techniques": facets, "/api/threads/automation": automation }
+const get = async (url: string) => {
+  const req = new NextRequest(new URL(url, "http://localhost"))
+  return (await ROUTES[req.nextUrl.pathname]?.(req)) ?? Response.json({ error: "not found" }, { status: 404 })
+}
+
+const NOW = Date.now()
+const at = (m: number) => iso(NOW - m * MIN)
+const analysed = (ID: string, Techniques: string[], SourceIp = A) => [
+  ev({ ID, SourceIp, DateTime: at(50), Command: "id" }),
+  analysis({ ID, SourceIp, DateTime: at(40), Analysis: { Status: "ok", Summary: "s", Risk: "low", Techniques } }),
+]
+const AGENT = Array.from({ length: 8 }, (_, i) =>
+  ev({ ID: "agent", SourceIp: C, DateTime: iso(NOW - 20 * MIN + i * 6000), Command: i === 3 ? `# Now let me look at the ${SCRIPT} files here` : 'ls -la 2>/dev/null | head -20; echo "---"' }))
+
+beforeAll(async () => void (await import("@/app/attack/page")), 60_000)
+beforeEach(() => {
+  localStorage.setItem("lang", "en")
+  log.derived.clear()
+  log.loki = ""
+  nav.went = []
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => get(String(input))))
+  log.events = newestFirst([...analysed("s1", ["T1078", "T1105"]), ...analysed("s2", ["T1105", "T1562.001"], B), ...analysed("s3", ["AML.T0051"], B), ...AGENT])
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+async function open(search: string) {
+  nav.search = search
+  const { default: AttackPage } = await import("@/app/attack/page")
+  render(<TooltipProvider><SidebarProvider><AttackPage /></SidebarProvider></TooltipProvider>)
+}
+
+describe("the heatmap", () => {
+  it("has a column per tactic, with a technique in each of its own, and links to exactly those sessions", async () => {
+    await open("range=all")
+    const matrix = within(await screen.findByRole("region", { name: "MITRE ATT&CK Enterprise" }))
+    expect(matrix.getAllByRole("heading")).toHaveLength(15)
+    expect(matrix.getAllByRole("button", { name: /^T1078 Valid Accounts$/ }).length).toBeGreaterThan(1)
+    const links = matrix.getAllByRole<HTMLAnchorElement>("link", { name: /session\(s\)$/ })
+    expect(links.length).toBeGreaterThan(3)
+    for (const a of links) {
+      const url = new URL(a.href)
+      expect(url.pathname).toBe("/sessions")
+      expect(Object.keys(Object.fromEntries(url.searchParams)).sort()).toEqual(["range", "tactic", "technique", "view"])
+      const { items } = (await (await get(`/api/threads${url.search}`)).json()) as { items: SessionRow[] }
+      expect(items).toHaveLength(Number(a.textContent))
+    }
+    expect(screen.getByText(/^3 of 4 session\(s\) have an analysis/)).toBeTruthy()
+    expect(document.querySelectorAll("a[href^='http']:not([href^='http://localhost'])")).toHaveLength(0)
+  })
+  it("lists IDs that aren't in the bundled version apart", async () => {
+    await open("range=all")
+    const heading = await screen.findByRole("heading", { name: "IDs not in the bundled version" })
+    expect(heading.parentElement!.textContent).toContain("T1562.001 (not in bundled ATT&CK v20.2)")
+  })
+  it("has ATLAS on its own tab, and keeps the tab and range in the URL", async () => {
+    await open("range=24h&tab=atlas")
+    const matrix = within(await screen.findByRole("region", { name: "MITRE ATLAS" }))
+    expect(matrix.getByRole("button", { name: "AML.T0051 LLM Prompt Injection" })).toBeTruthy()
+    expect(matrix.queryByText("T1105")).toBeNull()
+    fireEvent.click(screen.getByRole("radio", { name: "AI / LLM-driven attackers" }))
+    fireEvent.click(screen.getByRole("radio", { name: "All" }))
+    expect(nav.went).toEqual(["/attack?range=24h&tab=ai", "/attack?range=all&tab=atlas"])
+  })
+  it("spreads the shades over the counts", () => {
+    expect([1, 2, 10, 50, 100].map((n) => levelOf(n, 100))).toEqual([0, 0, 2, 3, 4])
+    expect(levelOf(1, 1)).toBe(0)
+  })
+  it("says so when there is nothing, and with Loki", async () => {
+    log.events = AGENT
+    await open("range=all")
+    await screen.findByText("No analysis in the selected time names a technique of this framework")
+    cleanup()
+    log.loki = "http://127.0.0.1:1"
+    await open("range=all")
+    await screen.findByText("Available with the log-file source")
+    cleanup()
+    await open("range=all&tab=ai")
+    await screen.findByText("Available with the log-file source")
+  })
+})
+
+describe("AI-driven attackers", () => {
+  it("lists the session with its confidence and reasons, as a heuristic", async () => {
+    await open("range=all&tab=ai")
+    const card = await waitFor(() => {
+      const found = screen.getAllByRole("article")
+      expect(found).toHaveLength(1)
+      return found[0]
+    })
+    expect(screen.getByRole("note").textContent).toContain("A heuristic, not a verdict")
+    for (const text of ["High confidence", C, "Sentences in input", "Uniform command style", "Steady rhythm", "Signs add up to 85 of 100", "median 6 s"]) expect(card.textContent).toContain(text)
+    await within(card).findByRole("button", { name: "AML.T0102 Generate Malicious Commands" })
+    expect(screen.getByText(/1 of 4 session\(s\) show signs: 1 high/)).toBeTruthy()
+    assertNoLiveMarkup(document.body)
+  })
+  it("uses gideon's own view when there is one", async () => {
+    log.events = newestFirst([...AGENT, analysis({ ID: "agent", SourceIp: C, DateTime: at(1), Analysis: { Status: "ok", Automation: { Driver: "script", Confidence: "high" } } })])
+    const none = (await (await get("/api/threads/automation?range=all")).json()) as AutomatedSessions
+    expect([none.total, none.reported]).toEqual([0, 1])
+    log.events = newestFirst([...AGENT, analysis({ ID: "agent", SourceIp: C, DateTime: at(1), Analysis: { Status: "ok", Automation: { Driver: "llm", Confidence: "low", Reasons: [SCRIPT] } } })])
+    await open("range=all&tab=ai")
+    const card = await screen.findByRole("article")
+    expect(card.textContent).toContain("Low confidence")
+    expect(card.textContent).toContain(`Driver according to gideon: llm${SCRIPT}`)
+    assertNoLiveMarkup(document.body)
+  })
+  it("follows the filters", async () => {
+    const total = async (q: string) => ((await (await get(`/api/threads/automation?${q}`)).json()) as AutomatedSessions).total
+    expect([await total("range=1h"), await total(`range=all&ip=${A}`), await total(`range=all&to=${NOW - 30 * MIN}`)]).toEqual([1, 0, 0])
+  })
+})
