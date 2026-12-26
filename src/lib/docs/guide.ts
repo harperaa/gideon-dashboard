@@ -192,7 +192,7 @@ export const DIAGRAM_TEXT = {
 
 /** The page around the content. */
 export const PAGE_TEXT = {
-  title: ["使用文档", "Docs"],
+  title: ["使用文档", "Documentation"],
   description: ["如何使用仪表盘，以及每个术语的含义", "How to use the dashboard, and what every term means"],
   contents: ["本页内容", "On this page"],
   concepts: ["概念", "Concepts"],

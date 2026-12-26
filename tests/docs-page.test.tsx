@@ -124,7 +124,7 @@ describe("/docs", () => {
     const { container } = render(<TooltipProvider><SidebarProvider><AppSidebar /></SidebarProvider></TooltipProvider>)
     await act(async () => {})
     const link = container.querySelector('[data-slot=sidebar-footer] a[href="/docs"]')
-    expect(link?.textContent).toBe("Docs")
+    expect(link?.textContent).toBe("Documentation")
     expect(link?.hasAttribute("data-active")).toBe(true)
   })
 })
