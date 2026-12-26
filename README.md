@@ -11,9 +11,49 @@ A web dashboard for the Gideon honeypot. It provides:
 
 Based on [beelzebub-dashboard](https://github.com/haradakashiwa/beelzebub-dashboard) by haradakashiwa.
 
-Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts. The UI is available in English and Chinese (switch at the bottom of the sidebar; the browser language is used by default), with light and dark themes.
+Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts. The UI is in English; add `?lang=zh` to a URL for Chinese. It has light and dark themes, and the Overview and the service form fit phone screens.
 
-![Overview](docs/screenshots/en/overview.png)
+![Overview](docs/images/dashboard-overview.png)
+
+## Why use it
+
+### Sessions
+
+- **What it is**: every source IP, ranked by an interest score, with a timeline of what it did on each service.
+- **Why it matters**: you see who got furthest and what they did next, without piecing single log lines together.
+
+![Sessions](docs/images/dashboard-sessions.png)
+
+### Static analysis of captured files
+
+- **What it is**: gideon's report on a captured file: file type, hashes, entropy, strings, indicators (IOCs), and a risk score with the reasons for it. **Re-run analysis** asks gideon to analyse a stored file again.
+- **Why it matters**: you can decide which files deserve a closer look, and take hashes and indicators to other tools, without opening or running anything.
+
+![Artifacts](docs/images/dashboard-artifacts.png)
+
+### Analyst
+
+- **What it is**: one list of everything gideon's language model analysed (sessions, files and sandbox runs), with risk, static score, summary and intent.
+- **Why it matters**: you can start with the high-risk entries. The model has read attacker input, so treat its verdicts as a lead and not as proof.
+
+### Canary events
+
+- **What it is**: a canary is a fake secret you plant in bait. When someone uses it, Events shows a red "Canary used" badge, and the event says which canary it was, where you placed it, where it was used and how often.
+- **Why it matters**: nobody has a legitimate reason to use one, so it links whoever read the bait to a later login or request.
+- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two.
+- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page.
+
+### Documentation and its chat
+
+- **What it is**: a page in the dashboard with concepts, diagrams, walkthroughs and a glossary of every label. Its chat answers questions about the page through gideon's analyst API. It is behind the dashboard's login and rate-limited.
+- **Why it matters**: a new analyst can look up a term where it is used. The chat adds no captured data to the question.
+
+![Documentation](docs/images/dashboard-documentation.png)
+
+### Safe by default
+
+- **What it is**: without a login configured, everything except static assets answers 503; without the right credentials, 401. Request bodies are capped, and the bundled compose file publishes the port on `127.0.0.1` only.
+- **Why it matters**: the dashboard shows captured credentials and can rewrite the honeypot, so a mistake in the setup should close it, not open it. Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy.
 
 ## Features
 
@@ -23,13 +63,16 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - KPIs: total events, unique source IPs, login attempts, commands run and interactive sessions.
   - An attack timeline stacked by protocol.
   - Top source IPs, usernames, passwords, commands, HTTP paths, User-Agents and services hit. Clicking an entry opens it in event search.
+  - The share of each protocol. Services backed by an LLM count as their own kind, such as SSH-LLM.
+  - A world map of attack origins, by country or ASN, when `DASHBOARD_GEO_FILE` is set. Click a country for its events, or a dot for the attacker.
+  - A feed of the latest events.
   - Ranges of 1h, 24h, 7d and 30d, with a refresh every 15 seconds.
   - Stats are cached on the server and refreshed in the background, so the page loads instantly.
 - **Global search**: one search bar in the header filters every view: overview, map, events, IP and session drill-downs, and alert history.
   - It matches literal text, ignoring case, in IPs, Host header, TLS server name, User-Agent, username, password, command, path, protocol, service, headers, country and ASN/organisation.
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
-- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
+- **Events**: filter by protocol, status, time range and field values. Sort by any column. A histogram above the table zooms into a time slot. Sessions show their number of turns and bytes, and binary input is shown as escapes. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
 - **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
   - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, uploads and canary use. Search works here too.
   - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
@@ -89,16 +132,15 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
   - The fallback response and TLS settings.
-  - FTP access, passive ports and limits.
+  - FTP access, passive ports and limits. A passive port range that includes the service's own port is refused.
   - MCP tools and their parameters.
   - The LLM plugin.
 
   A live YAML preview sits beside the form. You can also switch to raw YAML editing, which keeps comments. Secrets such as an LLM key in the file are hidden and read-only, and a new service can only hold them as `${VAR}` references.
 - **LLM**:
-  - **Settings**: one place to set the provider, model, endpoint and rate limit for every LLMHoneypot service.
-  - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.
-  - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
-  - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
+  - **Provider profiles**: save several model endpoints (provider, model, address) and switch between them; one is active at a time. Each has a connection test. One rate limit applies to all of them.
+  - **Applying changes**: a switch or save edits the YAML of every LLMHoneypot service in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings. Values a service takes from the environment (`${VAR}`) are left alone, with a warning.
+  - **API keys**: with `GIDEON_ENV_FILE` set, each profile's key is stored in gideon's `.env`, so it never appears in the service files. The browser can set a key but never gets it back.
 - **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
@@ -296,6 +338,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
 | `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped | `67108864` |
 | `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory; time ranges only cover the events kept | `100000` |
+| `DASHBOARD_GEO_FILE` | JSON file for the attack map: an object from IP address to `country`, `countryName`, `city`, `lat`, `lon`, `asn` and `org`. Nothing is looked up over the network | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | Sessions page: an HTTP or MCP session ends when no request came for this many minutes (1 to 1440) | `30` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
 | `GIDEON_LOKI_URL` | Loki URL; when set, Loki is used as the data source | — |
@@ -316,7 +359,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |
 | `ALERTS_DISABLED` | Set to `true` to turn off the alert engine | — |
-| `GIDEON_ENV_FILE` | gideon's `.env`; when set, the LLM API key is written there as `OPEN_AI_SECRET_KEY` | — |
+| `GIDEON_ENV_FILE` | gideon's `.env`; when set, LLM API keys are written there: `OPEN_AI_SECRET_KEY` for the default profile, `LLM_PROFILE_<ID>_API_KEY` for the others | — |
 | `GIDEON_BAIT_TEMPLATES_DIRECTORY` | Directory of your own bait templates (`<name>.tmpl`), as the dashboard sees it; only the names are read | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
@@ -341,7 +384,7 @@ A generic webhook receives this JSON (text follows `DASHBOARD_LANG`):
     "description": "Protocol matches regex \"^(SSH|TELNET)$\" and Status equals \"Start\": count per Source IP in 5 min ≥ 1",
     "window": "5m", "thresholdOp": "gte", "threshold": 1, "groupBy": "SourceIp"
   },
-  "groups": [{ "key": "45.135.232.18", "count": 3 }],
+  "groups": [{ "key": "203.0.113.7", "count": 3 }],
   "samples": [{ "DateTime": "…", "Protocol": "SSH", "SourceIp": "…" }]
 }
 ```

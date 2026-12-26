@@ -6,16 +6,51 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 基于 haradakashiwa 的 [beelzebub-dashboard](https://github.com/haradakashiwa/beelzebub-dashboard)。
 
-基于 Next.js 16 + React 19 + [shadcn/ui](https://ui.shadcn.com) + Recharts。界面支持中文和英文（在侧边栏底部切换，默认跟随浏览器语言），以及亮色 / 暗色主题。
+基于 Next.js 16 + React 19 + [shadcn/ui](https://ui.shadcn.com) + Recharts。界面默认为英文，在 URL 后加 `?lang=zh` 显示中文；支持亮色 / 暗色主题，概览和服务表单适配手机屏幕。
 
 ![概览](docs/screenshots/zh/overview.png)
+
+## 为什么使用它
+
+### 攻击会话
+
+- **是什么**：按关注度排列每个来源 IP，并用时间线展示它在各个服务上的操作。
+- **为什么重要**：不必逐行拼接日志，就能看出谁走得最远、接下来做了什么。
+
+### 捕获文件的静态分析
+
+- **是什么**：gideon 对捕获文件的报告：文件格式、哈希、熵、字符串、威胁指标（IOC），以及风险评分和评分原因。「重新分析」会请 gideon 再次分析已存储的文件。
+- **为什么重要**：无需打开或运行文件，就能判断哪些值得深入分析，并把哈希和指标用于其他工具。
+
+### 分析员
+
+- **是什么**：gideon 的语言模型分析过的全部内容（会话、文件和沙箱运行），列出风险、静态评分、摘要和意图。
+- **为什么重要**：可以先处理高风险条目。模型读取过攻击者的输入，因此其结论只是线索，不是证据。
+
+### 诱饵令牌事件
+
+- **是什么**：诱饵令牌是放进诱饵的虚假密钥。有人使用时，事件日志会显示红色的「诱饵令牌被使用」标记，详情中会说明是哪个令牌、放在哪里、在哪里被使用以及使用次数。
+- **为什么重要**：没有人有正当理由使用它，因此它能把读取诱饵的人与之后的登录或请求联系起来。
+- **事件的严重级别**由 gideon 决定：所有使用都来自同一会话和同一地址时为 `high`；一旦从另一个会话或地址使用，则为 `critical`。SSH 或 Telnet 的登录尝试与随后打开的会话算作两个会话。
+- **告警的级别**由规则决定：内置模板「诱饵令牌被使用」从第一次使用起就是「严重」，需在告警页面添加。
+
+### 使用文档与提问
+
+- **是什么**：仪表盘内的页面，包含概念、图示、操作指南和解释每个标签的术语表。可以就页面内容提问，问题经 gideon 的分析员接口回答；需要登录仪表盘，并有次数限制。
+- **为什么重要**：新分析员可以随时查到术语的含义。提问时不会附带任何捕获的数据。
+
+### 默认安全
+
+- **是什么**：未设置登录时，除静态资源外一律返回 503；凭据不正确时返回 401。请求体有大小上限，自带的 compose 文件只在 `127.0.0.1` 上发布端口。
+- **为什么重要**：仪表盘会显示捕获到的凭据，也能改写蜜罐配置，因此配置出错时应当关闭访问，而不是放开。部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）。
 
 ## 功能
 
 ### 监控
 
-- **概览**：事件总数、来源 IP、登录尝试、执行命令、交互会话；按协议堆叠的攻击趋势；Top 来源 IP / 用户名 / 密码 / 命令 / HTTP 路径 / User-Agent / 命中服务，点击条目跳转到事件搜索。支持 1h / 24h / 7d / 30d，15 秒自动刷新。统计结果在服务端缓存并后台刷新，页面秒开。
-- **事件日志**：全文搜索，按协议 / 状态 / 时间范围过滤，游标分页；点击行查看完整事件字段。读取诱饵文件的事件会标出所用的模板，使用诱饵令牌的事件也有标记。
+- **概览**：事件总数、来源 IP、登录尝试、执行命令、交互会话；按协议堆叠的攻击趋势；Top 来源 IP / 用户名 / 密码 / 命令 / HTTP 路径 / User-Agent / 命中服务，点击条目跳转到事件搜索。还有各协议占比（由 LLM 驱动的服务单独计为一类，如 SSH-LLM）、最新事件流，以及设置 `DASHBOARD_GEO_FILE` 后按国家 / 地区或 ASN 显示的攻击来源地图。支持 1h / 24h / 7d / 30d，15 秒自动刷新。统计结果在服务端缓存并后台刷新，页面秒开。
+- **全局搜索**：页面顶部的搜索框同时过滤概览、地图、事件、IP 和会话详情以及告警历史。按字面匹配，不区分大小写；搜索词保存在 URL（`?q=`）中，可以分享。使用 Loki 时按原始日志行过滤，无法匹配推导出的协议类别（如 SSH-LLM）。
+- **事件日志**：按协议 / 状态 / 时间范围过滤，可按任意列排序，游标分页；点击表格上方的柱形可缩小时间范围。会话显示轮数和字节数，二进制输入以转义形式显示。点击行查看完整事件字段。读取诱饵文件的事件会标出所用的模板，使用诱饵令牌的事件也有标记。
 - **攻击会话**：按关注度排列每个来源 IP，并按时间展示其全过程：连接、扫描、枚举、凭据尝试、执行、读取文件、上传文件、使用诱饵令牌和分析结论。
   - 页面上说明了关注度（0–100）的计算方式；可按任意列排序，按时间、协议、服务、到达的阶段、上传和诱饵令牌使用筛选，全局搜索同样有效。
   - 时间线中每个服务一行，每个会话一条，首次到达各阶段处有标记；可用按钮或下方的滑块缩放，点击会话条或标记打开会话回放或事件。每个视图都有自己的 URL，事件、IP、会话、捕获文件和诱饵令牌使用记录都有链接指向它。
@@ -62,15 +97,15 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **服务编辑器**：按协议（SSH / HTTP / TCP / TELNET / FTP / MCP）显示对应表单，可编辑：
   - 响应规则：正则校验、严重级别、排序，HTTP 方法 / 状态码 / 响应头 / 目录迷宫插件
   - 兜底响应和 TLS
-  - FTP 登录、被动端口和各项限制
+  - FTP 登录、被动端口和各项限制；被动端口范围包含服务自身端口时会被拒绝
   - MCP 工具及其参数
   - LLM 插件
 
   右侧实时预览 YAML，也可以切换到原始 YAML 编辑（保留注释）。文件中的密钥（如 LLM Key）会隐藏且只读；新建服务时密钥只能写成 `${VAR}` 引用。
 - **LLM 模型**：
-  - 统一配置所有 LLMHoneypot 服务的 provider、模型、接口地址和限流，内置 OpenAI、DeepSeek、通义千问、Kimi、OpenRouter、Ollama 预设，可测试连接。
-  - 保存时原地改写各服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。
-  - API Key 可以统一写入 gideon 的 `.env`（`OPEN_AI_SECRET_KEY`），不出现在服务配置文件里。
+  - 提供方配置：保存多套模型接口（provider、模型、地址）并随时切换，同一时间只启用一套；每套都可测试连接，限流对所有配置生效。
+  - 切换或保存时原地改写所有 LLMHoneypot 服务的 YAML，保留注释和各服务自己的提示词；单个服务可设为独立配置。服务中取自环境变量（`${VAR}`）的值保持不变，并给出警告。
+  - 设置 `GIDEON_ENV_FILE` 后，每套配置的 API Key 写入 gideon 的 `.env`，不出现在服务配置文件里。浏览器可以设置 Key，但无法读回。
 - **核心配置**：`gideon.yaml` 的全部 core 配置：日志、Prometheus、RabbitMQ、实时事件流、文件捕获、分析员与问答、IP 信息补充、引爆、Gideon Cloud 和部署工具。保存前按 gideon 的取值范围校验。保存时文件中的其他配置项保持不变。密钥（token、API Key、诱饵种子、RabbitMQ URI）不会发送到浏览器：页面只显示是否已设置，保存时始终保留服务器上的值。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
@@ -111,6 +146,12 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **Loki**（推荐）：设置 `GIDEON_LOKI_URL` 后，统计、事件搜索和告警都改为 LogQL 查询，可以覆盖 Loki 的完整保留期。gideon 的 stdout 需要由 Alloy / Promtail 等采集器送入 Loki。
 
 两种数据源都找不到事件时，页面显示**演示数据**，右上角有标记。
+
+**实时事件流**（可选）：gideon 开启实时事件流后，设置 `GIDEON_LIVE_EVENTS_URL`（例如 `http://127.0.0.1:2113`）和 `GIDEON_LIVE_EVENTS_TOKEN`。
+
+- 仪表盘只与 gideon 保持**一个**连接，由所有浏览器共用（`/api/live`，受仪表盘认证保护）。令牌不会发送到浏览器，也不会写入日志。
+- 新事件会立即出现在概览中，事件表格会提示有新事件。未连接时，页面照常定时刷新。
+- **语音提醒**（侧边栏底部，默认关闭）：用浏览器自带的语音播报新会话、提权尝试、文件投放和诱饵令牌被使用。只播报固定语句或你自己的文字，不会读出命令、用户名或 IP。标有「在线」的语音由浏览器厂商的服务合成，该服务会收到播报文字。
 
 ## 快速开始
 
@@ -208,10 +249,13 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | 单独覆盖各路径 | 从 `GIDEON_DIR` 推导 |
 | `GIDEON_LOG_MAX_BYTES` | 日志文件最多读取并保留在内存中的末尾字节数。新增的行会增量读取，移出该窗口的事件会被丢弃 | `67108864` |
 | `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数，最旧的先丢弃。调低可减少内存占用；时间范围只覆盖保留的事件 | `100000` |
+| `DASHBOARD_GEO_FILE` | 攻击来源地图使用的 JSON 文件：以 IP 地址为键，值包含 `country`、`countryName`、`city`、`lat`、`lon`、`asn` 和 `org`。不会联网查询 | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | 「攻击会话」页面：HTTP 或 MCP 会话在多少分钟内没有请求即结束（1–1440） | `30` |
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |
 | `GIDEON_LOKI_URL` | Loki 地址；设置后改用 Loki 数据源 | — |
 | `GIDEON_LOKI_SELECTOR` | gideon 日志流的选择器 | `{container="gideon"}` |
+| `GIDEON_LIVE_EVENTS_URL` | gideon 的实时事件流（基础地址或 `…/events`，http 或 https）；留空则关闭 | — |
+| `GIDEON_LIVE_EVENTS_TOKEN` | 实时事件流的 Bearer 令牌，只在服务端使用 | — |
 | `GIDEON_ANALYSIS_REPORTS_DIRECTORY` | `gideon analyze` 的静态分析报告目录（相对于 `GIDEON_DIR`） | `core.analyst.reportsDirectory`，否则 `./reports` |
 | `GIDEON_ANALYST_URL` | gideon 的分析员问答接口（基础地址或 `…/analyst/ask`，http 或 https）；留空则不显示提问框和「重新分析」 | — |
 | `GIDEON_ANALYST_TOKEN` | 问答接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
@@ -226,7 +270,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | 「暴露面」页面显示的公开入口说明，纯文本，不会被访问或变成链接 | — |
 | `DASHBOARD_LANG` | 告警通知和服务端消息的语言：`en` 或 `zh` | `en` |
 | `ALERTS_DISABLED` | 设为 `true` 时关闭告警引擎 | — |
-| `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中的 `OPEN_AI_SECRET_KEY` | — |
+| `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中：默认配置为 `OPEN_AI_SECRET_KEY`，其他配置为 `LLM_PROFILE_<ID>_API_KEY` | — |
 | `GIDEON_BAIT_TEMPLATES_DIRECTORY` | 自己的诱饵模板（`<name>.tmpl`）所在目录，以仪表盘能访问的路径为准；只读取名称 | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）；未设置时按钮不可用 | — |
@@ -251,7 +295,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
     "description": "协议 匹配正则 \"^(SSH|TELNET)$\" …",
     "window": "5m", "thresholdOp": "gte", "threshold": 1, "groupBy": "SourceIp"
   },
-  "groups": [{ "key": "45.135.232.18", "count": 3 }],
+  "groups": [{ "key": "203.0.113.7", "count": 3 }],
   "samples": [{ "DateTime": "…", "Protocol": "SSH", "SourceIp": "…" }]
 }
 ```
