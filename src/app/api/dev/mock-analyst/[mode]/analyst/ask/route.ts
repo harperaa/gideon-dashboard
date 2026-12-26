@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from "next/server"
  *   limited      429 with Retry-After: 60
  *   busy         503 with Retry-After: 5
  *   unavailable  502, as when the model can't be reached
+ *   running, old as ok here; they are about analysing a file again (see artifacts/[sha256]/reanalyze)
  * The token must equal GIDEON_ANALYST_TOKEN (Bearer header only), else 401. A session or
  * file ID starting with "0" is "not found".
  */
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ mod
   if (mode === "limited") return fail("too many questions", 429, "60")
   if (mode === "busy") return fail("busy", 503, "5")
   if (mode === "unavailable") return fail("model unavailable", 502)
-  if (mode !== "ok") return fail("not found", 404)
+  if (!["ok", "running", "old"].includes(mode)) return fail("not found", 404)
   const { question, sessionId, sha256 } = (await req.json().catch(() => ({}))) as Record<string, unknown>
   if (typeof question !== "string" || !question.trim()) return fail("question is required", 400)
   if (String(sessionId ?? "").startsWith("0")) return fail("session not found", 404)

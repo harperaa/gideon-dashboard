@@ -3,6 +3,7 @@
 import { Suspense, useMemo, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
+import { StaticScore } from "@/components/analysis"
 import { ArtifactFlags, ShortHash } from "@/components/artifacts"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { PageHeader } from "@/components/page-header"
@@ -30,6 +31,8 @@ interface ArtifactsResponse {
   items: GideonEvent[]
   nextCursor: string | null
   sortWindow?: number
+  /** Static risk score per file hash, where one is known. */
+  scores?: Record<string, number>
 }
 
 const RANGES = [
@@ -39,7 +42,7 @@ const RANGES = [
   { value: "30d", label: "30 天" },
   { value: "all", label: "全部" },
 ]
-const COLUMNS = 9
+const COLUMNS = 10
 const PAGE_SIZE = 50
 
 /** Files captured from HTTP requests, uploads and sessions. */
@@ -69,6 +72,10 @@ function ArtifactsView() {
   if (data && data.total >= 0 && (data.total !== totals.total || (data.sortWindow ?? null) !== totals.window)) {
     setTotals({ total: data.total, window: data.sortWindow ?? null })
   }
+
+  // The column only shows when gideon rates files at all.
+  const scores = data?.scores ?? {}
+  const hasScores = Object.keys(scores).length > 0
 
   const onSort = (key: string) => {
     if (!Object.hasOwn(ARTIFACT_SORT_TYPES, key)) return
@@ -114,6 +121,7 @@ function ArtifactsView() {
                 {head("mime", "文件类型", "hidden sm:table-cell")}
                 {head("size", "大小", undefined, "right")}
                 {head("sha256", "SHA256")}
+                {hasScores && <TableHead className="hidden md:table-cell">{t("静态评分")}</TableHead>}
                 <TableHead className="hidden lg:table-cell">{t("状态")}</TableHead>
                 {head("service", "服务", "hidden xl:table-cell")}
               </TableRow>
@@ -165,6 +173,7 @@ function ArtifactsView() {
                     <TableCell className="hidden max-w-48 truncate font-mono text-xs sm:table-cell"><Printable text={a?.mimeType || "–"} /></TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{(a && artifactSize(a.size)) || "–"}</TableCell>
                     <TableCell>{a ? <ShortHash value={a.sha256} /> : "–"}</TableCell>
+                    {hasScores && <TableCell className="hidden md:table-cell">{a && Object.hasOwn(scores, a.sha256) ? <StaticScore score={scores[a.sha256]} /> : "–"}</TableCell>}
                     <TableCell className="hidden lg:table-cell">
                       <div className="flex gap-1">{a && <ArtifactFlags artifact={a} />}</div>
                     </TableCell>

@@ -186,12 +186,17 @@ export interface GideonEvent {
   ArtifactURLs?: unknown
   /** Analyst output. Unchecked JSON: read it with analysisOf (lib/analysis). */
   Analysis?: unknown
+  /** Static analysis of Artifact, on its analysis event. Unchecked JSON: read it with staticOf (lib/static-analysis). */
+  Static?: unknown
   /** What is known about SourceIp. Unchecked JSON: read it with enrichmentOf (lib/analysis). */
   Enrichment?: unknown
   /** The canary a client used. Unchecked JSON: read it with canaryOf (lib/canary). */
   Canary?: unknown
   /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
   Detonation?: unknown
+  /** Rules that matched the sandbox run, and the highest severity of them. Unchecked: read both with alertsOf (lib/analysis). */
+  Alerts?: unknown
+  MaxSeverity?: unknown
   /**
    * Derived by the dashboard, never in the log: the protocol kind, e.g. "SSH" or
    * "SSH-LLM" when the event's service is backed by the LLM plugin.

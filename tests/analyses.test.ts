@@ -14,7 +14,9 @@ const HASH = "b".repeat(64)
 const LOG: Partial<GideonEvent>[] = [
   { DateTime: at(1), Msg: "Session analysis", Protocol: "SSH", ID: "s-1", SourceIp: "192.0.2.10", Analysis: { Status: "ok", Summary: "a: ran a script", Intent: "install", Risk: "high" } },
   { DateTime: at(2), Msg: "Session analysis", Protocol: "HTTP", ID: "s-2", SourceIp: "192.0.2.9", Analysis: { Status: "ok", Summary: "b: probe", Intent: "scan", Risk: "low" } },
-  { DateTime: at(3), Msg: "Artifact analysis", Protocol: "", ID: "", Artifact: { SHA256: HASH }, Analysis: { Status: "ok", Summary: "c: dropper", Intent: "download", Risk: "medium" } },
+  { DateTime: at(3), Msg: "Artifact analysis", Protocol: "", ID: "", Artifact: { SHA256: HASH }, Analysis: { Status: "ok", Summary: "c: dropper", Intent: "download", Risk: "medium" }, Static: { riskScore: 64 } },
+  { DateTime: at(0), Msg: "Artifact captured", Protocol: "HTTP", ID: "r-1", SourceIp: "192.0.2.9", Artifact: { SHA256: HASH } },
+  { DateTime: at(0), Msg: "Artifact captured", Protocol: "HTTP", ID: "r-2", SourceIp: "192.0.2.9", Artifact: { SHA256: "c".repeat(64) } },
   { DateTime: at(4), Msg: "Detonation analysis", Protocol: "", ID: "", Artifact: { SHA256: HASH }, Analysis: { Status: "unavailable", Summary: "d: analysis unavailable" } },
   // Not in the list: other annotations, a malformed analysis, and traffic claiming to have one.
   { DateTime: at(5), Msg: "IP enrichment", SourceIp: "192.0.2.10", Enrichment: { ASN: 64500 } },
@@ -59,6 +61,8 @@ describe("analyses API", () => {
   it("sorts risk by level with unknown last, IPs before hashes, and ignores unknown columns", async () => {
     expect(await analyses("sort=risk&dir=desc")).toBe("acbd")
     expect(await analyses("sort=risk&dir=asc")).toBe("bcad")
+    expect(await analyses("sort=score&dir=desc")).toMatch(/^c/)
+    expect(await analyses("sort=score&dir=asc")).toMatch(/^c/)
     expect(await analyses("sort=source&dir=asc")).toMatch(/^ba/)
     expect(await analyses("sort=intent&dir=asc")).toBe("cabd")
     expect(await analyses("sort=size&dir=asc")).toBe("dcba") // an artifacts column
@@ -68,6 +72,14 @@ describe("analyses API", () => {
     expect(await analyses("q=SCRIPT")).toBe("a")
     expect(await analyses("q=download")).toBe("c")
     expect(await analyses(`q=${HASH.slice(0, 20)}`)).toBe("dc")
+  })
+
+  it("adds the known static scores to the captured files", async () => {
+    await analyses("") // loads the log
+    const { GET } = await import("@/app/api/artifacts/route")
+    const page = await (await GET(new NextRequest("http://localhost/api/artifacts?range=all"))).json()
+    expect(page.total).toBe(2)
+    expect(page.scores).toEqual({ [HASH]: 64 })
   })
 
   it("asks Loki for analysis lines only", async () => {
