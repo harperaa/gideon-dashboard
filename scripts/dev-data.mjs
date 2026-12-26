@@ -13,6 +13,9 @@
 //   geo.json                                              fake geo/ASN enrichment per source IP
 //   purge.yaml                                            dev "own test data" identifiers
 //
+// The dashboard needs a login. To look at the data without one, use `pnpm dev:local`, or set
+// DASHBOARD_ALLOW_NO_AUTH=1 in .env.local for `pnpm dev`.
+//
 // Everything is made up: only documentation IP ranges (192.0.2.0/24, 198.51.100.0/24,
 // 203.0.113.0/24, 2001:db8::/32), documentation ASNs (AS64496-AS64511), reserved
 // example.* host names, fictional city and company names. Countries are real codes
@@ -1083,3 +1086,4 @@ console.log(`dev-data: ${live.length} events from ${actors.length} attackers -> 
 console.log(`  live log ${current.length}, rotated .1 ${middle.length}, rotated .2.gz ${older.length}`)
 console.log(`  alert history ${Math.min(history.length, 500)} entries`)
 for (const [k, v] of Object.entries(perService).sort((a, b) => b[1] - a[1])) console.log(`  ${String(v).padStart(6)}  ${k}`)
+console.log("Without a login: `pnpm dev:local`, or DASHBOARD_ALLOW_NO_AUTH=1 with `pnpm dev`")

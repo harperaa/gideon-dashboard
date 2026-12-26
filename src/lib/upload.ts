@@ -13,6 +13,7 @@ export const DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 /**
  * Next.js holds the body of every request that passes src/proxy.ts in memory and silently
  * cuts it off here. Same value as experimental.proxyClientMaxBodySize in next.config.ts.
+ * Only uploads after login may be this large (src/lib/server/body-gate.ts).
  */
 export const BODY_BUFFER_BYTES = 10 * 1024 * 1024
 

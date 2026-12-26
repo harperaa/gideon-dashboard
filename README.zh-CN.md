@@ -110,6 +110,8 @@ pnpm dev                     # 开发：http://localhost:3000
 pnpm build && pnpm start     # 生产
 ```
 
+仪表盘必须设置登录（见[安全](#安全)）。本地开发时如需免登录，可运行只监听 `127.0.0.1` 的 `pnpm dev:local`，或在 `.env.local` 中设置 `DASHBOARD_ALLOW_NO_AUTH=1` 后运行监听所有网络接口的 `pnpm dev`。`pnpm dev:data` 可生成用于查看的合成数据。
+
 ## Docker 部署
 
 最简单的方式是放在 gideon 的 `docker-compose.yml` 旁边：
@@ -203,7 +205,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_UPLOAD_TOKEN` | 上传接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
 | `GIDEON_CANARY_URL` | gideon 的诱饵令牌接口（基础地址或 `…/canaries`，http 或 https）；留空则不显示「诱饵令牌」标签页 | — |
 | `GIDEON_CANARY_TOKEN` | 诱饵令牌接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
-| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic 认证 | — |
+| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic 认证，必填：未同时设置时，除静态资源外的所有请求都返回 503 | — |
+| `DASHBOARD_ALLOW_NO_AUTH` | 设为 `1` 时，在 `next dev` 下可以不登录访问；生产环境忽略 | — |
 | `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置的存储目录 | `./data` |
 | `DASHBOARD_PUBLIC_URL` | 告警消息里链接的前缀 | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | 「暴露面」页面显示的公开入口说明，纯文本，不会被访问或变成链接 | — |
@@ -243,7 +246,13 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 ## 安全
 
-- 仪表盘能改写蜜罐配置和 LLM API Key，**务必设置 `DASHBOARD_USER` / `DASHBOARD_PASSWORD`**，并且只在受信网络或带 HTTPS 的反向代理后面暴露。
+- 仪表盘能改写蜜罐配置和 LLM API Key，因此没有登录就不提供服务。**`DASHBOARD_USER` 和 `DASHBOARD_PASSWORD` 未同时设置时，除静态构建资源外的所有请求都返回 503**，服务启动时也会在日志中给出警告。
+- 只在受信网络或带 HTTPS 的反向代理后面暴露。`deploy/docker-compose.yml` 只在 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
+- `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `next dev` 下且未设置登录时生效。生产构建会忽略它，并在日志中给出警告。
+- 请求体：
+  - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
+  - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
+  - 检查在 Next.js 服务进程内、Next.js 读取请求体之前进行（`src/lib/server/body-gate.ts`）。可用 `node scripts/measure-body-gate.mjs` 对生产构建进行测量。
 - 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
 - Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
 

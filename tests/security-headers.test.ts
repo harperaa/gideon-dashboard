@@ -38,8 +38,11 @@ describe("proxy", () => {
   }
 
   it("sets the headers and a fresh nonce on every response", () => {
-    const a = proxy(new NextRequest("http://localhost/events"))
-    const b = proxy(new NextRequest("http://localhost/api/events"))
+    vi.stubEnv("DASHBOARD_USER", "admin")
+    vi.stubEnv("DASHBOARD_PASSWORD", "pw")
+    const headers = { authorization: `Basic ${btoa("admin:pw")}` }
+    const a = proxy(new NextRequest("http://localhost/events", { headers }))
+    const b = proxy(new NextRequest("http://localhost/api/events", { headers }))
     expectSecurityHeaders(a)
     expectSecurityHeaders(b)
     expect(a.headers.get("content-security-policy")).not.toBe(b.headers.get("content-security-policy"))

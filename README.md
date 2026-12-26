@@ -187,6 +187,8 @@ pnpm dev                     # development: http://localhost:3000
 pnpm build && pnpm start     # production
 ```
 
+The dashboard needs a login (see [Security](#security)). For local development without one, run `pnpm dev:local`, which listens on `127.0.0.1` only, or set `DASHBOARD_ALLOW_NO_AUTH=1` in `.env.local` for `pnpm dev`, which listens on every interface. `pnpm dev:data` generates synthetic data to look at.
+
 ## Docker
 
 The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`:
@@ -285,7 +287,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_UPLOAD_TOKEN` | Bearer token for the upload API (server-side only); required with the URL | — |
 | `GIDEON_CANARY_URL` | gideon's canary API (base URL or `…/canaries`, http or https); empty hides the Canaries tab | — |
 | `GIDEON_CANARY_TOKEN` | Bearer token for the canary API (server-side only); required with the URL | — |
-| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials | — |
+| `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials. Required: without both, every request except static assets gets a 503 | — |
+| `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `next dev`; ignored in production | — |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
@@ -325,7 +328,13 @@ If the channel has a secret, each request carries an `X-Gideon-Signature: sha256
 
 ## Security
 
-- The dashboard can rewrite honeypot configs and the LLM API key. **Always set `DASHBOARD_USER` / `DASHBOARD_PASSWORD`**, and expose it only on a trusted network or behind a reverse proxy with HTTPS.
+- The dashboard can rewrite honeypot configs and the LLM API key, so it is never served without a login. **Until both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set, every request except static build assets gets a 503**, and the server logs a warning when it starts.
+- Expose it only on a trusted network or behind a reverse proxy with HTTPS. `deploy/docker-compose.yml` publishes the port on `127.0.0.1` only; put a private-network proxy in front.
+- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `next dev` and only while no login is set. A production build ignores it and logs a warning.
+- Request bodies:
+  - A request with a body but without the right login is refused (401) from its headers alone. Its body isn't read into memory.
+  - After login, sample uploads may be up to 10 MiB and all other requests up to 4 MiB (413 above that). A body must declare its `Content-Length` (411 otherwise).
+  - This runs in the Next.js server itself, before Next.js reads the body (`src/lib/server/body-gate.ts`). `node scripts/measure-body-gate.mjs` measures it on a production build.
 - Service file names must match `[A-Za-z0-9._-]+.yaml`, which blocks path traversal.
 - Every write goes to a temp file first and is then renamed into place, so gideon never reads a half-written file.
 - The web container needs no Docker access: restarts are handed to systemd on the host.
