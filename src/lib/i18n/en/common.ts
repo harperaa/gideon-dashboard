@@ -11,6 +11,7 @@ const d: Record<string, string> = {
   "切换主题": "Toggle theme",
   "切换语言": "Switch language",
   "Honeypot 事件可视化与配置管理": "Honeypot analytics and configuration",
+  "请求内容过大": "The request is too large",
 }
 
 export default d

@@ -1,6 +1,12 @@
 export async function register() {
   // Background jobs need Node APIs (fs, crypto) and must run once per server process.
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    // First: Next.js handles no request until register() is done.
+    const { installBodyGate } = await import("./lib/server/body-gate")
+    installBodyGate()
+    const { loginWarnings } = await import("./lib/server/login")
+    for (const w of loginWarnings()) console.warn(`[login] ${w}`)
+
     const { startAlertEngine } = await import("./lib/server/alerts/engine")
     await startAlertEngine()
     const { startStatsWarmer } = await import("./lib/server/stats-cache")

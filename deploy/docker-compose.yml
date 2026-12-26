@@ -6,7 +6,8 @@ services:
     image: gideon-dashboard:latest
     container_name: gideon-dashboard
     restart: always
-    ports: ["3000:3000"]
+    # Only on this host: a private-network proxy goes in front.
+    ports: ["127.0.0.1:3000:3000"]
     env_file: .env # DASHBOARD_USER / DASHBOARD_PASSWORD
     environment:
       GIDEON_DIR: /gideon

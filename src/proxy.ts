@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { buildCsp, SECURITY_HEADERS } from "@/lib/security-headers"
+import { checkLogin, loginRefusal } from "@/lib/server/login"
 
-// Paths that skip Basic auth (static build output). They still get the security headers.
-const PUBLIC_ASSET = /^\/(?:_next\/static|_next\/image|favicon\.ico)(?:\/|$)/
+// Paths that skip the login (static build output). They still get the security headers.
+const PUBLIC_ASSET = /^\/(?:_next\/static|favicon\.ico)(?:\/|$)/
 
 function withSecurityHeaders(res: NextResponse, csp: string) {
   res.headers.set("Content-Security-Policy", csp)
@@ -10,24 +11,11 @@ function withSecurityHeaders(res: NextResponse, csp: string) {
   return res
 }
 
-function authorized(req: NextRequest) {
-  // Optional HTTP Basic auth. The dashboard can rewrite honeypot configs, so set
-  // DASHBOARD_USER / DASHBOARD_PASSWORD whenever it is reachable from a network.
-  const user = process.env.DASHBOARD_USER
-  const pass = process.env.DASHBOARD_PASSWORD
-  if (!user || !pass) return true
-  if (PUBLIC_ASSET.test(req.nextUrl.pathname)) return true
-  const header = req.headers.get("authorization") ?? ""
-  if (!header.startsWith("Basic ")) return false
-  try {
-    const [u, ...rest] = atob(header.slice(6)).split(":")
-    return u === user && rest.join(":") === pass
-  } catch {
-    return false // malformed base64
-  }
-}
-
 /**
+ * Nothing but static build output passes without the login; when none is configured, that
+ * means nobody gets in. Requests with a body are refused even earlier, by the body gate
+ * (src/lib/server/body-gate.ts), because Next.js reads the body before it answers from here.
+ *
  * Every response gets a strict CSP plus nosniff / no-referrer / DENY framing.
  * Pages get a fresh per-request script nonce; Next.js reads it from the request's
  * CSP header and stamps it on its own bootstrap and inline RSC scripts.
@@ -36,14 +24,10 @@ export function proxy(req: NextRequest) {
   const nonce = btoa(crypto.randomUUID())
   const csp = buildCsp(nonce, process.env.NODE_ENV === "development")
 
-  if (!authorized(req)) {
-    return withSecurityHeaders(
-      new NextResponse("Authentication required", {
-        status: 401,
-        headers: { "WWW-Authenticate": 'Basic realm="gideon-dashboard"', "Content-Type": "text/plain; charset=utf-8" },
-      }),
-      csp,
-    )
+  const access = PUBLIC_ASSET.test(req.nextUrl.pathname) ? "allowed" : checkLogin(req.headers.get("authorization"))
+  if (access !== "allowed") {
+    const { body, ...init } = loginRefusal(access)
+    return withSecurityHeaders(new NextResponse(body, init), csp)
   }
 
   const requestHeaders = new Headers(req.headers)
