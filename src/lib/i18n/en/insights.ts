@@ -60,6 +60,33 @@ const d: Record<string, string> = {
   "无法连接分析员": "Can't reach the analyst",
   "分析员响应超时": "The analyst took too long to answer",
 
+  // Static analysis of a captured file, and analysing it again
+  "静态分析": "Static analysis",
+  "更新的分析": "Newer analysis",
+  "静态评分": "Static score",
+  "静态分析风险评分（0–100）": "Static analysis risk score (0–100)",
+  "风险评分": "Risk score",
+  "文件格式": "File type",
+  "熵（比特/字节）": "Entropy (bits per byte)",
+  "网址": "URLs",
+  "IP 地址": "IP addresses",
+  "相关域名": "Domains",
+  "关键词": "Keywords",
+  "提取的字符串": "Extracted strings",
+  "显示 {n} / {total}": "Showing {n} of {total}",
+  "重新分析": "Re-run analysis",
+  "请求中…": "Requesting…",
+  "重新分析此文件？": "Re-run the analysis of this file?",
+  "这会将文件再次发送给分析模型，可能产生费用。现有的分析会保留在日志中":
+    "This sends the file to the analysis model again, which can cost money. The analyses so far stay in the log",
+  "已排队；结果会显示在此处": "Queued; the result will appear here",
+  "文件哈希无效": "Invalid file hash",
+  "gideon 没有存储此文件，无法重新分析": "gideon has not stored this file, so it can't be analysed again",
+  "此文件正在分析中；结果会显示在此处": "This file is being analysed already; the result will appear here",
+  "重新分析过于频繁，请稍后再试": "Too many re-runs. Try again later",
+  "此版本的 gideon 不支持重新分析": "This gideon version can't re-run analyses",
+  "gideon 无法重新分析此文件，原因见其日志": "gideon could not analyse this file again; its log has the reason",
+
   // Drill-downs
   "攻击者画像": "Attacker profile",
   "会话回放": "Session replay",

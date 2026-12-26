@@ -5,6 +5,7 @@ import { useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { topScore, type Analysis, type Enrichment } from "@/lib/analysis"
+import { riskLevel, type RiskLevel } from "@/lib/static-analysis"
 import { cn } from "cn"
 
 // Analyst output and IP enrichment. All of it was written by a model that read attacker
@@ -34,7 +35,7 @@ export function RiskBadge({ risk }: { risk: string }) {
   )
 }
 
-function Field({ name, children }: { name: string; children: React.ReactNode }) {
+export function Field({ name, children }: { name: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1">
       <dt className="text-[11px] text-muted-foreground">{name}</dt>
@@ -43,7 +44,7 @@ function Field({ name, children }: { name: string; children: React.ReactNode }) 
   )
 }
 
-function Chips({ values }: { values: string[] }) {
+export function Chips({ values }: { values: string[] }) {
   return (
     <ul className="flex flex-wrap gap-1">
       {values.map((v, i) => (
@@ -139,7 +140,19 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
   )
 }
 
-const scoreClass = (score: number) => (score >= 75 ? "border-destructive/50 text-destructive" : score >= 25 ? "border-amber-500/50 text-amber-600 dark:text-amber-400" : "")
+const SCORE_CLASS: Record<RiskLevel, string> = { high: "border-destructive/50 text-destructive", medium: "border-amber-500/50 text-amber-600 dark:text-amber-400", low: "" }
+const scoreClass = (score: number) => SCORE_CLASS[riskLevel(score)]
+const SCORE_LABEL: Record<RiskLevel, string> = { high: "高", medium: "中", low: "低" }
+
+/** The static risk score: a number and a label, never colour alone. */
+export function StaticScore({ score }: { score: number }) {
+  const t = useT()
+  return (
+    <Badge variant="outline" className={cn("tabular-nums", scoreClass(score))} title={t("静态分析风险评分（0–100）")}>
+      {score} / 100 · {t(SCORE_LABEL[riskLevel(score)])}
+    </Badge>
+  )
+}
 
 /** ASN, reverse DNS and reputation of a source IP. */
 export function EnrichmentView({ enrichment: e, className }: { enrichment: Enrichment; className?: string }) {

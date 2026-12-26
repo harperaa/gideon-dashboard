@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { SidebarProvider } from "@/components/ui/sidebar"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import type { GideonEvent } from "@/lib/types"
+import { ATTR_BREAK, JS_URL, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
+
+// The static analysis in the event drawer, and the button that has a file analysed again.
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/",
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {}, prefetch: () => {} }),
+}))
+
+const SHA = "ab".repeat(32)
+const HOSTILE = `http://192.0.2.1/\u202e\u0007${SCRIPT}`
+const SHOWN = `http://192.0.2.1/\\u{202e}\\x07${SCRIPT}`
+const Static = {
+  fileType: SCRIPT, mimeType: ATTR_BREAK, size: 2048, sha256: SHA, sha1: "cd".repeat(20), md5: "ef".repeat(16), ssdeep: "3:abc:def", entropy: 6.543,
+  strings: [HOSTILE, JS_URL, ...Array.from({ length: 700 }, (_, i) => `string-${i}`)], stringsTotal: 900,
+  iocs: { urls: [HOSTILE], ips: ["192.0.2.1"], domains: ["files.example.test"], keywords: [ATTR_BREAK] },
+  riskScore: 82, riskReasons: [SCRIPT],
+}
+const Artifact = { SHA256: SHA, Size: 2048, Source: "http_body", Stored: true }
+const Analysis = { Status: "ok", Summary: "First summary", Risk: "low" }
+const about = (over: Partial<GideonEvent>) => evilEvent({ Status: "Stateless", Command: "", Protocol: "", SourceIp: "", ID: "", ...over })
+const captured = (over: Partial<GideonEvent> = {}) => about({ Msg: "Artifact captured", Artifact, ...over })
+const analysed = (over: Partial<GideonEvent> = {}) => about({ Msg: "Artifact analysis", DateTime: "2026-12-19T10:00:05Z", Artifact, Analysis, Static, ...over })
+
+const RERUN = `/api/analyst/artifacts/${SHA}/reanalyze`
+/** The dashboard's API; `rerun` answers the button, `context` can change between reads. */
+function serve({ context = {}, rerun, ready = true, enabled = true }: { context?: { analysis?: GideonEvent }; rerun?: () => Response; ready?: boolean; enabled?: boolean } = {}) {
+  const state = { context }
+  const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(String(input), "http://localhost")
+    if (pathname === RERUN && init?.method === "POST") return rerun!()
+    if (pathname === "/api/insights/context") return Response.json({ analysis: null, detonationAnalysis: null, enrichment: null, ...state.context })
+    if (pathname === "/api/analyst/ask") return Response.json({ enabled, ready })
+    return Response.json({ items: [] })
+  })
+  vi.stubGlobal("fetch", f)
+  return { state, posts: () => f.mock.calls.filter(([, i]) => i?.method === "POST") }
+}
+
+function Opener({ event }: { event: GideonEvent }) {
+  const d = useDrill()
+  return <button type="button" onClick={() => d.openEvent(event)}>open</button>
+}
+async function open(event: GideonEvent) {
+  render(
+    <TooltipProvider>
+      <SidebarProvider>
+        <DrillProvider>
+          <Opener event={event} />
+        </DrillProvider>
+      </SidebarProvider>
+    </TooltipProvider>,
+  )
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "open" }))
+  })
+  return screen.findByRole("dialog")
+}
+const slot = (root: ParentNode, name: string) => root.querySelector<HTMLElement>(`[data-slot=${name}]`)
+const titles = (root: ParentNode) => [...root.querySelectorAll("h3")].map((h) => h.textContent)
+const click = (el: HTMLElement) => act(async () => void fireEvent.click(el))
+
+beforeEach(() => localStorage.setItem("lang", "en"))
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe("static analysis section", () => {
+  it("shows an analysis event's own findings as text, above the analysis", async () => {
+    serve({ enabled: false })
+    const dialog = await open(analysed())
+    const view = slot(dialog, "static-analysis")!
+    for (const s of [SHA, Static.sha1, Static.md5, Static.ssdeep, SCRIPT, ATTR_BREAK, SHOWN, "192.0.2.1", "files.example.test", "2.0 KB", "82 / 100 · High", "6.54 / 8", "Showing 500 of 900"]) {
+      expect(view.textContent).toContain(s)
+    }
+    for (const name of ["SHA256", "SHA1", "MD5", "SSDeep"]) expect(within(view).getByRole("button", { name: `Copy ${name}` })).toBeTruthy()
+    expect(titles(dialog).indexOf("Static analysis")).toBeLessThan(titles(dialog).indexOf("Analysis"))
+    expect(titles(dialog)).not.toContain("Artifacts") // the file is described once
+    expect(dialog.querySelectorAll("a, [href], [role=link]")).toHaveLength(0)
+    assertNoLiveMarkup(document.body)
+    // Not repeated as raw JSON.
+    expect([...dialog.querySelectorAll("dt")].map((e) => e.textContent)).not.toContain("Static")
+  })
+
+  it("keeps the strings closed until asked for, then shows at most 500 as text", async () => {
+    serve({ enabled: false })
+    const dialog = await open(analysed())
+    expect(slot(dialog, "static-strings")).toBeNull()
+    const toggle = within(dialog).getByRole("button", { name: "Extracted strings" })
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    await click(toggle)
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    const list = slot(dialog, "static-strings")!
+    expect(list.children).toHaveLength(500)
+    expect(list.children[0].textContent).toBe(SHOWN)
+    expect(list.children[1].textContent).toBe(JS_URL)
+    expect(dialog.querySelectorAll("a, [href]")).toHaveLength(0)
+    assertNoLiveMarkup(dialog)
+  })
+
+  it("shows only the parts there are", async () => {
+    serve({ enabled: false })
+    const view = slot(await open(analysed({ Static: { riskScore: 3 } })), "static-analysis")!
+    expect(view.textContent).toContain("3 / 100 · Low")
+    for (const s of ["Entropy", "File type", "URLs", "Keywords", "Extracted strings", "SHA1"]) expect(view.textContent).not.toContain(s)
+  })
+
+  it("finds a captured file's static analysis by its hash", async () => {
+    serve({ enabled: false, context: { analysis: analysed() } })
+    const dialog = await open(captured())
+    await waitFor(() => expect(slot(dialog, "static-analysis")?.textContent).toContain("82 / 100"))
+    expect(slot(dialog, "static-analysis")!.textContent).toContain("http_body")
+    expect(dialog.querySelectorAll("[data-slot=artifact]")).toHaveLength(1)
+    expect(titles(dialog).indexOf("Static analysis")).toBeLessThan(titles(dialog).indexOf("Analysis"))
+  })
+
+  it("shows nothing without static data, and malformed data as raw text", async () => {
+    serve({ enabled: false, context: { analysis: analysed({ Static: undefined }) } })
+    const dialog = await open(captured())
+    await waitFor(() => expect(dialog.textContent).toContain("First summary"))
+    expect(slot(dialog, "static-analysis")).toBeNull()
+    expect(titles(dialog)).toContain("Artifacts")
+    cleanup()
+    const raw = await open(analysed({ Static: [JS_URL] }))
+    expect(slot(raw, "static-analysis")).toBeNull()
+    expect(raw.textContent).toContain(`"${JS_URL}"`)
+    assertNoLiveMarkup(raw)
+  })
+})
+
+describe("re-run button", () => {
+  const button = (root: HTMLElement) => within(root).findByRole("button", { name: "Re-run analysis" })
+  async function confirm(dialog: HTMLElement) {
+    await click(await button(dialog))
+    const box = await screen.findByRole("alertdialog")
+    expect(box.textContent).toContain("sends the file to the analysis model again")
+    await click(within(box).getByRole("button", { name: "Re-run analysis" }))
+  }
+
+  it("asks first, and sends nothing when cancelled", async () => {
+    const api = serve({ rerun: () => Response.json({ queued: true }, { status: 202 }) })
+    const dialog = await open(captured())
+    await click(await button(dialog))
+    await click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }))
+    expect(api.posts()).toHaveLength(0)
+  })
+
+  it("says the file is queued, then shows the new analysis next to an older one", async () => {
+    const api = serve({ context: { analysis: analysed() }, rerun: () => Response.json({ queued: true }, { status: 202 }) })
+    const dialog = await open(analysed())
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    await confirm(dialog)
+    expect(api.posts().map(([u]) => u)).toEqual([RERUN])
+    expect(within(dialog).getByRole("status").textContent).toBe("Queued; the result will appear here")
+    expect(await button(dialog)).toHaveProperty("disabled", true)
+
+    // Still the old one: keeps waiting. Live events are off here, so it is found by polling.
+    await act(async () => void vi.advanceTimersByTime(10_000))
+    expect(within(dialog).getByRole("status")).toBeTruthy()
+    api.state.context = { analysis: analysed({ DateTime: "2026-12-19T10:09:00Z", Analysis: { ...Analysis, Summary: "Second summary" }, Static: { ...Static, riskScore: 11 } }) }
+    await act(async () => void vi.advanceTimersByTime(10_000))
+    vi.useRealTimers()
+    await waitFor(() => expect(dialog.textContent).toContain("Second summary"))
+    expect(dialog.textContent).toContain("First summary") // the open event's own
+    expect(titles(dialog)).toContain("Newer analysis")
+    expect(dialog.textContent).toContain("11 / 100 · Low")
+    expect(within(dialog).queryByRole("status")).toBeNull()
+    expect(await button(dialog)).toHaveProperty("disabled", false)
+  })
+
+  it.each([
+    [501, { code: "unsupported", error: SCRIPT }, "status", "This gideon version can't re-run analyses", true],
+    [409, { code: "in_progress" }, "status", "This file is being analysed already; the result will appear here", true],
+    [404, { code: "not_stored" }, "alert", "gideon has not stored this file, so it can't be analysed again", false],
+    [429, { code: "rate_limited", retryAfter: 42 }, "alert", "Too many re-runs. Try again later (try again in 42 s)", false],
+    [502, { code: "unauthorized" }, "alert", "The analyst refused the access token. Check GIDEON_ANALYST_TOKEN", false],
+    [500, null, "alert", "Can't reach the analyst", false],
+  ])("answers %i %j with a %s", async (status, body, role, message, disabled) => {
+    serve({ rerun: () => Response.json(body, { status }) })
+    const dialog = await open(captured())
+    await confirm(dialog)
+    expect((await within(dialog).findByRole(role)).textContent).toBe(message)
+    expect(await button(dialog)).toHaveProperty("disabled", disabled)
+  })
+
+  it("is only there for a stored file, with the analyst set up", async () => {
+    const absent = async (event: GideonEvent, options: Parameters<typeof serve>[0] = {}) => {
+      serve(options)
+      const dialog = await open(event)
+      await act(async () => void (await new Promise((r) => setTimeout(r, 30))))
+      expect(slot(dialog, "reanalyze")).toBeNull()
+      cleanup()
+    }
+    await absent(captured({ Artifact: { ...Artifact, Stored: false } }))
+    await absent(captured({ Artifact: { SHA256: SHA } }))
+    await absent(captured({ Artifact: { ...Artifact, SHA256: "../x" } }))
+    await absent(captured(), { enabled: false })
+    await absent(captured(), { ready: false })
+    // A session, and its analysis.
+    await absent(about({ Protocol: "SSH", Status: "Interaction", ID: "s-1", SourceIp: "192.0.2.1", Command: "id" }), { context: { analysis: about({ Msg: "Session analysis", Analysis }) } })
+    await absent(about({ Msg: "Session analysis", Protocol: "SSH", ID: "s-1", Analysis }))
+  })
+})

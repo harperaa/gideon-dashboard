@@ -888,6 +888,32 @@ function annotate() {
     Trigger: "end",
     ...extra,
   })
+  // What gideon finds in a file without running it; some of the text looks hostile here too.
+  const staticOf = (a) => {
+    const script = a.MimeType.startsWith("text/")
+    const total = int(20, 900)
+    const score = int(0, 100)
+    return {
+      fileType: script ? "Script text" : "ELF 64-bit executable, x86-64",
+      mimeType: a.MimeType,
+      size: a.Size,
+      sha256: a.SHA256,
+      sha1: hex(40),
+      md5: a.MD5,
+      ...(a.SSDeep ? { ssdeep: a.SSDeep } : {}),
+      entropy: script ? int(350, 520) / 100 : int(580, 795) / 100,
+      strings: Array.from({ length: Math.min(total, 200) }, (_, i) => pick(["/bin/sh -c", "GET /x.sh HTTP/1.1", "<script>alert(1)</script>", "crontab -l\u0007", "chmod +x", "/lib/ld-linux.so.2"]) + ` ${i}`),
+      stringsTotal: total,
+      iocs: {
+        urls: ["hxxp://files[.]example[.]net/x.sh"],
+        ips: ["192[.]0[.]2[.]1", "2001[:]db8[:][:]1"],
+        domains: ["files[.]example[.]net", "<img src=x onerror=alert(1)>.example.test"],
+        keywords: pick([["crontab", "chmod"], ["wget", "base64"], []]),
+      },
+      riskScore: score,
+      riskReasons: score < 25 ? [] : ["Downloads from a remote address", ...(score >= 75 ? ["Adds itself to scheduled tasks"] : [])],
+    }
+  }
   const base = (t, fields) => events.push({ ...EMPTY, DateTime: iso(t), Status: "Stateless", ...fields })
   const lastSeen = new Map()
   for (const e of [...events]) {
@@ -900,7 +926,8 @@ function annotate() {
     } else if (e.Protocol === "HTTP" && e.Status === "Stateless" && !e.Artifact && !e.Canary && chance(0.02)) {
       base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis(risk, { Trigger: "idle" }) })
     } else if (e.Artifact) {
-      base(t + 5000, { Msg: "Artifact analysis", Artifact: e.Artifact, Analysis: analysis(risk) })
+      // Older versions of gideon send no Static.
+      base(t + 5000, { Msg: "Artifact analysis", Artifact: e.Artifact, Analysis: analysis(risk), ...(chance(0.8) ? { Static: staticOf(e.Artifact) } : {}) })
     }
   }
   let n = 0

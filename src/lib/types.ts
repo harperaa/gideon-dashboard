@@ -186,6 +186,8 @@ export interface GideonEvent {
   ArtifactURLs?: unknown
   /** Analyst output. Unchecked JSON: read it with analysisOf (lib/analysis). */
   Analysis?: unknown
+  /** Static analysis of Artifact, on its analysis event. Unchecked JSON: read it with staticOf (lib/static-analysis). */
+  Static?: unknown
   /** What is known about SourceIp. Unchecked JSON: read it with enrichmentOf (lib/analysis). */
   Enrichment?: unknown
   /** The canary a client used. Unchecked JSON: read it with canaryOf (lib/canary). */

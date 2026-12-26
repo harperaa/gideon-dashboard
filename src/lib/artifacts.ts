@@ -14,6 +14,8 @@ export const ARTIFACT_MSG = "Artifact captured"
 
 export interface Artifact {
   sha256: string
+  /** Not in every log. */
+  sha1?: string
   /** Empty when missing. */
   md5: string
   ssdeep: string
@@ -27,7 +29,7 @@ export interface Artifact {
   other: [string, string][]
 }
 
-const KNOWN = new Set(["SHA256", "MD5", "SSDeep", "Size", "MimeType", "Source", "Truncated", "Stored"])
+const KNOWN = new Set(["SHA256", "SHA1", "MD5", "SSDeep", "Size", "MimeType", "Source", "Truncated", "Stored"])
 const str = (v: unknown) => (typeof v === "string" ? v : "")
 const bool = (v: unknown) => (typeof v === "boolean" ? v : null)
 
@@ -44,6 +46,7 @@ export function readArtifact(a: unknown): Artifact | null {
   if (typeof r.SHA256 !== "string" || !r.SHA256) return null
   return {
     sha256: r.SHA256,
+    ...(str(r.SHA1) ? { sha1: str(r.SHA1) } : {}),
     md5: str(r.MD5),
     ssdeep: str(r.SSDeep),
     size: typeof r.Size === "number" && Number.isFinite(r.Size) && r.Size >= 0 ? r.Size : null,

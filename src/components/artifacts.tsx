@@ -86,7 +86,8 @@ export function ArtifactCard({ artifact: a, compact = false, header, className }
         <ArtifactFlags artifact={a} />
       </div>
       <dl>
-        <Row name="SHA256" value={a.sha256} copy />
+        {a.sha256 && <Row name="SHA256" value={a.sha256} copy />}
+        {!compact && a.sha1 && <Row name="SHA1" value={a.sha1} copy />}
         {!compact && a.md5 && <Row name="MD5" value={a.md5} copy />}
         {!compact && a.ssdeep && <Row name="SSDeep" value={a.ssdeep} copy />}
         {!compact && a.other.map(([k, v]) => <Row key={k} name={k} value={v} />)}

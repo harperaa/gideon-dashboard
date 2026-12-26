@@ -36,9 +36,27 @@ export const ASK_ERRORS = {
 } as const
 export type AskErrorCode = keyof typeof ASK_ERRORS
 
-export interface AskFailure {
+export interface AskFailure<Code extends string = AskErrorCode> {
   error: string
-  code: AskErrorCode
+  code: Code
   /** Seconds. */
   retryAfter?: number
 }
+
+/** Why a file's analysis was not run again, with the message shown for it. */
+export const REANALYZE_ERRORS = {
+  off: ASK_ERRORS.off,
+  invalid: "文件哈希无效",
+  not_stored: "gideon 没有存储此文件，无法重新分析",
+  in_progress: "此文件正在分析中；结果会显示在此处",
+  rate_limited: "重新分析过于频繁，请稍后再试",
+  busy: ASK_ERRORS.busy,
+  unauthorized: ASK_ERRORS.unauthorized,
+  misconfigured: ASK_ERRORS.misconfigured,
+  unsupported: "此版本的 gideon 不支持重新分析",
+  failed: "gideon 无法重新分析此文件，原因见其日志",
+  unreachable: ASK_ERRORS.unreachable,
+  timeout: ASK_ERRORS.timeout,
+} as const
+export type ReanalyzeErrorCode = keyof typeof REANALYZE_ERRORS
+export type ReanalyzeFailure = AskFailure<ReanalyzeErrorCode>

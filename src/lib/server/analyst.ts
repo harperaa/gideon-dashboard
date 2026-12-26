@@ -1,15 +1,17 @@
-// Client for gideon's operator chat (`POST /analyst/ask`), called only from the server.
-// The bearer token goes in the Authorization header to the configured host and nowhere
-// else: not to the browser, not into errors, not into logs (they name origin and path).
-import type { AskAnswer, AskErrorCode, AskRequest } from "@/lib/analyst"
-import { endpointConfig, parseRetryAfter, type EndpointResult } from "./endpoint"
+// Client for gideon's analyst listener (questions, and analysing a file again), called only
+// from the server. The bearer token goes in the Authorization header to the configured host
+// and nowhere else: not to the browser, not into errors, not into logs (they name origin and path).
+import { isSha256, type AskAnswer, type AskErrorCode, type AskRequest, type ReanalyzeErrorCode } from "@/lib/analyst"
+import { endpointConfig, parseRetryAfter, type Endpoint, type EndpointResult } from "./endpoint"
+
+const ASK_PATH = "/analyst/ask"
 
 /**
  * GIDEON_ANALYST_URL (base URL, or the full `…/analyst/ask` URL) and GIDEON_ANALYST_TOKEN.
  * gideon never runs the chat without a token, so a missing one is a config error.
  */
 export function analystConfig(env: Record<string, string | undefined> = process.env): EndpointResult {
-  const r = endpointConfig("GIDEON_ANALYST", "/analyst/ask", env)
+  const r = endpointConfig("GIDEON_ANALYST", ASK_PATH, env)
   if (r?.ok && !r.config.token) return { ok: false, error: "GIDEON_ANALYST_TOKEN is not set" }
   return r
 }
@@ -61,10 +63,42 @@ export function parseObject(text: string | null): Record<string, unknown> | null
   }
 }
 
-export async function askAnalyst(
-  ask: AskRequest,
-  opts: { config?: EndpointResult; fetch?: typeof fetch; signal?: AbortSignal; log?: (m: string) => void; timeoutMs?: number } = {},
-): Promise<AskResult> {
+interface CallOptions {
+  config?: EndpointResult
+  fetch?: typeof fetch
+  signal?: AbortSignal
+  log?: (m: string) => void
+  timeoutMs?: number
+}
+interface Reply {
+  status: number
+  retryAfter: string | null
+  /** The answer, when it is a JSON object of an acceptable size. */
+  body: Record<string, unknown> | null
+}
+
+/** One POST to gideon's analyst listener, or why there was no answer. */
+async function postAnalyst({ url, token, label }: Endpoint, payload: unknown, log: (m: string) => void, opts: CallOptions, timeoutMs: number): Promise<Reply | "timeout" | "unreachable"> {
+  const timeout = AbortSignal.timeout(opts.timeoutMs ?? timeoutMs)
+  try {
+    const res = await (opts.fetch ?? fetch)(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      cache: "no-store",
+      // Never follow a redirect: the token must only ever go to the configured host.
+      redirect: "error",
+    })
+    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES)) }
+  } catch {
+    if (opts.signal?.aborted) return "unreachable" // the browser left; nobody reads this
+    log(timeout.aborted ? `analyst: ${label} timed out` : `analyst: cannot reach ${label}`)
+    return timeout.aborted ? "timeout" : "unreachable"
+  }
+}
+
+export async function askAnalyst(ask: AskRequest, opts: CallOptions = {}): Promise<AskResult> {
   const cfg = opts.config === undefined ? analystConfig() : opts.config
   const log = opts.log ?? ((m: string) => console.log(m))
   if (cfg === null) return { ok: false, code: "off" }
@@ -72,29 +106,11 @@ export async function askAnalyst(
     log(`analyst: ${cfg.error}`)
     return { ok: false, code: "misconfigured" }
   }
-  const { url, token, label } = cfg.config
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
-  let status: number
-  let retryAfter: string | null
-  let body: Record<string, unknown> | null
-  try {
-    const res = await (opts.fetch ?? fetch)(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ question: ask.question, ...(ask.sessionId ? { sessionId: ask.sessionId } : {}), ...(ask.sha256 ? { sha256: ask.sha256 } : {}) }),
-      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
-      cache: "no-store",
-      // Never follow a redirect: the token must only ever go to the configured host.
-      redirect: "error",
-    })
-    status = res.status
-    retryAfter = res.headers.get("retry-after")
-    body = parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES))
-  } catch {
-    if (opts.signal?.aborted) return { ok: false, code: "unreachable" } // the browser left; nobody reads this
-    log(timeout.aborted ? `analyst: ${label} timed out` : `analyst: cannot reach ${label}`)
-    return { ok: false, code: timeout.aborted ? "timeout" : "unreachable" }
-  }
+  const { label } = cfg.config
+  const payload = { question: ask.question, ...(ask.sessionId ? { sessionId: ask.sessionId } : {}), ...(ask.sha256 ? { sha256: ask.sha256 } : {}) }
+  const reply = await postAnalyst(cfg.config, payload, log, opts, TIMEOUT_MS)
+  if (typeof reply === "string") return { ok: false, code: reply }
+  const { status, retryAfter, body } = reply
 
   if (status === 200) {
     if (typeof body?.answer !== "string") {
@@ -123,6 +139,52 @@ export async function askAnalyst(
       return { ok: false, code: "busy", retryAfterMs: parseRetryAfter(retryAfter) }
     default:
       return { ok: false, code: status >= 500 ? "model_failed" : "misconfigured" }
+  }
+}
+
+export type ReanalyzeResult = { ok: true } | { ok: false; code: ReanalyzeErrorCode; retryAfterMs?: number | null }
+
+/** gideon only queues the file, so it answers at once. */
+const REANALYZE_TIMEOUT_MS = 10_000
+
+/**
+ * Asks gideon to analyse a stored file again (`POST /analyst/artifacts/{sha256}/reanalyze`).
+ * It only queues the file: the result is logged later, as a new analysis event.
+ */
+export async function reanalyzeArtifact(sha256: string, opts: CallOptions = {}): Promise<ReanalyzeResult> {
+  if (!isSha256(sha256)) return { ok: false, code: "invalid" } // it becomes part of the path
+  const cfg = opts.config === undefined ? analystConfig() : opts.config
+  const log = opts.log ?? ((m: string) => console.log(m))
+  if (cfg === null) return { ok: false, code: "off" }
+  if (!cfg.ok) {
+    log(`analyst: ${cfg.error}`)
+    return { ok: false, code: "misconfigured" }
+  }
+  // Next to the question URL, which always ends in ASK_PATH.
+  const at = (url: string) => `${url.slice(0, -ASK_PATH.length)}/analyst/artifacts/${sha256}/reanalyze`
+  const target = { ...cfg.config, url: at(cfg.config.url), label: at(cfg.config.label) }
+  const reply = await postAnalyst(target, {}, log, opts, REANALYZE_TIMEOUT_MS)
+  if (typeof reply === "string") return { ok: false, code: reply }
+  const { status, retryAfter, body } = reply
+  if (status === 202) return { ok: true }
+  log(`analyst: ${target.label} answered ${status}`)
+  switch (status) {
+    case 401:
+    case 403:
+      return { ok: false, code: "unauthorized" }
+    case 404:
+      // An older gideon has no such route, and says so without this code.
+      return { ok: false, code: body?.error === "unknown_artifact" ? "not_stored" : "unsupported" }
+    case 409:
+      return { ok: false, code: "in_progress" }
+    case 429:
+      return { ok: false, code: "rate_limited", retryAfterMs: parseRetryAfter(retryAfter) }
+    case 501:
+      return { ok: false, code: "unsupported" }
+    case 503:
+      return { ok: false, code: "busy", retryAfterMs: parseRetryAfter(retryAfter) }
+    default:
+      return { ok: false, code: status >= 500 ? "failed" : "misconfigured" }
   }
 }
 

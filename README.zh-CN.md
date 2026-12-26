@@ -28,8 +28,10 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **捕获文件**：gideon 从 HTTP 请求、上传（SCP、FTP）和内联载荷中捕获的文件，显示哈希、大小和 MIME 类型；可按任意列排序，也可按哈希、类型或来源搜索。
   - 每个文件按 ID 关联到所属的 HTTP 请求或会话，并显示在事件、会话和 IP 详情中。
   - 哈希可一键复制；命令中的下载地址只显示为纯文本，不可点击。
+  - gideon 记录了文件的静态分析时，详情中会显示文件格式、哈希、熵、提取的字符串、威胁指标和 0–100 的风险评分。内容均为纯文本，指标不会变成链接；最多显示 500 个字符串（每个最多 200 个字符），每类指标最多 100 个。使用日志文件数据源时，列表中也会显示评分。
   - 设置 `GIDEON_UPLOAD_URL` 和 `GIDEON_UPLOAD_TOKEN` 后，可将自己的样本上传到 gideon 的隔离目录。文件被视为活动的恶意软件，不会预览，也不会写入仪表盘的磁盘；大小上限取 `gideon.yaml` 的 `artifacts.maxArtifactBytes`（默认 5 MiB），最多 10 MiB。
-- **分析员**：gideon 记录的会话、捕获文件和沙箱运行分析，显示风险、摘要和意图；可排序、按类型筛选、搜索，点击查看详情。配置了分析员问答后，列表旁可提一般性问题。
+- **分析员**：gideon 记录的会话、捕获文件和沙箱运行分析，显示风险、静态评分、摘要和意图；可排序、按类型筛选、搜索，点击查看详情。配置了分析员问答后，列表旁可提一般性问题。
+  - 已存储的文件还有「重新分析」按钮：确认后，仪表盘请 gideon 将文件再次发送给分析模型（同一地址和令牌，`POST /analyst/artifacts/<sha256>/reanalyze`），结果作为新的分析写入日志，并显示在打开的详情中。每个客户端每分钟最多 3 次，所有客户端合计 10 次；拒绝跨站请求，令牌不会发送到浏览器。gideon 版本不支持时会给出说明。
 - **告警**：
   - 规则由条件、时间窗口和阈值组成。条件支持等于、包含、正则、非空等，多个条件需全部满足；阈值支持 ≥ > < ≤，可设为「少于」来检测蜜罐停摆。
   - 可按来源 IP、用户名等字段分组，每组单独计数；支持冷却时间，避免重复通知。
@@ -199,7 +201,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |
 | `GIDEON_LOKI_URL` | Loki 地址；设置后改用 Loki 数据源 | — |
 | `GIDEON_LOKI_SELECTOR` | gideon 日志流的选择器 | `{container="gideon"}` |
-| `GIDEON_ANALYST_URL` | gideon 的分析员问答接口（基础地址或 `…/analyst/ask`，http 或 https）；留空则不显示提问框 | — |
+| `GIDEON_ANALYST_URL` | gideon 的分析员问答接口（基础地址或 `…/analyst/ask`，http 或 https）；留空则不显示提问框和「重新分析」 | — |
 | `GIDEON_ANALYST_TOKEN` | 问答接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |
 | `GIDEON_UPLOAD_URL` | gideon 的样本上传接口（基础地址或 `…/artifacts`，http 或 https）；留空则不显示上传按钮 | — |
 | `GIDEON_UPLOAD_TOKEN` | 上传接口的 Bearer 令牌，只在服务端使用；设置了地址时必填 | — |

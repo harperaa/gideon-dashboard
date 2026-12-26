@@ -5,6 +5,7 @@
 // systems the attacker controls (reverse DNS), and arrive as unchecked JSON. Every field
 // is checked here, and the UI shows all of it as escaped text, never as links.
 import { CANARY_MSG } from "@/lib/canary"
+import { staticText } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 
 export const SESSION_ANALYSIS_MSG = "Session analysis"
@@ -138,11 +139,12 @@ export const enrichmentSummary = (e: Enrichment) =>
     .filter(Boolean)
     .join(" · ")
 
-/** Text of both fields for the global search, including the ASN as "AS64500". */
+/** Text of these fields for the global search, including the ASN as "AS64500". */
 export function annotationText(e: GideonEvent): string[] {
   const out: string[] = []
   const a = analysisOf(e)
   if (a) out.push(a.summary, a.intent, a.risk, ...a.techniques, ...a.iocs, ...a.payloads.flatMap((p) => [p.excerpt, p.explanation]), ...a.other.map(([, v]) => v))
+  out.push(...staticText(e))
   const n = enrichmentOf(e)
   if (n) out.push(n.asn, n.asOrg, ...n.reverseDns, ...n.reputation.flatMap((r) => [r.source, ...r.categories]), ...n.other.map(([, v]) => v))
   return out.filter(Boolean)
