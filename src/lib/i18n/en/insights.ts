@@ -57,6 +57,11 @@ const d: Record<string, string> = {
   "分析员地址配置有误，请检查 GIDEON_ANALYST_URL": "The analyst address looks wrong. Check GIDEON_ANALYST_URL",
   "分析员没有此会话或文件的记录（可能已过期或尚未分析）": "The analyst has no record of this session or file (it may have expired, or not been analysed yet)",
   "模型不可用或回答无效": "The model is unavailable or gave no valid answer",
+  "目前无法连接模型服务，请稍后再试": "The model provider can't be reached right now. Try again later",
+  "模型响应时间过长，请缩短问题或稍后再试": "The model took too long. Ask a shorter question, or try again later",
+  "模型服务限制了请求频率，请稍后再试": "The model provider is limiting requests. Try again later",
+  "模型的回答为空或过长，请换一种问法": "The model's answer was empty or too long. Try rephrasing the question",
+  "gideon 无法读取此会话或文件已存储的分析": "gideon can't read the stored analysis of this session or file",
   "无法连接分析员": "Can't reach the analyst",
   "分析员响应超时": "The analyst took too long to answer",
 
