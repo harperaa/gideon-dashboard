@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { LinkIcon, SearchIcon, XIcon } from "lucide-react"
+import { AttackText } from "@/components/attack"
 import { useT } from "@/components/i18n"
 import { Input } from "@/components/ui/input"
 import { GLOSSARY, GROUPS, PLACES, termAnchor } from "@/lib/docs/glossary"
@@ -115,8 +116,8 @@ function Entry({ entry: e, marked }: { entry: GlossaryEntry; marked: boolean }) 
           <LinkIcon className="size-3.5" />
         </a>
       </h4>
-      <p>{t(e.def[0])}</p>
-      <p className="text-muted-foreground"><span className="font-medium text-foreground">{t(P.why[0])}</span> · {t(e.why[0])}</p>
+      <p><AttackText text={t(e.def[0])} /></p>
+      <p className="text-muted-foreground"><span className="font-medium text-foreground">{t(P.why[0])}</span> · <AttackText text={t(e.why[0])} /></p>
       <dl className="space-y-0.5 text-xs text-muted-foreground">
         <div>
           <dt className="inline font-medium">{t(P.where[0])}</dt>

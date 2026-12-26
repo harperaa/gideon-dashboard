@@ -8,6 +8,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
 import { RangeTabs } from "@/components/range-tabs"
 import { useSearchQuery } from "@/components/search"
+import { AttackFilter } from "@/components/sessions/attack-filter"
 import { RankedTable } from "@/components/sessions/ranked"
 import { ScoreHelp } from "@/components/sessions/score"
 import { ThreadView } from "@/components/sessions/thread-view"
@@ -86,7 +87,7 @@ function SessionsView() {
   const options = (all: string, values: string[], active?: string) =>
     [{ value: "", label: t(all) }, ...(active && !values.includes(active) ? [active, ...values] : values).map((v) => ({ value: v, label: v }))]
 
-  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to)))
+  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.tactics || filter.techniques)))
   const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
     <Button size="sm" variant={filter[key] ? "secondary" : "outline"} aria-pressed={filter[key]} onClick={() => set({ [key]: filter[key] ? null : "1" })}>
       <Icon /> {t(label)}
@@ -120,15 +121,16 @@ function SessionsView() {
             </>
           )}
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, upload: null, canary: null, ...(ip ? {} : { from: null, to: null }) })}>
+            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, upload: null, canary: null, tactic: null, technique: null, ...(ip ? {} : { from: null, to: null }) })}>
               <XIcon /> {t("清除全部筛选")}
             </Button>
           )}
         </div>
+        {!ip && <AttackFilter filter={filter} view={view} onChange={set} />}
         {ip ? (
           <ThreadView
             key={ip}
-            filter={{ ...filter, ip, stage: undefined, upload: false, canary: false }}
+            filter={{ ...filter, ip, stage: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
             onZoom={(z) => set({ from: z && String(z.from), to: z && String(z.to) })}
             off={<LokiOff />}
           />
@@ -138,7 +140,7 @@ function SessionsView() {
             filter={filter}
             sort={sort}
             onSort={(s) => set({ sort: s.key, dir: s.dir })}
-            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, upload: null, canary: null })}
+            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, upload: null, canary: null, tactic: null, technique: null })}
             summary={(page, off) =>
               off ? <LokiOff /> : (
                 <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm text-muted-foreground">

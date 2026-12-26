@@ -28,6 +28,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **攻击会话**：每个来源 IP 从首次连接到上传文件的全过程。
 - **捕获文件**：捕获到的文件及其静态分析和风险评分。
 - **分析员**：gideon 的 AI 对会话、文件和沙箱运行的结论，并可提问。
+- **ATT&CK 与 ATLAS**：按战术和技术筛选会话，并可在任意位置查看技术编号的含义。
 - **告警**：在服务端运行的规则，通知到聊天工具或 Webhook。
 - **诱饵令牌**：虚假密钥，一旦有人使用你就会知道。
 - **实时事件流**：新事件即时显示，可选语音提醒。
@@ -271,6 +272,10 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - SSH 或 Telnet 登录会关联到同一 IP 在同一服务上一分钟内随后开始的 shell 会话（「登录 → shell」），两个会话不会合并。
   - 使用过相同客户端或凭据的其他 IP 只作为提示列出，不会合并。
   - 只覆盖内存中保留的事件，且需要日志文件数据源；使用 Loki 时页面只会给出说明。
+  - 页面顶部的筛选栏按 ATT&CK 和 ATLAS 的战术与技术筛选，并显示各项的会话数。技术来自 gideon 对会话及其中捕获文件的分析，因此没有分析的会话不计入，筛选栏会说明有多少会话经过分析。选多个战术（或技术）表示任意一个，同时选战术和技术表示两者都要符合；父技术包含其子技术。选择保存在 URL 中（`?tactic=TA0002&technique=T1105,T1059.004`），可以分享。
+- **ATT&CK 与 ATLAS 标签**：在仪表盘任意位置指向技术编号、用键盘聚焦或点按，即可看到名称、战术、简介和 MITRE 网站上对应页面的链接。
+  - 数据内置于仪表盘：MITRE ATT&CK Enterprise v20.2 和 MITRE ATLAS v2026.12。除非你打开该链接，服务器和浏览器都不会连接 MITRE。
+  - 不在这些版本中的编号显示为纯文本并注明。编号由模型选择，可能有误，也可能已被 MITRE 停用：例如 T1562 系列技术已被撤销并由其他技术取代。
 - **捕获文件**：gideon 从 HTTP 请求、上传（SCP、FTP）和内联载荷中捕获的文件，显示哈希、大小和 MIME 类型；可按任意列排序，也可按哈希、类型或来源搜索。
   - 每个文件按 ID 关联到所属的 HTTP 请求或会话，并显示在事件、会话和 IP 详情中。
   - 哈希可一键复制；命令中的下载地址只显示为纯文本，不可点击。
@@ -593,7 +598,16 @@ pnpm build
 
 不设置 `GIDEON_DIR` 时，读取项目下的 `./gideon`（已在 `.gitignore` 中忽略），可以把 gideon 仓库里的 `configurations/` 复制进去用于调试。
 
+`node scripts/build-attack-data.mjs` 根据 MITRE 的官方发布生成 `src/lib/attack/` 中的 ATT&CK 和 ATLAS 数据。版本和每个下载文件的校验和都固定在脚本开头，更新时在那里修改。只有这个脚本会连接 MITRE 的仓库，构建时不会运行它。
+
 </details>
+
+## 第三方数据
+
+- **MITRE ATT&CK®** Enterprise v20.2（经缩减）：© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. 见[使用条款](src/lib/attack/LICENSE-ATTACK.txt)。
+- **MITRE ATLAS™** v2026.12（经缩减）：© The MITRE Corporation，采用 Apache License 2.0。见[声明](src/lib/attack/LICENSE-ATLAS.txt)和[许可证](src/lib/attack/LICENSE-APACHE-2.0.txt)。
+
+ATT&CK 和 ATLAS 是 The MITRE Corporation 的商标。MITRE 不为本项目背书，也与本项目无关联。
 
 ## 中文界面
 

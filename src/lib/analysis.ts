@@ -4,6 +4,7 @@
 // The values are written by a language model that read attacker input, or come from
 // systems the attacker controls (reverse DNS), and arrive as unchecked JSON. Every field
 // is checked here, and the UI shows all of it as escaped text, never as links.
+import { isTechniqueId } from "@/lib/attack/ids"
 import { CANARY_MSG } from "@/lib/canary"
 import { staticText } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
@@ -37,7 +38,7 @@ export interface Analysis {
   intent: string
   /** "low", "medium" or "high"; shown as it is when it is anything else. */
   risk: string
-  /** MITRE ATT&CK technique IDs. */
+  /** MITRE ATT&CK technique IDs, and ATLAS ones; unchecked, see lib/attack/ids. */
   techniques: string[]
   iocs: string[]
   payloads: AnalysisPayload[]
@@ -100,6 +101,13 @@ export function analysisOf(e: Pick<GideonEvent, "Analysis">): Analysis | null {
     truncated: a.Truncated === true,
     other: otherFields(a, ANALYSIS_KNOWN),
   }
+}
+
+/** The valid ATT&CK and ATLAS technique IDs several analyses name, each once; null when there are none. */
+export function techniquesOf(analyses: readonly Pick<GideonEvent, "Analysis">[]): string[] | null {
+  const ids = new Set<string>()
+  for (const { Analysis: a } of analyses) if (isObject(a)) for (const id of strings(a.Techniques)) if (isTechniqueId(id)) ids.add(id)
+  return ids.size ? [...ids].sort() : null
 }
 
 /** In ascending order. */

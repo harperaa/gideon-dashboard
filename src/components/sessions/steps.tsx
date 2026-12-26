@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react"
 import { RiskBadge } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { AttackChips } from "@/components/attack"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
@@ -143,13 +144,17 @@ function Verdict({ event }: { event: GideonEvent }) {
   if (!a) return null
   const file = readArtifact(event.Artifact)
   return (
-    <button type="button" onClick={() => drill.openEvent(event)} className="block w-full space-y-1 rounded-lg border bg-muted/30 px-3 py-2 text-left hover:border-ring">
-      <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <RiskBadge risk={a.risk} />
-        <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
-      </span>
-      <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
-    </button>
+    <div className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2 hover:border-ring">
+      <button type="button" onClick={() => drill.openEvent(event)} className="block w-full space-y-1 text-left">
+        <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <RiskBadge risk={a.risk} />
+          <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
+        </span>
+        <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
+      </button>
+      {/* Outside the button: each ID is a button of its own. */}
+      {a.techniques.length > 0 && <AttackChips ids={a.techniques} max={8} />}
+    </div>
   )
 }
 

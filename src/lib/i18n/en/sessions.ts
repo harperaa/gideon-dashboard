@@ -18,6 +18,20 @@ const d: Record<string, string> = {
   "有上传": "Has upload",
   "用过诱饵令牌": "Has canary use",
   "没有匹配的会话": "No matching sessions",
+
+  "ATT&CK 筛选": "ATT&CK filter",
+  "战术": "Tactics",
+  "技术": "Techniques",
+  "搜索技术编号或名称": "Search by technique ID or name",
+  "没有匹配的技术": "No matching techniques",
+  "所选会话的分析中没有 ATT&CK 技术": "No ATT&CK techniques in the analyses of these sessions",
+  "移除 {name}": "Remove {name}",
+  "{total} 个会话中有 {n} 个经过分析。没有分析的会话不计入以上数量，选择战术或技术后也不会列出。":
+    "{n} of {total} session(s) have an analysis. Sessions without one aren't in these counts, and aren't listed once you choose a tactic or technique.",
+  "不在内置的 {name} v{version} 中": "not in bundled {name} v{version}",
+  "在 MITRE 网站上查看": "Open on the MITRE site",
+  "再显示 {n} 项技术": "Show {n} more technique(s)",
+
   "{n} 个会话": "{n} session(s)",
   "{n} 个攻击者": "{n} attacker(s)",
   "推断": "inferred",

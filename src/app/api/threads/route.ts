@@ -6,7 +6,7 @@ import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threa
 /**
  * Attackers (source IPs) or, with `view=sessions`, their sessions, ranked.
  * Filters: range, from / to (ms), ip, protocol, service, stage (at least), upload=1,
- * canary=1, q. `sort=<column>&dir=asc|desc`: ATTACKER_SORT_TYPES / SESSION_SORT_TYPES.
+ * canary=1, tactic / technique (ATT&CK and ATLAS IDs, comma-separated: any of them), q. `sort=<column>&dir=asc|desc`: ATTACKER_SORT_TYPES / SESSION_SORT_TYPES.
  */
 export function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams

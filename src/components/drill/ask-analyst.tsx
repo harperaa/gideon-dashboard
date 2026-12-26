@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { SendIcon } from "lucide-react"
+import { AttackText } from "@/components/attack"
 import { useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
@@ -21,7 +22,7 @@ interface Turn {
  * without one, through the dashboard's own API. With `docs` it asks about the docs page:
  * the server adds the excerpts. When the analyst isn't set up it is hidden, or replaced by
  * `offNote`. Answers come from a model that read attacker input: plain escaped text, no
- * markdown, no links.
+ * markdown, no links. ATT&CK technique IDs in them get their tooltip.
  */
 export function AskAnalyst({ sessionId, sha256, offNote, docs = false }: { sessionId?: string; sha256?: string; offNote?: string; docs?: boolean }) {
   const t = useT()
@@ -96,7 +97,7 @@ function Chat({ about, ready, docs }: { about: Omit<AskRequest, "question">; rea
               {x.answer ? (
                 <div data-slot="answer" className="mr-8 space-y-1 rounded-lg border px-3 py-2">
                   <p className="text-sm break-words whitespace-pre-wrap">
-                    <Printable text={x.answer.answer} multiline />
+                    <AttackText text={x.answer.answer} multiline />
                   </p>
                   {x.answer.clipped && <p className="text-xs text-muted-foreground">{t("回答过长，仅显示开头部分")}</p>}
                   <p className="font-mono text-[11px] text-muted-foreground">

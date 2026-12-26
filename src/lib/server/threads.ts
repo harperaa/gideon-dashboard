@@ -16,8 +16,10 @@
 //
 // Updates are synchronous, so concurrent requests can't run two of them: the first one
 // after a change brings the index up to date and the others find it done.
-import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation } from "@/lib/analysis"
+import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
 import { artifactOf, readArtifact } from "@/lib/artifacts"
+import { findTactic, findTechnique, tacticOrder } from "@/lib/attack/catalogue"
+import { withParent } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
@@ -30,8 +32,8 @@ import {
   SWEEP_PATHS, SWEEP_WINDOW, type Rule, type SessionFacts, type Stage,
 } from "@/lib/threads/stages"
 import {
-  ATTACKER_SORT_TYPES, inferredId, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type LaneItem, type LoginLink, type Mark, type ServiceRef,
-  type SessionRow, type SharedValue, type Step, type Thread, type ThreadFilter, type ThreadPage,
+  ATTACKER_SORT_TYPES, inferredId, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type LaneItem, type LoginLink, type Mark,
+  type ServiceRef, type SessionRow, type SharedValue, type Step, type TechniqueFacets, type Thread, type ThreadFilter, type ThreadPage, type ThreadView,
 } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { derivedFromEvents, loadEvents } from "./events"
@@ -132,6 +134,8 @@ interface Session extends Tally {
   verdicts: GideonEvent[] | null
   /** It, or a file captured in it, was analysed. */
   judged: boolean
+  /** Valid technique IDs those analyses name. */
+  techniques: string[] | null
   /** Which of ATTACKER_RULES it is part of, a bit each. */
   scans: number
   mask: number
@@ -219,7 +223,9 @@ class Update {
     for (const s of this.sessions) {
       if (s.dead) continue
       s.mask = s.eventMask | sessionStages(factsOf(s, s.protocol))
-      s.judged = !!s.verdicts?.length || fileVerdicts(this.idx, s).length > 0
+      const verdicts = [...(s.verdicts ?? []), ...fileVerdicts(this.idx, s)]
+      s.judged = verdicts.length > 0
+      s.techniques = techniquesOf(verdicts)
       s.marks = null
     }
     for (const a of this.attackers) this.finish(a)
@@ -259,7 +265,7 @@ class Update {
 
   private open(a: Attacker, e: GideonEvent, id: string): Session {
     const s: Session = {
-      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, judged: false, scans: 0, mask: 0, marks: null, dead: false,
+      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, judged: false, techniques: null, scans: 0, mask: 0, marks: null, dead: false,
     }
     a.sessions.push(s)
     if (id) {
@@ -552,6 +558,11 @@ const serviceRef = (s: Session): ServiceRef => ({ name: s.service, kind: kindOfS
 
 type Match = { attacker: Attacker; sessions: Session[]; totals: Totals }
 
+/** The tactics of a session's techniques. Each technique counts for all of its tactics: an analysis doesn't say which was meant. */
+const tacticsIn = (s: Session) => new Set((s.techniques ?? []).flatMap((id) => findTechnique(id)?.tactics.map((t) => t.id) ?? []))
+/** Its techniques and their parents. */
+const techniquesIn = (s: Session) => new Set((s.techniques ?? []).flatMap(withParent))
+
 /** The sessions `f` selects, per attacker, and totals over just those. */
 function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | null): Match[] {
   const now = Date.now()
@@ -562,6 +573,9 @@ function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | n
   if (since > 0 || until < Infinity) checks.push((s) => s.end >= since && s.start < until)
   if (f.protocol) checks.push((s) => kindOfSession(s) === f.protocol)
   if (f.service) checks.push((s) => s.service === f.service)
+  const { tactics, techniques } = f
+  if (tactics?.length) checks.push((s) => !!s.techniques && !tacticsIn(s).isDisjointFrom(new Set(tactics)))
+  if (techniques?.length) checks.push((s) => !!s.techniques && !techniquesIn(s).isDisjointFrom(new Set(techniques)))
   if (search) checks.push((s) => s.log.some(search) || !!s.verdicts?.some(search))
   const one = f.ip ? idx.attackers.get(f.ip) : undefined
   const out: Match[] = []
@@ -634,8 +648,50 @@ export async function listAttackers(f: ThreadFilter, o: PageOptions): Promise<Th
     source, gapMinutes: GAP_MINUTES,
     ...pageOf(rows, o, ({ attacker: { ip }, sessions, totals }): AttackerRow => ({
       ...totals, ip, geo: geo?.get(ip) ?? null, score: interest(totals), serviceList: serviceList(sessions, 6),
+      techniques: ranked(tally(sessions, (s) => s.techniques ?? [])).slice(0, MAX_ROW_TECHNIQUES),
     })),
   }
+}
+
+/** In how many of the sessions each key occurs. */
+function tally(sessions: readonly Session[], keysOf: (s: Session) => Iterable<string>): Map<string, number> {
+  const n = new Map<string, number>()
+  for (const s of sessions) for (const k of keysOf(s)) n.set(k, (n.get(k) ?? 0) + 1)
+  return n
+}
+/** Its keys, the most frequent first. */
+const ranked = (n: Map<string, number>) => [...n.keys()].sort((a, b) => n.get(b)! - n.get(a)! || (a < b ? -1 : 1))
+
+/**
+ * The tactics and techniques in the analyses of the sessions `f` selects, for the filter bar.
+ * Each count is what choosing that item would leave, so the choice among the tactics doesn't
+ * narrow the tactics, only the techniques, and the other way round. Chosen ones are always
+ * there, also with no sessions.
+ */
+export async function techniqueFacets(f: ThreadFilter, of: ThreadView): Promise<TechniqueFacets> {
+  const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
+  return view(idx, `f\0${of}${JSON.stringify(f)}`, () => {
+    const ok = reached(f)
+    const pick = (patch: Partial<ThreadFilter>): Session[] => {
+      const found = select(idx, { ...f, ...patch }, qIps)
+      return of === "sessions" ? found.flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s)) : found.filter((m) => ok(m.totals.mask, m.totals)).flatMap((m) => m.sessions)
+    }
+    const every = pick({ tactics: undefined, techniques: undefined })
+    const forTactics = f.techniques?.length ? pick({ tactics: undefined }) : every
+    const forTechniques = f.tactics?.length ? pick({ techniques: undefined }) : every
+    const tactics = tally(forTactics, tacticsIn)
+    for (const id of f.tactics ?? []) if (!tactics.has(id)) tactics.set(id, 0)
+    // Parents count too, but only those an analysis named (or someone chose) are offered.
+    const techniques = tally(forTechniques, techniquesIn)
+    const named = new Set([...(f.techniques ?? []), ...forTechniques.flatMap((s) => s.techniques ?? [])])
+    for (const id of named) if (!techniques.has(id)) techniques.set(id, 0)
+    for (const id of techniques.keys()) if (!named.has(id)) techniques.delete(id)
+    return {
+      source, sessions: every.length, analysed: every.filter((s) => s.judged).length,
+      tactics: [...tactics].map(([id, count]) => ({ id, name: findTactic(id)?.name ?? "", count })).sort((a, b) => tacticOrder(a.id) - tacticOrder(b.id)),
+      techniques: ranked(techniques).map((id) => ({ id, name: findTechnique(id)?.fullName ?? "", count: techniques.get(id)! })),
+    }
+  })
 }
 
 export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<ThreadPage<SessionRow>> {
@@ -655,7 +711,7 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
     source, gapMinutes: GAP_MINUTES,
     ...pageOf(rows, o, (s): SessionRow => {
       const t = sessionTotals(s)
-      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t) }
+      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t), techniques: (s.techniques ?? []).slice(0, MAX_ROW_TECHNIQUES) }
     }),
   }
 }
