@@ -1,11 +1,13 @@
 // What gideon found in a captured file without running it. It comes in two shapes:
-//  - the report `gideon analyze` stores per file: `fileType` is an object, `iocs` a flat
-//    list of { type, value }, and `rules` has the matching rules;
-//  - `Static`, a summary with a risk score and grouped indicators, in the analysis events
-//    and stored reports of newer versions.
+//  - `Static`, with a risk score and grouped indicators: in analysis events, in stored
+//    reports and from the analyst listener;
+//  - the rest of the report `gideon analyze` stores per file, which is all that older versions
+//    have: `fileType` is an object, `iocs` a flat list of { type, value }, and `rules` has the
+//    matching rules.
 // One parser reads both. All of it was read from a file an attacker sent, and arrives as
 // unchecked JSON. Every field is checked and capped here; anything of a wrong type or out
-// of range is left out. The UI shows it as escaped text only, never as links.
+// of range is left out. The UI shows it as escaped text only, never as links, and
+// as received: URLs, addresses and domains stay defanged.
 import type { Artifact } from "@/lib/artifacts"
 import type { GideonEvent } from "@/lib/types"
 
@@ -30,6 +32,9 @@ export const STATIC_FIELDS = {
   rules: "rules",
   riskScore: "riskScore",
   riskReasons: "riskReasons",
+  riskFactors: "riskFactors",
+  analyzedAt: "analyzedAt",
+  analyzerVersion: "analyzerVersion",
 } as const
 /** Indicator groups, in the order shown: the name of each list, and the `type` of its entries in a flat list. */
 export const IOC_FIELDS = {
@@ -89,6 +94,12 @@ export interface StaticAnalysis {
   /** 0 to 100. */
   riskScore: number | null
   riskReasons: Capped
+  /** The parts of the score: it is their sum, but never above 100. */
+  riskFactors: { factor: string; points: number }[]
+  /** RFC 3339 as gideon wrote it, or empty. It changes with each analysis. */
+  analyzedAt: string
+  /** Scores of different versions don't compare. */
+  analyzerVersion: string
 }
 
 type Obj = Record<string, unknown>
@@ -153,6 +164,15 @@ function rulesOf(v: unknown): Capped<MatchedRule> {
   return { items, total: all.length }
 }
 
+const factorsOf = (v: unknown) =>
+  (Array.isArray(v) ? v : [])
+    .flatMap((f) => {
+      const factor = isObject(f) ? text(field(f, "factor")) : ""
+      const points = isObject(f) ? field(f, "points") : null
+      return factor && typeof points === "number" && Number.isSafeInteger(points) ? [{ factor, points }] : []
+    })
+    .slice(0, MAX_REASONS)
+
 /** Reads either shape; null when there is nothing to show. */
 export function parseStatic(o: unknown): StaticAnalysis | null {
   if (!isObject(o)) return null
@@ -174,6 +194,10 @@ export function parseStatic(o: unknown): StaticAnalysis | null {
     rules: rulesOf(get("rules")),
     riskScore: scoreOf(o),
     riskReasons: capped(get("riskReasons"), MAX_REASONS, MAX_TEXT_CHARS),
+    riskFactors: factorsOf(get("riskFactors")),
+    // Go writes an unset time as year 1.
+    analyzedAt: Date.parse(text(get("analyzedAt"))) > 0 ? text(get("analyzedAt")) : "",
+    analyzerVersion: text(get("analyzerVersion")),
   }
   const any =
     s.fileType || s.mimeType || s.size !== null || s.sha256 || s.sha1 || s.md5 || s.ssdeep || s.entropy !== null || s.riskScore !== null ||
@@ -226,4 +250,6 @@ export function staticText(e: Pick<GideonEvent, "Static">): string[] {
 /** Answer of /api/analyst/artifacts/{sha256}/analysis. */
 export interface StoredStatic {
   static: StaticAnalysis | null
+  /** gideon refused the dashboard's token: for the operator to fix, even when the report on disk was found. */
+  problem?: "unauthorized"
 }

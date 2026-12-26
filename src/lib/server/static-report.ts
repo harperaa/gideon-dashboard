@@ -2,7 +2,7 @@ import { constants } from "node:fs"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { isSha256 } from "@/lib/analyst"
-import { parseReport, parseStatic, type StaticAnalysis } from "@/lib/static-analysis"
+import { parseReport, parseStatic, type StaticAnalysis, type StoredStatic } from "@/lib/static-analysis"
 import { fetchStatic, parseObject } from "./analyst"
 import { readCore } from "./config"
 import { GIDEON_ROOT, gideonEnv } from "./paths"
@@ -62,6 +62,8 @@ export async function readReport(sha256: string, log: (m: string) => void = cons
 }
 
 /** From gideon, else from disk; null when neither has one. */
-export async function storedStatic(sha256: string, signal?: AbortSignal): Promise<StaticAnalysis | null> {
-  return parseStatic(await fetchStatic(sha256, { signal })) ?? (await readReport(sha256))
+export async function storedStatic(sha256: string, signal?: AbortSignal): Promise<StoredStatic> {
+  const answer = await fetchStatic(sha256, { signal })
+  const found = parseStatic(answer) ?? (await readReport(sha256))
+  return { static: found, ...(answer === "unauthorized" ? { problem: answer } : {}) }
 }

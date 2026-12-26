@@ -890,10 +890,18 @@ function annotate() {
     ...extra,
   })
   // What gideon finds in a file without running it; some of the text looks hostile here too.
-  const staticOf = (a) => {
+  const staticOf = (a, analyzedAt) => {
     const script = a.MimeType.startsWith("text/")
     const total = int(20, 900)
-    const score = int(0, 100)
+    const factors = [
+      { factor: script ? "script" : "executable", points: script ? 5 : 10 },
+      { factor: "url", points: 10 },
+      { factor: "ip", points: 5 },
+      { factor: "encoded_content", points: 10 },
+      { factor: "keywords_mining", points: 20 },
+      { factor: "rules_high", points: 30 },
+      { factor: "packed", points: 20 },
+    ].filter(() => chance(0.5))
     return {
       fileType: script ? "Script text" : "ELF 64-bit executable, x86-64",
       mimeType: a.MimeType,
@@ -913,8 +921,11 @@ function annotate() {
         keywords: pick([["command:crontab", "command:chmod"], ["command:wget", "command:base64"], []]),
       },
       truncated: a.Truncated,
-      riskScore: score,
-      riskReasons: score < 25 ? [] : ["contains URL (+10)", ...(score >= 75 ? ["matches rule persistence (+30)"] : [])],
+      riskScore: Math.min(100, factors.reduce((n, f) => n + f.points, 0)),
+      riskReasons: factors.map((f) => `${f.factor} (+${f.points})`),
+      riskFactors: factors,
+      analyzedAt,
+      analyzerVersion: "1",
     }
   }
   // The stored report of a version without Static.
@@ -927,6 +938,7 @@ function annotate() {
     truncated: a.Truncated,
     source: a.Source,
     status: "complete",
+    analyzedAt: s.analyzedAt,
     fileType: s.mimeType.startsWith("text/") ? { type: "script", description: "Script text", script: "sh" } : { type: "elf", description: "ELF 64-bit executable" },
     entropy: s.entropy,
     strings: s.strings,
@@ -953,7 +965,7 @@ function annotate() {
       base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis(risk, { Trigger: "idle" }) })
     } else if (e.Artifact) {
       // Older versions of gideon send no Static, but store a report.
-      const found = staticOf(e.Artifact)
+      const found = staticOf(e.Artifact, iso(t + 4000))
       const old = chance(0.4)
       base(t + 5000, { Msg: "Artifact analysis", Artifact: e.Artifact, Analysis: analysis(risk), ...(old ? {} : { Static: found }) })
       if (old && e.Artifact.Stored) reports.push(reportOf(e.Artifact, found))

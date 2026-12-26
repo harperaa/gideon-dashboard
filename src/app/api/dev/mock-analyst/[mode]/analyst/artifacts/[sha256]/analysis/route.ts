@@ -36,9 +36,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mode
       keywords: ["command:wget", "command:chmod"],
     },
     riskScore: 40,
-    riskReasons: ["is a script (+5)", "contains URL (+10)", "contains IP address (+5)", "uses 2 dropper commands (+10)", "matches rule download_and_execute (+10)"],
-    riskFactors: [{ factor: "script", points: 5 }],
-    analyzedAt: new Date().toISOString(),
+    riskReasons: ["is a script (+5)", "contains URL (+10)", "contains IP address (+5)", "uses 2 dropper commands (+10)", "contains encoded content (+10)"],
+    riskFactors: [
+      { factor: "script", points: 5 },
+      { factor: "url", points: 10 },
+      { factor: "ip", points: 5 },
+      { factor: "keywords_command", points: 10 },
+      { factor: "encoded_content", points: 10 },
+    ],
+    // A new time every 20 s, so that a re-run gets a result.
+    analyzedAt: new Date(Math.floor(Date.now() / 20_000) * 20_000).toISOString(),
     analyzerVersion: "1",
   })
 }

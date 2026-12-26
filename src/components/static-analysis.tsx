@@ -4,10 +4,11 @@ import { useId, useState } from "react"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import { Chips, Field, RuleSeverity, StaticScore } from "@/components/analysis"
 import { ArtifactCard } from "@/components/artifacts"
-import { useT } from "@/components/i18n"
+import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import type { Artifact } from "@/lib/artifacts"
+import { dateTime } from "@/lib/format"
 import { describeFile, IOC_GROUPS, type Capped, type IocGroup, type StaticAnalysis } from "@/lib/static-analysis"
 
 // What was found inside a file an attacker sent. Escaped text only: no links, not even
@@ -54,18 +55,51 @@ function Strings({ list, more }: { list: Capped; more: boolean }) {
   )
 }
 
+/** How the score is made up. gideon caps it at 100, so the points can add up to more. */
+function Factors({ factors, score }: { factors: StaticAnalysis["riskFactors"]; score: number | null }) {
+  const t = useT()
+  const sum = factors.reduce((n, f) => n + f.points, 0)
+  return (
+    <table data-slot="risk-factors" className="mt-2 w-full max-w-sm text-xs">
+      <thead className="text-left text-[11px] text-muted-foreground">
+        <tr>
+          <th className="font-normal">{t("评分因素")}</th>
+          <th className="text-right font-normal">{t("分值")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {factors.map((f, i) => (
+          <tr key={i} className="border-t">
+            <td className="py-0.5 pr-2 font-mono break-all">
+              <Printable text={f.factor} />
+            </td>
+            <td className="py-0.5 text-right tabular-nums">{f.points}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot>
+        <tr className="border-t font-medium">
+          <td className="py-0.5 pr-2">{sum > 100 && score === 100 ? t("合计（评分上限为 100）") : t("合计")}</td>
+          <td className="py-0.5 text-right tabular-nums">{sum}</td>
+        </tr>
+      </tfoot>
+    </table>
+  )
+}
+
 /** A file and what its static analysis found; only the parts there are. `file` is what the event itself says about it. */
 export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnalysis; file: Artifact | null }) {
   const t = useT()
+  const dt = dateTime(useLocale())
   const groups = IOC_GROUPS.filter((g) => s.iocs[g].items.length > 0)
-  const details = s.riskScore !== null || s.riskReasons.items.length > 0 || s.fileType || s.entropy !== null || groups.length > 0 || s.rules.items.length > 0 || s.strings.items.length > 0
+  const details = s.riskScore !== null || s.riskReasons.items.length > 0 || s.riskFactors.length > 0 || s.fileType || s.entropy !== null || groups.length > 0 || s.rules.items.length > 0 || s.strings.items.length > 0
   return (
     <div data-slot="static-analysis" className="space-y-2">
       <ArtifactCard artifact={describeFile(file, s)} />
       {details && (
         <div className="space-y-3 rounded-lg border bg-muted/30 px-3 py-3">
           <dl className="space-y-3 empty:hidden">
-            {(s.riskScore !== null || s.riskReasons.items.length > 0) && (
+            {(s.riskScore !== null || s.riskReasons.items.length > 0 || s.riskFactors.length > 0) && (
               <Field name={t("风险评分")}>
                 {s.riskScore !== null && <StaticScore score={s.riskScore} />}
                 {s.riskReasons.items.length > 0 && (
@@ -77,6 +111,7 @@ export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnal
                     ))}
                   </ul>
                 )}
+                {s.riskFactors.length > 0 && <Factors factors={s.riskFactors} score={s.riskScore} />}
               </Field>
             )}
             {s.fileType && (
@@ -118,6 +153,17 @@ export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnal
           </dl>
           {s.strings.items.length > 0 && <Strings list={s.strings} more={s.moreStrings} />}
         </div>
+      )}
+      {(s.analyzedAt || s.analyzerVersion) && (
+        <p data-slot="analyzed" className="text-[11px] text-muted-foreground">
+          {s.analyzedAt && t("分析时间：{time}", { time: dt.format(new Date(s.analyzedAt)) })}
+          {s.analyzedAt && s.analyzerVersion && " · "}
+          {s.analyzerVersion && (
+            <>
+              {t("分析器版本")} <Printable text={s.analyzerVersion} />
+            </>
+          )}
+        </p>
       )}
     </div>
   )

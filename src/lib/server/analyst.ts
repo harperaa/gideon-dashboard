@@ -172,8 +172,9 @@ const REANALYZE_CODES: Record<string, ReanalyzeErrorCode> = {
 /**
  * The static analysis gideon has stored for a file (`GET /analyst/artifacts/{sha256}/analysis`),
  * unchecked, or null: the listener isn't set up, is an older one, or has no such report.
+ * "unauthorized" when it refused the token.
  */
-export async function fetchStatic(sha256: string, opts: CallOptions = {}): Promise<Record<string, unknown> | null> {
+export async function fetchStatic(sha256: string, opts: CallOptions = {}): Promise<Record<string, unknown> | "unauthorized" | null> {
   const cfg = opts.config === undefined ? analystConfig() : opts.config
   if (!isSha256(sha256) || !cfg?.ok) return null
   const log = opts.log ?? ((m: string) => console.log(m))
@@ -183,7 +184,7 @@ export async function fetchStatic(sha256: string, opts: CallOptions = {}): Promi
   if (reply.status === 200) return reply.body
   // Neither is a fault: no report yet, or a version without this endpoint.
   if (reply.status !== 404) log(`analyst: ${target.label} answered ${reply.status}`)
-  return null
+  return reply.status === 401 || reply.status === 403 ? "unauthorized" : null
 }
 
 /**
@@ -225,6 +226,9 @@ export async function reanalyzeArtifact(sha256: string, opts: CallOptions = {}):
       return { ok: false, code: status >= 500 ? "failed" : "misconfigured" }
   }
 }
+
+/** Who a request counts for in clientLimiter: what the proxy in front says, which a client can make up. */
+export const clientOf = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 64) || "direct"
 
 /** Sliding-window limit per client, plus one for all of them (a client can claim any address). */
 export function clientLimiter(perClient: number, total: number, windowMs = 60_000) {

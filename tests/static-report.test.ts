@@ -49,7 +49,8 @@ async function get(sha256 = SHA) {
   const text = await res.text()
   for (const secret of [TOKEN, root]) expect(text + logs.join("\n")).not.toContain(secret)
   expect(res.headers.get("cache-control")).toBe("no-store")
-  return { status: res.status, found: (JSON.parse(text) as { static?: { fileType: string; iocs: Record<string, { items: string[] }> } | null }).static }
+  const json = JSON.parse(text) as { static?: { fileType: string; iocs: Record<string, { items: string[] }> } | null; problem?: string }
+  return { status: res.status, found: json.static, problem: json.problem, retryAfter: Number(res.headers.get("retry-after")) }
 }
 
 describe("from gideon", () => {
@@ -68,7 +69,6 @@ describe("from gideon", () => {
     ["an older version", () => new Response("404 page not found\n", { status: 404 })],
     ["a report from before", () => Response.json({ error: "no_report" }, { status: 404 })],
     ["no report directory", () => Response.json({ error: "analysis_unavailable" }, { status: 503 })],
-    ["a refused token", () => new Response("unauthorized", { status: 401 })],
     ["its limit", () => Response.json({ error: "rate_limited" }, { status: 429 })],
     ["an answer with nothing in it", () => Response.json({})],
     ["an answer that isn't JSON", () => new Response("<html>")],
@@ -77,7 +77,23 @@ describe("from gideon", () => {
   ])("falls back to the report on disk after %s", async (_, answer) => {
     gideon(answer)
     put("reports")
-    expect((await get()).found?.fileType).toBe("from disk")
+    expect(await get()).toMatchObject({ found: { fileType: "from disk" }, problem: undefined })
+  })
+
+  it("says that the token was refused, with or without a report on disk", async () => {
+    gideon(() => new Response("unauthorized", { status: 401 }))
+    expect(await get()).toMatchObject({ status: 200, found: null, problem: "unauthorized" })
+    put("reports")
+    expect(await get()).toMatchObject({ status: 200, found: { fileType: "from disk" }, problem: "unauthorized" })
+  })
+
+  it("is asked at most 60 times per minute for a client", async () => {
+    const f = gideon(() => Response.json({ fileType: "from gideon" }))
+    for (let i = 0; i < 60; i++) expect((await get()).status).toBe(200)
+    const over = await get()
+    expect(over.status).toBe(429)
+    expect(over.retryAfter).toBeGreaterThan(0)
+    expect(f).toHaveBeenCalledTimes(60)
   })
 })
 
@@ -96,7 +112,7 @@ describe("from disk", () => {
   })
 
   it("reads the report, and answers null without one", async () => {
-    expect(await get()).toEqual({ status: 200, found: null })
+    expect(await get()).toMatchObject({ status: 200, found: null, problem: undefined })
     expect(logs).toEqual([])
     put("reports")
     expect((await get()).found).toMatchObject({ fileType: "from disk", iocs: { wallets: { items: ["0xabc"] } } })

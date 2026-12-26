@@ -16,7 +16,8 @@ const FULL = {
   sha256: SHA, sha1: "cd".repeat(20), md5: "ef".repeat(16), ssdeep: "3:AbC+/d:EfG",
   entropy: 6.5, strings: ["/bin/sh", "chmod"], stringsTotal: 40,
   iocs: { urls: ["hxxp://files[.]example[.]net/"], ips: ["192[.]0[.]2[.]1"], domains: ["example[.]test"], keywords: ["crontab"] },
-  riskScore: 72, riskReasons: ["Downloads a file"],
+  riskScore: 72, riskReasons: ["Downloads a file"], riskFactors: [{ factor: "url", points: 42 }, { factor: "script", points: 30 }],
+  analyzedAt: "2026-12-19T11:00:00Z", analyzerVersion: "2",
 }
 
 const all = <T>(items: T[], total = items.length) => ({ items, total })
@@ -44,7 +45,7 @@ describe("the stored report", () => {
         emails: all([]), keywords: all([]), other: all(["mutex: m-1", "untyped"]),
       },
       rules: all([{ name: "downloader", severity: "high", description: "Downloads a file" }, { name: "bare", severity: "", description: "" }]),
-      riskScore: null, riskReasons: all([]),
+      riskScore: null, riskReasons: all([]), riskFactors: [], analyzedAt: REPORT.analyzedAt, analyzerVersion: "",
     })
   })
 
@@ -55,7 +56,7 @@ describe("the stored report", () => {
 
   it("prefers its Static summary, and keeps the rules and wallets only the report has", () => {
     const s = parseReport({ ...REPORT, Static: { ...FULL, iocs: { ...FULL.iocs, emails: ["ops@example[.]test"] } } })!
-    expect(s).toMatchObject({ fileType: FULL.fileType, riskScore: 72, sha1: FULL.sha1, moreStrings: false, iocs: { wallets: { items: ["0xabc"] }, emails: { items: ["ops@example[.]test"] }, keywords: { items: ["crontab"] } } })
+    expect(s).toMatchObject({ fileType: FULL.fileType, riskScore: 72, sha1: FULL.sha1, analyzedAt: FULL.analyzedAt, analyzerVersion: "2", moreStrings: false, iocs: { wallets: { items: ["0xabc"] }, emails: { items: ["ops@example[.]test"] }, keywords: { items: ["crontab"] } } })
     expect(s.rules.items).toHaveLength(2)
     expect(parseReport({ ...REPORT, Static: "x" })?.fileType).toBe("script text (bash)")
     for (const v of [null, [], "x", {}]) expect(parseReport(v)).toBeNull()
@@ -104,6 +105,15 @@ describe("staticOf", () => {
     expect(s).toMatchObject({ size: null, entropy: null, riskScore: null, md5: FULL.md5, strings: { items: ["ok"], total: 1 } })
     expect(s.iocs).toMatchObject({ urls: { items: ["u"], total: 1 }, ips: { items: [], total: 0 }, domains: { items: [] } })
     for (const riskScore of [-1, Infinity, null]) expect(staticOf({ Static: { ...FULL, riskScore } })!.riskScore).toBeNull()
+  })
+
+  it("keeps only whole score factors, and a time that is one", () => {
+    const riskFactors = [{ factor: "ok", points: 5 }, { factor: SCRIPT, points: -3 }, { factor: "half", points: 1.5 }, { factor: "text", points: "9" }, { factor: 5, points: 5 }, { points: 5 }, null, "x", []]
+    const s = staticOf({ Static: { ...FULL, riskFactors, analyzedAt: JS_URL, analyzerVersion: { v: 1 } } })!
+    expect(s).toMatchObject({ riskFactors: [{ factor: "ok", points: 5 }, { factor: SCRIPT, points: -3 }], analyzedAt: "", analyzerVersion: "" })
+    expect(staticOf({ Static: { ...FULL, analyzedAt: "0001-01-01T00:00:00Z" } })!.analyzedAt).toBe("") // unset, as Go writes it
+    expect(staticOf({ Static: { ...FULL, riskFactors: "x" } })!.riskFactors).toEqual([])
+    expect(staticOf({ Static: { ...FULL, riskFactors: Array(5_000).fill({ factor: "f".repeat(5_000), points: 1 }) } })!.riskFactors).toHaveLength(40)
   })
 
   it("isn't confused by prototype keys", () => {

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { isSha256, REANALYZE_ERRORS, type ReanalyzeErrorCode, type ReanalyzeFailure } from "@/lib/analyst"
-import { analystConfig, clientLimiter, reanalyzeArtifact } from "@/lib/server/analyst"
+import { analystConfig, clientLimiter, clientOf, reanalyzeArtifact } from "@/lib/server/analyst"
 import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 
-/** Each one can be a request to the model, so fewer than questions; gideon itself allows 6 by default. */
-const allow = clientLimiter(3, 10)
+/** In all no more than gideon's own default. */
+const allow = clientLimiter(3, 6)
 const NO_STORE = { "Cache-Control": "no-store" }
 
 /** gideon rejecting our token is a 502, as for questions: a 401 would mean the dashboard's own login. */
@@ -28,8 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ sha256:
   const { sha256 } = await params
   if (!isSha256(sha256)) return failure("invalid")
   if (analystConfig() === null) return failure("off")
-  const client = req.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 64) || "direct"
-  const wait = allow(client)
+  const wait = allow(clientOf(req))
   if (wait) return failure("rate_limited", wait)
   // Not tied to the browser's connection: once sent, the request should get its answer logged.
   const result = await reanalyzeArtifact(sha256)

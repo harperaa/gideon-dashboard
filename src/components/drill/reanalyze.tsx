@@ -17,16 +17,20 @@ import { Button } from "@/components/ui/button"
 import { REANALYZE_ERRORS, type ReanalyzeErrorCode, type ReanalyzeFailure } from "@/lib/analyst"
 import { request, TimeoutError, useApi } from "@/lib/fetcher"
 
+/** A queued analysis: no result yet, a new report is there, or none came in time. */
+export type WaitState = "waiting" | "renewed" | "expired"
+
 /** How the last request ended. */
 type Outcome = { code: "queued" | ReanalyzeErrorCode; retryAfter?: number } | { error: string }
 
 /**
  * Has gideon analyse a stored file again, after a confirmation: it can cost a request to
- * the model. The result is a new event in the log, so the panel waits for it (`waiting`, from
- * `onQueued` until it is there). Hidden unless the analyst is set up.
+ * the model. gideon only queues it, so the panel looks for the result from `onQueued` on and
+ * tells how that goes in `wait`. Hidden unless the analyst is set up.
  */
-export function Reanalyze({ sha256, waiting, onQueued }: { sha256: string; waiting: boolean; onQueued: () => void }) {
+export function Reanalyze({ sha256, wait, onQueued }: { sha256: string; wait: WaitState | undefined; onQueued: () => void }) {
   const t = useT()
+  const waiting = wait === "waiting"
   const { data } = useApi<{ enabled: boolean; ready: boolean }>("/api/analyst/ask")
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -57,6 +61,7 @@ export function Reanalyze({ sha256, waiting, onQueued }: { sha256: string; waiti
   const unsupported = code === "unsupported"
   let note = ""
   if (outcome && "error" in outcome) note = outcome.error
+  else if (pending && wait === "expired") note = t("暂无新结果，请稍后再试")
   else if (code === "queued") note = waiting ? t("已排队；结果会显示在此处") : ""
   else if (code === "in_progress") note = waiting ? t(REANALYZE_ERRORS.in_progress) : ""
   else if (code) note = t(REANALYZE_ERRORS[code]) + (outcome && "retryAfter" in outcome && outcome.retryAfter ? " " + t("（{n} 秒后可重试）", { n: outcome.retryAfter }) : "")

@@ -148,13 +148,13 @@ describe("POST /api/analyst/artifacts/[sha256]/reanalyze", () => {
     expect(f).not.toHaveBeenCalled()
   })
 
-  it("allows 3 per client and 10 in all per minute", async () => {
+  it("allows 3 per client and 6 in all per minute", async () => {
     const f = upstream(queued)
     const from = async (ip: string) => (await rerun(SHA, { "x-forwarded-for": ip })).status
     const statuses: number[] = []
-    for (const ip of [1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 5]) statuses.push(await from(`192.0.2.${ip}`))
-    expect(statuses).toEqual([202, 202, 202, 429, 202, 202, 202, 202, 202, 202, 202, 429])
-    expect(f).toHaveBeenCalledTimes(10)
+    for (const ip of [1, 1, 1, 1, 2, 2, 3, 4]) statuses.push(await from(`192.0.2.${ip}`))
+    expect(statuses).toEqual([202, 202, 202, 429, 202, 202, 202, 429])
+    expect(f).toHaveBeenCalledTimes(6)
     const over = await rerun(SHA, { "x-forwarded-for": "192.0.2.1" })
     expect(over.json.code).toBe("rate_limited")
     expect(Number(over.res.headers.get("retry-after"))).toBeGreaterThan(0)

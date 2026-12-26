@@ -23,7 +23,8 @@ const Static = {
   fileType: SCRIPT, mimeType: ATTR_BREAK, size: 2048, sha256: SHA, sha1: "cd".repeat(20), md5: "ef".repeat(16), ssdeep: "3:abc:def", entropy: 6.543,
   strings: [HOSTILE, JS_URL, ...Array.from({ length: 700 }, (_, i) => `string-${i}`)], stringsTotal: 900,
   iocs: { urls: [HOSTILE], ips: ["192.0.2.1"], domains: ["files.example.test"], keywords: [ATTR_BREAK] },
-  riskScore: 82, riskReasons: [SCRIPT],
+  riskScore: 82, riskReasons: [SCRIPT], riskFactors: [{ factor: ATTR_BREAK, points: 52 }, { factor: "url", points: 30 }],
+  analyzedAt: "2026-12-19T10:00:00Z", analyzerVersion: SCRIPT,
 }
 const Artifact = { SHA256: SHA, Size: 2048, Source: "http_body", Stored: true }
 const Analysis = { Status: "ok", Summary: "First summary", Risk: "low" }
@@ -33,18 +34,22 @@ const analysed = (over: Partial<GideonEvent> = {}) => about({ Msg: "Artifact ana
 
 const RERUN = `/api/analyst/artifacts/${SHA}/reanalyze`
 /** The dashboard's API; `rerun` answers the button, `context` can change between reads. */
-function serve({ context = {}, rerun, stored = () => null, ready = true, enabled = true }: { context?: { analysis?: GideonEvent; detonationAnalysis?: GideonEvent }; rerun?: () => Response; stored?: () => unknown; ready?: boolean; enabled?: boolean } = {}) {
+function serve({ context = {}, rerun, stored = () => null, problem, ready = true, enabled = true }: { context?: { analysis?: GideonEvent; detonationAnalysis?: GideonEvent }; rerun?: () => Response; stored?: () => unknown; problem?: string; ready?: boolean; enabled?: boolean } = {}) {
   const state = { context }
   const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost")
     if (pathname === RERUN && init?.method === "POST") return rerun!()
-    if (pathname === `/api/analyst/artifacts/${SHA}/analysis`) return Response.json({ static: parseReport(stored()) })
+    if (pathname === `/api/analyst/artifacts/${SHA}/analysis`) return Response.json({ static: parseReport(stored()), problem })
     if (pathname === "/api/insights/context") return Response.json({ analysis: null, detonationAnalysis: null, enrichment: null, ...state.context })
     if (pathname === "/api/analyst/ask") return Response.json({ enabled, ready })
     return Response.json({ items: [] })
   })
   vi.stubGlobal("fetch", f)
-  return { state, posts: () => f.mock.calls.filter(([, i]) => i?.method === "POST") }
+  return {
+    state,
+    posts: () => f.mock.calls.filter(([, i]) => i?.method === "POST"),
+    reads: () => f.mock.calls.filter(([u]) => String(u).startsWith(`/api/analyst/artifacts/${SHA}/analysis`)).length,
+  }
 }
 
 function Opener({ event }: { event: GideonEvent }) {
@@ -108,6 +113,27 @@ describe("static analysis section", () => {
     expect(list.children[1].textContent).toBe(JS_URL)
     expect(dialog.querySelectorAll("a, [href]")).toHaveLength(0)
     assertNoLiveMarkup(dialog)
+  })
+
+  it("lists what makes up the score, and when and by which version it was made", async () => {
+    serve({ enabled: false })
+    const dialog = await open(analysed())
+    const rows = () => [...slot(document.body, "risk-factors")!.querySelectorAll("tr")].map((r) => [...r.children].map((c) => c.textContent))
+    expect(rows()).toEqual([["Factor", "Points"], [ATTR_BREAK, "52"], ["url", "30"], ["Total", "82"]])
+    expect(slot(dialog, "analyzed")!.textContent).toMatch(/^Analysed 12\/19\/.* · Analyzer version /)
+    expect(slot(dialog, "analyzed")!.textContent).toContain(SCRIPT)
+    assertNoLiveMarkup(dialog)
+    cleanup()
+    // gideon's score stops at 100, so the points can add up to more.
+    await open(analysed({ Static: { riskScore: 100, riskFactors: [{ factor: "url", points: 130 }] } }))
+    expect(rows().at(-1)).toEqual(["Total (the score stops at 100)", "130"])
+    expect(slot(document.body, "analyzed")).toBeNull()
+  })
+
+  it("tells the operator that gideon refused the token", async () => {
+    serve({ problem: "unauthorized" })
+    const dialog = await open(captured())
+    await waitFor(() => expect(dialog.textContent).toContain("The analyst refused the access token. Check GIDEON_ANALYST_TOKEN"))
   })
 
   it("shows only the parts there are", async () => {
@@ -210,6 +236,71 @@ describe("re-run button", () => {
     expect(dialog.textContent).toContain("11 / 100 · Low")
     expect(within(dialog).queryByRole("status")).toBeNull()
     expect(await button(dialog)).toHaveProperty("disabled", false)
+  })
+
+  const fake = () => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] })
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  const ok = () => Response.json({ queued: true }, { status: 202 })
+  /** Clicks through the dialog without waiting, as the clock is stopped. */
+  async function confirmNow(dialog: HTMLElement) {
+    await click(within(dialog).getByRole("button", { name: "Re-run analysis" }))
+    await click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Re-run analysis" }))
+    await pass(0)
+  }
+
+  it("looks for a stored report with another time, then stops", async () => {
+    let report = Static
+    const api = serve({ stored: () => report, rerun: ok })
+    const dialog = await open(captured())
+    await button(dialog)
+    fake()
+    await confirmNow(dialog)
+    const before = api.reads()
+    await pass(5_000)
+    expect(api.reads()).toBe(before + 1)
+    expect(within(dialog).getByRole("status").textContent).toBe("Queued; the result will appear here")
+    report = { ...Static, riskScore: 11, analyzedAt: "2026-12-19T10:09:00Z" }
+    await pass(5_000)
+    expect(dialog.textContent).toContain("11 / 100 · Low")
+    expect(within(dialog).queryByRole("status")).toBeNull()
+    await pass(1) // once more as the polling ends
+    const after = api.reads()
+    await pass(300_000)
+    expect(api.reads()).toBe(after)
+    expect(within(dialog).queryByRole("status")).toBeNull()
+  })
+
+  it("gives up after 2 minutes, and can be used again", async () => {
+    const api = serve({ stored: () => Static, rerun: ok })
+    const dialog = await open(captured())
+    await button(dialog)
+    fake()
+    await confirmNow(dialog)
+    await pass(115_000)
+    expect(within(dialog).getByRole("status").textContent).toBe("Queued; the result will appear here")
+    await pass(5_000)
+    expect(within(dialog).getByRole("status").textContent).toBe("No new result yet; try again later")
+    expect(within(dialog).getByRole("button", { name: "Re-run analysis" })).toHaveProperty("disabled", false)
+    await pass(1)
+    const after = api.reads()
+    await pass(300_000)
+    expect(api.reads()).toBe(after)
+    await confirmNow(dialog)
+    expect(within(dialog).getByRole("status").textContent).toBe("Queued; the result will appear here")
+  })
+
+  it("stops looking when the panel is closed", async () => {
+    const api = serve({ stored: () => Static, rerun: ok })
+    const dialog = await open(captured())
+    await button(dialog)
+    fake()
+    await confirmNow(dialog)
+    await pass(5_000)
+    await click(within(dialog).getByRole("button", { name: "Close" }))
+    await pass(1_000)
+    const after = api.reads()
+    await pass(60_000)
+    expect(api.reads()).toBe(after)
   })
 
   it.each([
