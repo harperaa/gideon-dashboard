@@ -752,7 +752,10 @@ function devTester() {
   }
 }
 
-/** A used canary: its own event with the ID of the login, request or command it was used in. */
+/**
+ * A used canary: its own event with the ID of the login, request or command it was used in.
+ * rateCanaries() raises the severity of a reused one.
+ */
 function usedCanary(actor, t, svc, id, canary, where, hit, extra = {}) {
   emit(actor, t, svc, { Status: "Stateless", Msg: "Canary triggered", ID: id, Severity: "high", Canary: { ...canary, Where: where, FirstHit: hit === 1, HitCount: hit }, ...extra })
 }
@@ -857,7 +860,9 @@ function nameSessions() {
       // Most clients send the decoy's cookie back; the rest get a new value per connection.
       const visitor = `${e.SourceIp} ${e.Description} ${e.DateTime.slice(0, 13)}`
       if (!cookies.has(visitor)) cookies.set(visitor, chance(0.7) ? hex(16) : null)
-      if (!requests.has(e.ID)) requests.set(e.ID, cookies.get(visitor) ?? hex(16))
+      // A script that sends an API key sends no cookie.
+      const cookie = e.HeadersMap?.["X-Api-Key"] ? null : cookies.get(visitor)
+      if (!requests.has(e.ID)) requests.set(e.ID, cookie ?? hex(16))
       e.SessionID = requests.get(e.ID)
     } else e.SessionID = e.ID
     e.Stage = ""
@@ -869,6 +874,21 @@ function nameSessions() {
     else if (/^(uname|whoami|id|ls|ps|netstat|LIST)\b/.test(e.Command)) e.Stage = "enumeration"
     else if (e.Command && (e.Protocol === "SSH" || e.Protocol === "TELNET")) e.Stage = "command"
     else e.Stage = STAGE_OF[e.Status] ?? ""
+  }
+}
+
+// gideon's severity of a used canary: critical from the moment it was used in more than one
+// session or from more than one address, high before. Without a SessionID, the ID counts.
+// Runs after nameSessions().
+function rateCanaries() {
+  const uses = new Map()
+  for (const e of events.filter((e) => e.Canary).sort((x, y) => (x.DateTime < y.DateTime ? -1 : 1))) {
+    const id = e.Canary.CanaryID
+    if (!uses.has(id)) uses.set(id, { sessions: new Set(), addresses: new Set() })
+    const { sessions, addresses } = uses.get(id)
+    sessions.add(e.SessionID || e.ID)
+    addresses.add(e.SourceIp)
+    e.Severity = sessions.size > 1 || addresses.size > 1 ? "critical" : "high"
   }
 }
 
@@ -1008,6 +1028,7 @@ while (events.length < TARGET) {
 }
 multiStage()
 nameSessions()
+rateCanaries()
 annotate()
 events.sort((x, y) => (x.DateTime < y.DateTime ? -1 : x.DateTime > y.DateTime ? 1 : 0))
 const live = events.filter((e) => Date.parse(e.DateTime) <= NOW)
