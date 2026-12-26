@@ -2,12 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please don't describe a vulnerability in a public issue, pull request or discussion.
+Report it privately: open this repository's **Security** tab and choose **Report a vulnerability**. This is the only channel for reports. Please don't describe a vulnerability anywhere public, such as in a pull request or discussion.
 
-- If this repository's **Security** tab offers **Report a vulnerability**, use it.
-- Otherwise, open an issue that only asks for a private contact, without any details of the problem.
-
-Once you have a private channel, include the affected commit, the steps to reproduce the problem and its impact. Leave out real secrets, addresses and captured samples.
+Include the affected commit, the steps to reproduce the problem and its impact. Leave out real secrets, addresses and captured samples.
 
 Fixes are made on `main`. Older commits aren't patched, so please check that the problem still exists there.
 
