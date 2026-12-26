@@ -3,9 +3,11 @@
 # appends to the log, run the purge CLI, then start gideon again (ExecStopPost
 # runs even when the purge fails, so gideon is never left stopped).
 #
-# The CLI runs inside the dashboard container, which already mounts gideon's
-# directory and has GIDEON_PURGE_FILE set. It rewrites each log file through a
-# temp file + fsync + rename and appends one line to the purge audit log.
+# The CLI runs inside the dashboard container. That needs gideon's logs/ mounted
+# writable and GIDEON_PURGE_FILE set, which deploy/docker-compose.yml doesn't do by
+# default: see (4), (5) and (6) there. Or change ExecStart to run the CLI on the host.
+# It rewrites each log file through a temp file + fsync + rename and appends one
+# line to the purge audit log.
 [Unit]
 Description=Purge own test data from gideon's log (requested from dashboard)
 

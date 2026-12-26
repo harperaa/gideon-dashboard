@@ -212,9 +212,10 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 - Loki gets no credentials from the dashboard. Keep it on the private network.
 - **Mount the event log read-only.** Run the purge command on the host, not in the dashboard's container.
 - **For static analysis, prefer the analyst API.** It needs no mount and no shared user. If your gideon doesn't offer it, mount the reports directory **read-only** and run the dashboard's container with gideon's UID. Otherwise leave the reports out.
-- **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine; [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) mounts all of it, so narrow that first. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
+- **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
+- [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) follows these rules. From gideon it mounts only `configurations/` and `logs/`, both read-only; only the dashboard's own data directory is writable. Saving from the browser, the Infrastructure builder's `specs/`, LLM API keys, restarts and purges are therefore off. The file has a commented-out line for each, so turn on only what you use.
 - **Mount the configuration read-only if you only monitor.** Everything can still be viewed, and saving fails with an error. To edit from the browser, make only `configurations/` writable.
-- Mount directories, not single files: configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable. Leave it unset unless you manage the LLM key from the dashboard.
+- Mount directories, not single files: configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable, so move gideon's `.env` out of `GIDEON_DIR` into a directory of its own first. Leave it unset unless you manage the LLM key from the dashboard.
 
 ## 4. Container hardening
 
@@ -401,7 +402,7 @@ Limits per minute:
 - [ ] gideon's APIs listen on loopback or the internal network, each with its own token, and their ports aren't published.
 - [ ] You have read every warning on the Exposure page.
 - [ ] The log is mounted read-only. The configuration is too, unless you edit it from the browser.
-- [ ] The quarantine isn't mounted, not even as part of a larger directory.
+- [ ] Neither the quarantine nor all of `GIDEON_DIR` is mounted, only single directories. Besides the dashboard's own data directory, only what you turned on is writable.
 - [ ] The reports are mounted read-only, or not at all.
 
 **Container**

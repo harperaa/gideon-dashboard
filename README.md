@@ -499,7 +499,7 @@ The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`
       DASHBOARD_DATA_DIR: /app/data
     volumes:
       - ./configurations:/gideon/configurations
-      - ./logs:/gideon/logs
+      - ./logs:/gideon/logs:ro
       - ./dashboard-data:/app/data
     ports: ["127.0.0.1:3000:3000"]   # localhost only; keep the address
 ```
@@ -510,11 +510,12 @@ Start it with `docker compose up -d --build dashboard`.
 
 - `docker-compose.yml`:
   - Uses Loki as the data source.
-  - Mounts the whole gideon directory, including `.env`.
-  - Enables the restart trigger file.
+  - Mounts only gideon's `configurations/` and `logs/`, both read-only. Only the dashboard's own data directory is writable.
+  - So it only monitors: saving the configuration, services, decoys, LLM settings, API keys and specs fails or is unavailable, and so are **Apply & restart** and purging. The file has a commented-out line for each, to turn on what you need.
+  - Expects the log to be a file in `logs/`, such as `logsPath: ./logs/gideon.log`.
 - `gideon-restart.path` and `gideon-restart.service`: systemd units that watch the trigger file and recreate the gideon container, so changes to `.env` and the configs take effect.
 
-Install the systemd units:
+To use **Apply & restart**, turn on the trigger in `docker-compose.yml` and install the systemd units:
 
 ```bash
 cp deploy/gideon-restart.* /etc/systemd/system/
@@ -566,7 +567,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 `--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that changes during the rewrite is left alone and the run fails. `--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them.
+[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
 
 **Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
