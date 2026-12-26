@@ -6,11 +6,15 @@
 // getCloneableBody in body-streams.js). experimental.proxyClientMaxBodySize only limits how
 // much is kept, for all routes alike. So this looks at the headers before Next.js's own
 // request listener runs. The proxy still checks the login of every request.
+//
+// It also refuses every request, with or without a body, when DASHBOARD_ALLOW_NO_AUTH would
+// open a server that listens beyond loopback despite its DASHBOARD_HOST: only here is the
+// server's real address known.
 import http, { type IncomingMessage, type ServerResponse } from "node:http"
 import { buildCsp, SECURITY_HEADERS } from "@/lib/security-headers"
 import { BODY_BUFFER_BYTES, UPLOAD_ERRORS } from "@/lib/upload"
 import { st } from "./lang"
-import { checkLogin, loginRefusal, type Refusal } from "./login"
+import { checkLogin, loginRefusal, noAuthExposed, type Refusal } from "./login"
 
 /** The largest body outside sample uploads: a 1 MiB file tree or spec, with room for JSON escaping. */
 export const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -78,7 +82,10 @@ export function installBodyGate(target: http.Server = http.Server.prototype) {
   target.emit = function (this: http.Server, event: string | symbol, ...args: unknown[]) {
     if (event === "request") {
       const [req, res] = args as [IncomingMessage, ServerResponse]
-      const refusal = bodyRefusal(req)
+      // The address the server really listens on, however it was started.
+      const bound = this.address()
+      const exposed = noAuthExposed(typeof bound === "object" ? bound?.address : undefined)
+      const refusal = exposed ? loginRefusal("unconfigured") : bodyRefusal(req)
       if (refusal) {
         // A pipelined request, sent before an earlier one was answered: its answer has no place yet.
         if (res.socket) refuse(req, refusal)

@@ -17,5 +17,11 @@ COPY --from=build /app/public ./public
 # Purge CLI (scripts/purge-own-data.mjs) and the shared core it runs from source.
 COPY --from=build /app/scripts/purge-own-data.mjs ./scripts/
 COPY --from=build /app/src/lib/purge ./src/lib/purge
+COPY --from=build /app/scripts/serve.mjs ./scripts/
+# The dashboard listens on 127.0.0.1 unless told otherwise. In a container that is the
+# container itself, and a published port would reach nothing. So the image opts in to the
+# container's interfaces; who can reach it is decided by the published address, which must
+# stay on the host's loopback: "127.0.0.1:3000:3000", never "3000:3000".
+ENV DASHBOARD_HOST=0.0.0.0
 EXPOSE 3000
-CMD ["node_modules/.bin/next", "start"]
+CMD ["node", "scripts/serve.mjs", "start"]

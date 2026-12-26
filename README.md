@@ -1,5 +1,15 @@
 # Gideon Dashboard
 
+Dashboard for [Gideon](https://github.com/harperaa/gideon), the AI-powered deception honeypot.
+
+| Start here | Learn more | Reference |
+| --- | --- | --- |
+| [Key features](#key-features) | [Why use it](#why-use-it) | [Configuration reference](#configuration-reference) |
+| [Quick start](#quick-start) | [Feature details](#feature-details) | [API notes](#api-notes) |
+| [Install](#install) | [Screenshots](#screenshots) | [Purging your own test data](#purging-your-own-test-data) |
+| [Security](#security) | [Architecture](#architecture) | [Troubleshooting](#troubleshooting) |
+| [Docker](#docker) | [Chinese UI](#chinese-ui) | [Development](#development) |
+
 English | [简体中文](README.zh-CN.md)
 
 A web dashboard for the Gideon honeypot. It provides:
@@ -11,11 +21,253 @@ A web dashboard for the Gideon honeypot. It provides:
 
 Based on [beelzebub-dashboard](https://github.com/haradakashiwa/beelzebub-dashboard) by haradakashiwa.
 
-Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts. The UI is available in English and Chinese (switch at the bottom of the sidebar; the browser language is used by default), with light and dark themes.
+Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts. The UI is in English; add `?lang=zh` to a URL for Chinese. It has light and dark themes, and the Overview and the service form fit phone screens.
 
-![Overview](docs/screenshots/en/overview.png)
+![Overview](docs/images/dashboard-overview.png)
 
-## Features
+![Artifacts](docs/images/dashboard-artifacts.png)
+
+## Key features
+
+- **Overview**: totals, attack timeline, top attackers and a world map.
+- **Global search**: one search bar filters every view.
+- **Events**: every logged event, with filters and all its fields.
+- **Sessions**: what each source IP did, from first connection to file upload.
+- **Artifacts**: captured files with static analysis and a risk score.
+- **Analyst**: gideon's AI verdicts on sessions, files and sandbox runs, and a box for questions.
+- **Alerts**: rules on the server that notify your chat or webhook.
+- **Canaries**: fake secrets that tell you when someone uses them.
+- **Live events**: new events as they happen, with optional voice alerts.
+- **Exposure**: everything gideon listens on, with warnings for risky settings.
+- **Services and decoy content**: visual editors for the honeypot and its bait.
+- **Infrastructure builder**: a whole decoy environment as one spec.
+- **LLM**: one place to choose the model behind every LLM-backed service.
+- **Core config**: gideon's own settings, checked before they are saved.
+- **Documentation**: concepts, diagrams and a glossary inside the dashboard.
+
+## Quick start
+
+Requires Node.js 22+ and pnpm. [Install](#install) has the same steps in full, with checks.
+
+```bash
+cp .env.example .env.local   # set at least GIDEON_DIR and the login password
+pnpm install
+pnpm dev                     # development: http://localhost:3000
+pnpm build && pnpm start     # production
+```
+
+Both servers listen on `127.0.0.1` only, unless you set `DASHBOARD_HOST` (see [Install](#install)).
+
+The dashboard needs a login (see [Security](#security)). For local development without one, run `pnpm dev:local`, or set `DASHBOARD_ALLOW_NO_AUTH=1` in `.env.local` for `pnpm dev`. Both work on a loopback address only. `pnpm dev:data` generates synthetic data to look at.
+
+## Install
+
+These steps run the dashboard on the machine that runs gideon, reachable from that machine only. Run them in order, in one shell. Replace only the values written as `<...>`.
+
+### 1. Check the prerequisites
+
+| Needed | Version | Check |
+| --- | --- | --- |
+| Node.js | 22 or later (the Docker image and CI use 22) | `node --version` |
+| pnpm | 9.12.1, set by `packageManager` in `package.json` | `pnpm --version`; install it with `npm install -g pnpm@9.12.1` |
+| git, curl, openssl | any | `git --version` |
+| [Gideon](https://github.com/harperaa/gideon) | running, with its directory on this machine | `ls <gideon directory>/configurations/gideon.yaml` |
+
+The dashboard's user must be able to read gideon's `configurations/` and event log, and to write `configurations/` if you want to edit it in the browser.
+
+The basic dashboard uses only these files. Each optional feature needs one more part of gideon, turned on in `gideon.yaml`:
+
+| Feature | Dashboard variables | gideon's listener (default) | Settings under `core` in `gideon.yaml` |
+| --- | --- | --- | --- |
+| Live events | `GIDEON_LIVE_EVENTS_URL`, `GIDEON_LIVE_EVENTS_TOKEN` | `127.0.0.1:2113` | `tracings.liveEvents.enabled` |
+| Questions to the analyst, "Re-run analysis" | `GIDEON_ANALYST_URL`, `GIDEON_ANALYST_TOKEN` | `127.0.0.1:2114` | `analyst.enabled` and `analyst.chat.enabled` |
+| Sample upload | `GIDEON_UPLOAD_URL`, `GIDEON_UPLOAD_TOKEN` | `127.0.0.1:2116` | `artifacts.enabled` and `artifacts.upload.enabled` |
+| Canaries | `GIDEON_CANARY_URL`, `GIDEON_CANARY_TOKEN` | `127.0.0.1:2117` | `canaries.enabled` and `canaries.api.enabled` |
+| Loki as the data source | `GIDEON_LOKI_URL`, `GIDEON_LOKI_SELECTOR` | none: the address of your Loki | none |
+
+Each token must equal the token gideon uses for that listener. By default, gideon reads it from the environment variable of the same name.
+
+### 2. Get the code
+
+```bash
+git clone https://github.com/harperaa/gideon-dashboard.git
+cd gideon-dashboard
+pnpm install --frozen-lockfile
+```
+
+### 3. Create `.env.local`
+
+This writes the three required variables and generates the password. Replace `<gideon directory>` with an absolute path first.
+
+```bash
+install -m 600 /dev/null .env.local
+cat > .env.local <<EOF
+GIDEON_DIR=<gideon directory>
+DASHBOARD_USER=admin
+DASHBOARD_PASSWORD=$(openssl rand -base64 24)
+EOF
+```
+
+Show the password when you need it:
+
+```bash
+sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local
+```
+
+For each optional feature you turned on in gideon, add its lines to `.env.local`. Leave out the others: a feature without its variables is off.
+
+```dotenv
+# Live events
+GIDEON_LIVE_EVENTS_URL=http://127.0.0.1:2113
+GIDEON_LIVE_EVENTS_TOKEN=<gideon's live events token>
+# Questions to the analyst
+GIDEON_ANALYST_URL=http://127.0.0.1:2114
+GIDEON_ANALYST_TOKEN=<gideon's analyst token>
+# Sample upload
+GIDEON_UPLOAD_URL=http://127.0.0.1:2116
+GIDEON_UPLOAD_TOKEN=<gideon's upload token>
+# Canaries
+GIDEON_CANARY_URL=http://127.0.0.1:2117
+GIDEON_CANARY_TOKEN=<gideon's canary token>
+# Loki instead of the log file
+GIDEON_LOKI_URL=<http address of your Loki>
+GIDEON_LOKI_SELECTOR={container="gideon"}
+```
+
+All other variables are in the [configuration reference](#configuration-reference).
+
+### 4. Build and start
+
+```bash
+pnpm build
+pnpm start
+```
+
+`pnpm start` keeps running in this shell and prints `Local: http://127.0.0.1:3000`. It listens on `127.0.0.1` only. Run step 5 in a second shell, in the same directory.
+
+### 5. Verify
+
+Without the login, the answer must be `401`:
+
+```bash
+curl -i http://127.0.0.1:3000/
+```
+
+With it, this must print `200`:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -u "admin:$(sed -n 's/^DASHBOARD_PASSWORD=//p' .env.local)" http://127.0.0.1:3000/
+```
+
+Then open <http://127.0.0.1:3000> in a browser on the same machine and log in as `admin`. The header must not say that the data is demo data. A `503` means that the login isn't set.
+
+### If something fails
+
+| You see | Cause | Fix |
+| --- | --- | --- |
+| `503` on every request | `DASHBOARD_USER` or `DASHBOARD_PASSWORD` is missing or empty | Set both in `.env.local`, then restart `pnpm start` |
+| `401` again and again, with the right password | The server runs with other values | Restart it after every change to `.env.local`. Variables set in the shell win over the file: `unset DASHBOARD_USER DASHBOARD_PASSWORD`. In a password of your own, write `$` as `\$` and avoid `#`; in the user name, avoid `:` |
+| `EADDRINUSE` | Port 3000 is taken | `PORT=3001 pnpm start`, and use port 3001 in step 5. `PORT` has no effect in `.env.local` |
+| Demo data in the header | No events were found: the log is empty, somewhere else or not readable | Check `GIDEON_DIR`, or set `GIDEON_LOG_FILE` to the log's absolute path. Run the dashboard as a user who can read it. `GIDEON_DEMO=false` turns demo data off |
+| No question box, upload button or Canaries tab | The URL or the token of that feature isn't set | Set both, then restart |
+| The feature is there but answers with an error | gideon's listener is off or not reachable, or the tokens differ | Check the settings and the listener in step 1, and compare the tokens |
+
+### Listen on another address
+
+Only `DASHBOARD_HOST` changes the address, and only from the environment of the command, not from `.env.local`:
+
+```bash
+DASHBOARD_HOST=0.0.0.0 pnpm start
+```
+
+This serves plain HTTP on every IPv4 interface. **Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you make the dashboard reachable from anywhere but localhost.** It keeps this address and puts an HTTPS proxy in front.
+
+### With Docker instead
+
+Do steps 1 to 3 without `pnpm install`, then run this instead of step 4. Replace `<gideon directory>` twice. It expects the log in `logs/` of that directory.
+
+```bash
+docker build -t gideon-dashboard:local .
+docker run -d --name gideon-dashboard --restart unless-stopped \
+  --env-file .env.local \
+  -e GIDEON_DIR=/gideon -e DASHBOARD_DATA_DIR=/app/data \
+  -v "<gideon directory>/configurations:/gideon/configurations" \
+  -v "<gideon directory>/logs:/gideon/logs:ro" \
+  -v gideon-dashboard-data:/app/data \
+  -p 127.0.0.1:3000:3000 \
+  gideon-dashboard:local
+```
+
+Verify it with step 5. Inside the container the server listens on `0.0.0.0`, because Docker can't forward to a container's own loopback. `-p 127.0.0.1:3000:3000` is what keeps it on localhost, so never shorten it to `-p 3000:3000`. `127.0.0.1` in a `GIDEON_*_URL` means the container itself here; use an address of gideon that the container can reach. For Compose, see [Docker](#docker).
+
+## Security
+
+Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy: private network access, secrets, container hardening and a checklist. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+<details>
+<summary>How the dashboard protects itself</summary>
+
+- The dashboard can rewrite honeypot configs and the LLM API key, so it is never served without a login. **Until both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set, every request except static build assets gets a 503**, and the server logs a warning when it starts.
+- `pnpm dev` and `pnpm start` listen on `127.0.0.1` only. Any other address has to be set with `DASHBOARD_HOST`.
+- Expose it only on a trusted network or behind a reverse proxy with HTTPS. The Docker image listens on `0.0.0.0` inside its container, and `deploy/docker-compose.yml` publishes the port on the host's `127.0.0.1` only; put a private-network proxy in front.
+- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `pnpm dev`, only on a loopback address and only while no login is set. On any other address every request gets a 503, and the server logs a warning. A production build ignores it and logs a warning.
+- Request bodies:
+  - A request with a body but without the right login is refused (401) from its headers alone. Its body isn't read into memory.
+  - After login, sample uploads may be up to 10 MiB and all other requests up to 4 MiB (413 above that). A body must declare its `Content-Length` (411 otherwise).
+  - This runs in the Next.js server itself, before Next.js reads the body (`src/lib/server/body-gate.ts`). `node scripts/measure-body-gate.mjs` measures it on a production build.
+- Service file names must match `[A-Za-z0-9._-]+.yaml`, which blocks path traversal.
+- Every write goes to a temp file first and is then renamed into place, so gideon never reads a half-written file.
+- The web container needs no Docker access: restarts are handed to systemd on the host.
+
+</details>
+
+## Why use it
+
+<details>
+<summary>What each main feature is, and why it matters to an analyst</summary>
+
+### Sessions
+
+- **What it is**: every source IP, ranked by an interest score, with a timeline of what it did on each service.
+- **Why it matters**: you see who got furthest and what they did next, without piecing single log lines together.
+
+![Sessions](docs/images/dashboard-sessions.png)
+
+### Static analysis of captured files
+
+- **What it is**: gideon's report on a captured file: file type, hashes, entropy, strings, indicators (IOCs), and a risk score with the reasons for it. **Re-run analysis** asks gideon to analyse a stored file again.
+- **Why it matters**: you can decide which files deserve a closer look, and take hashes and indicators to other tools, without opening or running anything.
+
+### Analyst
+
+- **What it is**: one list of everything gideon's language model analysed (sessions, files and sandbox runs), with risk, static score, summary and intent.
+- **Why it matters**: you can start with the high-risk entries. The model has read attacker input, so treat its verdicts as a lead and not as proof.
+
+### Canary events
+
+- **What it is**: a canary is a fake secret you plant in bait. When someone uses it, Events shows a red "Canary used" badge, and the event says which canary it was, where you placed it, where it was used and how often.
+- **Why it matters**: nobody has a legitimate reason to use one, so it links whoever read the bait to a later login or request.
+- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two.
+- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page.
+
+### Documentation and its chat
+
+- **What it is**: a page in the dashboard with concepts, diagrams, walkthroughs and a glossary of every label. Its chat answers questions about the page through gideon's analyst API. It is behind the dashboard's login and rate-limited.
+- **Why it matters**: a new analyst can look up a term where it is used. The chat adds no captured data to the question.
+
+![Documentation](docs/images/dashboard-documentation.png)
+
+### Safe by default
+
+- **What it is**: without a login configured, everything except static assets answers 503; without the right credentials, 401. The server listens on `127.0.0.1` unless you choose another address, request bodies are capped, and the bundled compose file publishes the port on `127.0.0.1` only.
+- **Why it matters**: the dashboard shows captured credentials and can rewrite the honeypot, so a mistake in the setup should close it, not open it. Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy.
+
+</details>
+
+## Feature details
+
+<details>
+<summary>Monitoring: overview, search, events, sessions, artifacts, analyst, alerts, exposure</summary>
 
 ### Monitoring
 
@@ -23,13 +275,16 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - KPIs: total events, unique source IPs, login attempts, commands run and interactive sessions.
   - An attack timeline stacked by protocol.
   - Top source IPs, usernames, passwords, commands, HTTP paths, User-Agents and services hit. Clicking an entry opens it in event search.
+  - The share of each protocol. Services backed by an LLM count as their own kind, such as SSH-LLM.
+  - A world map of attack origins, by country or ASN, when `DASHBOARD_GEO_FILE` is set. Click a country for its events, or a dot for the attacker.
+  - A feed of the latest events.
   - Ranges of 1h, 24h, 7d and 30d, with a refresh every 15 seconds.
   - Stats are cached on the server and refreshed in the background, so the page loads instantly.
 - **Global search**: one search bar in the header filters every view: overview, map, events, IP and session drill-downs, and alert history.
   - It matches literal text, ignoring case, in IPs, Host header, TLS server name, User-Agent, username, password, command, path, protocol, service, headers, country and ASN/organisation.
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
-- **Events**: filter by protocol, status, time range and field values. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
+- **Events**: filter by protocol, status, time range and field values. Sort by any column. A histogram above the table zooms into a time slot. Sessions show their number of turns and bytes, and binary input is shown as escapes. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
 - **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
   - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, uploads and canary use. Search works here too.
   - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
@@ -65,6 +320,11 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
   - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.
 
+</details>
+
+<details>
+<summary>Configuration: services, decoy content, infrastructure builder, LLM, core config</summary>
+
 ### Configuration
 
 - **Services**:
@@ -89,18 +349,22 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Service editor**: the form depends on the protocol (SSH, HTTP, TCP, TELNET, FTP or MCP). It covers:
   - Response rules, with regex validation, severity and reordering. HTTP rules also have methods, status codes, headers and the directory maze plugin.
   - The fallback response and TLS settings.
-  - FTP access, passive ports and limits.
+  - FTP access, passive ports and limits. A passive port range that includes the service's own port is refused.
   - MCP tools and their parameters.
   - The LLM plugin.
 
   A live YAML preview sits beside the form. You can also switch to raw YAML editing, which keeps comments. Secrets such as an LLM key in the file are hidden and read-only, and a new service can only hold them as `${VAR}` references.
 - **LLM**:
-  - **Settings**: one place to set the provider, model, endpoint and rate limit for every LLMHoneypot service.
-  - **Presets**: OpenAI, DeepSeek, Qwen, Kimi, OpenRouter and Ollama, plus a connection test.
-  - **Applying changes**: on save, each service's YAML is edited in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings.
-  - **API key**: can be stored once in gideon's `.env` as `OPEN_AI_SECRET_KEY`, so it never appears in the service files.
+  - **Provider profiles**: save several model endpoints (provider, model, address) and switch between them; one is active at a time. Each has a connection test. One rate limit applies to all of them.
+  - **Applying changes**: a switch or save edits the YAML of every LLMHoneypot service in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings. Values a service takes from the environment (`${VAR}`) are left alone, with a warning.
+  - **API keys**: with `GIDEON_ENV_FILE` set, each profile's key is stored in gideon's `.env`, so it never appears in the service files. The browser can set a key but never gets it back.
 - **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
+
+</details>
+
+<details>
+<summary>Help: the Documentation page</summary>
 
 ### Help
 
@@ -111,7 +375,12 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
   - "Ask about this page", when the operator chat is set up (see below).
   - The content is data in `src/lib/docs`. A test fails when a label in the UI has no glossary entry: add it to the `labels` of an entry, or to `tests/docs-not-terms.ts` when there is nothing to explain.
 
+</details>
+
 ## Screenshots
+
+<details>
+<summary>Events, services, service editor, alerts, LLM and core config</summary>
 
 | Events | Services |
 | --- | --- |
@@ -123,7 +392,14 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 
 > Screenshots use the built-in demo data.
 
-## Data sources
+</details>
+
+## Architecture
+
+<details>
+<summary>Data sources: gideon's files, the event log or Loki</summary>
+
+### Data sources
 
 The dashboard reads and writes gideon's files directly:
 
@@ -145,6 +421,13 @@ Event analytics can come from either of two sources:
   - Requires a collector such as Alloy or Promtail to ship gideon's stdout to Loki.
 
 If neither source has any events, the dashboard shows **demo data**, flagged in the page header.
+
+</details>
+
+<details>
+<summary>Connections to gideon: live events, static analysis, analyst questions, sample upload, canaries</summary>
+
+### Connections to gideon
 
 **Live events** (optional): when gideon's live event stream is turned on, set `GIDEON_LIVE_EVENTS_URL` (e.g. `http://127.0.0.1:2113`) and `GIDEON_LIVE_EVENTS_TOKEN`.
 
@@ -197,20 +480,12 @@ It is shown as plain text, at most 500 strings of 256 characters each and 100 in
 - "Canary triggered" events don't count as traffic in the statistics: the login, request or command itself is already counted.
 - For local development, `/api/dev/mock-canary` keeps canaries in memory, under `next dev` with `DASHBOARD_DEV_MOCK_CANARY=1` (404 otherwise).
 
-## Quick start
-
-Requires Node.js 22+ and pnpm.
-
-```bash
-cp .env.example .env.local   # set at least GIDEON_DIR and the login password
-pnpm install
-pnpm dev                     # development: http://localhost:3000
-pnpm build && pnpm start     # production
-```
-
-The dashboard needs a login (see [Security](#security)). For local development without one, run `pnpm dev:local`, which listens on `127.0.0.1` only, or set `DASHBOARD_ALLOW_NO_AUTH=1` in `.env.local` for `pnpm dev`, which listens on every interface. `pnpm dev:data` generates synthetic data to look at.
+</details>
 
 ## Docker
+
+<details>
+<summary>Compose service, the fuller setup in deploy/, and the restart units</summary>
 
 The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`:
 
@@ -226,8 +501,10 @@ The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`
       - ./configurations:/gideon/configurations
       - ./logs:/gideon/logs
       - ./dashboard-data:/app/data
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]   # localhost only; keep the address
 ```
+
+Start it with `docker compose up -d --build dashboard`.
 
 [`deploy/`](deploy) holds a fuller setup:
 
@@ -246,7 +523,12 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 
 Change the paths in both units to match your deployment.
 
+</details>
+
 ## Purging your own test data
+
+<details>
+<summary>Remove your own traffic from the logs and alert history</summary>
 
 Testing the honeypot yourself leaves your own traffic in the data. **Purge own test data** (sidebar footer) and the CLI `scripts/purge-own-data.mjs` remove it. Both use the same code (`src/lib/purge/core.ts`) and the same identifiers file.
 
@@ -288,7 +570,14 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 **Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
-## Environment variables
+</details>
+
+## Configuration reference
+
+<details>
+<summary>All environment variables</summary>
+
+### Environment variables
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -296,6 +585,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
 | `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped | `67108864` |
 | `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory; time ranges only cover the events kept | `100000` |
+| `DASHBOARD_GEO_FILE` | JSON file for the attack map: an object from IP address to `country`, `countryName`, `city`, `lat`, `lon`, `asn` and `org`. Nothing is looked up over the network | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | Sessions page: an HTTP or MCP session ends when no request came for this many minutes (1 to 1440) | `30` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
 | `GIDEON_LOKI_URL` | Loki URL; when set, Loki is used as the data source | — |
@@ -310,13 +600,15 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_CANARY_URL` | gideon's canary API (base URL or `…/canaries`, http or https); empty hides the Canaries tab | — |
 | `GIDEON_CANARY_TOKEN` | Bearer token for the canary API (server-side only); required with the URL | — |
 | `DASHBOARD_USER` / `DASHBOARD_PASSWORD` | HTTP Basic auth credentials. Required: without both, every request except static assets gets a 503 | — |
-| `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `next dev`; ignored in production | — |
+| `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `pnpm dev`, on a loopback address only; ignored in production | — |
+| `DASHBOARD_HOST` | Address `pnpm dev` and `pnpm start` listen on. Set it in the environment; `.env.local` has no effect | `127.0.0.1` (Docker image: `0.0.0.0`) |
+| `PORT` | Port to listen on. Set it in the environment; `.env.local` has no effect | `3000` |
 | `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |
 | `ALERTS_DISABLED` | Set to `true` to turn off the alert engine | — |
-| `GIDEON_ENV_FILE` | gideon's `.env`; when set, the LLM API key is written there as `OPEN_AI_SECRET_KEY` | — |
+| `GIDEON_ENV_FILE` | gideon's `.env`; when set, LLM API keys are written there: `OPEN_AI_SECRET_KEY` for the default profile, `LLM_PROFILE_<ID>_API_KEY` for the others | — |
 | `GIDEON_BAIT_TEMPLATES_DIRECTORY` | Directory of your own bait templates (`<name>.tmpl`), as the dashboard sees it; only the names are read | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
@@ -325,7 +617,14 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 See [`.env.example`](.env.example) for a complete example.
 
-## Alert webhook payload
+</details>
+
+## API notes
+
+<details>
+<summary>Alert webhook payload and its signature</summary>
+
+### Alert webhook payload
 
 A generic webhook receives this JSON (text follows `DASHBOARD_LANG`):
 
@@ -341,29 +640,34 @@ A generic webhook receives this JSON (text follows `DASHBOARD_LANG`):
     "description": "Protocol matches regex \"^(SSH|TELNET)$\" and Status equals \"Start\": count per Source IP in 5 min ≥ 1",
     "window": "5m", "thresholdOp": "gte", "threshold": 1, "groupBy": "SourceIp"
   },
-  "groups": [{ "key": "45.135.232.18", "count": 3 }],
+  "groups": [{ "key": "203.0.113.7", "count": 3 }],
   "samples": [{ "DateTime": "…", "Protocol": "SSH", "SourceIp": "…" }]
 }
 ```
 
 If the channel has a secret, each request carries an `X-Gideon-Signature: sha256=<hex>` header: the HMAC-SHA256 of the request body. You can also add custom headers to a channel, such as an auth token.
 
-## Security
+</details>
 
-Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy: private network access, secrets, container hardening and a checklist. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+## Troubleshooting
 
-- The dashboard can rewrite honeypot configs and the LLM API key, so it is never served without a login. **Until both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set, every request except static build assets gets a 503**, and the server logs a warning when it starts.
-- Expose it only on a trusted network or behind a reverse proxy with HTTPS. `deploy/docker-compose.yml` publishes the port on `127.0.0.1` only; put a private-network proxy in front.
-- `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `next dev` and only while no login is set. A production build ignores it and logs a warning.
-- Request bodies:
-  - A request with a body but without the right login is refused (401) from its headers alone. Its body isn't read into memory.
-  - After login, sample uploads may be up to 10 MiB and all other requests up to 4 MiB (413 above that). A body must declare its `Content-Length` (411 otherwise).
-  - This runs in the Next.js server itself, before Next.js reads the body (`src/lib/server/body-gate.ts`). `node scripts/measure-body-gate.mjs` measures it on a production build.
-- Service file names must match `[A-Za-z0-9._-]+.yaml`, which blocks path traversal.
-- Every write goes to a temp file first and is then renamed into place, so gideon never reads a half-written file.
-- The web container needs no Docker access: restarts are handed to systemd on the host.
+<details>
+<summary>Common problems and what causes them</summary>
+
+- **Every page answers 503**: no login is configured. Set both `DASHBOARD_USER` and `DASHBOARD_PASSWORD`.
+- **The header says the data is demo data**: neither the log file nor Loki has any events. Check `GIDEON_DIR`, `GIDEON_LOG_FILE` or `GIDEON_LOKI_URL`.
+- **The Sessions page shows only a note**: it needs the log-file source and doesn't work with Loki.
+- **The attack map is empty**: set `DASHBOARD_GEO_FILE`.
+- **The log says `static report: cannot be read`**: run the dashboard as gideon's user and make the report directory available to it.
+- **A question box, upload button or Canaries tab is missing**: set both the URL and the token of that gideon API.
+- **"Purge own test data" is disabled**: `GIDEON_PURGE_FILE` is unset or invalid; the button shows which.
+
+</details>
 
 ## Development
+
+<details>
+<summary>Checks, UI strings and local configuration</summary>
 
 ```bash
 pnpm lint
@@ -374,3 +678,16 @@ pnpm build
 UI strings are written in Chinese and wrapped in `t()`; the Chinese text is the key and English lives in `src/lib/i18n/en/`. `?lang=en` or `?lang=zh` in any URL switches the language.
 
 Without `GIDEON_DIR`, the dashboard uses `./gideon` in the project directory, which is git-ignored. Copy `configurations/` from the gideon repo into it for local testing.
+
+</details>
+
+## Chinese UI
+
+<details>
+<summary>Switch the dashboard and its messages to Chinese</summary>
+
+- Add `?lang=zh` to any dashboard URL for Chinese, or `?lang=en` for English. The choice isn't saved, and there is no switch in the UI.
+- `DASHBOARD_LANG=zh` sets the language of alert notifications and server messages.
+- This README is also available [in Chinese](README.zh-CN.md).
+
+</details>

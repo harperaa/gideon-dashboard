@@ -133,6 +133,41 @@ describe("installBodyGate", () => {
   })
 })
 
+describe("DASHBOARD_ALLOW_NO_AUTH and the listen address", () => {
+  const servers: http.Server[] = []
+  afterEach(() => servers.splice(0).forEach((s) => (s.closeAllConnections(), s.close())))
+  /** What a client on this machine gets from a server listening on `host`. */
+  async function statuses(host: string) {
+    const server = http.createServer((_, res) => res.end("passed"))
+    servers.push(server)
+    installBodyGate(server)
+    await new Promise<void>((r) => server.listen(0, host, r))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const get = await fetch(url)
+    const post = await fetch(url, { method: "POST", body: "x" })
+    return [get.status, await get.text(), post.status]
+  }
+  beforeEach(() => {
+    vi.stubEnv("DASHBOARD_USER", "")
+    vi.stubEnv("DASHBOARD_PASSWORD", "")
+    vi.stubEnv("DASHBOARD_ALLOW_NO_AUTH", "1")
+    vi.stubEnv("DASHBOARD_HOST", "127.0.0.1")
+    vi.stubEnv("NODE_ENV", "development")
+  })
+
+  it("is refused beyond loopback, whatever DASHBOARD_HOST says, even for a client on this machine", async () => {
+    expect(await statuses("0.0.0.0")).toEqual([503, expect.stringContaining("login is not configured"), 503])
+  })
+  it("still opens a development server on loopback", async () => {
+    expect(await statuses("127.0.0.1")).toEqual([200, "passed", 200])
+  })
+  it("doesn't get in the way of a configured login", async () => {
+    vi.stubEnv("DASHBOARD_USER", "admin")
+    vi.stubEnv("DASHBOARD_PASSWORD", "pw")
+    expect(await statuses("0.0.0.0")).toEqual([200, "passed", 401]) // the GET goes on to the proxy
+  })
+})
+
 // The gate depends on how Next.js starts, so this runs the real server. CI builds first.
 describe.skipIf(!fs.existsSync(path.join(ROOT, ".next/BUILD_ID")))("the production server", () => {
   const servers: ChildProcess[] = []

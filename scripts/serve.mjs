@@ -1,0 +1,30 @@
+// Starts the Next.js server on localhost, unless DASHBOARD_HOST names another address:
+//
+//   pnpm dev | pnpm start                    127.0.0.1
+//   DASHBOARD_HOST=0.0.0.0 pnpm start        every IPv4 interface (what the Docker image does)
+//
+// `next dev` and `next start` listen on every interface by default, and only their -H flag
+// changes that: no environment variable does. The variable has a name of its own because some
+// shells and build tools set HOST or HOSTNAME themselves, and nobody would have chosen that.
+// It must come from the real environment: .env.local is read by Next.js later. So is PORT.
+// Other arguments go to Next.js, for example `pnpm start -p 3001`.
+import { createRequire } from "node:module"
+
+const [mode, ...rest] = process.argv.slice(2)
+if (mode !== "dev" && mode !== "start") {
+  console.error("Usage: node scripts/serve.mjs <dev|start> [Next.js options]")
+  process.exit(1)
+}
+if (rest.some((a) => /^(-H|--hostname(=|$))/.test(a))) {
+  console.error("Set the listen address with DASHBOARD_HOST, not -H. For example: DASHBOARD_HOST=0.0.0.0 pnpm start")
+  process.exit(1)
+}
+
+const host = process.env.DASHBOARD_HOST?.trim() || "127.0.0.1"
+process.env.DASHBOARD_HOST = host // for the warning in src/lib/server/login.ts
+
+// In this process, so that signals (docker stop) reach Next.js directly.
+const require = createRequire(import.meta.url)
+const next = require.resolve("next/dist/bin/next")
+process.argv = [process.execPath, next, mode, "-H", host, ...rest]
+require(next)
