@@ -1,5 +1,15 @@
 # Gideon Dashboard
 
+[Gideon](https://github.com/harperaa/gideon) 的仪表盘：由 AI 驱动的欺骗防御蜜罐。
+
+| 从这里开始 | 深入了解 | 参考 |
+| --- | --- | --- |
+| [主要功能](#主要功能) | [为什么使用它](#为什么使用它) | [配置参考](#配置参考) |
+| [快速开始](#快速开始) | [功能详解](#功能详解) | [接口说明](#接口说明) |
+| [安全](#安全) | [截图](#截图) | [清除自己的测试数据](#清除自己的测试数据) |
+| [Docker 部署](#docker-部署) | [架构](#架构) | [故障排查](#故障排查) |
+| | [中文界面](#中文界面) | [开发](#开发) |
+
 [English](README.md) | 简体中文
 
 Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化编辑、规则告警与统一 LLM 配置。
@@ -10,7 +20,60 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 ![概览](docs/screenshots/zh/overview.png)
 
+## 主要功能
+
+- **概览**：各项总数、攻击趋势、主要攻击者和世界地图。
+- **全局搜索**：一个搜索框过滤所有视图。
+- **事件日志**：记录的每个事件，支持筛选并可查看全部字段。
+- **攻击会话**：每个来源 IP 从首次连接到上传文件的全过程。
+- **捕获文件**：捕获到的文件及其静态分析和风险评分。
+- **分析员**：gideon 的 AI 对会话、文件和沙箱运行的结论，并可提问。
+- **告警**：在服务端运行的规则，通知到聊天工具或 Webhook。
+- **诱饵令牌**：虚假密钥，一旦有人使用你就会知道。
+- **实时事件流**：新事件即时显示，可选语音提醒。
+- **暴露面**：gideon 的全部监听，并对有风险的设置给出警告。
+- **蜜罐服务与诱饵内容**：可视化编辑蜜罐及其诱饵。
+- **基础设施构建器**：用一份配置描述整个诱饵环境。
+- **LLM 模型**：在一处选择所有 LLM 服务使用的模型。
+- **核心配置**：gideon 自身的设置，保存前会校验。
+- **使用文档**：仪表盘内的概念、图示和术语表。
+
+## 快速开始
+
+需要 Node.js 22+ 和 pnpm。
+
+```bash
+cp .env.example .env.local   # 至少修改 GIDEON_DIR 和登录密码
+pnpm install
+pnpm dev                     # 开发：http://localhost:3000
+pnpm build && pnpm start     # 生产
+```
+
+仪表盘必须设置登录（见[安全](#安全)）。本地开发时如需免登录，可运行只监听 `127.0.0.1` 的 `pnpm dev:local`，或在 `.env.local` 中设置 `DASHBOARD_ALLOW_NO_AUTH=1` 后运行监听所有网络接口的 `pnpm dev`。`pnpm dev:data` 可生成用于查看的合成数据。
+
+## 安全
+
+部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）：仅限私有网络访问、密钥管理、容器加固和上线前检查清单。
+
+<details>
+<summary>仪表盘如何保护自己</summary>
+
+- 仪表盘能改写蜜罐配置和 LLM API Key，因此没有登录就不提供服务。**`DASHBOARD_USER` 和 `DASHBOARD_PASSWORD` 未同时设置时，除静态构建资源外的所有请求都返回 503**，服务启动时也会在日志中给出警告。
+- 只在受信网络或带 HTTPS 的反向代理后面暴露。`deploy/docker-compose.yml` 只在 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
+- `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `next dev` 下且未设置登录时生效。生产构建会忽略它，并在日志中给出警告。
+- 请求体：
+  - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
+  - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
+  - 检查在 Next.js 服务进程内、Next.js 读取请求体之前进行（`src/lib/server/body-gate.ts`）。可用 `node scripts/measure-body-gate.mjs` 对生产构建进行测量。
+- 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
+- Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
+
+</details>
+
 ## 为什么使用它
+
+<details>
+<summary>各主要功能是什么，以及对分析员为什么重要</summary>
 
 ### 攻击会话
 
@@ -44,7 +107,12 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **是什么**：未设置登录时，除静态资源外一律返回 503；凭据不正确时返回 401。请求体有大小上限，自带的 compose 文件只在 `127.0.0.1` 上发布端口。
 - **为什么重要**：仪表盘会显示捕获到的凭据，也能改写蜜罐配置，因此配置出错时应当关闭访问，而不是放开。部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）。
 
-## 功能
+</details>
+
+## 功能详解
+
+<details>
+<summary>监控：概览、搜索、事件、会话、捕获文件、分析员、告警、暴露面</summary>
 
 ### 监控
 
@@ -79,6 +147,11 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 内置模板：诱饵令牌被使用、登录成功、恶意载荷下载、单 IP 高频扫描、MCP 工具被调用、蜜罐停摆。
 - **暴露面**：只读列出 gideon 配置的全部监听，分为面向攻击者的诱饵和操作员控制面（实时事件流、分析员问答、引爆 API、样本上传 API、诱饵令牌 API、Prometheus，以及声明了部署工具的 MCP 服务）。已启用的控制面监听不在本机或没有令牌、端口冲突时会给出警告。结果只来自配置文件，不会连接或扫描任何端口，也只显示令牌是否存在；不包括防火墙和容器端口映射。
 
+</details>
+
+<details>
+<summary>配置：蜜罐服务、诱饵内容、基础设施构建器、LLM 模型、核心配置</summary>
+
 ### 配置
 
 - **蜜罐服务**：列出 `services/*.yaml`；启用 / 停用（重命名为 `.yaml.disabled`，gideon 只加载 `.yaml`）、端口冲突提示、从模板新建、删除。也可以添加 `gideon scaffold` 的配置组合（web-stack、database、devops、enterprise）或诱饵包中的单个文件：先显示端口冲突，已有文件需逐个确认才会覆盖。这些文件内置于 `src/lib/decoys/pack/`，其中的密钥均为合成示例。还可以选择公司画像（`core.persona.name`）：gideon 内置的六家虚构公司之一，或不使用。选择时可预览 gideon 为留空的字段填写的主机名、操作系统和软件版本；服务自己的值始终优先。自定义画像文件和 `core.persona.overrides` 会保留并显示，但需在 `gideon.yaml` 中编辑。「保存并重启」还会重启 gideon，最多等待 60 秒，直到日志显示服务已启动，并告知结果。
@@ -109,6 +182,11 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **核心配置**：`gideon.yaml` 的全部 core 配置：日志、Prometheus、RabbitMQ、实时事件流、文件捕获、分析员与问答、IP 信息补充、引爆、Gideon Cloud 和部署工具。保存前按 gideon 的取值范围校验。保存时文件中的其他配置项保持不变。密钥（token、API Key、诱饵种子、RabbitMQ URI）不会发送到浏览器：页面只显示是否已设置，保存时始终保留服务器上的值。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
+</details>
+
+<details>
+<summary>帮助：使用文档页面</summary>
+
 ### 帮助
 
 - **使用文档**（侧边栏底部）：说明如何使用仪表盘，支持中文和英文，不加载任何外部内容。
@@ -118,7 +196,12 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
   - 配置了分析员问答（`GIDEON_ANALYST_URL`）后，可在页面上提问。问题经 `/api/docs/ask` 发送，与其他分析员问题共用次数限制（每个客户端每分钟 6 次，合计 20 次）；最多 800 字节，由服务端加入相关的文档段落，不包含任何捕获的数据。超过 2400 个字符的回答会被截断。
   - 内容以数据形式保存在 `src/lib/docs`。界面中的标签没有对应术语时测试会失败：请把它加入某个术语的 `labels`；不需要解释的则加入 `tests/docs-not-terms.ts`。
 
+</details>
+
 ## 截图
+
+<details>
+<summary>事件日志、蜜罐服务、服务编辑器、告警、LLM 模型和核心配置</summary>
 
 | 事件日志 | 蜜罐服务 |
 | --- | --- |
@@ -130,7 +213,14 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 > 截图使用内置演示数据。
 
-## 数据来源
+</details>
+
+## 架构
+
+<details>
+<summary>数据来源：gideon 的文件、事件日志或 Loki</summary>
+
+### 数据来源
 
 仪表盘直接读写 gideon 的文件：
 
@@ -147,26 +237,25 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 
 两种数据源都找不到事件时，页面显示**演示数据**，右上角有标记。
 
+</details>
+
+<details>
+<summary>与 gideon 的连接：实时事件流和语音提醒</summary>
+
+### 与 gideon 的连接
+
 **实时事件流**（可选）：gideon 开启实时事件流后，设置 `GIDEON_LIVE_EVENTS_URL`（例如 `http://127.0.0.1:2113`）和 `GIDEON_LIVE_EVENTS_TOKEN`。
 
 - 仪表盘只与 gideon 保持**一个**连接，由所有浏览器共用（`/api/live`，受仪表盘认证保护）。令牌不会发送到浏览器，也不会写入日志。
 - 新事件会立即出现在概览中，事件表格会提示有新事件。未连接时，页面照常定时刷新。
 - **语音提醒**（侧边栏底部，默认关闭）：用浏览器自带的语音播报新会话、提权尝试、文件投放和诱饵令牌被使用。只播报固定语句或你自己的文字，不会读出命令、用户名或 IP。标有「在线」的语音由浏览器厂商的服务合成，该服务会收到播报文字。
 
-## 快速开始
-
-需要 Node.js 22+ 和 pnpm。
-
-```bash
-cp .env.example .env.local   # 至少修改 GIDEON_DIR 和登录密码
-pnpm install
-pnpm dev                     # 开发：http://localhost:3000
-pnpm build && pnpm start     # 生产
-```
-
-仪表盘必须设置登录（见[安全](#安全)）。本地开发时如需免登录，可运行只监听 `127.0.0.1` 的 `pnpm dev:local`，或在 `.env.local` 中设置 `DASHBOARD_ALLOW_NO_AUTH=1` 后运行监听所有网络接口的 `pnpm dev`。`pnpm dev:data` 可生成用于查看的合成数据。
+</details>
 
 ## Docker 部署
+
+<details>
+<summary>Compose 服务、deploy/ 中的完整配置和重启单元</summary>
 
 最简单的方式是放在 gideon 的 `docker-compose.yml` 旁边：
 
@@ -199,7 +288,12 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 
 两个单元里的路径按实际部署位置调整。
 
+</details>
+
 ## 清除自己的测试数据
+
+<details>
+<summary>从日志和告警历史中删除自己产生的流量</summary>
 
 自己测试蜜罐时产生的流量会混入数据。侧边栏底部的 **清除自己的测试数据** 和命令行工具 `scripts/purge-own-data.mjs` 用来删除这些数据。两者使用同一份实现（`src/lib/purge/core.ts`）和同一个标识符文件。
 
@@ -241,7 +335,14 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 **审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量，从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
 
-## 环境变量
+</details>
+
+## 配置参考
+
+<details>
+<summary>全部环境变量</summary>
+
+### 环境变量
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
@@ -279,7 +380,14 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 完整示例见 [`.env.example`](.env.example)。
 
-## 告警 Webhook 格式
+</details>
+
+## 接口说明
+
+<details>
+<summary>告警 Webhook 的格式和签名</summary>
+
+### 告警 Webhook 格式
 
 通用 Webhook 收到的是 JSON（文本语言由 `DASHBOARD_LANG` 决定，下例为 `zh`）：
 
@@ -302,21 +410,27 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 如果渠道配置了密钥，请求头会带上 `X-Gideon-Signature: sha256=<hex>`，值为请求体的 HMAC-SHA256。可以在渠道里添加自定义请求头（例如认证 Token）。
 
-## 安全
+</details>
 
-部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）：仅限私有网络访问、密钥管理、容器加固和上线前检查清单。
+## 故障排查
 
-- 仪表盘能改写蜜罐配置和 LLM API Key，因此没有登录就不提供服务。**`DASHBOARD_USER` 和 `DASHBOARD_PASSWORD` 未同时设置时，除静态构建资源外的所有请求都返回 503**，服务启动时也会在日志中给出警告。
-- 只在受信网络或带 HTTPS 的反向代理后面暴露。`deploy/docker-compose.yml` 只在 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
-- `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `next dev` 下且未设置登录时生效。生产构建会忽略它，并在日志中给出警告。
-- 请求体：
-  - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
-  - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
-  - 检查在 Next.js 服务进程内、Next.js 读取请求体之前进行（`src/lib/server/body-gate.ts`）。可用 `node scripts/measure-body-gate.mjs` 对生产构建进行测量。
-- 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
-- Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
+<details>
+<summary>常见问题及原因</summary>
+
+- **所有页面都返回 503**：没有设置登录。请同时设置 `DASHBOARD_USER` 和 `DASHBOARD_PASSWORD`。
+- **页面右上角显示正在使用演示数据**：日志文件和 Loki 中都没有事件。请检查 `GIDEON_DIR`、`GIDEON_LOG_FILE` 或 `GIDEON_LOKI_URL`。
+- **「攻击会话」页面只显示说明**：该页面需要日志文件数据源，不支持 Loki。
+- **攻击来源地图为空**：请设置 `DASHBOARD_GEO_FILE`。
+- **日志中出现 `static report: cannot be read`**：请以 gideon 的用户运行仪表盘，并让它能访问报告目录。
+- **没有提问框、上传按钮或「诱饵令牌」标签页**：请同时设置对应 gideon 接口的地址和令牌。
+- **「清除自己的测试数据」不可用**：`GIDEON_PURGE_FILE` 未设置或无效，按钮会显示原因。
+
+</details>
 
 ## 开发
+
+<details>
+<summary>检查命令、界面文本和本地配置</summary>
 
 ```bash
 pnpm lint
@@ -327,3 +441,15 @@ pnpm build
 界面文本用中文书写并包在 `t()` 里，中文即为翻译键，英文翻译在 `src/lib/i18n/en/`。任意页面 URL 加 `?lang=en` 或 `?lang=zh` 可切换语言。
 
 不设置 `GIDEON_DIR` 时，读取项目下的 `./gideon`（已在 `.gitignore` 中忽略），可以把 gideon 仓库里的 `configurations/` 复制进去用于调试。
+
+</details>
+
+## 中文界面
+
+<details>
+<summary>将界面和消息切换为中文</summary>
+
+- 在任意页面 URL 后加 `?lang=zh` 显示中文，加 `?lang=en` 显示英文。选择不会保存，界面中也没有切换按钮。
+- `DASHBOARD_LANG=zh` 设置告警通知和服务端消息的语言。
+
+</details>
