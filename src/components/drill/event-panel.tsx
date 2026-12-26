@@ -7,8 +7,8 @@ import { ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
 import { ProtocolBadge } from "@/components/protocol-badge"
-import { AnalysisView, EnrichmentView } from "@/components/analysis"
-import { ARTIFACT_ANALYSIS_MSG, analysisOf, enrichmentOf } from "@/lib/analysis"
+import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analysis"
+import { ARTIFACT_ANALYSIS_MSG, alertsOf, analysisOf, enrichmentOf } from "@/lib/analysis"
 import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
 import { canaryOf } from "@/lib/canary"
@@ -35,7 +35,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Canary"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -58,6 +58,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const analysis = analysisOf(event)
   // The analysis of a file, with what was found in it (staticOf).
   const fileAnalysis = !!analysis && event.Msg === ARTIFACT_ANALYSIS_MSG
+  const alerts = alertsOf(event)
   const enrichment = enrichmentOf(event)
   const canary = canaryOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
@@ -69,6 +70,8 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   if (artifact) listed.add("Artifact")
   if (analysis) listed.add("Analysis")
   if (fileAnalysis && staticOf(event)) listed.add("Static")
+  if (alerts) listed.add("MaxSeverity")
+  if (alerts && alerts.alerts.length === (event.Alerts as unknown[] | undefined)?.length) listed.add("Alerts")
   if (enrichment) listed.add("Enrichment")
   if (canary) listed.add("Canary")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
@@ -137,7 +140,13 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
         ip={enrichment ? undefined : event.SourceIp}
         file={artifact}
         own={fileAnalysis ? event : undefined}
+        ownAlerts={!!alerts}
       />
+      {alerts && (
+        <Section title={t("沙箱告警")}>
+          <SandboxAlerts alerts={alerts} />
+        </Section>
+      )}
       {analysis && (
         <Section title={t("分析")}>
           <AnalysisView analysis={analysis} />

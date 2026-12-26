@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react"
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
-import { Chips, Field, StaticScore } from "@/components/analysis"
+import { Chips, Field, RuleSeverity, StaticScore } from "@/components/analysis"
 import { ArtifactCard } from "@/components/artifacts"
 import { useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
@@ -13,15 +13,23 @@ import { describeFile, IOC_GROUPS, type Capped, type IocGroup, type StaticAnalys
 // What was found inside a file an attacker sent. Escaped text only: no links, not even
 // for addresses and domains.
 
-const GROUP_LABELS: Record<IocGroup, string> = { urls: "网址", ips: "IP 地址", domains: "相关域名", keywords: "关键词" }
+const GROUP_LABELS: Record<IocGroup, string> = {
+  urls: "网址", ips: "IP 地址", domains: "相关域名", wallets: "钱包地址", emails: "邮箱地址", keywords: "关键词", other: "其他指标",
+}
 
-function Shown({ list }: { list: Capped }) {
+/** `more`: there are others, but gideon didn't count them. */
+function Shown({ list, more = false }: { list: Capped<unknown>; more?: boolean }) {
   const t = useT()
-  return <span className="text-[11px] text-muted-foreground tabular-nums">{t("显示 {n} / {total}", { n: list.items.length, total: list.total })}</span>
+  const n = list.items.length
+  return (
+    <span className="text-[11px] text-muted-foreground tabular-nums">
+      {more && list.total === n ? t("显示前 {n} 个，文件中还有更多", { n }) : t("显示 {n} / {total}", { n, total: list.total })}
+    </span>
+  )
 }
 
 /** Closed until asked for: there can be hundreds. */
-function Strings({ list }: { list: Capped }) {
+function Strings({ list, more }: { list: Capped; more: boolean }) {
   const t = useT()
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -31,7 +39,7 @@ function Strings({ list }: { list: Capped }) {
         <Button type="button" size="xs" variant="ghost" className="-ml-2" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
           {open ? <ChevronDownIcon /> : <ChevronRightIcon />} {t("提取的字符串")}
         </Button>
-        <Shown list={list} />
+        <Shown list={list} more={more} />
       </div>
       {open && (
         <ol id={id} data-slot="static-strings" tabIndex={0} aria-label={t("提取的字符串")} className="max-h-72 overflow-auto rounded-md bg-zinc-950 px-3 py-2 font-mono text-xs leading-relaxed text-zinc-100">
@@ -50,7 +58,7 @@ function Strings({ list }: { list: Capped }) {
 export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnalysis; file: Artifact | null }) {
   const t = useT()
   const groups = IOC_GROUPS.filter((g) => s.iocs[g].items.length > 0)
-  const details = s.riskScore !== null || s.riskReasons.items.length > 0 || s.fileType || s.entropy !== null || groups.length > 0 || s.strings.items.length > 0
+  const details = s.riskScore !== null || s.riskReasons.items.length > 0 || s.fileType || s.entropy !== null || groups.length > 0 || s.rules.items.length > 0 || s.strings.items.length > 0
   return (
     <div data-slot="static-analysis" className="space-y-2">
       <ArtifactCard artifact={describeFile(file, s)} />
@@ -81,6 +89,26 @@ export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnal
                 <span className="tabular-nums">{s.entropy.toFixed(2)} / 8</span>
               </Field>
             )}
+            {s.rules.items.length > 0 && (
+              <Field name={t("匹配的规则")}>
+                <ul data-slot="static-rules" className="space-y-1.5">
+                  {s.rules.items.map((r, i) => (
+                    <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      <RuleSeverity severity={r.severity} />
+                      <span className="font-mono break-all">
+                        <Printable text={r.name} />
+                      </span>
+                      {r.description && (
+                        <span className="text-muted-foreground">
+                          <Printable text={r.description} />
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {s.rules.total > s.rules.items.length && <Shown list={s.rules} />}
+              </Field>
+            )}
             {groups.map((g) => (
               <Field key={g} name={t(GROUP_LABELS[g])}>
                 <Chips values={s.iocs[g].items} />
@@ -88,7 +116,7 @@ export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnal
               </Field>
             ))}
           </dl>
-          {s.strings.items.length > 0 && <Strings list={s.strings} />}
+          {s.strings.items.length > 0 && <Strings list={s.strings} more={s.moreStrings} />}
         </div>
       )}
     </div>

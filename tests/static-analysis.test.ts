@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { annotationText } from "@/lib/analysis"
+import { alertsOf, annotationText } from "@/lib/analysis"
 import { analysisSortValue } from "@/lib/analysis-list"
 import { readArtifact } from "@/lib/artifacts"
 import { toLiveEvent } from "@/lib/live"
 import { buildMatcher } from "@/lib/purge/core"
-import { describeFile, MAX_IOCS, MAX_STRING_CHARS, MAX_STRINGS, riskLevel, staticOf, staticScore } from "@/lib/static-analysis"
+import { describeFile, MAX_IOCS, MAX_RULES, MAX_STRING_CHARS, MAX_STRINGS, parseReport, riskLevel, staticOf, staticScore } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 import { evilEvent, JS_URL, SCRIPT } from "./payloads"
 
@@ -19,15 +19,64 @@ const FULL = {
   riskScore: 72, riskReasons: ["Downloads a file"],
 }
 
+const all = <T>(items: T[], total = items.length) => ({ items, total })
+
+/** As `gideon analyze` stores it. */
+const REPORT = {
+  schemaVersion: 1, sha256: SHA, md5: "ef".repeat(16), size: 2048, mimeType: "text/x-shellscript", truncated: true, source: "http_body",
+  analyzedAt: "2026-12-19T10:00:00Z", status: "complete", bytesAnalyzed: 2048,
+  fileType: { type: "script", description: "script text", script: "bash" }, entropy: 4.5,
+  strings: ["/bin/sh"], stringsTruncated: true,
+  iocs: [
+    { type: "url", value: "hxxp://files[.]example[.]net/" }, { type: "ip", value: "192[.]0[.]2[.]1" }, { type: "domain", value: "example[.]test" },
+    { type: "wallet", value: "0xabc" }, { type: "mutex", value: "m-1" }, { value: "untyped" }, { type: "url", value: 5 }, { type: "url" }, "x", null,
+  ],
+  rules: [{ name: "downloader", source: "builtin", description: "Downloads a file", severity: "high", strings: ["$a"] }, { name: "bare" }, { source: "no name" }, 7],
+}
+
+describe("the stored report", () => {
+  it("groups its flat indicators, and shows its rules and file type object", () => {
+    expect(parseReport(REPORT)).toEqual({
+      fileType: "script text (bash)", mimeType: "text/x-shellscript", size: 2048, truncated: true, sha256: SHA, sha1: "", md5: REPORT.md5, ssdeep: "", entropy: 4.5,
+      strings: all(["/bin/sh"]), moreStrings: true,
+      iocs: {
+        urls: all(["hxxp://files[.]example[.]net/"]), ips: all(["192[.]0[.]2[.]1"]), domains: all(["example[.]test"]), wallets: all(["0xabc"]),
+        emails: all([]), keywords: all([]), other: all(["mutex: m-1", "untyped"]),
+      },
+      rules: all([{ name: "downloader", severity: "high", description: "Downloads a file" }, { name: "bare", severity: "", description: "" }]),
+      riskScore: null, riskReasons: all([]),
+    })
+  })
+
+  it("reads each form of the file type", () => {
+    const type = (fileType: unknown) => parseReport({ sha256: SHA, fileType })!.fileType
+    expect([type({ type: "elf" }), type({ type: "script", description: "bash script", script: "bash" }), type({ script: "sh" }), type("ELF"), type({ type: 5 }), type([])]).toEqual(["elf", "bash script", "sh", "ELF", "", ""])
+  })
+
+  it("prefers its Static summary, and keeps the rules and wallets only the report has", () => {
+    const s = parseReport({ ...REPORT, Static: { ...FULL, iocs: { ...FULL.iocs, emails: ["ops@example[.]test"] } } })!
+    expect(s).toMatchObject({ fileType: FULL.fileType, riskScore: 72, sha1: FULL.sha1, moreStrings: false, iocs: { wallets: { items: ["0xabc"] }, emails: { items: ["ops@example[.]test"] }, keywords: { items: ["crontab"] } } })
+    expect(s.rules.items).toHaveLength(2)
+    expect(parseReport({ ...REPORT, Static: "x" })?.fileType).toBe("script text (bash)")
+    for (const v of [null, [], "x", {}]) expect(parseReport(v)).toBeNull()
+  })
+
+  it("caps every list", () => {
+    const s = parseReport({ iocs: Array.from({ length: 5_000 }, (_, i) => ({ type: "zz", value: `${i}`.repeat(900) })), rules: Array.from({ length: 5_000 }, () => ({ name: "r".repeat(9_000) })) })!
+    expect([s.iocs.other.items.length, s.iocs.other.total, s.rules.items.length, s.rules.total]).toEqual([MAX_IOCS, 5_000, MAX_RULES, 5_000])
+    expect(Math.max(...s.iocs.other.items.map((x) => x.length))).toBeLessThanOrEqual(1200)
+    expect(s.rules.items[0].name).toHaveLength(300)
+  })
+})
+
 describe("staticOf", () => {
-  it("reads every field of the contract", () => {
-    const s = staticOf({ Static: FULL })!
-    const all = (items: string[], total = items.length) => ({ items, total })
+  it("reads every field of the summary", () => {
     const { stringsTotal, iocs, ...rest } = FULL
-    expect(s).toEqual({
+    expect(staticOf({ Static: FULL })).toEqual({
       ...rest,
+      truncated: null, moreStrings: false, rules: all([]),
       strings: all(FULL.strings, stringsTotal),
-      iocs: { urls: all(iocs.urls), ips: all(iocs.ips), domains: all(iocs.domains), keywords: all(iocs.keywords) },
+      iocs: { urls: all(iocs.urls), ips: all(iocs.ips), domains: all(iocs.domains), keywords: all(iocs.keywords), wallets: all([]), emails: all([]), other: all([]) },
       riskReasons: all(FULL.riskReasons),
     })
   })
@@ -44,7 +93,7 @@ describe("staticOf", () => {
       staticOf({
         Static: {
           fileType: {}, mimeType: 5, size: -1, sha256: JS_URL, sha1: SHA, md5: "zz".repeat(16), ssdeep: SCRIPT, entropy: 9, strings: "abc", stringsTotal: "9",
-          iocs: [{ type: "url", value: "x" }], riskScore: "72", riskReasons: { a: 1 },
+          iocs: [{ type: "url", value: {} }], rules: [{ name: 5 }], truncated: "yes", riskScore: "72", riskReasons: { a: 1 },
         },
       }),
     ).toBeNull()
@@ -76,15 +125,37 @@ describe("staticOf", () => {
     expect(Math.max(...s.strings.items.map((x) => x.length))).toBe(MAX_STRING_CHARS)
     expect(s.strings.items[0].endsWith("…")).toBe(true)
     expect([s.iocs.urls.items.length, s.iocs.urls.total]).toEqual([MAX_IOCS, 3_000])
-    expect(s.riskReasons.items).toHaveLength(20)
+    expect(s.riskReasons.items).toHaveLength(40)
     expect(s.fileType).toHaveLength(300)
-    expect([MAX_STRINGS, MAX_STRING_CHARS]).toEqual([500, 200])
+    expect([MAX_STRINGS, MAX_STRING_CHARS]).toEqual([500, 256])
   })
 
   it("never cuts a character in half", () => {
-    const [cut] = staticOf({ Static: { strings: ["x".repeat(198) + "😀😀"] } })!.strings.items
-    expect(cut).toBe("x".repeat(198) + "…")
-    expect(staticOf({ Static: { strings: ["y".repeat(200)] } })!.strings.items[0]).toBe("y".repeat(200))
+    const [cut] = staticOf({ Static: { strings: ["x".repeat(254) + "😀😀"] } })!.strings.items
+    expect(cut).toBe("x".repeat(254) + "…")
+    expect(staticOf({ Static: { strings: ["y".repeat(256)] } })!.strings.items[0]).toBe("y".repeat(256))
+  })
+})
+
+describe("alertsOf", () => {
+  const alert = { rule: "mass_file_changes", severity: "critical", title: "Changed many files", count: 140, firstTs: "2026-12-19T10:00:00Z" }
+
+  it("reads the alerts of a sandbox run, and tolerates wrong ones", () => {
+    expect(alertsOf({ Alerts: [alert], MaxSeverity: "high" })).toEqual({ max: "high", alerts: [{ rule: alert.rule, severity: "critical", title: alert.title, count: 140, firstAt: alert.firstTs }] })
+    const odd = alertsOf({ Alerts: [{ ...alert, severity: "severe", count: -1, firstTs: "0001-01-01T00:00:00Z" }, { rule: "low_one", severity: "low" }, {}, 5, null] })!
+    expect(odd.max).toBe("low") // the highest known one, when gideon names none
+    expect(odd.alerts).toEqual([{ rule: alert.rule, severity: null, title: alert.title, count: 1, firstAt: "" }, { rule: "low_one", severity: "low", title: "", count: 1, firstAt: "" }])
+    expect(alertsOf({ MaxSeverity: "medium" })).toEqual({ alerts: [], max: "medium" })
+    for (const Alerts of [undefined, null, "x", {}, [], [1]]) expect(alertsOf({ Alerts, MaxSeverity: 5 })).toBeNull()
+    expect(alertsOf({ Alerts: Array(5_000).fill(alert) })!.alerts).toHaveLength(100)
+  })
+
+  it("are kept in live events and found by the search", () => {
+    const e = evilEvent({ Msg: "Detonation", Alerts: [alert], MaxSeverity: "critical" })
+    const live = toLiveEvent(e)
+    expect(live?.event).toMatchObject({ Alerts: [alert], MaxSeverity: "critical" })
+    expect(live).not.toHaveProperty("extra")
+    expect(annotationText(e)).toEqual(expect.arrayContaining([alert.rule, alert.title]))
   })
 })
 

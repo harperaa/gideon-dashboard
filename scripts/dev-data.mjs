@@ -874,6 +874,7 @@ function nameSessions() {
 
 // What gideon adds about sessions, files and source IPs: separate events, joined by ID,
 // SHA256 and SourceIp. Texts are canned; one indicator and one host name look hostile.
+const reports = []
 function annotate() {
   const analysis = (risk, extra = {}) => ({
     Status: "ok",
@@ -908,12 +909,37 @@ function annotate() {
         urls: ["hxxp://files[.]example[.]net/x.sh"],
         ips: ["192[.]0[.]2[.]1", "2001[:]db8[:][:]1"],
         domains: ["files[.]example[.]net", "<img src=x onerror=alert(1)>.example.test"],
-        keywords: pick([["crontab", "chmod"], ["wget", "base64"], []]),
+        emails: pick([[], ["ops@example[.]test"]]),
+        keywords: pick([["command:crontab", "command:chmod"], ["command:wget", "command:base64"], []]),
       },
+      truncated: a.Truncated,
       riskScore: score,
-      riskReasons: score < 25 ? [] : ["Downloads from a remote address", ...(score >= 75 ? ["Adds itself to scheduled tasks"] : [])],
+      riskReasons: score < 25 ? [] : ["contains URL (+10)", ...(score >= 75 ? ["matches rule persistence (+30)"] : [])],
     }
   }
+  // The stored report of a version without Static.
+  const reportOf = (a, s) => ({
+    schemaVersion: 1,
+    sha256: a.SHA256,
+    md5: a.MD5,
+    size: a.Size,
+    mimeType: a.MimeType,
+    truncated: a.Truncated,
+    source: a.Source,
+    status: "complete",
+    fileType: s.mimeType.startsWith("text/") ? { type: "script", description: "Script text", script: "sh" } : { type: "elf", description: "ELF 64-bit executable" },
+    entropy: s.entropy,
+    strings: s.strings,
+    stringsTruncated: s.stringsTotal > s.strings.length,
+    iocs: [
+      { type: "url", value: "hxxp://files[.]example[.]net/x.sh" },
+      { type: "ip", value: "192[.]0[.]2[.]1" },
+      { type: "domain", value: "files[.]example[.]net" },
+      { type: "wallet", value: "0x" + "0123456789abcdef0123".repeat(2) },
+      { type: "mutex", value: "<b>example-mutex</b>" },
+    ],
+    rules: [{ name: "download_and_execute", source: "builtin", description: "Downloads a file and runs it", severity: "high" }],
+  })
   const base = (t, fields) => events.push({ ...EMPTY, DateTime: iso(t), Status: "Stateless", ...fields })
   const lastSeen = new Map()
   for (const e of [...events]) {
@@ -926,8 +952,24 @@ function annotate() {
     } else if (e.Protocol === "HTTP" && e.Status === "Stateless" && !e.Artifact && !e.Canary && chance(0.02)) {
       base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis(risk, { Trigger: "idle" }) })
     } else if (e.Artifact) {
-      // Older versions of gideon send no Static.
-      base(t + 5000, { Msg: "Artifact analysis", Artifact: e.Artifact, Analysis: analysis(risk), ...(chance(0.8) ? { Static: staticOf(e.Artifact) } : {}) })
+      // Older versions of gideon send no Static, but store a report.
+      const found = staticOf(e.Artifact)
+      const old = chance(0.4)
+      base(t + 5000, { Msg: "Artifact analysis", Artifact: e.Artifact, Analysis: analysis(risk), ...(old ? {} : { Static: found }) })
+      if (old && e.Artifact.Stored) reports.push(reportOf(e.Artifact, found))
+      if (e.Artifact.Stored && chance(0.3)) {
+        base(t + 90_000, {
+          ID: `job-${hex(8)}`,
+          Msg: "Detonation analysis",
+          Artifact: e.Artifact,
+          Analysis: analysis(risk),
+          MaxSeverity: "critical",
+          Alerts: [
+            { rule: "mass_file_changes", severity: "critical", title: "Changed many files in a short time", count: 140, firstTs: iso(t + 60_000) },
+            { rule: "outbound_connection", severity: "medium", title: "Tried to connect to a remote address", count: 3, firstTs: iso(t + 61_000) },
+          ],
+        })
+      }
     }
   }
   let n = 0
@@ -1007,6 +1049,7 @@ fs.rmSync(path.join(OUT, "gideon"), { recursive: true, force: true })
 writeFile("gideon/configurations/gideon.yaml", CORE_YAML)
 for (const [key, svc] of Object.entries(SERVICES)) writeFile(`gideon/configurations/services/${svc.file}`, SERVICE_YAML[key])
 writeFile("gideon/specs/example.yaml", INFRA_SPEC)
+for (const r of reports) writeFile(`gideon/reports/${r.sha256}.json`, JSON.stringify(r, null, 2))
 
 const cut1 = NOW - (DAYS - 3) * 86400_000
 const cut2 = NOW - (DAYS - 1) * 86400_000

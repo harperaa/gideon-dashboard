@@ -1,15 +1,15 @@
 "use client"
 
 import { useState } from "react"
-import { AnalysisView, EnrichmentView } from "@/components/analysis"
+import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analysis"
 import { ArtifactCard } from "@/components/artifacts"
 import { useT } from "@/components/i18n"
 import { useLiveEvents } from "@/components/live"
 import { StaticAnalysisView } from "@/components/static-analysis"
-import { ANNOTATION_MSGS, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
+import { ANNOTATION_MSGS, alertsOf, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
 import { readArtifact, type Artifact } from "@/lib/artifacts"
 import { useApi } from "@/lib/fetcher"
-import { staticOf } from "@/lib/static-analysis"
+import { staticOf, type StoredStatic } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 import { Section } from "./parts"
 import { Reanalyze } from "./reanalyze"
@@ -22,6 +22,8 @@ interface Props {
   file?: Artifact | null
   /** The open event, when it is itself an analysis of that file; only a newer one is added to it. */
   own?: GideonEvent
+  /** The open event shows the alerts of a sandbox run itself. */
+  ownAlerts?: boolean
 }
 
 /** While a new analysis is awaited: live events may be off, and leave out very large ones. */
@@ -37,7 +39,7 @@ export function AddedContext(props: Props) {
   return query || file ? <Loaded key={`${query}|${file?.sha256 ?? ""}|${own?.DateTime ?? ""}`} query={query} {...props} /> : null
 }
 
-function Loaded({ query, session, sha256, ip, file, own }: Props & { query: string }) {
+function Loaded({ query, session, sha256, ip, file, own, ownAlerts }: Props & { query: string }) {
   const t = useT()
   // Set while a new analysis of the file is awaited: the time of the newest one before it.
   const [waitingAfter, setWaitingAfter] = useState<string | null>(null)
@@ -57,9 +59,13 @@ function Loaded({ query, session, sha256, ip, file, own }: Props & { query: stri
   if (waitingAfter !== null && newest && newest.DateTime > waitingAfter) setWaitingAfter(null)
 
   const analysis = loaded && analysisOf(loaded)
+  // gideon's stored report, read again after each new analysis (`after` only makes the address
+  // a new one). Until it is here, or without one, what the events carry.
+  const { data: stored } = useApi<StoredStatic>(sha256 && (data || error) ? `/api/analyst/artifacts/${sha256}/analysis?after=${encodeURIComponent(newest?.DateTime ?? "")}` : null)
   // The file is the same, so an older static part still holds when the newer event has none.
-  const found = (loaded && staticOf(loaded)) || (own && staticOf(own)) || null
+  const found = stored?.static || (loaded && staticOf(loaded)) || (own && staticOf(own)) || null
   const detonation = data?.detonationAnalysis && analysisOf(data.detonationAnalysis)
+  const alerts = !ownAlerts && data?.detonationAnalysis && alertsOf(data.detonationAnalysis)
   const enrichment = data?.enrichment && enrichmentOf(data.enrichment)
   return (
     <>
@@ -76,6 +82,11 @@ function Loaded({ query, session, sha256, ip, file, own }: Props & { query: stri
       {analysis && (
         <Section title={own ? t("更新的分析") : t("分析")}>
           <AnalysisView analysis={analysis} />
+        </Section>
+      )}
+      {alerts && (
+        <Section title={t("沙箱告警")}>
+          <SandboxAlerts alerts={alerts} />
         </Section>
       )}
       {detonation && (

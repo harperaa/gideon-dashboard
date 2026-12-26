@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { parseReport } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 import { ATTR_BREAK, JS_URL, SCRIPT, assertNoLiveMarkup, evilEvent } from "./payloads"
 
@@ -32,11 +33,12 @@ const analysed = (over: Partial<GideonEvent> = {}) => about({ Msg: "Artifact ana
 
 const RERUN = `/api/analyst/artifacts/${SHA}/reanalyze`
 /** The dashboard's API; `rerun` answers the button, `context` can change between reads. */
-function serve({ context = {}, rerun, ready = true, enabled = true }: { context?: { analysis?: GideonEvent }; rerun?: () => Response; ready?: boolean; enabled?: boolean } = {}) {
+function serve({ context = {}, rerun, stored = () => null, ready = true, enabled = true }: { context?: { analysis?: GideonEvent; detonationAnalysis?: GideonEvent }; rerun?: () => Response; stored?: () => unknown; ready?: boolean; enabled?: boolean } = {}) {
   const state = { context }
   const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost")
     if (pathname === RERUN && init?.method === "POST") return rerun!()
+    if (pathname === `/api/analyst/artifacts/${SHA}/analysis`) return Response.json({ static: parseReport(stored()) })
     if (pathname === "/api/insights/context") return Response.json({ analysis: null, detonationAnalysis: null, enrichment: null, ...state.context })
     if (pathname === "/api/analyst/ask") return Response.json({ enabled, ready })
     return Response.json({ items: [] })
@@ -124,6 +126,38 @@ describe("static analysis section", () => {
     expect(titles(dialog).indexOf("Static analysis")).toBeLessThan(titles(dialog).indexOf("Analysis"))
   })
 
+  it("loads gideon's stored report when no event carries the findings", async () => {
+    const report = {
+      fileType: { type: "script", description: SCRIPT }, strings: ["one", "two"], stringsTruncated: true,
+      iocs: [{ type: "wallet", value: "0xabc" }, { type: JS_URL, value: ATTR_BREAK }],
+      rules: [{ name: "downloader", severity: "critical", description: SCRIPT }, { name: ATTR_BREAK, severity: JS_URL }],
+    }
+    serve({ enabled: false, context: { analysis: analysed({ Static: undefined }) }, stored: () => report })
+    const dialog = await open(captured({ Artifact: { ...Artifact, SSDeep: "3:abc:def" } }))
+    await waitFor(() => expect(slot(dialog, "static-analysis")).toBeTruthy())
+    const view = slot(dialog, "static-analysis")!
+    for (const s of [SCRIPT, "Wallets", "0xabc", "Other indicators", `${JS_URL}: ${ATTR_BREAK}`, "Matched rules", "downloader", "Critical", "Showing the first 2; the file has more", "3:abc:def"]) expect(view.textContent).toContain(s)
+    expect(view.textContent).not.toContain("Risk score") // the report has none
+    expect(dialog.querySelectorAll("a, [href]")).toHaveLength(0)
+    assertNoLiveMarkup(dialog)
+  })
+
+  it("shows the alerts of a sandbox run with their severity as text", async () => {
+    const run = { MaxSeverity: "critical", Alerts: [{ rule: "mass_file_changes", severity: "critical", title: SCRIPT, count: 140, firstTs: "2026-12-19T10:00:00Z" }, { rule: ATTR_BREAK, severity: "low" }] }
+    serve({ enabled: false, context: { detonationAnalysis: about({ Msg: "Detonation analysis", Artifact, Analysis, ...run }) } })
+    const dialog = await open(captured())
+    await waitFor(() => expect(slot(dialog, "sandbox-alerts")).toBeTruthy())
+    for (const s of ["Highest severity", "Critical", "Low", SCRIPT, "mass_file_changes", "×140", "First at"]) expect(slot(dialog, "sandbox-alerts")!.textContent).toContain(s)
+    assertNoLiveMarkup(dialog)
+    cleanup()
+    // The run's own event shows them once, not again as raw JSON.
+    const own = await open(about({ Msg: "Detonation", Artifact, Detonation: { Verdict: "suspicious" }, ...run }))
+    expect(own.querySelectorAll("[data-slot=sandbox-alerts]")).toHaveLength(1)
+    const raw = [...own.querySelectorAll("dt")].map((e) => e.textContent)
+    expect(raw).toContain("Detonation")
+    for (const name of ["Alerts", "MaxSeverity"]) expect(raw).not.toContain(name)
+  })
+
   it("shows nothing without static data, and malformed data as raw text", async () => {
     serve({ enabled: false, context: { analysis: analysed({ Static: undefined }) } })
     const dialog = await open(captured())
@@ -143,7 +177,7 @@ describe("re-run button", () => {
   async function confirm(dialog: HTMLElement) {
     await click(await button(dialog))
     const box = await screen.findByRole("alertdialog")
-    expect(box.textContent).toContain("sends the file to the analysis model again")
+    expect(box.textContent).toContain("Ask gideon to analyse this file again?The analysis model gets the file's static report, not the file.")
     await click(within(box).getByRole("button", { name: "Re-run analysis" }))
   }
 
@@ -183,6 +217,8 @@ describe("re-run button", () => {
     [409, { code: "in_progress" }, "status", "This file is being analysed already; the result will appear here", true],
     [404, { code: "not_stored" }, "alert", "gideon has not stored this file, so it can't be analysed again", false],
     [429, { code: "rate_limited", retryAfter: 42 }, "alert", "Too many re-runs. Try again later (try again in 42 s)", false],
+    [503, { code: "queue_full", retryAfter: 60 }, "alert", "Too many files are waiting to be analysed. Try again later (try again in 60 s)", false],
+    [503, { code: "analysis_unavailable" }, "alert", "gideon can't analyse files right now: gideon analyze isn't running, or no report directory is set", false],
     [502, { code: "unauthorized" }, "alert", "The analyst refused the access token. Check GIDEON_ANALYST_TOKEN", false],
     [500, null, "alert", "Can't reach the analyst", false],
   ])("answers %i %j with a %s", async (status, body, role, message, disabled) => {

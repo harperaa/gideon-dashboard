@@ -42,7 +42,8 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
-  - When gideon logs a static analysis of a file, its panel shows the file type, hashes, entropy, extracted strings, indicators and a risk score from 0 to 100. With the log-file source, the list shows the score too.
+  - When gideon has a static analysis of a file, its panel shows the file type, hashes, entropy, extracted strings, indicators, matched rules and, from newer versions, a risk score from 0 to 100. With the log-file source, the list shows the score too, when gideon logs it.
+  - When a file ran in gideon's sandbox, its panel also shows the alerts of that run with their severity.
   - You can upload a sample of your own to the quarantine when gideon's upload API is set up (see below).
 - **Analyst**: every analysis gideon logged of a session, captured file or sandbox run, with its risk, static risk score, summary and intent. Sort, filter by kind or search, and open one for its details. A box beside the list takes general questions when the operator chat is set up (see below).
 - **Alerts**:
@@ -150,15 +151,23 @@ If neither source has any events, the dashboard shows **demo data**, flagged in 
   - The dashboard itself fetches nothing for this, and the settings stay in the browser's localStorage.
 - For local development, `/api/dev/mock-live/<ok|busy|flaky>` serves synthetic events under `next dev` with `DASHBOARD_DEV_MOCK_LIVE=1` (404 otherwise).
 
-**Analysis and IP details**: when gideon logs analyses of sessions, HTTP requests and captured files, or details about source IPs (ASN, reverse DNS, reputation), they appear in the event, session and attacker views, and under the source IP in the events table. Nothing needs to be set up here. They don't count as traffic in the statistics. What a static analysis found in a file is shown as plain text, at most 500 strings of 200 characters each and 100 indicators of each kind; indicators are never links.
+**Analysis and IP details**: when gideon logs analyses of sessions, HTTP requests and captured files, or details about source IPs (ASN, reverse DNS, reputation), they appear in the event, session and attacker views, and under the source IP in the events table. Nothing needs to be set up here. They don't count as traffic in the statistics.
+
+**Static analysis of files**: the panel of a captured file gets it from the first of these that has one:
+
+1. gideon's analyst listener (`GET /analyst/artifacts/<sha256>/analysis`), when `GIDEON_ANALYST_URL` is set (see below).
+2. The report `gideon analyze` stored, `<sha256>.json` in the report directory: `GIDEON_ANALYSIS_REPORTS_DIRECTORY`, else `core.analyst.reportsDirectory` in `gideon.yaml`, else `reports/`; relative to `GIDEON_DIR`. This covers older gideon versions and reports. Reports are only read, never through links, and up to 1 MiB. gideon makes them readable by its own user only, so the dashboard has to run as that user, with the directory available to it; otherwise its log says `static report: cannot be read`.
+3. The analysis event in the log.
+
+It is shown as plain text, at most 500 strings of 256 characters each and 100 indicators of each kind. Indicators are never links.
 
 **Questions to the analyst** (optional): when gideon's operator chat is turned on, set `GIDEON_ANALYST_URL` (e.g. `http://127.0.0.1:2114`) and `GIDEON_ANALYST_TOKEN`. Sessions, HTTP requests and captured files then get an "Ask the analyst" box.
 
 - The browser only talks to the dashboard's `/api/analyst/ask`, behind the dashboard's own auth. The token is sent only in the `Authorization` header to gideon; it never reaches the browser or the logs.
 - Cross-site requests are refused. Each client can ask 6 questions per minute, all clients together 20.
 - Answers are shown as plain text. They are written by a language model that read attacker input, so treat them with care.
-- Stored files also get a "Re-run analysis" button. After a confirmation, it asks gideon to send the file to the analysis model again (`POST /analyst/artifacts/<sha256>/reanalyze` on the same address, with the same token). The result is logged as a new analysis and appears in the open panel. Each client can do this 3 times per minute, all clients together 10. A gideon version without this endpoint is reported as such.
-- For local development, `/api/dev/mock-analyst/<ok|limited|busy|unavailable>` gives canned answers under `next dev` with `DASHBOARD_DEV_MOCK_ANALYST=1` (404 otherwise). For re-runs, `ok` accepts the file, `running` says it is being analysed already, `limited` refuses it and `old` acts as a gideon without the endpoint; nothing is analysed.
+- Stored files also get a "Re-run analysis" button. After a confirmation, it asks gideon to analyse the file again (`POST /analyst/artifacts/<sha256>/reanalyze` on the same address, with the same token). The analysis model gets the file's static report, not the file. `gideon analyze` has to be running. The result is logged as a new analysis and appears in the open panel. Each client can do this 3 times per minute, all clients together 10. A gideon version without this endpoint is reported as such.
+- For local development, `/api/dev/mock-analyst/<ok|limited|busy|unavailable>` gives canned answers under `next dev` with `DASHBOARD_DEV_MOCK_ANALYST=1` (404 otherwise). For re-runs, `ok` accepts the file, `running` says it is being analysed already, `limited` and `busy` refuse it, `unavailable` has no worker, and `old` acts as a gideon without the endpoint; nothing is analysed.
 
 **Sample upload** (optional): when gideon's operator upload API is turned on, set `GIDEON_UPLOAD_URL` (e.g. `http://127.0.0.1:2116`) and `GIDEON_UPLOAD_TOKEN`. The Artifacts page then gets an "Upload sample" button that puts a file in gideon's quarantine and shows its hashes.
 
@@ -283,6 +292,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_LOKI_SELECTOR` | Stream selector for gideon's logs | `{container="gideon"}` |
 | `GIDEON_LIVE_EVENTS_URL` | gideon's live event stream (base URL or `…/events`, http or https); empty turns live events off | — |
 | `GIDEON_LIVE_EVENTS_TOKEN` | Bearer token for the live event stream (server-side only) | — |
+| `GIDEON_ANALYSIS_REPORTS_DIRECTORY` | Static analysis reports of `gideon analyze` (relative to `GIDEON_DIR`) | `core.analyst.reportsDirectory`, else `./reports` |
 | `GIDEON_ANALYST_URL` | gideon's operator chat (base URL or `…/analyst/ask`, http or https); empty hides the question box and "Re-run analysis" | — |
 | `GIDEON_ANALYST_TOKEN` | Bearer token for the operator chat (server-side only); required with the URL | — |
 | `GIDEON_UPLOAD_URL` | gideon's operator upload API (base URL or `…/artifacts`, http or https); empty hides the upload button | — |

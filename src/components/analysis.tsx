@@ -1,10 +1,11 @@
 "use client"
 
 import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
-import { useT } from "@/components/i18n"
+import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
-import { topScore, type Analysis, type Enrichment } from "@/lib/analysis"
+import { topScore, type alertsOf, type Analysis, type Enrichment } from "@/lib/analysis"
+import { dateTime } from "@/lib/format"
 import { riskLevel, type RiskLevel } from "@/lib/static-analysis"
 import { cn } from "cn"
 
@@ -151,6 +152,68 @@ export function StaticScore({ score }: { score: number }) {
     <Badge variant="outline" className={cn("tabular-nums", scoreClass(score))} title={t("静态分析风险评分（0–100）")}>
       {score} / 100 · {t(SCORE_LABEL[riskLevel(score)])}
     </Badge>
+  )
+}
+
+const SEVERITY: Record<string, { label: string; className: string; Icon: typeof InfoIcon }> = {
+  critical: { label: "严重", className: "border-destructive bg-destructive/15 text-destructive", Icon: ShieldAlertIcon },
+  high: { label: "高", className: SCORE_CLASS.high, Icon: ShieldAlertIcon },
+  medium: { label: "中", className: SCORE_CLASS.medium, Icon: AlertTriangleIcon },
+  low: { label: "低", className: "", Icon: InfoIcon },
+}
+
+/** Severity of a rule: an icon and a label, never colour alone. Nothing without one. */
+export function RuleSeverity({ severity }: { severity: string | null }) {
+  const t = useT()
+  if (!severity) return null
+  const known = Object.hasOwn(SEVERITY, severity) ? SEVERITY[severity] : null
+  const Icon = known?.Icon ?? InfoIcon
+  return (
+    <Badge variant="outline" className={cn("shrink-0", known?.className)}>
+      <Icon /> {known ? t(known.label) : <Printable text={severity} />}
+    </Badge>
+  )
+}
+
+/** The rules that matched what a file did in the sandbox. */
+export function SandboxAlerts({ alerts: { alerts, max } }: { alerts: NonNullable<ReturnType<typeof alertsOf>> }) {
+  const t = useT()
+  const dt = dateTime(useLocale())
+  return (
+    <div data-slot="sandbox-alerts" className="space-y-3 rounded-lg border bg-muted/30 px-3 py-3">
+      {max && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          {t("最高严重程度")} <RuleSeverity severity={max} />
+        </p>
+      )}
+      {alerts.length > 0 && (
+        <ul className="space-y-2">
+          {alerts.map((a, i) => (
+            <li key={i} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <RuleSeverity severity={a.severity} />
+              <span className="min-w-0 break-words">
+                <Printable text={a.title || a.rule} />
+              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {a.title && a.rule && (
+                  <span className="font-mono break-all">
+                    <Printable text={a.rule} />
+                    {" · "}
+                  </span>
+                )}
+                ×{a.count}
+                {a.firstAt && (
+                  <>
+                    {" · "}
+                    {t("首次触发：{time}", { time: dt.format(new Date(a.firstAt)) })}
+                  </>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 

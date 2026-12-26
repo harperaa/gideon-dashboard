@@ -76,9 +76,28 @@ const d: Record<string, string> = {
   "显示 {n} / {total}": "Showing {n} of {total}",
   "重新分析": "Re-run analysis",
   "请求中…": "Requesting…",
-  "重新分析此文件？": "Re-run the analysis of this file?",
-  "这会将文件再次发送给分析模型，可能产生费用。现有的分析会保留在日志中":
-    "This sends the file to the analysis model again, which can cost money. The analyses so far stay in the log",
+  "请 gideon 重新分析此文件？": "Ask gideon to analyse this file again?",
+  "分析模型得到的是文件的静态报告，而不是文件本身。": "The analysis model gets the file's static report, not the file.",
+  "钱包地址": "Wallets",
+  "邮箱地址": "Email addresses",
+  "其他指标": "Other indicators",
+  "匹配的规则": "Matched rules",
+  "显示前 {n} 个，文件中还有更多": "Showing the first {n}; the file has more",
+  "等待分析的文件过多，请稍后再试": "Too many files are waiting to be analysed. Try again later",
+  "gideon 没有此文件的静态报告": "gideon has no static report of this file",
+  "gideon 目前无法分析文件：gideon analyze 未运行或未配置报告目录":
+    "gideon can't analyse files right now: gideon analyze isn't running, or no report directory is set",
+  "gideon 不接受此请求方法，请检查 GIDEON_ANALYST_URL 及其前面的代理":
+    "gideon refused the request method. Check GIDEON_ANALYST_URL and any proxy in front of it",
+  "gideon 不接受此请求的内容类型，请检查 GIDEON_ANALYST_URL 前面的代理":
+    "gideon refused the content type of the request. Check any proxy in front of GIDEON_ANALYST_URL",
+  "gideon 认为请求过大，请检查 GIDEON_ANALYST_URL 前面的代理":
+    "gideon found the request too large. Check any proxy in front of GIDEON_ANALYST_URL",
+  "gideon 认为请求无效，仪表盘与 gideon 的版本可能不匹配":
+    "gideon found the request invalid. The dashboard and gideon versions may not match",
+  "沙箱告警": "Sandbox alerts",
+  "最高严重程度": "Highest severity",
+  "首次触发：{time}": "First at {time}",
   "已排队；结果会显示在此处": "Queued; the result will appear here",
   "文件哈希无效": "Invalid file hash",
   "gideon 没有存储此文件，无法重新分析": "gideon has not stored this file, so it can't be analysed again",

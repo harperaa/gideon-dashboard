@@ -194,6 +194,9 @@ export interface GideonEvent {
   Canary?: unknown
   /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
   Detonation?: unknown
+  /** Rules that matched the sandbox run, and the highest severity of them. Unchecked: read both with alertsOf (lib/analysis). */
+  Alerts?: unknown
+  MaxSeverity?: unknown
   /**
    * Derived by the dashboard, never in the log: the protocol kind, e.g. "SSH" or
    * "SSH-LLM" when the event's service is backed by the LLM plugin.

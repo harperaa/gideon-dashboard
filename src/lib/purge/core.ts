@@ -325,6 +325,7 @@ export function buildMatcher(ids: Identifiers): Matcher {
           ...deepStrings(ev.Static),
           ...deepStrings(ev.Enrichment),
           ...deepStrings(ev.Detonation),
+          ...deepStrings(ev.Alerts),
         ]
         if (texts.some((t) => has(t, ids.strings))) hits.push("strings")
       }

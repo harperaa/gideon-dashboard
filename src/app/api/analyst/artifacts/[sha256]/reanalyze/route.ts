@@ -4,14 +4,15 @@ import { analystConfig, clientLimiter, reanalyzeArtifact } from "@/lib/server/an
 import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 
-/** Each one is a request to the model, so far fewer than questions. */
+/** Each one can be a request to the model, so fewer than questions; gideon itself allows 6 by default. */
 const allow = clientLimiter(3, 10)
 const NO_STORE = { "Cache-Control": "no-store" }
 
 /** gideon rejecting our token is a 502, as for questions: a 401 would mean the dashboard's own login. */
 const STATUS: Record<ReanalyzeErrorCode, number> = {
-  off: 404, invalid: 400, not_stored: 404, in_progress: 409, rate_limited: 429, busy: 503, unauthorized: 502,
-  misconfigured: 502, unsupported: 501, failed: 502, unreachable: 502, timeout: 504,
+  off: 404, invalid: 400, not_stored: 404, no_report: 404, in_progress: 409, rate_limited: 429, queue_full: 503, analysis_unavailable: 503, busy: 503,
+  unauthorized: 502, misconfigured: 502, method_not_allowed: 502, unsupported_media_type: 502, request_too_large: 502, invalid_request: 502,
+  unsupported: 501, failed: 502, unreachable: 502, timeout: 504,
 }
 
 function failure(code: ReanalyzeErrorCode, retryAfterMs?: number | null) {

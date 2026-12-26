@@ -77,20 +77,19 @@ interface Reply {
   body: Record<string, unknown> | null
 }
 
-/** One POST to gideon's analyst listener, or why there was no answer. */
-async function postAnalyst({ url, token, label }: Endpoint, payload: unknown, log: (m: string) => void, opts: CallOptions, timeoutMs: number): Promise<Reply | "timeout" | "unreachable"> {
+/** One request to gideon's analyst listener (a GET without a `payload`), or why there was no answer. */
+async function callAnalyst({ url, token, label }: Endpoint, payload: unknown, log: (m: string) => void, opts: CallOptions, timeoutMs: number, maxBytes = MAX_RESPONSE_BYTES): Promise<Reply | "timeout" | "unreachable"> {
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? timeoutMs)
+  const auth = { Authorization: `Bearer ${token}`, Accept: "application/json" }
   try {
     const res = await (opts.fetch ?? fetch)(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload),
+      ...(payload === undefined ? { method: "GET", headers: auth } : { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
       signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
       cache: "no-store",
       // Never follow a redirect: the token must only ever go to the configured host.
       redirect: "error",
     })
-    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES)) }
+    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: parseObject(await readBounded(res.body, maxBytes)) }
   } catch {
     if (opts.signal?.aborted) return "unreachable" // the browser left; nobody reads this
     log(timeout.aborted ? `analyst: ${label} timed out` : `analyst: cannot reach ${label}`)
@@ -108,7 +107,7 @@ export async function askAnalyst(ask: AskRequest, opts: CallOptions = {}): Promi
   }
   const { label } = cfg.config
   const payload = { question: ask.question, ...(ask.sessionId ? { sessionId: ask.sessionId } : {}), ...(ask.sha256 ? { sha256: ask.sha256 } : {}) }
-  const reply = await postAnalyst(cfg.config, payload, log, opts, TIMEOUT_MS)
+  const reply = await callAnalyst(cfg.config, payload, log, opts, TIMEOUT_MS)
   if (typeof reply === "string") return { ok: false, code: reply }
   const { status, retryAfter, body } = reply
 
@@ -144,8 +143,48 @@ export async function askAnalyst(ask: AskRequest, opts: CallOptions = {}): Promi
 
 export type ReanalyzeResult = { ok: true } | { ok: false; code: ReanalyzeErrorCode; retryAfterMs?: number | null }
 
-/** gideon only queues the file, so it answers at once. */
-const REANALYZE_TIMEOUT_MS = 10_000
+/** gideon only queues the file, or reads a report, so it answers at once. */
+const ARTIFACT_TIMEOUT_MS = 10_000
+const MAX_STATIC_BYTES = 1024 * 1024
+
+/** `/analyst/artifacts/{sha256}/…`, next to the question URL, which always ends in ASK_PATH. */
+function artifactEndpoint(config: Endpoint, sha256: string, action: "reanalyze" | "analysis"): Endpoint {
+  const at = (url: string) => `${url.slice(0, -ASK_PATH.length)}/analyst/artifacts/${sha256}/${action}`
+  return { ...config, url: at(config.url), label: at(config.label) }
+}
+
+/** The codes gideon answers with (`{"error": …}`). "not_found" is a path it doesn't know. */
+const REANALYZE_CODES: Record<string, ReanalyzeErrorCode> = {
+  invalid_sha256: "invalid",
+  unknown_artifact: "not_stored",
+  no_report: "no_report",
+  in_progress: "in_progress",
+  rate_limited: "rate_limited",
+  queue_full: "queue_full",
+  analysis_unavailable: "analysis_unavailable",
+  method_not_allowed: "method_not_allowed",
+  unsupported_media_type: "unsupported_media_type",
+  request_too_large: "request_too_large",
+  invalid_request: "invalid_request",
+  not_found: "unsupported",
+}
+
+/**
+ * The static analysis gideon has stored for a file (`GET /analyst/artifacts/{sha256}/analysis`),
+ * unchecked, or null: the listener isn't set up, is an older one, or has no such report.
+ */
+export async function fetchStatic(sha256: string, opts: CallOptions = {}): Promise<Record<string, unknown> | null> {
+  const cfg = opts.config === undefined ? analystConfig() : opts.config
+  if (!isSha256(sha256) || !cfg?.ok) return null
+  const log = opts.log ?? ((m: string) => console.log(m))
+  const target = artifactEndpoint(cfg.config, sha256, "analysis")
+  const reply = await callAnalyst(target, undefined, log, opts, ARTIFACT_TIMEOUT_MS, MAX_STATIC_BYTES)
+  if (typeof reply === "string") return null
+  if (reply.status === 200) return reply.body
+  // Neither is a fault: no report yet, or a version without this endpoint.
+  if (reply.status !== 404) log(`analyst: ${target.label} answered ${reply.status}`)
+  return null
+}
 
 /**
  * Asks gideon to analyse a stored file again (`POST /analyst/artifacts/{sha256}/reanalyze`).
@@ -160,21 +199,20 @@ export async function reanalyzeArtifact(sha256: string, opts: CallOptions = {}):
     log(`analyst: ${cfg.error}`)
     return { ok: false, code: "misconfigured" }
   }
-  // Next to the question URL, which always ends in ASK_PATH.
-  const at = (url: string) => `${url.slice(0, -ASK_PATH.length)}/analyst/artifacts/${sha256}/reanalyze`
-  const target = { ...cfg.config, url: at(cfg.config.url), label: at(cfg.config.label) }
-  const reply = await postAnalyst(target, {}, log, opts, REANALYZE_TIMEOUT_MS)
+  const target = artifactEndpoint(cfg.config, sha256, "reanalyze")
+  // gideon takes an empty JSON object, and nothing in it.
+  const reply = await callAnalyst(target, {}, log, opts, ARTIFACT_TIMEOUT_MS)
   if (typeof reply === "string") return { ok: false, code: reply }
   const { status, retryAfter, body } = reply
   if (status === 202) return { ok: true }
   log(`analyst: ${target.label} answered ${status}`)
+  if (status === 401 || status === 403) return { ok: false, code: "unauthorized" }
+  const known = status >= 400 && typeof body?.error === "string" && Object.hasOwn(REANALYZE_CODES, body.error) ? REANALYZE_CODES[body.error] : null
+  if (known) return { ok: false, code: known, retryAfterMs: parseRetryAfter(retryAfter) }
   switch (status) {
-    case 401:
-    case 403:
-      return { ok: false, code: "unauthorized" }
     case 404:
-      // An older gideon has no such route, and says so without this code.
-      return { ok: false, code: body?.error === "unknown_artifact" ? "not_stored" : "unsupported" }
+      // An older gideon has no such route, and says so without a code.
+      return { ok: false, code: "unsupported" }
     case 409:
       return { ok: false, code: "in_progress" }
     case 429:

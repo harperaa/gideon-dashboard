@@ -58,7 +58,9 @@ describe("POST /api/analyst/artifacts/[sha256]/reanalyze", () => {
     expect(url).toBe(URL_SENT)
     expect(init).toMatchObject({ method: "POST", redirect: "error", cache: "no-store", headers: { Authorization: `Bearer ${TOKEN}` } })
     expect(init.signal).toBeInstanceOf(AbortSignal)
-    expect(String(init.body)).not.toContain(TOKEN)
+    // What gideon accepts: an empty JSON object, declared as JSON.
+    expect(init.headers).toMatchObject({ "Content-Type": "application/json" })
+    expect(init.body).toBe("{}")
   })
 
   it("finds the endpoint next to a full question URL", async () => {
@@ -88,13 +90,25 @@ describe("POST /api/analyst/artifacts/[sha256]/reanalyze", () => {
     [403, {}, 502, "unauthorized"],
     [404, { error: "unknown_artifact" }, 404, "not_stored"],
     [404, { error: UPSTREAM_TEXT }, 501, "unsupported"],
+    [404, { error: "not_found" }, 501, "unsupported"],
+    [404, { error: "constructor" }, 501, "unsupported"],
+    [404, { error: "no_report" }, 404, "no_report"],
+    [400, { error: "invalid_sha256" }, 400, "invalid"],
+    [400, { error: "invalid_request" }, 502, "invalid_request"],
+    [405, { error: "method_not_allowed" }, 502, "method_not_allowed"],
+    [413, { error: "request_too_large" }, 502, "request_too_large"],
+    [415, { error: "unsupported_media_type" }, 502, "unsupported_media_type"],
     [409, { error: "in_progress" }, 409, "in_progress"],
+    [409, {}, 409, "in_progress"],
+    [429, { error: "rate_limited" }, 429, "rate_limited"],
     [429, {}, 429, "rate_limited"],
     [500, { error: UPSTREAM_TEXT }, 502, "failed"],
     [501, {}, 501, "unsupported"],
+    [503, { error: "queue_full" }, 503, "queue_full"],
+    [503, { error: "analysis_unavailable" }, 503, "analysis_unavailable"],
     [503, {}, 503, "busy"],
   ])("maps gideon's %i %j to %i %s", async (from, body, to, code) => {
-    const retry = from === 429 || from === 503
+    const retry = from === 429 || (from === 503 && code !== "analysis_unavailable")
     upstream(async () => Response.json(body, { status: from, headers: retry ? { "Retry-After": "7" } : {} }))
     const { res, status, json } = await rerun()
     expect([status, json.code]).toEqual([to, code])
@@ -168,13 +182,13 @@ describe("dev mock", () => {
     vi.stubEnv("DASHBOARD_DEV_MOCK_ANALYST", "1")
     expect((await mock("ok", SHA, "wrong")).status).toBe(401)
     const codes: unknown[] = []
-    for (const [mode, sha] of [["ok", SHA], ["ok", `0${SHA.slice(1)}`], ["running", SHA], ["limited", SHA], ["old", SHA]]) {
+    for (const [mode, sha] of [["ok", SHA], ["ok", `0${SHA.slice(1)}`], ["running", SHA], ["limited", SHA], ["busy", SHA], ["unavailable", SHA], ["old", SHA]]) {
       const answer = await mock(mode, sha)
       upstream(async () => answer)
       const { status, json } = await rerun()
       codes.push([status, json.code])
       vi.resetModules() // a fresh limiter
     }
-    expect(codes).toEqual([[202, undefined], [404, "not_stored"], [409, "in_progress"], [429, "rate_limited"], [501, "unsupported"]])
+    expect(codes).toEqual([[202, undefined], [404, "not_stored"], [409, "in_progress"], [429, "rate_limited"], [503, "queue_full"], [503, "analysis_unavailable"], [501, "unsupported"]])
   })
 })

@@ -21,8 +21,8 @@ import { request, TimeoutError, useApi } from "@/lib/fetcher"
 type Outcome = { code: "queued" | ReanalyzeErrorCode; retryAfter?: number } | { error: string }
 
 /**
- * Has gideon analyse a stored file again, after a confirmation: it costs a request to the
- * model. The result is a new event in the log, so the panel waits for it (`waiting`, from
+ * Has gideon analyse a stored file again, after a confirmation: it can cost a request to
+ * the model. The result is a new event in the log, so the panel waits for it (`waiting`, from
  * `onQueued` until it is there). Hidden unless the analyst is set up.
  */
 export function Reanalyze({ sha256, waiting, onQueued }: { sha256: string; waiting: boolean; onQueued: () => void }) {
@@ -74,8 +74,8 @@ export function Reanalyze({ sha256, waiting, onQueued }: { sha256: string; waiti
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("重新分析此文件？")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("这会将文件再次发送给分析模型，可能产生费用。现有的分析会保留在日志中")}</AlertDialogDescription>
+            <AlertDialogTitle>{t("请 gideon 重新分析此文件？")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("分析模型得到的是文件的静态报告，而不是文件本身。")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("取消")}</AlertDialogCancel>

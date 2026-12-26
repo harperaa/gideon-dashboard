@@ -1,18 +1,23 @@
-// What gideon found in a captured file without running it: the optional `Static` object of
-// an artifact-analysis event. All of it was read from a file an attacker sent, and arrives
-// as unchecked JSON. Every field is checked and capped here; anything of a wrong type or
-// out of range is left out. The UI shows it as escaped text only, never as links.
+// What gideon found in a captured file without running it. It comes in two shapes:
+//  - the report `gideon analyze` stores per file: `fileType` is an object, `iocs` a flat
+//    list of { type, value }, and `rules` has the matching rules;
+//  - `Static`, a summary with a risk score and grouped indicators, in the analysis events
+//    and stored reports of newer versions.
+// One parser reads both. All of it was read from a file an attacker sent, and arrives as
+// unchecked JSON. Every field is checked and capped here; anything of a wrong type or out
+// of range is left out. The UI shows it as escaped text only, never as links.
 import type { Artifact } from "@/lib/artifacts"
 import type { GideonEvent } from "@/lib/types"
 
 /**
- * The names gideon uses inside `Static`; the only place that knows them. They are looked
- * up without regard to case, since other event fields are written as "SHA256" or "MimeType".
+ * The names gideon uses; the only place that knows them. They are looked up without regard
+ * to case, since other event fields are written as "SHA256" or "MimeType".
  */
 export const STATIC_FIELDS = {
   fileType: "fileType",
   mimeType: "mimeType",
   size: "size",
+  truncated: "truncated",
   sha256: "sha256",
   sha1: "sha1",
   md5: "md5",
@@ -20,27 +25,47 @@ export const STATIC_FIELDS = {
   entropy: "entropy",
   strings: "strings",
   stringsTotal: "stringsTotal",
+  stringsTruncated: "stringsTruncated",
   iocs: "iocs",
+  rules: "rules",
   riskScore: "riskScore",
   riskReasons: "riskReasons",
 } as const
-/** Likewise, inside its `iocs`. */
-export const IOC_FIELDS = { urls: "urls", ips: "ips", domains: "domains", keywords: "keywords" } as const
+/** Indicator groups, in the order shown: the name of each list, and the `type` of its entries in a flat list. */
+export const IOC_FIELDS = {
+  urls: { list: "urls", type: "url" },
+  ips: { list: "ips", type: "ip" },
+  domains: { list: "domains", type: "domain" },
+  wallets: { list: "wallets", type: "wallet" },
+  emails: { list: "emails", type: "email" },
+  keywords: { list: "keywords", type: "keyword" },
+  /** Of a type not known here, written before the value. */
+  other: { list: "other", type: "other" },
+} as const
 export type IocGroup = keyof typeof IOC_FIELDS
 export const IOC_GROUPS = Object.keys(IOC_FIELDS) as IocGroup[]
 
+// gideon's own limits: 500 strings of 200 characters in the summary, 200 of 256 bytes in the report.
 export const MAX_STRINGS = 500
-export const MAX_STRING_CHARS = 200
+export const MAX_STRING_CHARS = 256
 /** Per group. */
 export const MAX_IOCS = 100
-const MAX_IOC_CHARS = 1000
-const MAX_REASONS = 20
+const MAX_IOC_CHARS = 1200
+const MAX_REASONS = 40
+export const MAX_RULES = 100
 const MAX_TEXT_CHARS = 300
 
 /** The start of a list, and how many entries the whole one has. */
-export interface Capped {
-  items: string[]
+export interface Capped<T = string> {
+  items: T[]
   total: number
+}
+
+export interface MatchedRule {
+  name: string
+  /** "low", "medium", "high" or "critical"; empty when the rule has none. */
+  severity: string
+  description: string
 }
 
 export interface StaticAnalysis {
@@ -48,6 +73,8 @@ export interface StaticAnalysis {
   fileType: string
   mimeType: string
   size: number | null
+  /** Only the start of the file was captured. */
+  truncated: boolean | null
   sha256: string
   sha1: string
   md5: string
@@ -55,7 +82,10 @@ export interface StaticAnalysis {
   /** Bits per byte, 0 to 8. */
   entropy: number | null
   strings: Capped
+  /** gideon left some out without counting them. */
+  moreStrings: boolean
   iocs: Record<IocGroup, Capped>
+  rules: Capped<MatchedRule>
   /** 0 to 100. */
   riskScore: number | null
   riskReasons: Capped
@@ -93,31 +123,73 @@ const scoreOf = (o: Obj) => {
   return score === null ? null : Math.round(score)
 }
 
-/** The static analysis an event carries, or null when there is none with anything to show. */
-export function staticOf(e: Pick<GideonEvent, "Static">): StaticAnalysis | null {
-  const o = e.Static
+/** A plain text, or { type, description, script }. */
+function fileTypeOf(v: unknown): string {
+  if (!isObject(v)) return text(v)
+  const name = text(field(v, "description")) || text(field(v, "type"))
+  const script = text(field(v, "script"))
+  return script && !name.toLowerCase().includes(script.toLowerCase()) ? cut(name ? `${name} (${script})` : script, MAX_TEXT_CHARS) : name
+}
+
+/** A flat list of { type, value }, or an object with a list per group. */
+function iocsOf(v: unknown): Record<IocGroup, Capped> {
+  const lists: Record<IocGroup, unknown> = { urls: [], ips: [], domains: [], wallets: [], emails: [], keywords: [], other: [] }
+  if (isObject(v)) for (const g of IOC_GROUPS) lists[g] = field(v, IOC_FIELDS[g].list)
+  else if (Array.isArray(v)) {
+    for (const ioc of v) {
+      const value = isObject(ioc) ? field(ioc, "value") : null
+      if (typeof value !== "string" || !value) continue
+      const type = text(field(ioc, "type"))
+      const group = IOC_GROUPS.find((g) => g !== "other" && IOC_FIELDS[g].type === type.toLowerCase())
+      ;(lists[group ?? "other"] as string[]).push(group || !type ? value : `${type}: ${value}`)
+    }
+  }
+  return Object.fromEntries(IOC_GROUPS.map((g) => [g, capped(lists[g], MAX_IOCS, MAX_IOC_CHARS)])) as Record<IocGroup, Capped>
+}
+
+function rulesOf(v: unknown): Capped<MatchedRule> {
+  const all = Array.isArray(v) ? v.filter((r): r is Obj => isObject(r) && text(field(r, "name")) !== "") : []
+  const items = all.slice(0, MAX_RULES).map((r) => ({ name: text(field(r, "name")), severity: text(field(r, "severity")), description: text(field(r, "description")) }))
+  return { items, total: all.length }
+}
+
+/** Reads either shape; null when there is nothing to show. */
+export function parseStatic(o: unknown): StaticAnalysis | null {
   if (!isObject(o)) return null
   const get = (k: keyof typeof STATIC_FIELDS) => field(o, STATIC_FIELDS[k])
-  const iocs = get("iocs")
-  const group = (k: IocGroup) => capped(isObject(iocs) ? field(iocs, IOC_FIELDS[k]) : undefined, MAX_IOCS, MAX_IOC_CHARS)
+  const truncated = get("truncated")
   const s: StaticAnalysis = {
-    fileType: text(get("fileType")),
+    fileType: fileTypeOf(get("fileType")),
     mimeType: text(get("mimeType")),
     size: within(get("size"), 0, Number.MAX_SAFE_INTEGER),
+    truncated: typeof truncated === "boolean" ? truncated : null,
     sha256: hex(get("sha256"), 64),
     sha1: hex(get("sha1"), 40),
     md5: hex(get("md5"), 32),
     ssdeep: fuzzyHash(get("ssdeep")),
     entropy: within(get("entropy"), 0, 8),
     strings: capped(get("strings"), MAX_STRINGS, MAX_STRING_CHARS, get("stringsTotal")),
-    iocs: { urls: group("urls"), ips: group("ips"), domains: group("domains"), keywords: group("keywords") },
+    moreStrings: get("stringsTruncated") === true,
+    iocs: iocsOf(get("iocs")),
+    rules: rulesOf(get("rules")),
     riskScore: scoreOf(o),
     riskReasons: capped(get("riskReasons"), MAX_REASONS, MAX_TEXT_CHARS),
   }
   const any =
     s.fileType || s.mimeType || s.size !== null || s.sha256 || s.sha1 || s.md5 || s.ssdeep || s.entropy !== null || s.riskScore !== null ||
-    [s.strings, s.riskReasons, ...Object.values(s.iocs)].some((l) => l.items.length)
+    [s.strings, s.riskReasons, s.rules, ...Object.values(s.iocs)].some((l) => l.items.length)
   return any ? s : null
+}
+
+/** The static analysis an event carries, or null when there is none with anything to show. */
+export const staticOf = (e: Pick<GideonEvent, "Static">): StaticAnalysis | null => parseStatic(e.Static)
+
+/** A stored report. A newer one has `Static` too, which knows more, except for the rules and wallets. */
+export function parseReport(report: unknown): StaticAnalysis | null {
+  const own = parseStatic(report)
+  const summary = isObject(report) ? parseStatic(report.Static) : null
+  if (!own || !summary) return own
+  return { ...summary, rules: own.rules, iocs: { ...summary.iocs, wallets: own.iocs.wallets, other: own.iocs.other } }
 }
 
 /** Only the risk score, for lists: the rest isn't read. */
@@ -129,8 +201,9 @@ export const riskLevel = (score: number): RiskLevel => (score >= 75 ? "high" : s
 /** One description of the file: what the event says about it, completed by the static analysis. */
 export function describeFile(a: Artifact | null, s: StaticAnalysis): Artifact {
   return {
-    source: "", truncated: null, stored: null, other: [],
+    source: "", stored: null, other: [],
     ...a,
+    truncated: a?.truncated ?? s.truncated,
     sha256: a?.sha256 || s.sha256,
     sha1: a?.sha1 || s.sha1,
     md5: a?.md5 || s.md5,
@@ -143,5 +216,14 @@ export function describeFile(a: Artifact | null, s: StaticAnalysis): Artifact {
 /** Text for the global search. The extracted strings are left out: they can be large. */
 export function staticText(e: Pick<GideonEvent, "Static">): string[] {
   const s = staticOf(e)
-  return s ? [s.fileType, s.mimeType, s.sha256, s.sha1, s.md5, s.ssdeep, ...s.riskReasons.items, ...Object.values(s.iocs).flatMap((l) => l.items)] : []
+  if (!s) return []
+  return [
+    s.fileType, s.mimeType, s.sha256, s.sha1, s.md5, s.ssdeep, ...s.riskReasons.items,
+    ...s.rules.items.flatMap((r) => [r.name, r.description]), ...Object.values(s.iocs).flatMap((l) => l.items),
+  ]
+}
+
+/** Answer of /api/analyst/artifacts/{sha256}/analysis. */
+export interface StoredStatic {
+  static: StaticAnalysis | null
 }
