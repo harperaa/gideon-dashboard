@@ -28,6 +28,7 @@ const CASES: Case[] = [
   { route: "alerts", method: "PUT", json: true },
   { route: "alerts/test-channel", method: "POST", json: true },
   { route: "alerts/test-rule", method: "POST", json: true },
+  { route: "analyst/artifacts/[sha256]/reanalyze", method: "POST", json: true, limit: { n: 3, body: {} } },
   { route: "analyst/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "artifacts/upload", method: "POST", json: false, type: "application/octet-stream", limit: { n: 6, body: "" } },
   { route: "canaries", method: "POST", json: true, limit: { n: 10, body: {} } },
@@ -53,9 +54,10 @@ const CASES: Case[] = [
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
 ]
 
-/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, upload.test.ts, canary.test.ts). */
+/** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, reanalyze.test.ts, upload.test.ts, canary.test.ts). */
 const EXEMPT = new Set([
   "dev/mock-llm POST",
+  "dev/mock-analyst/[mode]/analyst/artifacts/[sha256]/reanalyze POST",
   "dev/mock-analyst/[mode]/analyst/ask POST",
   "dev/mock-canary/canaries/[[...path]] DELETE",
   "dev/mock-canary/canaries/[[...path]] POST",
@@ -119,7 +121,7 @@ async function load(c: Case): Promise<Handler> {
   return mod[c.method]
 }
 
-const ctx = { params: Promise.resolve({ file: "example.yaml", id: "example" }) }
+const ctx = { params: Promise.resolve({ file: "example.yaml", id: "example", sha256: "ab".repeat(32) }) }
 const SAME = { origin: "http://localhost", "sec-fetch-site": "same-origin" }
 function request(c: Case, headers: Record<string, string>, body: unknown = {}) {
   return new Request(`http://localhost/api/${c.route}`, {

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
-import { RiskBadge } from "@/components/analysis"
+import { RiskBadge, StaticScore } from "@/components/analysis"
 import { ShortHash } from "@/components/artifacts"
 import { AskAnalyst } from "@/components/drill/ask-analyst"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
@@ -21,6 +21,7 @@ import { ANALYSIS_DEFAULT_SORT, ANALYSIS_KINDS, ANALYSIS_SORT_TYPES, analysisKin
 import { useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
 import { nextSort, type Sort } from "@/lib/sort"
+import { staticScore } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 
 interface AnalysesResponse {
@@ -39,7 +40,7 @@ const RANGES = [
   { value: "all", label: "全部" },
 ]
 const KINDS = [{ value: "", label: "全部" }, ...Object.entries(ANALYSIS_KINDS).map(([value, k]) => ({ value, label: k.label as string }))]
-const COLUMNS = 6
+const COLUMNS = 7
 const PAGE_SIZE = 50
 
 /**
@@ -112,6 +113,7 @@ function AnalystView() {
                   {head("time", "时间", "w-28")}
                   {head("kind", "类型", "hidden w-28 sm:table-cell")}
                   {head("risk", "风险", "w-28")}
+                  {head("score", "静态评分", "hidden w-32 sm:table-cell")}
                   {head("summary", "摘要")}
                   {head("intent", "意图", "hidden lg:table-cell")}
                   {head("source", "来源", "hidden w-40 md:table-cell")}
@@ -136,6 +138,7 @@ function AnalystView() {
                 )}
                 {data?.items.map((e, i) => {
                   const a = analysisOf(e)
+                  const score = staticScore(e)
                   const k = analysisKind(e)
                   const { ip, sha256 } = analysisSubject(e)
                   return (
@@ -145,6 +148,7 @@ function AnalystView() {
                       </TableCell>
                       <TableCell className="hidden text-xs sm:table-cell">{k ? t(ANALYSIS_KINDS[k].label) : "–"}</TableCell>
                       <TableCell>{a?.risk ? <RiskBadge risk={a.risk} /> : a && !a.ok ? <Badge variant="outline">{t("不可用")}</Badge> : "–"}</TableCell>
+                      <TableCell className="hidden sm:table-cell">{score !== null ? <StaticScore score={score} /> : "–"}</TableCell>
                       <TableCell className="min-w-48 whitespace-normal">
                         {/* A button, so the row can be opened from the keyboard too. */}
                         <button type="button" className="line-clamp-2 text-left text-sm break-words">

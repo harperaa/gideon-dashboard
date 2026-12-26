@@ -3,12 +3,12 @@
 import { useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
-import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
 import { ProtocolBadge } from "@/components/protocol-badge"
-import { AnalysisView, EnrichmentView } from "@/components/analysis"
-import { analysisOf, enrichmentOf } from "@/lib/analysis"
+import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analysis"
+import { ARTIFACT_ANALYSIS_MSG, alertsOf, analysisOf, enrichmentOf } from "@/lib/analysis"
 import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
 import { canaryOf } from "@/lib/canary"
@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { staticOf } from "@/lib/static-analysis"
 import { threadHref, threadSearchHref } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { AskAnalyst } from "./ask-analyst"
@@ -34,7 +35,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Enrichment", "Detonation", "Canary"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -55,6 +56,9 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   // The file itself: captured in this event, or the one an analysis is about.
   const artifact = readArtifact(event.Artifact)
   const analysis = analysisOf(event)
+  // The analysis of a file, with what was found in it (staticOf).
+  const fileAnalysis = !!analysis && event.Msg === ARTIFACT_ANALYSIS_MSG
+  const alerts = alertsOf(event)
   const enrichment = enrichmentOf(event)
   const canary = canaryOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
@@ -65,6 +69,9 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   // Shown in their own sections; anything malformed stays under "Other" as raw JSON.
   if (artifact) listed.add("Artifact")
   if (analysis) listed.add("Analysis")
+  if (fileAnalysis && staticOf(event)) listed.add("Static")
+  if (alerts) listed.add("MaxSeverity")
+  if (alerts && alerts.alerts.length === (event.Alerts as unknown[] | undefined)?.length) listed.add("Alerts")
   if (enrichment) listed.add("Enrichment")
   if (canary) listed.add("Canary")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
@@ -126,6 +133,20 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           <CanaryView canary={canary} />
         </Section>
       )}
+      {/* First the file itself, above its analysis. */}
+      <AddedContext
+        session={analysis || artifact ? undefined : event.ID}
+        sha256={analysis && !fileAnalysis ? undefined : fileHash}
+        ip={enrichment ? undefined : event.SourceIp}
+        file={artifact}
+        own={fileAnalysis ? event : undefined}
+        ownAlerts={!!alerts}
+      />
+      {alerts && (
+        <Section title={t("沙箱告警")}>
+          <SandboxAlerts alerts={alerts} />
+        </Section>
+      )}
       {analysis && (
         <Section title={t("分析")}>
           <AnalysisView analysis={analysis} />
@@ -136,17 +157,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           <EnrichmentView enrichment={enrichment} />
         </Section>
       )}
-      <AddedContext
-        session={analysis || artifact ? undefined : event.ID}
-        sha256={analysis ? undefined : fileHash}
-        ip={enrichment ? undefined : event.SourceIp}
-      />
       {(askSession || fileHash) && <AskAnalyst sessionId={askSession} sha256={fileHash} />}
-      {artifact && (
-        <Section title={t("捕获文件")}>
-          <ArtifactCard artifact={artifact} />
-        </Section>
-      )}
       {urls.length > 0 && (
         <Section title={t("命令中的下载地址")}>
           <ArtifactUrlList urls={urls} />

@@ -3,6 +3,7 @@
 // about the item already open.
 import { ANNOTATION_MSGS, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
 import { readArtifact } from "@/lib/artifacts"
+import { staticScore } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 import { loadEvents } from "./events"
 import { LOKI_URL, loki, reEscape, SEL, type Streams } from "./loki"
@@ -85,6 +86,22 @@ export async function eventContext(want: { session?: string; sha256?: string; ip
     detonationAnalysis: (sha256 && d.detonations.get(sha256)) || null,
     enrichment: (ip && i.ips.get(ip)) || null,
   }
+}
+
+/**
+ * Static risk score per file hash, for a page of captured files. Log-file source only: it
+ * has the analyses indexed already, while Loki would have to send each one whole.
+ */
+export async function scoreByFile(hashes: Iterable<string>): Promise<Record<string, number>> {
+  if (LOKI_URL) return {}
+  const { files } = await logIndex()
+  const scores: Record<string, number> = {}
+  for (const sha256 of hashes) {
+    const e = files.get(sha256)
+    const score = e ? staticScore(e) : null
+    if (score !== null) scores[sha256] = score
+  }
+  return scores
 }
 
 /** Enrichment per source IP, for a page of events: the raw `Enrichment` field, checked where it is shown. */

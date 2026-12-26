@@ -3,6 +3,7 @@
 import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, SESSION_ANALYSIS_MSG, analysisOf } from "@/lib/analysis"
 import { readArtifact } from "@/lib/artifacts"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
+import { staticScore } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 
 /** `kind` URL parameter -> the events it selects, with its (Chinese key) label. */
@@ -23,6 +24,7 @@ export const ANALYSIS_SORT_TYPES = {
   time: "time",
   kind: "text",
   risk: "number",
+  score: "number",
   summary: "text",
   intent: "text",
   source: "ip",
@@ -47,6 +49,8 @@ export function analysisSortValue(key: AnalysisSortKey, e: GideonEvent): SortVal
       const level = ["low", "medium", "high"].indexOf(analysisOf(e)?.risk ?? "")
       return level < 0 ? null : level
     }
+    case "score":
+      return staticScore(e)
     case "summary":
       return analysisOf(e)?.summary
     case "intent":

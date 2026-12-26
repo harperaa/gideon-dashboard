@@ -322,8 +322,10 @@ export function buildMatcher(ids: Identifiers): Matcher {
           ...stringValues(ev.Metadata),
           ...stringValues(ev.ArtifactURLs),
           ...deepStrings(ev.Analysis),
+          ...deepStrings(ev.Static),
           ...deepStrings(ev.Enrichment),
           ...deepStrings(ev.Detonation),
+          ...deepStrings(ev.Alerts),
         ]
         if (texts.some((t) => has(t, ids.strings))) hits.push("strings")
       }

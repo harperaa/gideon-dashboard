@@ -5,6 +5,7 @@
 // systems the attacker controls (reverse DNS), and arrive as unchecked JSON. Every field
 // is checked here, and the UI shows all of it as escaped text, never as links.
 import { CANARY_MSG } from "@/lib/canary"
+import { staticText } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 
 export const SESSION_ANALYSIS_MSG = "Session analysis"
@@ -101,6 +102,37 @@ export function analysisOf(e: Pick<GideonEvent, "Analysis">): Analysis | null {
   }
 }
 
+/** In ascending order. */
+export const ALERT_SEVERITIES = ["low", "medium", "high", "critical"] as const
+export type AlertSeverity = (typeof ALERT_SEVERITIES)[number]
+const alertSeverity = (v: unknown) => ALERT_SEVERITIES.find((s) => s === v) ?? null
+
+export interface SandboxAlert {
+  rule: string
+  severity: AlertSeverity | null
+  title: string
+  count: number
+  /** RFC 3339, or empty. */
+  firstAt: string
+}
+
+/** The rules that matched what a file did in the sandbox, or null when the event has none. */
+export function alertsOf(e: Pick<GideonEvent, "Alerts" | "MaxSeverity">): { alerts: SandboxAlert[]; max: AlertSeverity | null } | null {
+  const alerts = objects(e.Alerts)
+    .map((a) => ({
+      rule: str(a.rule).slice(0, 200),
+      severity: alertSeverity(a.severity),
+      title: str(a.title).slice(0, 300),
+      count: typeof a.count === "number" && Number.isSafeInteger(a.count) && a.count > 0 ? a.count : 1,
+      // gideon writes year 1 when there is no time.
+      firstAt: Date.parse(str(a.firstTs)) > 0 ? str(a.firstTs) : "",
+    }))
+    .filter((a) => a.rule || a.title)
+  const rank = (s: AlertSeverity | null) => (s ? ALERT_SEVERITIES.indexOf(s) : -1)
+  const max = alertSeverity(e.MaxSeverity) ?? alerts.reduce<AlertSeverity | null>((m, a) => (rank(a.severity) > rank(m) ? a.severity : m), null)
+  return alerts.length || max ? { alerts, max } : null
+}
+
 const ENRICHMENT_KNOWN = new Set(["ASN", "ASOrg", "ReverseDNS", "Reputation"])
 
 /** What is known about an event's source IP, or null when the event has no enrichment. */
@@ -138,11 +170,13 @@ export const enrichmentSummary = (e: Enrichment) =>
     .filter(Boolean)
     .join(" · ")
 
-/** Text of both fields for the global search, including the ASN as "AS64500". */
+/** Text of these fields for the global search, including the ASN as "AS64500". */
 export function annotationText(e: GideonEvent): string[] {
   const out: string[] = []
   const a = analysisOf(e)
   if (a) out.push(a.summary, a.intent, a.risk, ...a.techniques, ...a.iocs, ...a.payloads.flatMap((p) => [p.excerpt, p.explanation]), ...a.other.map(([, v]) => v))
+  out.push(...staticText(e))
+  for (const x of alertsOf(e)?.alerts ?? []) out.push(x.rule, x.title)
   const n = enrichmentOf(e)
   if (n) out.push(n.asn, n.asOrg, ...n.reverseDns, ...n.reputation.flatMap((r) => [r.source, ...r.categories]), ...n.other.map(([, v]) => v))
   return out.filter(Boolean)
