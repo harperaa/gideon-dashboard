@@ -2,7 +2,7 @@
 // rate limit for all of them, and the answers for failures.
 import { NextResponse } from "next/server"
 import { ASK_ERRORS, type AskErrorCode, type AskFailure } from "@/lib/analyst"
-import { analystConfig, clientLimiter, readBounded } from "./analyst"
+import { analystConfig, clientLimiter, clientOf, readBounded } from "./analyst"
 import { guardOrigin } from "./guard"
 import { st } from "./lang"
 
@@ -33,8 +33,7 @@ export async function admitAsk(req: Request): Promise<string | NextResponse> {
   const refused = guardOrigin(req)
   if (refused) return refused
   if (analystConfig() === null) return askFailure("off")
-  const client = req.headers.get("x-forwarded-for")?.split(",")[0].trim().slice(0, 64) || "direct"
-  const wait = allow(client)
+  const wait = allow(clientOf(req))
   if (wait) return askFailure("rate_limited", wait)
   const text = await readBounded(req.body, MAX_BODY_BYTES).catch(() => "")
   return text ?? askFailure("too_large")

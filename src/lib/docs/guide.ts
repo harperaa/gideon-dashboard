@@ -106,9 +106,11 @@ export const HOWTOS: readonly HowTo[] = [
       { text: ["检查「已截断」。被截断的文件并不完整，所以它的哈希与真正的样本不匹配，查询不到结果也说明不了什么。", "Check “Truncated”. A truncated file isn't complete, so its hash doesn't match the real sample, and finding nothing for it means nothing."] },
       { text: ["把 MIME 类型与文件名比较。名为 photo.jpg 的程序是在伪装。", "Compare the MIME type with the name. A program called photo.jpg is in disguise."] },
       { text: ["如果文件完整，在你信任的威胁情报服务中查询 SHA256。只查询哈希，不要上传文件：上传会让其他人看到它。", "If the file is complete, look up its SHA256 in a threat intelligence service you trust. Look up the hash and don't upload the file: others could see it."] },
-      { text: ["在静态分析中，先看熵和加壳。熵接近 8 的程序隐藏了内容，这时字符串少并不代表无害。", "In the static analysis, start with entropy and packing. A program with entropy near 8 hides its content, so few strings doesn't mean harmless."] },
-      { text: ["然后阅读字符串和 IOC：地址、路径、命令。在你真实系统的日志中搜索这些地址。", "Then read the strings and IOCs: addresses, paths, commands. Search your real systems' logs for the addresses."] },
-      { text: ["最后看风险评分。用它来排序文件，不要当作证明。分析工具更新后，可以重新分析。", "Look at the risk score last. Use it to sort files, not as proof. After the analyser was updated, re-run the analysis."] },
+      { text: ["在静态分析中，先看文件格式和熵。熵接近 8 的程序很可能加了壳，隐藏了内容，这时字符串少并不代表无害。", "In the static analysis, start with the file type and the entropy. A program with entropy near 8 is probably packed and hides its content, so few strings doesn't mean harmless."] },
+      { text: ["看匹配的规则，再展开提取的字符串核实。规则只说明文件像什么。", "Look at the matched rules, then open the extracted strings to check them. A rule only says what the file resembles."] },
+      { text: ["阅读指标：网址、域名、钱包地址。它们经过改写，无法点击。还原后，在你真实系统的日志中搜索。", "Read the indicators: URLs, domains, wallets. They are rewritten so that nobody clicks them. Undo that, then search your real systems' logs for them."] },
+      { text: ["最后看风险评分及其评分因素：它是各项分值之和，最高 100。用它来排序文件，不要当作证明。", "Look at the risk score and its factors last: it is the sum of their points, at most 100. Use it to sort files, not as proof."] },
+      { text: ["添加规则或更新 gideon 后，可以使用「重新分析」。它需要配置分析员，并且可能产生一次模型请求的费用；模型得到的是静态报告，不是文件。", "After you added rules or updated gideon, use “Re-run analysis”. It needs the analyst to be set up and can cost a model request. The model gets the static report, not the file."] },
     ],
   },
   {
@@ -121,7 +123,7 @@ export const HOWTOS: readonly HowTo[] = [
       { text: ["选择静态分析无法解释的文件：加壳、熵高、字符串少，但来自执行了命令的会话。", "Pick files that static analysis can't explain: packed, high entropy, few strings, but from a session where commands were run."] },
       { text: ["优先选择新的：只出现过一次，或由使用过诱饵令牌的来源留下。", "Prefer the unusual: seen only once, or left by a source that also used a canary."] },
       { text: ["可读的脚本通常不需要引爆。直接阅读它更快，也没有风险。", "A readable script rarely needs it. Reading it is faster and carries no risk."] },
-      { text: ["之后阅读报告中的告警和最高严重级别。什么都没发生不代表安全：有些程序会察觉沙箱，或等待网络。", "Afterwards read the alerts and the highest severity in the report. Nothing happening doesn't mean safe: some programs notice a sandbox, or wait for a network."], link: ANALYST_LINK },
+      { text: ["之后打开沙箱运行的事件，阅读沙箱告警和最高严重程度。什么都没发生不代表安全：有些程序会察觉沙箱，或等待网络。", "Afterwards open the event of the sandbox run and read its sandbox alerts and highest severity. Nothing happening doesn't mean safe: some programs notice a sandbox, or wait for a network."], link: EVENTS_LINK },
     ],
   },
 ]
