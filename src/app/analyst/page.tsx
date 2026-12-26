@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { RiskBadge, StaticScore } from "@/components/analysis"
 import { ShortHash } from "@/components/artifacts"
+import { AttackChips } from "@/components/attack"
 import { AskAnalyst } from "@/components/drill/ask-analyst"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { PageHeader } from "@/components/page-header"
@@ -14,7 +15,7 @@ import { SortHeader } from "@/components/sortable"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { analysisOf } from "@/lib/analysis"
 import { ANALYSIS_DEFAULT_SORT, ANALYSIS_KINDS, ANALYSIS_SORT_TYPES, analysisKind, analysisSubject, type AnalysisSortKey } from "@/lib/analysis-list"
@@ -40,7 +41,7 @@ const RANGES = [
   { value: "all", label: "全部" },
 ]
 const KINDS = [{ value: "", label: "全部" }, ...Object.entries(ANALYSIS_KINDS).map(([value, k]) => ({ value, label: k.label as string }))]
-const COLUMNS = 7
+const COLUMNS = 8
 const PAGE_SIZE = 50
 
 /**
@@ -116,6 +117,7 @@ function AnalystView() {
                   {head("score", "静态评分", "hidden w-32 sm:table-cell")}
                   {head("summary", "摘要")}
                   {head("intent", "意图", "hidden lg:table-cell")}
+                  <TableHead className="hidden lg:table-cell">{t("ATT&CK 技术")}</TableHead>
                   {head("source", "来源", "hidden w-40 md:table-cell")}
                 </TableRow>
               </TableHeader>
@@ -160,6 +162,7 @@ function AnalystView() {
                           <Printable text={a?.intent || "–"} />
                         </span>
                       </TableCell>
+                      <TableCell className="hidden min-w-32 whitespace-normal lg:table-cell">{a && a.techniques.length > 0 ? <AttackChips ids={a.techniques} max={2} /> : "–"}</TableCell>
                       <TableCell className="hidden font-mono text-xs md:table-cell">
                         {ip ? (
                           <button

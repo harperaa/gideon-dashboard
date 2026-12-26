@@ -1,6 +1,7 @@
 "use client"
 
 import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
+import { AttackChips, AttackText } from "@/components/attack"
 import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
@@ -11,7 +12,8 @@ import { cn } from "cn"
 
 // Analyst output and IP enrichment. All of it was written by a model that read attacker
 // input, or comes from systems an attacker controls (reverse DNS), so it is rendered as
-// escaped text only: no links, not even for technique IDs or indicators.
+// escaped text only: no links are made from it, not even for indicators. Technique IDs that
+// are in the bundled ATT&CK data get a tooltip, whose link comes from that data (AttackLabel).
 
 /** Risk always carries an icon and a label, never colour alone. */
 export function RiskBadge({ risk }: { risk: string }) {
@@ -82,18 +84,18 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
       </div>
       {a.summary && (
         <p className="text-sm break-words whitespace-pre-wrap">
-          <Printable text={a.summary} multiline />
+          <AttackText text={a.summary} multiline />
         </p>
       )}
       <dl className="space-y-3">
         {a.intent && (
           <Field name={t("意图")}>
-            <Printable text={a.intent} multiline />
+            <AttackText text={a.intent} multiline />
           </Field>
         )}
         {a.techniques.length > 0 && (
           <Field name={t("ATT&CK 技术")}>
-            <Chips values={a.techniques} />
+            <AttackChips ids={a.techniques} />
           </Field>
         )}
         {a.iocs.length > 0 && (
@@ -118,7 +120,7 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
                   )}
                   {p.explanation && (
                     <p className="text-xs">
-                      <Printable text={p.explanation} multiline />
+                      <AttackText text={p.explanation} multiline />
                     </p>
                   )}
                 </li>

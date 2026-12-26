@@ -35,6 +35,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Sessions**: what each source IP did, from first connection to file upload.
 - **Artifacts**: captured files with static analysis and a risk score.
 - **Analyst**: gideon's AI verdicts on sessions, files and sandbox runs, and a box for questions.
+- **ATT&CK and ATLAS**: filter sessions by tactic and technique, and see what any technique number means where it appears.
 - **Alerts**: rules on the server that notify your chat or webhook.
 - **Canaries**: fake secrets that tell you when someone uses them.
 - **Live events**: new events as they happen, with optional voice alerts.
@@ -294,6 +295,10 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - An SSH or Telnet login is linked to the shell session that followed it within a minute, from the same IP on the same service ("Login → shell"). The two stay separate sessions.
   - IPs that used the same client or credentials are listed as a hint, never merged.
   - It covers the events kept in memory, and needs the log-file source; with Loki the page only says so.
+  - The bar at the top filters by ATT&CK and ATLAS tactic and technique, with the number of sessions for each. The techniques come from gideon's analyses of a session and of the files captured in it, so sessions without an analysis are left out, and the bar says how many have one. Several tactics (or techniques) mean any of them; a tactic and a technique mean both. A parent technique includes its sub-techniques. The choice is in the URL (`?tactic=TA0002&technique=T1105,T1059.004`), so it can be shared.
+- **ATT&CK and ATLAS labels**: point at a technique number anywhere in the dashboard, focus it with the keyboard or tap it for its name, tactics, a short description and a link to its page on MITRE's site.
+  - The data is part of the dashboard: MITRE ATT&CK Enterprise v20.2 and MITRE ATLAS v2026.12. Neither the server nor the browser contacts MITRE, unless you open that link.
+  - A number that isn't in those versions stays plain text and says so. A model picked it, so it can be wrong, or MITRE may have retired it: the T1562 techniques, for example, were revoked and replaced.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
@@ -680,7 +685,16 @@ UI strings are written in Chinese and wrapped in `t()`; the Chinese text is the 
 
 Without `GIDEON_DIR`, the dashboard uses `./gideon` in the project directory, which is git-ignored. Copy `configurations/` from the gideon repo into it for local testing.
 
+`node scripts/build-attack-data.mjs` writes the ATT&CK and ATLAS data in `src/lib/attack/` from MITRE's official releases. The versions and the checksum of every download are pinned at the top of the script; change them there to update. It is the only thing that contacts MITRE's repositories, and the build doesn't run it.
+
 </details>
+
+## Third-party data
+
+- **MITRE ATT&CK®** Enterprise v20.2, shortened: © 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation. See the [terms of use](src/lib/attack/LICENSE-ATTACK.txt).
+- **MITRE ATLAS™** v2026.12, shortened: © The MITRE Corporation, under the Apache License, Version 2.0. See the [notice](src/lib/attack/LICENSE-ATLAS.txt) and the [licence](src/lib/attack/LICENSE-APACHE-2.0.txt).
+
+ATT&CK and ATLAS are trademarks of The MITRE Corporation. MITRE doesn't endorse this project and isn't affiliated with it.
 
 ## Chinese UI
 

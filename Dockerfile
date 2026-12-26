@@ -18,6 +18,8 @@ COPY --from=build /app/public ./public
 COPY --from=build /app/scripts/purge-own-data.mjs ./scripts/
 COPY --from=build /app/src/lib/purge ./src/lib/purge
 COPY --from=build /app/scripts/serve.mjs ./scripts/
+# The terms of the bundled MITRE data go with it.
+COPY --from=build /app/src/lib/attack/LICENSE-*.txt ./licenses/
 # The dashboard listens on 127.0.0.1 unless told otherwise. In a container that is the
 # container itself, and a published port would reach nothing. So the image opts in to the
 # container's interfaces; who can reach it is decided by the published address, which must

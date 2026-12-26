@@ -1,4 +1,5 @@
 // Answers of /api/threads/*, and the query parameters they share with the Sessions page.
+import { isTacticId, isTechniqueId, parseIds } from "@/lib/attack/ids"
 import { normalizeQuery } from "@/lib/search"
 import { parseSort, type Sort, type SortType } from "@/lib/sort"
 import type { GeoInfo, GideonEvent } from "@/lib/types"
@@ -17,6 +18,8 @@ export interface AttackerRow extends Totals {
   score: number
   /** The first few services by name; `services` has the count. */
   serviceList: ServiceRef[]
+  /** Technique IDs from the analyses of these sessions, in most sessions first (see MAX_ROW_TECHNIQUES). */
+  techniques: string[]
 }
 
 export interface SessionRow extends Totals {
@@ -28,6 +31,30 @@ export interface SessionRow extends Totals {
   service: ServiceRef
   user: string
   score: number
+  techniques: string[]
+}
+
+/** Technique IDs sent per row. */
+export const MAX_ROW_TECHNIQUES = 50
+
+export interface FacetItem {
+  id: string
+  /** From the bundled data; "" when the ID is not in it. */
+  name: string
+  /** The sessions choosing it would leave. */
+  count: number
+}
+
+/** Answer of /api/threads/techniques: what the ATT&CK filter offers. */
+export interface TechniqueFacets {
+  source: "log" | "demo"
+  /** Sessions the other filters select, and how many of them have an analysis. */
+  sessions: number
+  analysed: number
+  /** In matrix order. */
+  tactics: FacetItem[]
+  /** Most sessions first. */
+  techniques: FacetItem[]
 }
 
 /** With Loki there is no thread index. */
@@ -162,6 +189,10 @@ export interface ThreadFilter {
   stage?: Stage
   upload: boolean
   canary: boolean
+  /** Sessions whose analysis names a technique of any of these tactics (IDs). */
+  tactics?: string[]
+  /** … and any of these techniques, or a sub-technique of one. */
+  techniques?: string[]
   q?: string
 }
 
@@ -185,6 +216,8 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
     stage: isStage(stage) && ATTACK_STAGES.includes(stage) ? stage : undefined,
     upload: sp.get("upload") === "1",
     canary: sp.get("canary") === "1",
+    tactics: parseIds(sp.get("tactic"), isTacticId),
+    techniques: parseIds(sp.get("technique"), isTechniqueId),
     q: normalizeQuery(sp.get("q")) || undefined,
   }
 }
@@ -195,6 +228,8 @@ export function threadParams(f: ThreadFilter): URLSearchParams {
   for (const k of ["from", "to", "ip", "protocol", "service", "stage", "q"] as const) if (f[k]) sp.set(k, String(f[k]))
   if (f.upload) sp.set("upload", "1")
   if (f.canary) sp.set("canary", "1")
+  if (f.tactics?.length) sp.set("tactic", f.tactics.join(","))
+  if (f.techniques?.length) sp.set("technique", f.techniques.join(","))
   return sp
 }
 
