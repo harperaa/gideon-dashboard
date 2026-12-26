@@ -260,6 +260,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 ## 安全
 
+部署前请阅读[安全部署指南](docs/SECURITY-DEPLOYMENT.md)（英文）：仅限私有网络访问、密钥管理、容器加固和上线前检查清单。
+
 - 仪表盘能改写蜜罐配置和 LLM API Key，因此没有登录就不提供服务。**`DASHBOARD_USER` 和 `DASHBOARD_PASSWORD` 未同时设置时，除静态构建资源外的所有请求都返回 503**，服务启动时也会在日志中给出警告。
 - 只在受信网络或带 HTTPS 的反向代理后面暴露。`deploy/docker-compose.yml` 只在 `127.0.0.1` 上发布端口，请在前面放置专用网络代理。
 - `DASHBOARD_ALLOW_NO_AUTH=1` 允许不登录访问，仅用于本地开发：只在 `next dev` 下且未设置登录时生效。生产构建会忽略它，并在日志中给出警告。

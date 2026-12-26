@@ -350,6 +350,8 @@ If the channel has a secret, each request carries an `X-Gideon-Signature: sha256
 
 ## Security
 
+Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you deploy: private network access, secrets, container hardening and a checklist. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 - The dashboard can rewrite honeypot configs and the LLM API key, so it is never served without a login. **Until both `DASHBOARD_USER` and `DASHBOARD_PASSWORD` are set, every request except static build assets gets a 503**, and the server logs a warning when it starts.
 - Expose it only on a trusted network or behind a reverse proxy with HTTPS. `deploy/docker-compose.yml` publishes the port on `127.0.0.1` only; put a private-network proxy in front.
 - `DASHBOARD_ALLOW_NO_AUTH=1` opens the dashboard without a login, for local development only. It works only under `next dev` and only while no login is set. A production build ignores it and logs a warning.
