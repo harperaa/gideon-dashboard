@@ -1,6 +1,7 @@
 import type { LiveEvent } from "@/lib/live"
 import { loadGeo } from "../geo"
 import { annotateKinds, llmServiceDescriptions } from "../kinds"
+import { onStop } from "../shutdown"
 import { LiveUpstream } from "./upstream"
 
 export { liveConfig } from "./upstream"
@@ -17,5 +18,9 @@ const g = globalThis as unknown as { __liveUpstream?: LiveUpstream }
 
 /** The process-wide upstream connection (one per dashboard process, shared by every browser). */
 export function liveUpstream(): LiveUpstream {
-  return (g.__liveUpstream ??= new LiveUpstream({ prepare: prepareLiveEvent }))
+  if (!g.__liveUpstream) {
+    const upstream = (g.__liveUpstream = new LiveUpstream({ prepare: prepareLiveEvent }))
+    onStop(() => upstream.stop())
+  }
+  return g.__liveUpstream
 }

@@ -523,6 +523,8 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
 
 用 `docker compose up -d --build dashboard` 启动。
 
+`docker stop` 通常只需一两秒：实时事件连接会被关闭，浏览器会自动重连。正在进行的保存或清除会先完成，最多等待 8 秒，因此 Docker 默认的 10 秒停止宽限期已经足够。
+
 [`deploy/`](deploy) 里有一份更完整的配置：
 
 - `docker-compose.yml`：

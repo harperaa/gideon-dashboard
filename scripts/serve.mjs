@@ -23,7 +23,20 @@ if (rest.some((a) => /^(-H|--hostname(=|$))/.test(a))) {
 const host = process.env.DASHBOARD_HOST?.trim() || "127.0.0.1"
 process.env.DASHBOARD_HOST = host // for the warning in src/lib/server/login.ts
 
-// In this process, so that signals (docker stop) reach Next.js directly.
+// src/lib/server/shutdown.ts ends the server. Until that is loaded there is nothing to finish.
+// The handlers are needed from the start: as PID 1, a process without one ignores the signal.
+if (mode === "start") {
+  process.env.NEXT_MANUAL_SIG_HANDLE = "true"
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      const stop = globalThis[Symbol.for("gideon-dashboard.stop")]
+      if (stop) stop(signal)
+      else process.exit(0)
+    })
+  }
+}
+
+// In this process, so that signals (docker stop) reach it directly.
 const require = createRequire(import.meta.url)
 const next = require.resolve("next/dist/bin/next")
 process.argv = [process.execPath, next, mode, "-H", host, ...rest]

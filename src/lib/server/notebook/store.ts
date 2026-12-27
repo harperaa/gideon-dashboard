@@ -10,6 +10,7 @@ import {
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
 import { resolveText, resolveTree } from "../always-mask"
+import { writing } from "../shutdown"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
 const DAMAGED = /^ir-notebook\.damaged-[\w-]+\.json$/
@@ -139,7 +140,7 @@ async function replaceFile(name: string, text: string) {
 // separately: two changes at once must not lose one.
 const g = globalThis as unknown as { __notebookQueue?: Promise<unknown> }
 function queued<T>(work: () => Promise<T>): Promise<T> {
-  const run = (g.__notebookQueue ?? Promise.resolve()).then(work)
+  const run = writing(() => (g.__notebookQueue ?? Promise.resolve()).then(work))
   g.__notebookQueue = run.catch(() => {})
   return run
 }

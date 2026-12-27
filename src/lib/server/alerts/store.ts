@@ -3,6 +3,7 @@ import path from "node:path"
 import { newId, type AlertRule, type AlertsConfig, type Channel, type HistoryEntry } from "@/lib/alerts/types"
 import { atomicWrite } from "../config"
 import { st } from "@/lib/server/lang"
+import { writing } from "@/lib/server/shutdown"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const CONFIG_FILE = path.join(/*turbopackIgnore: true*/ DIR, "alerts.json")
@@ -83,21 +84,25 @@ export function readHistory(): Promise<HistoryEntry[]> {
  * so a purge cannot race a rule firing. Returns whatever `fn` reports.
  */
 export function rewriteHistory<R>(fn: (list: HistoryEntry[]) => { list: HistoryEntry[] | null; result: R }): Promise<R> {
-  const run = historyLock.then(async () => {
-    const { list, result } = fn(await readHistory())
-    if (list) await atomicWrite(HISTORY_FILE, JSON.stringify(list))
-    return result
-  })
+  const run = writing(() =>
+    historyLock.then(async () => {
+      const { list, result } = fn(await readHistory())
+      if (list) await atomicWrite(HISTORY_FILE, JSON.stringify(list))
+      return result
+    }),
+  )
   historyLock = run.catch(() => {})
   return run
 }
 
 export function appendHistory(entry: HistoryEntry) {
-  const run = historyLock.then(async () => {
-    const list = await readHistory()
-    list.unshift(entry)
-    await atomicWrite(HISTORY_FILE, JSON.stringify(list.slice(0, HISTORY_MAX)))
-  })
+  const run = writing(() =>
+    historyLock.then(async () => {
+      const list = await readHistory()
+      list.unshift(entry)
+      await atomicWrite(HISTORY_FILE, JSON.stringify(list.slice(0, HISTORY_MAX)))
+    }),
+  )
   historyLock = run.catch(() => {})
   return run
 }

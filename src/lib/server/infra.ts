@@ -24,6 +24,7 @@ import { PERSONAS } from "@/lib/personas"
 import { atomicWrite, listServicesRedacted, parseDisk, readCoreRedacted } from "./config"
 import { st } from "./lang"
 import { GIDEON_ROOT } from "./paths"
+import { writing } from "./shutdown"
 
 // Specs in gideon's specs/ directory, for the operator to build with `gideon infra
 // build`. Nothing here runs gideon, or touches its services or core configuration.
@@ -168,7 +169,7 @@ export async function saveSpec(input: Record<string, unknown>): Promise<{ file: 
   // The rename replaces the name itself, and "wx" fails on anything that appeared since.
   if (existing) await atomicWrite(target, yaml)
   else {
-    await fs.writeFile(target, yaml, { flag: "wx" }).catch((e) => {
+    await writing(() => fs.writeFile(target, yaml, { flag: "wx" })).catch((e) => {
       throw code(e) === "EEXIST" ? new SpecExists(file) : e
     })
   }

@@ -4,6 +4,8 @@ export async function register() {
     // First: Next.js handles no request until register() is done.
     const { installBodyGate } = await import("./lib/server/body-gate")
     installBodyGate()
+    const { installShutdown } = await import("./lib/server/shutdown")
+    installShutdown()
     const { loginWarnings } = await import("./lib/server/login")
     for (const w of loginWarnings()) console.warn(`[login] ${w}`)
 
