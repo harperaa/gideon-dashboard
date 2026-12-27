@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeftIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react"
 import { CopyButton } from "@/components/artifacts"
+import { AttackText } from "@/components/attack"
 import { CodeBlock } from "@/components/drill/parts"
 import { useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
@@ -281,7 +282,7 @@ function AnswerView({ answer: a, item }: { answer: Answer; item?: Item }) {
       {item ? <ItemLink item={item} /> : <span className="font-mono text-xs break-all text-muted-foreground"><Printable text={a.key} /></span>}
       {a.answer ? (
         <>
-          <p className="text-sm break-words whitespace-pre-wrap"><Printable text={a.answer} multiline /></p>
+          <p className="text-sm break-words whitespace-pre-wrap"><AttackText text={a.answer} multiline /></p>
           {a.clipped && <p className="text-xs text-muted-foreground">{t("回答过长，仅显示开头部分")}</p>}
           <p className="font-mono text-[11px] text-muted-foreground"><Printable text={[a.provider, a.model].filter(Boolean).join(" / ")} /></p>
         </>

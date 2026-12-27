@@ -3,10 +3,13 @@
 import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
 import { AttackChips, AttackText } from "@/components/attack"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { topScore, type alertsOf, type Analysis, type Enrichment } from "@/lib/analysis"
 import { dateTime } from "@/lib/format"
+import { guessType, valueItem } from "@/lib/notebook/items"
+import type { ItemType } from "@/lib/notebook/types"
 import { riskLevel, type RiskLevel } from "@/lib/static-analysis"
 import { cn } from "cn"
 
@@ -47,14 +50,19 @@ export function Field({ name, children }: { name: string; children: React.ReactN
   )
 }
 
-export function Chips({ values }: { values: string[] }) {
+/** `typeOf`: which kind of indicator a value is, for a "+" beside those that are one. */
+export function Chips({ values, typeOf }: { values: string[]; typeOf?: (value: string) => ItemType | null }) {
   return (
     <ul className="flex flex-wrap gap-1">
-      {values.map((v, i) => (
-        <li key={i} className="rounded-md border bg-muted/30 px-1.5 py-0.5 font-mono text-xs break-all">
-          <Printable text={v} />
-        </li>
-      ))}
+      {values.map((v, i) => {
+        const type = typeOf?.(v)
+        return (
+          <li key={i} className="rounded-md border bg-muted/30 px-1.5 py-0.5 font-mono text-xs break-all">
+            <Printable text={v} />
+            {type && <AddToInvestigation item={valueItem(type, v)} className="ml-0.5" />}
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -100,7 +108,7 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
         )}
         {a.iocs.length > 0 && (
           <Field name={t("威胁指标")}>
-            <Chips values={a.iocs} />
+            <Chips values={a.iocs} typeOf={guessType} />
           </Field>
         )}
         {a.payloads.length > 0 && (
@@ -234,7 +242,7 @@ export function EnrichmentView({ enrichment: e, className }: { enrichment: Enric
       )}
       {e.reverseDns.length > 0 && (
         <Field name={t("反向 DNS")}>
-          <Chips values={e.reverseDns} />
+          <Chips values={e.reverseDns} typeOf={() => "domain"} />
         </Field>
       )}
       {e.reputation.length > 0 && (

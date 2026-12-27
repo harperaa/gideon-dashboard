@@ -8,6 +8,8 @@ import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { AttackChips } from "@/components/attack"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { Printable } from "@/components/printable"
 import { SimpleSelect } from "@/components/simple-select"
 import { Button } from "@/components/ui/button"
@@ -17,6 +19,7 @@ import { artifactOf, artifactUrls, readArtifact } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
 import { useApi } from "@/lib/fetcher"
 import { dateTime } from "@/lib/format"
+import { eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import { isStage, RULES, STAGE_LABELS, STAGES, type Stage } from "@/lib/threads/stages"
 import { isOff, threadHref, threadParams, type LoginLink, type SharedValue, type Step, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
@@ -68,9 +71,12 @@ export function Steps({ filter }: { filter: ThreadFilter }) {
                 </TableCell>
                 <TableCell className="hidden max-w-48 truncate text-xs text-muted-foreground md:table-cell"><Printable text={e.Description || kindOf(e)} /></TableCell>
                 <TableCell className="max-w-0 min-w-48">
-                  <button type="button" className="block w-full truncate text-left font-mono text-xs hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openEvent(e) }}>
-                    <Printable text={eventSummary(e)} />
-                  </button>
+                  <span className="flex items-center gap-2">
+                    <button type="button" className="block min-w-0 flex-1 truncate text-left font-mono text-xs hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openEvent(e) }}>
+                      <Printable text={eventSummary(e)} />
+                    </button>
+                    <ItemActions item={eventItem(e)} />
+                  </span>
                 </TableCell>
                 <TableCell>
                   <span className="flex flex-wrap gap-1">
@@ -116,6 +122,7 @@ export function Findings({ filter }: { filter: ThreadFilter }) {
             <ArtifactCard
               key={sha256}
               artifact={artifactOf(event)!}
+              event={event}
               compact
               header={
                 <Link href={artifactsHref(sha256)} className="inline-flex items-center gap-0.5 font-medium hover:underline">
@@ -144,9 +151,10 @@ function Verdict({ event }: { event: GideonEvent }) {
   if (!a) return null
   const file = readArtifact(event.Artifact)
   return (
-    <div className="space-y-2 rounded-lg border bg-muted/30 px-3 py-2 hover:border-ring">
+    <div className="relative space-y-2 rounded-lg border bg-muted/30 px-3 py-2 hover:border-ring">
+      <ItemActions item={eventItem(event)} className="absolute top-2 right-2" />
       <button type="button" onClick={() => drill.openEvent(event)} className="block w-full space-y-1 text-left">
-        <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span className="flex flex-wrap items-center gap-2 pr-14 text-xs text-muted-foreground">
           <RiskBadge risk={a.risk} />
           <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
         </span>
@@ -159,27 +167,30 @@ function Verdict({ event }: { event: GideonEvent }) {
 }
 
 /** Logins and the shell session each one led to; both open on their own. */
-export function LoginLinks({ links, more }: { links: LoginLink[]; more: number }) {
+export function LoginLinks({ ip, links, more }: { ip: string; links: LoginLink[]; more: number }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
   const dt = useMemo(() => dateTime(locale), [locale])
-  const open = (label: string, stage: Stage, { id, at }: { id: string; at: number }) => (
-    <Button size="sm" variant="outline" onClick={() => drill.openSession(id)}>
-      <StageIcon stage={stage} /> {label} <span className="tabular-nums text-muted-foreground">{dt.format(at)}</span>
-    </Button>
+  const open = (label: string, stage: Stage, { id, at }: { id: string; at: number }, { service, user }: LoginLink) => (
+    <span className="inline-flex items-center gap-1">
+      <Button size="sm" variant="outline" onClick={() => drill.openSession(id)}>
+        <StageIcon stage={stage} /> {label} <span className="tabular-nums text-muted-foreground">{dt.format(at)}</span>
+      </Button>
+      <ItemActions item={sessionItem({ id, ip, user, protocol: service.kind, service: service.name, start: at })} />
+    </span>
   )
   return (
     <>
       <p className="text-xs text-muted-foreground">{t("同一 IP 在同一服务上登录后一分钟内开始的 shell 会话。按时间关联，两个会话不会合并。")}</p>
       <ul className="max-h-80 divide-y overflow-y-auto">
-        {links.map(({ service, user, login, shell }) => (
-          <li key={`${login.id} ${shell.id}`} data-slot="login-link" className="flex flex-wrap items-center gap-2 py-2 text-xs">
-            {open(t("登录"), "credentials", login)}
+        {links.map((link) => (
+          <li key={`${link.login.id} ${link.shell.id}`} data-slot="login-link" className="flex flex-wrap items-center gap-2 py-2 text-xs">
+            {open(t("登录"), "credentials", link.login, link)}
             <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
-            {open("shell", "execute", shell)}
-            <ServiceName service={service} />
-            {user && <span className="font-mono break-all"><Printable text={user} /></span>}
+            {open("shell", "execute", link.shell, link)}
+            <ServiceName service={link.service} />
+            {link.user && <span className="font-mono break-all"><Printable text={link.user} /></span>}
           </li>
         ))}
       </ul>
@@ -203,10 +214,19 @@ export function Shared({ ip }: { ip: string }) {
         {data.items.map((s, i) => (
           <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-xs">
             <span className="w-24 shrink-0 text-muted-foreground">{t(SHARED_LABELS[s.kind])}</span>
-            <span className="min-w-0 flex-1 basis-64 font-mono break-all"><Printable text={s.value} /></span>
+            <span className="min-w-0 flex-1 basis-64 font-mono break-all">
+              <Printable text={s.value} />
+              {/* A credential is joined to one text here, so the pair can't be told apart. */}
+              {s.kind !== "credential" && <AddToInvestigation item={valueItem("client", s.value, { ip })} className="ml-1" />}
+            </span>
             <span className="text-muted-foreground">{t("{n} 个其他 IP", { n: s.ips })}</span>
             <span className="flex flex-wrap gap-x-2 font-mono">
-              {s.sample.map((other) => <Link key={other} href={threadHref(other)} className="hover:text-chart-1 hover:underline"><Printable text={other} /></Link>)}
+              {s.sample.map((other) => (
+                <span key={other} className="inline-flex items-center">
+                  <Link href={threadHref(other)} className="hover:text-chart-1 hover:underline"><Printable text={other} /></Link>
+                  <AddToInvestigation item={valueItem("ip", other)} />
+                </span>
+              ))}
               {s.ips > s.sample.length && "…"}
             </span>
           </li>

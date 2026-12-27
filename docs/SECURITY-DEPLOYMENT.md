@@ -139,7 +139,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
 
-**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700.
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too.
 
 **Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
 
@@ -187,7 +187,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | `GIDEON_ENV_FILE` | Read. Written when an LLM API key is saved or removed |
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
 | `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge |
-| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, purge audit log |
+| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log |
 
 **Raw samples:**
 

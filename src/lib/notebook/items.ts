@@ -6,7 +6,7 @@ import { eventsHref } from "@/lib/filters"
 import { kindOf } from "@/lib/protocols"
 import { threadHref, threadSearchHref } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
-import { credentialValue, eventValue, parseCredential, parseEventValue, type Item, type ItemInput, type ItemType, type Snapshot } from "./types"
+import { credentialValue, eventValue, normalizeValue, parseCredential, parseEventValue, type Item, type ItemInput, type ItemType, type Snapshot } from "./types"
 
 /** Where and when a value was seen. */
 export const seenIn = (e: GideonEvent): Snapshot => ({ time: e.DateTime, ip: e.SourceIp, protocol: kindOf(e), service: e.Description })
@@ -35,6 +35,17 @@ export const sessionItem = (s: SessionLike): ItemInput => ({
 export const valueItem = (type: ItemType, value: string, snapshot?: Snapshot): ItemInput => ({ type, value, ...(snapshot ? { snapshot } : {}) })
 export const credentialItem = (user: string, password: string, snapshot?: Snapshot) => valueItem("credential", credentialValue(user, password), snapshot)
 
+/** Endings that make a dotted word a file rather than a domain, though some are also top-level domains. */
+const FILE_NAME = /\.(?:apk|arm\d?|bat|bin|cgi|conf|dll|elf|exe|gz|htm|html|jar|js|json|lnk|log|mips|mpsl|php|pl|ps1|py|rar|rb|sh|so|sql|tar|tgz|txt|vbs|x86|xml|zip)$/i
+
+/** The kind of an indicator that came without one, e.g. in an analysis; null when it isn't clear. */
+export function guessType(value: string): ItemType | null {
+  const v = value.trim()
+  for (const type of ["ip", "sha256", "sha1", "md5"] as const) if (normalizeValue(type, v)) return type
+  if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(v)) return "url"
+  return !FILE_NAME.test(v) && normalizeValue("domain", v) ? "domain" : null
+}
+
 /** The dashboard's own page about an item, or null. Values are encoded, never interpreted. A session opens in the drawer instead. */
 export function itemHref({ type, value }: Pick<Item, "type" | "value">): string | null {
   switch (type) {
@@ -60,8 +71,9 @@ export function itemHref({ type, value }: Pick<Item, "type" | "value">): string 
     case "canary":
     case "client":
       return eventsHref({ q: value, range: "all" })
-    case "session":
     case "technique":
+      return `/sessions?${new URLSearchParams({ range: "all", technique: value })}`
+    case "session":
       return null
   }
 }

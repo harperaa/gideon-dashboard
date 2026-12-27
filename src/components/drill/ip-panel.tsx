@@ -6,6 +6,10 @@ import { ArrowUpRightIcon, WaypointsIcon } from "lucide-react"
 import { ArtifactCard } from "@/components/artifacts"
 import { RankList } from "@/components/overview/bar-list"
 import { artifactOf } from "@/lib/artifacts"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
+import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
+import type { ItemType } from "@/lib/notebook/types"
 import { Printable } from "@/components/printable"
 import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
@@ -37,6 +41,7 @@ export function IpPanel({ ip }: { ip: string }) {
   const dt = useMemo(() => dateTime(locale), [locale])
   const day = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }), [locale])
   const href = (p: Record<string, string>) => eventsHref({ ip, ...p, range: "all" })
+  const item = (type: ItemType) => (k: string) => valueItem(type, k, { ip })
 
   if (error) return <p className="p-4 text-sm text-destructive">{t("加载失败：{error}", { error })}</p>
   if (!data)
@@ -58,7 +63,9 @@ export function IpPanel({ ip }: { ip: string }) {
     <div className="divide-y">
       <div className="space-y-3 px-4 py-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="font-mono text-lg font-semibold">{data.ip}</div>
+          <div className="font-mono text-lg font-semibold">
+            {data.ip} <AddToInvestigation item={valueItem("ip", data.ip, data.lastSeen ? { time: data.lastSeen } : undefined)} />
+          </div>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(ip)} onClick={drill.close} />}>
               <WaypointsIcon /> {t("打开攻击者线索")}
@@ -122,19 +129,19 @@ export function IpPanel({ ip }: { ip: string }) {
 
       {data.sessions.length > 0 && (
         <Section title={t("交互会话")}>
-          <SessionsTable sessions={data.sessions} />
+          <SessionsTable ip={data.ip} sessions={data.sessions} />
         </Section>
       )}
 
       {data.credentials.length > 0 && (
         <Section title={t("尝试的凭据")}>
-          <CredentialsTable credentials={data.credentials} href={href} />
+          <CredentialsTable ip={data.ip} credentials={data.credentials} href={href} />
         </Section>
       )}
 
       {data.commands.length > 0 && (
         <Section title={t("执行的命令")}>
-          <RankList items={data.commands} keyLabel={t("命令")} color="var(--chart-2)" hrefFor={(k) => href({ command: k })} onNavigate={drill.close} />
+          <RankList items={data.commands} keyLabel={t("命令")} color="var(--chart-2)" hrefFor={(k) => href({ command: k })} itemFor={item("command")} onNavigate={drill.close} />
         </Section>
       )}
 
@@ -147,6 +154,7 @@ export function IpPanel({ ip }: { ip: string }) {
                 <ArtifactCard
                   key={`${e.ID}-${artifact.sha256}-${i}`}
                   artifact={artifact}
+                  event={e}
                   compact
                   header={
                     <button type="button" onClick={() => drill.openEvent(e)} className="tabular-nums text-muted-foreground hover:text-foreground hover:underline">
@@ -162,13 +170,13 @@ export function IpPanel({ ip }: { ip: string }) {
 
       {data.uris.length > 0 && (
         <Section title={t("请求路径")}>
-          <RankList items={data.uris} keyLabel={t("请求路径")} hrefFor={(k) => href({ uri: k })} onNavigate={drill.close} />
+          <RankList items={data.uris} keyLabel={t("请求路径")} hrefFor={(k) => href({ uri: k })} itemFor={item("path")} onNavigate={drill.close} />
         </Section>
       )}
 
       {(data.userAgents.length > 0 || data.clients.length > 0) && (
         <Section title={t("客户端指纹")}>
-          <RankList items={[...data.userAgents, ...data.clients]} keyLabel={t("客户端指纹")} color="var(--chart-3)" />
+          <RankList items={[...data.userAgents, ...data.clients]} keyLabel={t("客户端指纹")} itemFor={item("client")} color="var(--chart-3)" />
         </Section>
       )}
 
@@ -196,7 +204,7 @@ const SESSION_COLUMNS: SortColumns<IpSession> = {
 /** The API lists sessions newest first. */
 const SESSIONS_DEFAULT: Sort = { key: "start", dir: "desc" }
 
-function SessionsTable({ sessions }: { sessions: IpSession[] }) {
+function SessionsTable({ ip, sessions }: { ip: string; sessions: IpSession[] }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
@@ -223,7 +231,10 @@ function SessionsTable({ sessions }: { sessions: IpSession[] }) {
           {rows.map((s) => (
             <TableRow key={s.id} className="cursor-pointer" onClick={() => drill.openSession(s.id)}>
               <TableCell className={TD}>
-                <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
+                <span className="flex items-center gap-1">
+                  <ReplayIcon turns={s.turns} className="size-3.5 text-muted-foreground" />
+                  <ItemActions item={sessionItem({ ...s, ip })} />
+                </span>
               </TableCell>
               <TableCell className={`${TD} tabular-nums text-muted-foreground`}>
                 <button
@@ -258,7 +269,7 @@ const CREDENTIAL_COLUMNS: SortColumns<CredentialCount> = {
 /** Credentials come most tried first. */
 const CREDENTIALS_DEFAULT: Sort = { key: "count", dir: "desc" }
 
-function CredentialsTable({ credentials, href }: { credentials: CredentialCount[]; href: (p: Record<string, string>) => string }) {
+function CredentialsTable({ ip, credentials, href }: { ip: string; credentials: CredentialCount[]; href: (p: Record<string, string>) => string }) {
   const t = useT()
   const locale = useLocale()
   const drill = useDrill()
@@ -282,7 +293,7 @@ function CredentialsTable({ credentials, href }: { credentials: CredentialCount[
                 </Link>
               </TableCell>
               <TableCell className={`${TD} max-w-0 truncate font-mono`}>{c.password}</TableCell>
-              <TableCell className={`${TD} text-right tabular-nums`}>{c.count.toLocaleString(locale)}</TableCell>
+              <TableCell className={`${TD} text-right tabular-nums`}><AddToInvestigation item={credentialItem(c.user, c.password, { ip })} className="mr-1.5" />{c.count.toLocaleString(locale)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -319,16 +330,19 @@ function RecentTable({ events }: { events: GideonEvent[] }) {
                 {relTime(e.DateTime, locale)}
               </TableCell>
               <TableCell className={`${TD} truncate font-mono`}>
-                <button
-                  type="button"
-                  className="block w-full truncate text-left"
-                  onClick={(ev) => {
-                    ev.stopPropagation()
-                    drill.openEvent(e)
-                  }}
-                >
-                  <Printable text={eventSummary(e)} />
-                </button>
+                <span className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="block min-w-0 flex-1 truncate text-left"
+                    onClick={(ev) => {
+                      ev.stopPropagation()
+                      drill.openEvent(e)
+                    }}
+                  >
+                    <Printable text={eventSummary(e)} />
+                  </button>
+                  <ItemActions item={eventItem(e)} />
+                </span>
               </TableCell>
             </TableRow>
           ))}

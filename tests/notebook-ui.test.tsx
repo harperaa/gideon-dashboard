@@ -56,7 +56,7 @@ afterEach(() => {
 const show = (ui: React.ReactNode) => render(<NotebookProvider><SidebarProvider><DrillProvider>{ui}</DrillProvider></SidebarProvider></NotebookProvider>)
 const IP = { type: "ip", value: "203.0.113.7", snapshot: { time: "2026-01-02T03:04:05Z" } } as const
 const seed = (...titles: string[]) => titles.map((title) => applyOp(nb, { op: "create", title }).id!)
-const plus = () => screen.findByRole("button", { name: "Add IP addresses 203.0.113.7 to an investigation" })
+const plus = () => screen.findByRole("button", { name: "Add 203.0.113.7 to an investigation" })
 const badge = () => document.querySelector("[data-slot=investigation-count]")
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 
@@ -200,7 +200,7 @@ describe("investigation page", () => {
     const id = open()
     applyOp(nb, { op: "addEntry", investigation: id, body: PAYLOADS.join("\n\n"), refs: ["session:s-1"] })
     const items = within(await screen.findByRole("region", { name: "Items" }))
-    expect(items.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["IP addresses (1)", "Session (4)", "Command (1)"])
+    expect(items.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["IP (1)", "Session (4)", "Command (1)"])
     const line = [...screen.getByRole("region", { name: "Timeline" }).querySelectorAll("li button")].map((b) => b.textContent)
     expect(line).toEqual(["203.0.113.7", "session 4", "session 3", "session 2", "session 1"])
     fireEvent.click(items.getByRole("button", { name: "Comments (1)" }))

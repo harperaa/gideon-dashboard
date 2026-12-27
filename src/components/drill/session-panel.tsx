@@ -7,6 +7,9 @@ import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
+import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
@@ -57,6 +60,7 @@ export function SessionPanel({ id }: { id: string }) {
     )
 
   const start = Date.parse(data.start)
+  const seen = { time: data.start, ip: data.ip, protocol: data.protocol, service: data.service }
   const commands = data.events.filter((e) => e.Command).length
   // The events of an inferred session have no common ID to filter by: its IP, service and time instead.
   const events = eventsHref(data.inferred ? { ip: data.ip, service: data.service, from: start, to: Date.parse(data.end) + 1000, range: "all" } : { session: data.id, range: "all" })
@@ -67,11 +71,13 @@ export function SessionPanel({ id }: { id: string }) {
           <ProtocolBadge protocol={data.protocol} />
           <span className="text-sm font-medium">{data.service}</span>
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(data.start))}</span>
+          <ItemActions item={sessionItem(data)} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => drill.openIp(data.ip)}>
             <UserSearchIcon /> <span className="font-mono">{data.ip}</span>
           </Button>
+          <AddToInvestigation item={valueItem("ip", data.ip, seen)} />
           {data.ip && (
             <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(data.ip)} onClick={drill.close} />}>
               <WaypointsIcon /> {t("打开攻击者线索")}
@@ -89,11 +95,11 @@ export function SessionPanel({ id }: { id: string }) {
         <GeoLine geo={data.geo} />
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Fact label={t("用户名")} value={data.user || "—"} mono />
-          <Fact label={t("密码")} value={data.password || "—"} mono />
+          <Fact label={t("密码")} value={<>{data.password || "—"} <AddToInvestigation item={credentialItem(data.user, data.password, seen)} /></>} mono />
           <Fact label={t("执行命令")} value={commands.toLocaleString(locale)} />
           <Fact label={t("时长")} value={duration(Date.parse(data.end) - start)} />
         </div>
-        {data.client && <p className="font-mono text-xs text-muted-foreground">{data.client}</p>}
+        {data.client && <p className="font-mono text-xs text-muted-foreground">{data.client} <AddToInvestigation item={valueItem("client", data.client, seen)} /></p>}
       </div>
 
       <AddedContext session={data.inferred ? undefined : data.id} ip={data.ip} />
@@ -118,7 +124,8 @@ export function SessionPanel({ id }: { id: string }) {
                   <Icon className="size-3 text-muted-foreground" />
                 </span>
                 <button type="button" onClick={() => drill.openEvent(e)} className="block w-full text-left">
-                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+                  {/* Room for the star and "+", which can't be inside the button. */}
+                  <div className="flex min-h-5 items-center gap-2 pr-14 text-[11px] text-muted-foreground tabular-nums">
                     <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
                     <span>{e.Msg}</span>
                   </div>
@@ -149,9 +156,10 @@ export function SessionPanel({ id }: { id: string }) {
                     )
                   )}
                 </button>
+                <ItemActions item={eventItem(e)} className="absolute top-0 right-0" />
                 {/* Outside the button: these have copy buttons and selectable text of their own. */}
-                {artifact && <ArtifactCard artifact={artifact} className="mt-1" />}
-                <ArtifactUrlList urls={artifactUrls(e)} className="mt-1" />
+                {artifact && <ArtifactCard artifact={artifact} event={e} className="mt-1" />}
+                <ArtifactUrlList urls={artifactUrls(e)} event={e} className="mt-1" />
               </li>
             )
           })}

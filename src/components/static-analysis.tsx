@@ -9,6 +9,7 @@ import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import type { Artifact } from "@/lib/artifacts"
 import { dateTime } from "@/lib/format"
+import type { ItemType } from "@/lib/notebook/types"
 import { describeFile, IOC_GROUPS, type Capped, type IocGroup, type StaticAnalysis } from "@/lib/static-analysis"
 
 // What was found inside a file an attacker sent. Escaped text only: no links, not even
@@ -17,6 +18,9 @@ import { describeFile, IOC_GROUPS, type Capped, type IocGroup, type StaticAnalys
 const GROUP_LABELS: Record<IocGroup, string> = {
   urls: "网址", ips: "IP 地址", domains: "相关域名", wallets: "钱包地址", emails: "邮箱地址", keywords: "关键词", other: "其他指标",
 }
+
+/** The groups whose values can go in an investigation. */
+const GROUP_TYPES: Partial<Record<IocGroup, ItemType>> = { urls: "url", ips: "ip", domains: "domain" }
 
 /** `more`: there are others, but gideon didn't count them. */
 function Shown({ list, more = false }: { list: Capped<unknown>; more?: boolean }) {
@@ -146,7 +150,7 @@ export function StaticAnalysisView({ analysis: s, file }: { analysis: StaticAnal
             )}
             {groups.map((g) => (
               <Field key={g} name={t(GROUP_LABELS[g])}>
-                <Chips values={s.iocs[g].items} />
+                <Chips values={s.iocs[g].items} typeOf={() => GROUP_TYPES[g] ?? null} />
                 {s.iocs[g].total > s.iocs[g].items.length && <Shown list={s.iocs[g]} />}
               </Field>
             ))}

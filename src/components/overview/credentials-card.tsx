@@ -3,8 +3,10 @@
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { SortHeader, useSort } from "@/components/sortable"
 import { eventsHref } from "@/lib/filters"
+import { credentialItem } from "@/lib/notebook/items"
 import type { Sort, SortColumns } from "@/lib/sort"
 import type { CredentialCount } from "@/lib/types"
 
@@ -65,7 +67,8 @@ export function CredentialsCard({ items, range }: { items: CredentialCount[]; ra
                   <span role="cell" className="pointer-events-none relative z-10 min-w-0 flex-1 truncate font-mono text-xs">
                     {c.password}
                   </span>
-                  <span role="cell" className="relative z-10 text-xs font-medium tabular-nums">
+                  <span role="cell" className="relative z-10 flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                    <AddToInvestigation item={credentialItem(c.user, c.password)} />
                     {c.count.toLocaleString(locale)}
                   </span>
                 </div>

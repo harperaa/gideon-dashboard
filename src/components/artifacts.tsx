@@ -6,8 +6,12 @@ import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { artifactSize, type Artifact } from "@/lib/artifacts"
+import { seenIn, valueItem } from "@/lib/notebook/items"
+import type { ItemInput } from "@/lib/notebook/types"
 import { printable } from "@/lib/printable"
+import type { GideonEvent } from "@/lib/types"
 import { cn } from "cn"
 
 // Captured files and download URLs. Everything here is attacker-influenced, so it is
@@ -48,7 +52,8 @@ export function ArtifactFlags({ artifact }: { artifact: Artifact }) {
   )
 }
 
-function Row({ name, value, copy }: { name: string; value: string; copy?: boolean }) {
+/** `item`: what the value is in an investigation. */
+function Row({ name, value, copy, item }: { name: string; value: string; copy?: boolean; item?: ItemInput }) {
   return (
     <div className="flex items-start gap-2">
       <dt className="w-20 shrink-0 font-mono text-[11px] leading-6 break-all text-muted-foreground">
@@ -58,12 +63,14 @@ function Row({ name, value, copy }: { name: string; value: string; copy?: boolea
         <Printable text={value} />
       </dd>
       {copy && <CopyButton value={value} name={name} />}
+      {item && <AddToInvestigation item={item} className="h-6" />}
     </div>
   )
 }
 
-/** One captured file: what it is and its hashes (`compact`: only the SHA256). */
-export function ArtifactCard({ artifact: a, compact = false, header, className }: { artifact: Artifact; compact?: boolean; header?: React.ReactNode; className?: string }) {
+/** One captured file: what it is and its hashes (`compact`: only the SHA256). `event`: where it was captured. */
+export function ArtifactCard({ artifact: a, event, compact = false, header, className }: { artifact: Artifact; event?: GideonEvent; compact?: boolean; header?: React.ReactNode; className?: string }) {
+  const seen = event && seenIn(event)
   return (
     <div data-slot="artifact" className={cn("space-y-1 rounded-lg border bg-muted/30 px-3 py-2", className)}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -86,9 +93,9 @@ export function ArtifactCard({ artifact: a, compact = false, header, className }
         <ArtifactFlags artifact={a} />
       </div>
       <dl>
-        {a.sha256 && <Row name="SHA256" value={a.sha256} copy />}
-        {!compact && a.sha1 && <Row name="SHA1" value={a.sha1} copy />}
-        {!compact && a.md5 && <Row name="MD5" value={a.md5} copy />}
+        {a.sha256 && <Row name="SHA256" value={a.sha256} copy item={valueItem("sha256", a.sha256, seen)} />}
+        {!compact && a.sha1 && <Row name="SHA1" value={a.sha1} copy item={valueItem("sha1", a.sha1, seen)} />}
+        {!compact && a.md5 && <Row name="MD5" value={a.md5} copy item={valueItem("md5", a.md5, seen)} />}
         {!compact && a.ssdeep && <Row name="SSDeep" value={a.ssdeep} copy />}
         {!compact && a.other.map(([k, v]) => <Row key={k} name={k} value={v} />)}
       </dl>
@@ -97,25 +104,27 @@ export function ArtifactCard({ artifact: a, compact = false, header, className }
 }
 
 /** SHA256 cut short for a table cell, whole in the tooltip and the copy button. */
-export function ShortHash({ value }: { value: string }) {
+export function ShortHash({ value, event }: { value: string; event?: GideonEvent }) {
   return (
     <span className="inline-flex items-center gap-1">
       <span className="font-mono text-xs" title={printable(value)}>
         <Printable text={value.length > 16 ? `${value.slice(0, 16)}…` : value} />
       </span>
       <CopyButton value={value} name="SHA256" />
+      <AddToInvestigation item={valueItem("sha256", value, event && seenIn(event))} />
     </span>
   )
 }
 
 /** Download URLs found in a command, as plain text that can't be clicked. */
-export function ArtifactUrlList({ urls, className }: { urls: string[]; className?: string }) {
+export function ArtifactUrlList({ urls, event, className }: { urls: string[]; event?: GideonEvent; className?: string }) {
   if (!urls.length) return null
   return (
     <ul data-slot="artifact-urls" className={cn("space-y-1", className)}>
       {urls.map((u, i) => (
         <li key={i} className="rounded-md border bg-muted/30 px-2 py-1 font-mono text-xs break-all">
           <Printable text={u} />
+          <AddToInvestigation item={valueItem("url", u, event && seenIn(event))} className="ml-1" />
         </li>
       ))}
     </ul>

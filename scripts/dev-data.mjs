@@ -9,7 +9,8 @@
 //   gideon/.env                                           fake API keys of the dev LLM profiles
 //   gideon/logs/gideon.log, gideon.log.1, gideon.log.2.gz JSON-lines event log + rotated files
 //   data/alerts.json, data/alert-history.json             sample rules and alert history
-//   data/llm.json                                         2 LLM provider profiles ("Provider A" active)
+//   data/ir-notebook.json                                 IR notebook: investigations, notes, bookmarks
+//   data/llm.json                                    2 LLM provider profiles ("Provider A" active)
 //   geo.json                                              fake geo/ASN enrichment per source IP
 //   purge.yaml                                            dev "own test data" identifiers
 //
@@ -1230,6 +1231,67 @@ writeFile(
   ) + "\n",
 )
 writeFile("data/alert-history.json", JSON.stringify(history.slice(0, 500)))
+
+// The IR notebook (see src/lib/notebook/types.ts), about the attackers of multiStage().
+function notebook() {
+  const by = (ip, test) => live.find((e) => e.SourceIp === ip && test(e))
+  const at = (minutesAgo) => iso(NOW - minutesAgo * 60_000)
+  const ID = () => hex(16)
+  const comment = (body, ago) => ({ id: ID(), body, at: at(ago) })
+  const item = (type, value, e, ago, { title, comments = [] } = {}) => ({
+    type, value, addedAt: at(ago), comments,
+    snapshot: { time: e.DateTime, ip: e.SourceIp, protocol: e.Protocol, service: e.Description, ...(title ? { title } : {}), ...(e.Artifact ? { sha256: e.Artifact.SHA256 } : {}) },
+  })
+  const session = (e, ago, more) => item("session", e.ID, e, ago, { title: `${e.SourceIp} · ${e.User} · ${e.Description}`, ...more })
+  const event = (e, title, ago, more) => item("event", `${e.ID}@${e.DateTime}`, e, ago, { title, ...more })
+
+  const ONE = "203.0.113.7"
+  const TWO = "198.51.100.8"
+  const shell = by(ONE, (e) => e.Protocol === "SSH" && e.Status === "Start")
+  const download = by(ONE, (e) => e.ArtifactURLs)
+  const file = by(ONE, (e) => e.Artifact)
+  const canary = by(ONE, (e) => e.Canary)
+  const visit = by(TWO, (e) => e.Status === "Start" && e.User)
+  const login = by(TWO, (e) => e.Canary)
+  const [url] = download.ArtifactURLs
+
+  const items = [
+    item("ip", ONE, shell, 300, { comments: [comment("First seen scanning, then **three logins** in one evening.", 298)] }),
+    session(shell, 299, { comments: [comment("Looked at `/root/.aws/credentials` before the download.", 290)] }),
+    event(download, `$ ${download.Command}`, 295),
+    item("url", url, download, 294),
+    item("domain", new URL(url).hostname, download, 293),
+    item("sha256", file.Artifact.SHA256, file, 280),
+    event(canary, "Backup API key · http_header", 270, { comments: [comment("The key was only in `/config/.env` on the FTP decoy.", 268)] }),
+    item("canary", canary.Canary.CanaryID, canary, 270, { title: canary.Canary.Label }),
+    item("technique", "T1105", download, 260, { title: "Ingress Tool Transfer" }),
+  ]
+  const key = (i) => `${i.type}:${i.value}`
+  return {
+    version: 1,
+    investigations: [
+      {
+        id: ID(), title: "Backup key used after FTP upload", status: "open", summary: "One address went from a scan to a shell, dropped files and later used a planted key.",
+        createdAt: at(300), updatedAt: at(120), items,
+        entries: [
+          { id: ID(), at: at(250), refs: [key(items[1]), key(items[3])], body: `## Sequence\n\n1. Scan of the web decoys\n2. SSH login, then a download\n3. FTP upload of the same tool\n4. Canary used hours later\n\nSee [the attacker's thread](/sessions?ip=${ONE}&range=all).` },
+          { id: ID(), at: at(120), refs: [], body: "Next: compare the client string with the other addresses that use it." },
+        ],
+      },
+      {
+        id: ID(), title: "Daily visitor", status: "closed", summary: "Came back every day with the same password. No further action.",
+        createdAt: at(3000), updatedAt: at(1500), items: [item("ip", TWO, visit, 3000), session(visit, 2990)],
+        entries: [{ id: ID(), at: at(1500), refs: [], body: "Closed: only automated commands." }],
+      },
+    ],
+    bookmarks: [
+      { ...session(shell, 310), tags: ["shell", "follow-up"] },
+      { ...event(login, "Staging login · ssh_login", 60, { comments: [comment("Second canary this week.", 58)] }), tags: ["canary"] },
+    ],
+  }
+}
+writeFile("data/ir-notebook.json", JSON.stringify(notebook()))
+fs.chmodSync(path.join(OUT, "data/ir-notebook.json"), 0o600)
 
 const perService = {}
 for (const e of live) perService[e.Description] = (perService[e.Description] ?? 0) + 1

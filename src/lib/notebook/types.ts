@@ -5,6 +5,7 @@
 // a model that read attacker input, or from a request. They are only ever shown as text.
 import { isInferredId, sessionIdOf } from "@/lib/threads/types"
 import { isSha256 } from "@/lib/analyst"
+import { isTechniqueId } from "@/lib/attack/ids"
 import type { GideonEvent } from "@/lib/types"
 
 // ---- Limits ----
@@ -35,7 +36,7 @@ export const MAX_ASK_ITEMS = 3
 
 /** In the order an investigation lists them. */
 export const ITEM_TYPES = {
-  ip: "IP 地址",
+  ip: "IP",
   session: "会话",
   event: "事件",
   sha256: "文件（SHA256）",
@@ -115,7 +116,7 @@ export function normalizeValue(type: ItemType, raw: string): string | null {
     }
     case "technique": {
       const id = v.toUpperCase()
-      return /^(?:AML\.)?TA?\d{4}(?:\.\d{3})?$/.test(id) ? id : null
+      return isTechniqueId(id) ? id : null
     }
     case "canary":
       return v.length <= 200 ? v : null
@@ -164,6 +165,7 @@ export function itemLabel(type: ItemType, value: string, snapshot: Snapshot = {}
     return c ? `${c.user || "—"} / ${c.password || "—"}` : value
   }
   if (type === "event" || type === "session" || type === "canary") return snapshot.title || value
+  if (type === "technique" && snapshot.title) return `${value} ${snapshot.title}`
   return value
 }
 

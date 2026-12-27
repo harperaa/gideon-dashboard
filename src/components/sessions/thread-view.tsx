@@ -6,12 +6,14 @@ import { EnrichmentView } from "@/components/analysis"
 import { useDrill } from "@/components/drill/drill"
 import { Fact, GeoLine } from "@/components/drill/parts"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { enrichmentOf } from "@/lib/analysis"
 import { api, useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
+import { valueItem } from "@/lib/notebook/items"
 import type { Sort } from "@/lib/sort"
 import { isOff, THREAD_DEFAULT_SORT, threadParams, type Mark, type Step, type Thread, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
 import { RankedTable } from "./ranked"
@@ -85,7 +87,10 @@ export function ThreadView({ filter, onZoom, off }: {
     <>
       <section className="space-y-3 rounded-xl border bg-card p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <h2 className="font-mono text-lg font-semibold break-all"><Printable text={data.ip} /></h2>
+          <div className="flex items-center gap-1">
+            <h2 className="font-mono text-lg font-semibold break-all"><Printable text={data.ip} /></h2>
+            <AddToInvestigation item={valueItem("ip", data.ip, { time: new Date(totals.end).toISOString() })} />
+          </div>
           <ScoreBar score={data.score} />
           <ScoreHelp totals={totals} />
           <StageTrack mask={totals.mask} />
@@ -118,7 +123,7 @@ export function ThreadView({ filter, onZoom, off }: {
 
       {data.links.length > 0 && (
         <Panel title={t("登录 → shell")}>
-          <LoginLinks links={data.links} more={data.moreLinks} />
+          <LoginLinks ip={data.ip} links={data.links} more={data.moreLinks} />
         </Panel>
       )}
       <Findings filter={filter} />

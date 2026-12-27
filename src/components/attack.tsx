@@ -3,9 +3,11 @@
 import { Fragment, useRef, useState, useSyncExternalStore } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 import { useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { splitTechniques } from "@/lib/attack/ids"
+import { valueItem } from "@/lib/notebook/items"
 import { cn } from "cn"
 
 // Every ATT&CK and ATLAS technique ID the dashboard shows goes through AttackLabel. IDs are
@@ -39,11 +41,26 @@ export const useCatalogue = (): Catalogue | null => useSyncExternalStore(subscri
 const stop = (e: React.SyntheticEvent) => e.stopPropagation()
 
 /**
+ * AttackTerm with a "+" that puts the technique in an investigation: beside the ID, or for
+ * one within a sentence in its popup.
+ */
+export function AttackLabel(props: { id: string; inText?: boolean; className?: string }) {
+  const title = useCatalogue()?.findTechnique(props.id)?.fullName
+  const add = <AddToInvestigation item={valueItem("technique", props.id, title ? { title } : undefined)} />
+  return (
+    <>
+      <AttackTerm {...props} extra={props.inText && add} />
+      {!props.inText && add}
+    </>
+  )
+}
+
+/**
  * A technique ID, with its name, tactics and description on hover, keyboard focus or tap, and
  * a link to its page on MITRE's site. The link can be reached with Tab. `inText` is for IDs
  * within a sentence: no note when it is unknown.
  */
-export function AttackLabel({ id, inText = false, className }: { id: string; inText?: boolean; className?: string }) {
+function AttackTerm({ id, inText = false, className, extra }: { id: string; inText?: boolean; className?: string; extra?: React.ReactNode }) {
   const t = useT()
   const data = useCatalogue()
   const [open, setOpen] = useState(false)
@@ -93,7 +110,7 @@ export function AttackLabel({ id, inText = false, className }: { id: string; inT
       </PopoverTrigger>
       <PopoverContent ref={popup} data-slot="attack-tooltip" side="top" initialFocus={false} onClick={stop} className="w-80 space-y-2 text-left font-sans whitespace-normal">
         <PopoverTitle className="text-sm">
-          <span className="font-mono text-xs text-muted-foreground">{technique.id}</span> <span lang="en">{technique.fullName}</span>
+          <span className="font-mono text-xs text-muted-foreground">{technique.id}</span> <span lang="en">{technique.fullName}</span> {extra}
         </PopoverTitle>
         <p className="text-xs">
           <span className="text-muted-foreground">{t("战术")}: </span>

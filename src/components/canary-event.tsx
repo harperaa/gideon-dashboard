@@ -1,9 +1,12 @@
 import { KeyRoundIcon } from "lucide-react"
 import { useT } from "@/components/i18n"
 import { Fact } from "@/components/drill/parts"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { CANARY_ACTIONS, CANARY_TYPE_LABELS, CANARY_WHERE, canaryLabel, canaryOf, type CanaryUse } from "@/lib/canary"
+import { valueItem } from "@/lib/notebook/items"
+import type { Snapshot } from "@/lib/notebook/types"
 import type { GideonEvent } from "@/lib/types"
 
 /** Marks the event for a used canary. */
@@ -18,13 +21,13 @@ export function CanaryBadge({ event }: { event: GideonEvent }) {
 }
 
 /** Which canary was used, where it had been placed and where it turned up. */
-export function CanaryView({ canary: c }: { canary: CanaryUse }) {
+export function CanaryView({ canary: c, seen }: { canary: CanaryUse; seen?: Snapshot }) {
   const t = useT()
   return (
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">
         <Fact label={t("名称")} value={<Printable text={c.label} />} />
-        <Fact label="ID" mono value={<Printable text={c.id} />} />
+        <Fact label="ID" mono value={<><Printable text={c.id} /> <AddToInvestigation item={valueItem("canary", c.id, { ...seen, title: c.label })} /></>} />
         <Fact label={t("类型")} value={<Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} />} />
         {c.action && <Fact label={t("照做方式")} value={<Printable text={canaryLabel(CANARY_ACTIONS, c.action, t)} />} />}
         <Fact label={t("使用方式")} value={<Printable text={canaryLabel(CANARY_WHERE, c.where, t)} />} />

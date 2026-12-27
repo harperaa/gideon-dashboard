@@ -34,19 +34,20 @@ export function AddToInvestigation({ item, className }: { item: ItemInput; class
   const members = membersOf(notebook.index, key)
   const shown = printable(itemLabel(item.type, item.value, item.snapshot)).slice(0, 80)
   const names = members.map((m) => m.title).join("\n")
+  const label = t("将 {name} 加入调查", { name: shown })
   return (
     // Rows and cards behind it open on a click. Events of the picker bubble through here too.
-    <span data-slot="add-to-investigation" className={cn("inline-flex shrink-0 items-center gap-0.5 align-middle font-sans", className)} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <span data-slot="add-to-investigation" data-type={item.type} className={cn("inline-flex shrink-0 items-center gap-0.5 align-middle font-sans", className)} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Button
         ref={trigger}
         type="button"
         variant="ghost"
         size="icon-xs"
         className="size-5 text-muted-foreground"
-        aria-label={t("将 {name} 加入调查", { name: `${t(ITEM_TYPES[item.type])} ${shown}` })}
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={state === "open"}
-        title={t("加入调查")}
+        title={label}
         onClick={() => setState("open")}
       >
         <PlusIcon />

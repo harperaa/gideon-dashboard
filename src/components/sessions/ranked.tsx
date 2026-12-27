@@ -7,6 +7,8 @@ import { AttackChips } from "@/components/attack"
 import { useDrill } from "@/components/drill/drill"
 import { CountryTag } from "@/components/drill/parts"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { SortHeader } from "@/components/sortable"
@@ -16,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useApi } from "@/lib/fetcher"
 import { dateTime, duration, relTime } from "@/lib/format"
+import { sessionItem, valueItem } from "@/lib/notebook/items"
 import { printable } from "@/lib/printable"
 import { nextSort, type Sort } from "@/lib/sort"
 import {
@@ -168,10 +171,13 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
               <TableRow key={isSession(r) ? `${r.ip} ${r.id}` : r.ip} className={isSession(r) ? "cursor-pointer" : undefined} onClick={isSession(r) ? () => drill.openSession(r.id) : undefined}>
                 {isSession(r) && (
                   <TableCell className="max-w-64">
-                    <button type="button" title={t("会话回放")} className="flex max-w-full items-center gap-1.5 text-left hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openSession(r.id) }}>
-                      <ServiceName service={r.service} />
-                      {r.inferred && <Badge variant="outline" className="text-[10px]" title={t("按时间推断：日志中没有会话 ID")}>{t("推断")}</Badge>}
-                    </button>
+                    <span className="flex items-center gap-1">
+                      <button type="button" title={t("会话回放")} className="flex min-w-0 items-center gap-1.5 text-left hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openSession(r.id) }}>
+                        <ServiceName service={r.service} />
+                        {r.inferred && <Badge variant="outline" className="text-[10px]" title={t("按时间推断：日志中没有会话 ID")}>{t("推断")}</Badge>}
+                      </button>
+                      <ItemActions item={sessionItem({ ...r, protocol: r.service.kind, service: r.service.name })} />
+                    </span>
                   </TableCell>
                 )}
                 {hrefFor && (
@@ -179,6 +185,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                     <Link href={hrefFor(r.ip)} onClick={(ev) => ev.stopPropagation()} title={t("打开攻击者线索")} className="font-medium hover:text-chart-1 hover:underline">
                       <Printable text={r.ip} />
                     </Link>
+                    <AddToInvestigation item={valueItem("ip", r.ip, { time: new Date(r.end).toISOString() })} className="ml-1" />
                     {!isSession(r) && r.geo && <> <CountryTag code={r.geo.country} title={r.geo.countryName} /></>}
                   </TableCell>
                 )}
