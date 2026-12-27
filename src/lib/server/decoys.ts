@@ -1,6 +1,7 @@
 import { DECOYS } from "@/lib/decoys"
 import { listServicesRedacted, writeService } from "./config"
 import { st } from "./lang"
+import { writing } from "./shutdown"
 
 /** Some of the files exist and overwriting them was not confirmed. Nothing was written. */
 export class UnconfirmedOverwrite extends Error {
@@ -27,16 +28,18 @@ export async function addDecoys(files: unknown, overwrite: unknown = []): Promis
   const unconfirmed = decoys.map((d) => d.file).filter((f) => existing.has(f) && !overwrite.includes(f))
   if (unconfirmed.length) throw new UnconfirmedOverwrite(unconfirmed)
 
-  const written: string[] = []
-  for (const { file, raw } of decoys) {
-    try {
-      // `create` refuses a file that appeared since the check.
-      await writeService(file, { raw }, { create: !overwrite.includes(file) })
-    } catch (e) {
-      const error = (e as Error).message
-      throw new Error(st("写入 {file} 失败：{error}。此前已写入 {n} 个文件", { file, error, n: written.length }))
+  return writing(async () => {
+    const written: string[] = []
+    for (const { file, raw } of decoys) {
+      try {
+        // `create` refuses a file that appeared since the check.
+        await writeService(file, { raw }, { create: !overwrite.includes(file) })
+      } catch (e) {
+        const error = (e as Error).message
+        throw new Error(st("写入 {file} 失败：{error}。此前已写入 {n} 个文件", { file, error, n: written.length }))
+      }
+      written.push(file)
     }
-    written.push(file)
-  }
-  return written
+    return written
+  })
 }

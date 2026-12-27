@@ -610,6 +610,8 @@ The simplest setup is to add the dashboard next to gideon's `docker-compose.yml`
 
 Start it with `docker compose up -d --build dashboard`.
 
+`docker stop` normally takes a second or two: live feeds are closed, and browsers reconnect by themselves. A save or purge in progress is finished first, for at most 8 s, so Docker's default grace period of 10 s is enough.
+
 [`deploy/`](deploy) holds a fuller setup:
 
 - `docker-compose.yml`:

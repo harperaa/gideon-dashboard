@@ -19,6 +19,7 @@ import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
 import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
+import { writing } from "./shutdown"
 
 // Read at call time so tests (and a changed environment) take effect.
 const purgeFile = () => gideonEnv("PURGE_FILE")
@@ -157,11 +158,12 @@ export async function readIdentifiersForEdit(): Promise<IdentifiersView> {
 }
 
 /** Validates and saves the lists to GIDEON_PURGE_FILE, then audits the counts. */
-export async function saveIdentifiers(input: unknown): Promise<IdentifiersView> {
-  const { ids } = await writeIdentifiersFile(purgeFile(), input)
-  await appendAudit(auditFile(), { source: "ui", action: "save", identifiers: countIdentifiers(ids) })
-  return { configured: true, reason: null, lists: ids }
-}
+export const saveIdentifiers = (input: unknown): Promise<IdentifiersView> =>
+  writing(async () => {
+    const { ids } = await writeIdentifiersFile(purgeFile(), input)
+    await appendAudit(auditFile(), { source: "ui", action: "save", identifiers: countIdentifiers(ids) })
+    return { configured: true, reason: null, lists: ids }
+  })
 
 /** For the number on the button. 0 when the list can't be used: then nothing would be deleted either. */
 export async function purgeCount(): Promise<PurgeCount> {
@@ -222,7 +224,7 @@ let confirming: Promise<unknown> = Promise.resolve()
  * RunWaitingError while the host has yet to carry out an earlier confirmation.
  */
 export function purgeConfirm(token: unknown, selected: unknown): Promise<PurgeResult> {
-  const run = confirming.then(() => confirmNow(token, selected))
+  const run = writing(() => confirming.then(() => confirmNow(token, selected)))
   confirming = run.catch(() => {})
   return run
 }

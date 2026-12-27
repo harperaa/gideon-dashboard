@@ -24,6 +24,7 @@ import { atomicWrite, listServices, readService, writeService } from "./config"
 import { ENV_FILE, parseEnvValue } from "./env-file"
 import { gideonEnv } from "./paths"
 import { hideSecretUrl } from "./secrets"
+import { writing } from "./shutdown"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const SETTINGS_FILE = path.join(/*turbopackIgnore: true*/ DIR, "llm.json")
@@ -127,7 +128,7 @@ function effective(store: LlmStore): LlmSettings {
 /** Serialises read-modify-write cycles on llm.json and .env. */
 let chain: Promise<unknown> = Promise.resolve()
 function locked<T>(fn: () => Promise<T>): Promise<T> {
-  const run = chain.then(fn, fn)
+  const run = writing(() => chain.then(fn, fn))
   chain = run.catch(() => {})
   return run
 }

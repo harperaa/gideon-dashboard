@@ -9,6 +9,7 @@ import { envKeysDefined } from "./env-file"
 import { st } from "./lang"
 import { coreConfigPath, DISABLED_SUFFIX, SERVICES_DIR, safeServiceFile } from "./paths"
 import { CORE_SECRETS, describeSecrets, findLiteralSecret, redactYaml, restoreSecrets, SERVICE_SECRETS } from "./secrets"
+import { writing } from "./shutdown"
 
 const DEFAULT_CORE: CoreConfig = {
   core: {
@@ -33,18 +34,19 @@ async function exists(p: string) {
  * With `mode`, the temp file is created with it and chmodded (umask can't widen
  * it) before the rename, so the target never exists with looser permissions.
  */
-export async function atomicWrite(file: string, content: string, mode?: number) {
-  await fs.mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-  try {
-    await fs.writeFile(tmp, content, { encoding: "utf8", mode, flag: "wx" })
-    if (mode !== undefined) await fs.chmod(tmp, mode)
-    await fs.rename(tmp, file)
-  } catch (e) {
-    await fs.unlink(tmp).catch(() => {})
-    throw e
-  }
-}
+export const atomicWrite = (file: string, content: string, mode?: number): Promise<void> =>
+  writing(async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
+    try {
+      await fs.writeFile(tmp, content, { encoding: "utf8", mode, flag: "wx" })
+      if (mode !== undefined) await fs.chmod(tmp, mode)
+      await fs.rename(tmp, file)
+    } catch (e) {
+      await fs.unlink(tmp).catch(() => {})
+      throw e
+    }
+  })
 
 const isPlainObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v)
 
@@ -297,11 +299,11 @@ export async function setServiceEnabled(file: string, enabled: boolean) {
   if (!loc) throw new Error(st("未找到服务"))
   if (loc.enabled === enabled) return
   const on = path.join(/*turbopackIgnore: true*/ SERVICES_DIR, file)
-  await fs.rename(loc.path, enabled ? on : on + DISABLED_SUFFIX)
+  await writing(() => fs.rename(loc.path, enabled ? on : on + DISABLED_SUFFIX))
 }
 
 export async function deleteService(file: string) {
   const loc = await locate(file)
   if (!loc) throw new Error(st("未找到服务"))
-  await fs.unlink(loc.path)
+  await writing(() => fs.unlink(loc.path))
 }

@@ -4,6 +4,7 @@ import { maskOut, queryOf } from "@/lib/server/always-mask"
 import { liveConfig, liveUpstream } from "@/lib/server/live"
 import { searchGeoIps } from "@/lib/server/query"
 import { NextRequest, NextResponse } from "@/lib/server/response"
+import { onStop } from "@/lib/server/shutdown"
 
 /**
  * Live events for the browser, as text/event-stream (behind the dashboard's Basic auth).
@@ -92,9 +93,11 @@ export async function GET(req: NextRequest) {
         return
       }
       const keepalive = setInterval(() => send(": keepalive\n\n"), KEEPALIVE_MS)
+      let forget = () => {}
       cleanup = () => {
         if (closed) return
         closed = true
+        forget()
         clearInterval(keepalive)
         unsubscribe()
         release()
@@ -104,6 +107,8 @@ export async function GET(req: NextRequest) {
           // already closed or errored
         }
       }
+      // The browser opens a new stream after the retry delay above.
+      forget = onStop(cleanup)
       if (req.signal.aborted) cleanup()
       else req.signal.addEventListener("abort", cleanup, { once: true })
     },

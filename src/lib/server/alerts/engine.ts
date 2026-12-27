@@ -1,4 +1,5 @@
 import { newId, type AlertRule, type Channel, type HistoryEntry } from "@/lib/alerts/types"
+import { isStopping, writing } from "../shutdown"
 import { byLevel, evaluateRule, sampleEvents, type Part } from "./evaluate"
 import { notifyAll } from "./notify"
 import { appendHistory, readAlertsConfig, readHistory } from "./store"
@@ -45,7 +46,11 @@ export async function runRule(rule: AlertRule, channels: Channel[]) {
   state.status.set(rule.id, status)
   if (ev.error || !ev.firing.length) return
 
-  for (const part of await byLevel(rule, ev.firing)) await fire(part, status, channels, now)
+  for (const part of await byLevel(rule, ev.firing)) {
+    if (isStopping()) return // the next start evaluates the rule again
+    // Together: an alert that was sent but isn't in the history would be sent again after a restart.
+    await writing(() => fire(part, status, channels, now))
+  }
 }
 
 async function fire({ rule, firing, promptBait }: Part, status: RuleStatus, channels: Channel[], now: number) {
@@ -79,7 +84,7 @@ async function fire({ rule, firing, promptBait }: Part, status: RuleStatus, chan
 }
 
 async function tick() {
-  if (state.running) return
+  if (state.running || isStopping()) return
   state.running = true
   try {
     const { rules, channels } = await readAlertsConfig()
