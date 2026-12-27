@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
+import { CANARY_ACTIONS, CANARY_TYPE_LABELS, canaryLabel } from "@/lib/canary"
 import { itemHref } from "@/lib/notebook/items"
 import { itemLabel, MAX_SUMMARY, MAX_TITLE, type Item, type Status } from "@/lib/notebook/types"
 import { useWhen } from "./comments"
@@ -122,6 +123,8 @@ export function SnapshotLine({ item: { type, snapshot: s, addedAt } }: { item: P
       {s.time && <span>{when(s.time)}</span>}
       {s.ip && type !== "ip" && <span className="font-mono">{s.ip}</span>}
       {s.service && <span className="max-w-56 truncate"><Printable text={s.service} /></span>}
+      {s.canaryType && <span><Printable text={canaryLabel(CANARY_TYPE_LABELS, s.canaryType, t)} /></span>}
+      {s.canaryAction && <span>{t("照做方式")}: <Printable text={canaryLabel(CANARY_ACTIONS, s.canaryAction, t)} /></span>}
       <span>· {t("添加于 {time}", { time: when(addedAt) })}</span>
     </div>
   )

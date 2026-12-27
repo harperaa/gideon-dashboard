@@ -47,7 +47,7 @@ import {
 import { api, useApi } from "@/lib/fetcher"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
-import { valueItem } from "@/lib/notebook/items"
+import { canaryItem, valueItem } from "@/lib/notebook/items"
 import { threadHref } from "@/lib/threads/types"
 
 /** Formats a time gideon sent, which may be missing. */
@@ -115,7 +115,7 @@ export function Canaries({ ready }: { ready: boolean }) {
                   <TableCell className="max-w-64">
                     <div className="truncate font-medium"><Printable text={c.label} /></div>
                     <div className="truncate font-mono text-[11px] text-muted-foreground">
-                      {c.id} <AddToInvestigation item={valueItem("canary", c.id, { title: c.label, ...(c.lastHitAt ? { time: c.lastHitAt } : {}) })} />
+                      {c.id} <AddToInvestigation item={canaryItem(c, c.lastHitAt ? { time: c.lastHitAt } : undefined)} />
                     </div>
                   </TableCell>
                   <TableCell><Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} /></TableCell>

@@ -89,8 +89,8 @@ const labels = (t: T) => (key: keyof typeof LABELS) => mdText(t(LABELS[key]))
 const comments = (list: Comment[], t: T) => list.map((c) => `  - ${labels(t)("comment")}, ${mdText(c.at)}\n\n${mdBlock(c.body, "    ")}\n`)
 
 function itemLines(i: Item, t: T): string[] {
-  const { time, ip, protocol, service, title } = i.snapshot
-  const facts: [string, string | undefined][] = [["时间", time], ["来源 IP", i.type === "ip" ? undefined : ip], ["协议", protocol], ["服务", service], ["标题", title], ["添加时间", i.addedAt]]
+  const { time, ip, protocol, service, title, canaryType, canaryAction } = i.snapshot
+  const facts: [string, string | undefined][] = [["时间", time], ["来源 IP", i.type === "ip" ? undefined : ip], ["协议", protocol], ["服务", service], ["标题", title], ["类型", canaryType], ["照做方式", canaryAction], ["添加时间", i.addedAt]]
   return [
     `- ${mdCode(i.type === "credential" ? itemLabel(i.type, i.value) : i.value)}`,
     ...facts.filter((f) => f[1]).map(([label, v]) => `  - ${mdText(t(label))}: ${mdCode(v!)}`),

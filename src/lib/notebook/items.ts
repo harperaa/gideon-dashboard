@@ -35,6 +35,10 @@ export const sessionItem = (s: SessionLike): ItemInput => ({
 export const valueItem = (type: ItemType, value: string, snapshot?: Snapshot): ItemInput => ({ type, value, ...(snapshot ? { snapshot } : {}) })
 export const credentialItem = (user: string, password: string, snapshot?: Snapshot) => valueItem("credential", credentialValue(user, password), snapshot)
 
+/** A canary, or prompt bait with what the client did with it. */
+export const canaryItem = (c: { id: string; type: string; label: string; action?: string }, snapshot?: Snapshot) =>
+  valueItem("canary", c.id, { ...snapshot, title: c.label, canaryType: c.type, ...(c.action ? { canaryAction: c.action } : {}) })
+
 /** Endings that make a dotted word a file rather than a domain, though some are also top-level domains. */
 const FILE_NAME = /\.(?:apk|arm\d?|bat|bin|cgi|conf|dll|elf|exe|gz|htm|html|jar|js|json|lnk|log|mips|mpsl|php|pl|ps1|py|rar|rb|sh|so|sql|tar|tgz|txt|vbs|x86|xml|zip)$/i
 

@@ -12,10 +12,11 @@ import { LokiOff } from "@/components/sessions/loki-off"
 import { ServiceName } from "@/components/sessions/ranked"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { CANARY_ACTIONS, CANARY_WHERE, canaryLabel } from "@/lib/canary"
+import { CANARY_ACTIONS, CANARY_WHERE, canaryLabel, PROMPT_BAIT } from "@/lib/canary"
 import { useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
-import { sessionItem, valueItem } from "@/lib/notebook/items"
+import { canaryItem, sessionItem, valueItem } from "@/lib/notebook/items"
+import type { Snapshot } from "@/lib/notebook/types"
 import { REASONS, type Level, type Signal, type SignalId, type Timing } from "@/lib/threads/automation"
 import { isOff, threadHref, threadParams, type AutomatedSession, type AutomatedSessions, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
 
@@ -33,7 +34,7 @@ const SIGNALS: Record<SignalId, { label: string; text: string; but: string }> = 
   atlas: { label: "分析员提到 ATLAS", text: "分析员为此会话给出了 {n} 项 ATLAS 技术。", but: "分析员也可能出错。" },
 }
 
-function SignalRow({ signal: s }: { signal: Signal }) {
+function SignalRow({ signal: s, seen }: { signal: Signal; seen: Snapshot }) {
   const t = useT()
   const { label, text, but } = SIGNALS[s.id]
   return (
@@ -47,7 +48,8 @@ function SignalRow({ signal: s }: { signal: Signal }) {
           <ul className="mt-1 space-y-1 text-xs">
             {s.hits.map((h, i) => (
               <li key={i} className="rounded bg-muted/50 px-1.5 py-0.5 break-words">
-                {[canaryLabel(CANARY_ACTIONS, h.action, t), canaryLabel(CANARY_WHERE, h.where, t), h.label].filter(Boolean).map((x, k) => <span key={k}>{k > 0 && " · "}<Printable text={x} /></span>)}
+                {[canaryLabel(CANARY_ACTIONS, h.action, t), canaryLabel(CANARY_WHERE, h.where, t), h.label].filter(Boolean).map((x, k) => <span key={k}>{k > 0 && " · "}<Printable text={x} /></span>)}{" "}
+                <AddToInvestigation item={canaryItem({ ...h, type: PROMPT_BAIT }, seen)} />
               </li>
             ))}
           </ul>
@@ -108,7 +110,7 @@ function SessionCard({ session: s }: { session: AutomatedSession }) {
           <p className="text-xs text-muted-foreground">{report.llm ? t("置信度取自 gideon。以下是仪表盘自己找到的迹象。") : t("gideon 认为操作者不是语言模型。因为它执行了植入的指令，仍列在这里。")}</p>
         </div>
       )}
-      <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} />)}</ul>
+      <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} seen={seen} />)}</ul>
       {timing && <TimingLine timing={timing} />}
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span className="tabular-nums">{t("迹象总分 {n} / 100", { n: score })}</span>
