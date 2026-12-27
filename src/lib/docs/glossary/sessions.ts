@@ -87,6 +87,20 @@ export const SESSIONS: readonly GlossaryEntry[] = [
     also: "ranking points priority",
   },
   {
+    id: "sophistication", group: "sessions", term: ["熟练程度（0–100，启发式）", "Sophistication score"], places: ["sessions", "thread"],
+    labels: ["熟练程度", "熟练程度如何计算？", "不同的 ATT&CK 技术", "操作者会随机应变（人或 AI）", "不同的程序", "不同的阶段", "隐藏痕迹或内容的方式"],
+    def: ["会话显示出多少技巧或投入，0 到 100 分：不同的技术 25，随机应变的操作者 20，不同的程序 20，不同的阶段 15，隐藏痕迹的方式 15，使用诱饵令牌 5。攻击者取其会话中的最高分。", "How much skill or effort a session shows, 0 to 100: different techniques 25, a driver that adapts 20, different programs 20, different stages 15, ways of hiding 15, use of a canary 5. An attacker has the highest score of their sessions."],
+    why: ["与关注分数不同，重复同一件事不会加分。它只用于排序：不是证据，也不能用于封锁。复制来的一行命令也可能得分。", "Unlike interest, repeating the same thing adds nothing. It is for sorting only: not evidence, and not for blocking. A copied one-liner can score too."],
+    also: "skill effort advanced weights heuristic",
+  },
+  {
+    id: "driver", group: "sessions", term: ["操作者（启发式）", "Session driver"], places: ["sessions", "thread", "attack", "event", "analyst"],
+    labels: ["操作者", "人工操作", "固定脚本", "语言模型（AI 代理）", "无法判断", "没有判断", "任意操作者", "任意置信度", "至少中等置信度（50%）", "高置信度（75% 起）", "来源：gideon（启发式）", "来源：仪表盘自己的启发式判断（gideon 没有给出）"],
+    def: ["谁在操作会话：人、固定脚本还是语言模型，附置信度。优先采用 gideon 的判断；gideon 没有给出时，仪表盘只能识别语言模型。攻击者一行显示其会话中最值得注意的一个：先是语言模型，然后是人、脚本。", "Who was at the keyboard: a person, a fixed script or a language model, with a confidence. gideon's view comes first; where it gives none, the dashboard can only recognise a language model. An attacker's row shows the most notable of their sessions: a language model first, then a person, then a script."],
+    why: ["它帮助你先看不寻常的会话。这是启发式判断，不是证据，也不能用于封锁。", "It helps you look at the unusual sessions first. It is a heuristic: not evidence, and not for blocking."],
+    also: "human script llm_agent unknown automation bot person",
+  },
+  {
     id: "stage", group: "sessions", term: ["攻击阶段", "Stage"], places: ["sessions", "thread", "event"],
     labels: ["阶段", "任意阶段", "全部阶段", "阶段如何识别", "Stage"],
     def: ["攻击进行到哪一步。gideon 在事件中记录了已知的 Stage 时使用该值，否则由固定规则判断单个事件；跨多个事件的规则始终适用。", "How far along an attack an event is. When gideon logged a known Stage for the event, that is used; otherwise fixed rules decide. Rules about several events together always apply."],

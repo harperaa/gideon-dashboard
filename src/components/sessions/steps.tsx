@@ -150,7 +150,7 @@ function Verdict({ event }: { event: GideonEvent }) {
           <RiskBadge risk={a.risk} />
           <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
         </span>
-        <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
+        <span className="line-clamp-3 text-sm break-words"><Printable text={a.rulesOnly ? t("仅按规则分析，未使用语言模型") : a.ok ? a.summary || "–" : t("模型分析不可用")} /></span>
       </button>
       {/* Outside the button: each ID is a button of its own. */}
       {a.techniques.length > 0 && <AttackChips ids={a.techniques} max={8} />}

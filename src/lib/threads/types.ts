@@ -3,7 +3,8 @@ import { isTacticId, isTechniqueId, parseIds } from "@/lib/attack/ids"
 import { normalizeQuery } from "@/lib/search"
 import { parseSort, type Sort, type SortType } from "@/lib/sort"
 import type { GeoInfo, GideonEvent } from "@/lib/types"
-import type { Automation, Level } from "./automation"
+import type { Automation } from "./automation"
+import { isDriverId, isLevel, type DriverId, type Level, type SessionDriver } from "./automation-report"
 import type { Totals } from "./score"
 import { ATTACK_STAGES, isStage, type Stage } from "./stages"
 
@@ -19,6 +20,10 @@ export interface AttackerRow extends Totals {
   score: number
   /** The first few services by name; `services` has the count. */
   serviceList: ServiceRef[]
+  /** Of the session with the highest driverRank. */
+  driver: SessionDriver | null
+  /** The highest of these sessions, 0 to 100 (see ./sophistication). */
+  sophistication: number
   /** Technique IDs from the analyses of these sessions, in most sessions first (see MAX_ROW_TECHNIQUES). */
   techniques: string[]
 }
@@ -32,6 +37,9 @@ export interface SessionRow extends Totals {
   service: ServiceRef
   user: string
   score: number
+  /** Null when neither gideon nor the dashboard has a view. */
+  driver: SessionDriver | null
+  sophistication: number
   techniques: string[]
 }
 
@@ -182,7 +190,7 @@ export interface SharedValue {
 // ---- Sorting ----
 
 const COUNTS = {
-  score: "number", stage: "number", services: "number", events: "number", commands: "number", credentials: "number", uploads: "number",
+  score: "number", driver: "number", sophistication: "number", stage: "number", services: "number", events: "number", commands: "number", credentials: "number", uploads: "number",
   canaries: "number", baitReads: "number", duration: "number", first: "time", last: "time", ip: "ip",
 } as const satisfies Record<string, SortType>
 export const ATTACKER_SORT_TYPES = { ...COUNTS, sessions: "number" } as const satisfies Record<string, SortType>
@@ -214,6 +222,9 @@ export interface ThreadFilter {
   tactics?: string[]
   /** … and any of these techniques, or a sub-technique of one. */
   techniques?: string[]
+  driver?: DriverId
+  /** Sessions whose driver is named with at least this confidence. */
+  confidence?: Level
   q?: string
 }
 
@@ -226,6 +237,8 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
     return Number.isFinite(n) && n > 0 ? n : undefined
   }
   const stage = sp.get("stage")
+  const driver = sp.get("driver")
+  const confidence = sp.get("confidence")
   const protocol = clip(sp.get("protocol"), 32)?.toUpperCase()
   return {
     range: THREAD_RANGES.includes(range) ? range : "7d",
@@ -239,6 +252,8 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
     canary: sp.get("canary") === "1",
     tactics: parseIds(sp.get("tactic"), isTacticId),
     techniques: parseIds(sp.get("technique"), isTechniqueId),
+    driver: isDriverId(driver) ? driver : undefined,
+    confidence: isLevel(confidence) ? confidence : undefined,
     q: normalizeQuery(sp.get("q")) || undefined,
   }
 }
@@ -246,7 +261,7 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
 /** The parameters parseThreadFilter reads `f` back from. */
 export function threadParams(f: ThreadFilter): URLSearchParams {
   const sp = new URLSearchParams({ range: f.range })
-  for (const k of ["from", "to", "ip", "protocol", "service", "stage", "q"] as const) if (f[k]) sp.set(k, String(f[k]))
+  for (const k of ["from", "to", "ip", "protocol", "service", "stage", "driver", "confidence", "q"] as const) if (f[k]) sp.set(k, String(f[k]))
   if (f.upload) sp.set("upload", "1")
   if (f.canary) sp.set("canary", "1")
   if (f.tactics?.length) sp.set("tactic", f.tactics.join(","))

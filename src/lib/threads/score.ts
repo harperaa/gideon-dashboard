@@ -21,7 +21,7 @@ export interface Totals {
   mask: number
 }
 
-export interface ScorePart {
+export interface ScorePart<T = Totals> {
   key: string
   /** i18n key. */
   label: string
@@ -29,7 +29,7 @@ export interface ScorePart {
   max: number
   /** The count that gives them all. */
   full: number
-  value: (t: Totals) => number
+  value: (t: T) => number
   /** Points grow in equal steps instead of slowing down (logarithm). */
   linear?: boolean
 }
@@ -50,13 +50,16 @@ export const SCORE_PARTS: readonly ScorePart[] = [
 ]
 
 /** The points one part gives. */
-export function partPoints(p: ScorePart, t: Totals): number {
+export function partPoints<T>(p: ScorePart<T>, t: T): number {
   const v = Math.max(0, p.value(t))
   return p.max * Math.min(1, p.linear ? v / p.full : Math.log2(1 + v) / Math.log2(1 + p.full))
 }
 
-export function interest(t: Totals): number {
+/** The points of all parts, to one decimal. */
+export function points<T>(parts: readonly ScorePart<T>[], t: T): number {
   let sum = 0
-  for (const p of SCORE_PARTS) sum += partPoints(p, t)
+  for (const p of parts) sum += partPoints(p, t)
   return Math.round(sum * 10) / 10
 }
+
+export const interest = (t: Totals): number => points(SCORE_PARTS, t)

@@ -18,10 +18,11 @@
 // Timing alone never gets a session on the list: it shows automation, not what kind. Speed
 // counts so little that a fast bot isn't listed for one weak sign (prompt or atlas) either.
 //
-// gideon can take over from this. When a session analysis has `Automation`, its driver and
-// confidence count instead, and when it has `Timing`, that is used instead of the times in
-// the log. One thing outweighs gideon's driver: a session with a prompt bait hit is always
-// listed, and before all others.
+// This is only for sessions gideon says nothing about, as older versions do. When a session
+// analysis has `Automation`, its driver, confidence and reasons count and none of the signs
+// above are looked for; when it has `Timing`, that is used instead of the times in the log.
+// One thing outweighs gideon's driver: a session with a prompt bait hit is always listed, and
+// before all others.
 //
 // Everything here comes from attackers or a model that read them: clipped, bounded, text only.
 import { analysisOf, isAnnotation } from "@/lib/analysis"
@@ -29,13 +30,13 @@ import { frameworkOf, isTechniqueId } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf, PROMPT_BAIT } from "@/lib/canary"
 import type { GideonEvent } from "@/lib/types"
+import { driverOfReport, readReport, readTiming, type Level, type Report, type SessionDriver, type Timing } from "./automation-report"
 
 export const POINTS = { steady: 25, fast: 5, composed: 25, prose: 35, prompt: 20, bait: 10, promptBait: 60, atlas: 20 } as const
 export type SignalId = keyof typeof POINTS
 
 /** Points from which a session is listed, by confidence. High also needs MIN_FOR_HIGH different signs. */
-export const LEVELS = { low: 30, medium: 50, high: 75 } as const
-export type Level = keyof typeof LEVELS
+export const LEVELS = { low: 30, medium: 50, high: 75 } as const satisfies Record<Level, number>
 export const MIN_FOR_HIGH = 3
 
 /** Gaps between inputs needed to say anything about timing. */
@@ -84,102 +85,17 @@ export interface BaitHit {
   where: string
   label: string
 }
-export interface Timing {
-  gaps: number
-  medianMs: number
-  /** Null when gideon sent neither measure. */
-  spread: { kind: keyof typeof STEADY_SPREAD; ms: number } | null
-  /** From gideon, not from the times in the log. The rest only then, and only what it sent. */
-  reported: boolean
-  p90Ms?: number
-  backspaces?: number
-  corrections?: number
-}
-export interface Report {
-  driver: string
-  /** The driver is a language model or AI agent. */
-  llm: boolean
-  confidence: Level | null
-  /** 0 to 100, when gideon gave a number. */
-  percent: number | null
-  /** Codes, see REASONS. */
-  reasons: string[]
-}
-
-/** gideon's reason codes. Labels are Chinese i18n keys. */
-export const REASONS: Record<string, string> = {
-  regular_timing: "停顿很规律",
-  rapid_input: "输入速度很快",
-  human_variance: "停顿长短不一，像人",
-  corrections: "输入时有更正",
-  backspaces: "使用了退格键",
-  deliberation_gaps: "有像在思考的停顿",
-  prompt_bait_echo: "复述了植入的指令",
-  natural_language_input: "输入了自然语言",
-  verbose_commands: "命令冗长",
-  adaptive_commands: "根据输出调整命令",
-  scripted_sequence: "固定的命令序列",
-  model_judgement: "gideon 的模型的判断",
-}
 export interface Automation {
+  /** Points of the signs; says nothing when gideon has a view. */
   score: number
   signals: Signal[]
   timing: Timing | null
-  /** ATLAS techniques the signs could stand for. */
+  /** ATLAS techniques the analyst named, and without gideon's view those the signs could stand for. */
   techniques: string[]
   /** What gideon says itself. */
   report: Report | null
   /** Null: not enough to list the session. */
   confidence: Level | null
-}
-
-type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
-/** A field in gideon's spelling (`Driver`) or lower case (`driver`). */
-const field = (o: Obj, name: string) => o[name[0].toUpperCase() + name.slice(1)] ?? o[name]
-
-const MAX_REASONS = 20
-/** `Automation: {Driver, Confidence, Reasons}` of an analysis. The confidence is a number from 0 to 1, or a level. */
-export function readReport(analysis: unknown): Report | null {
-  const a = isObj(analysis) ? field(analysis, "automation") : null
-  if (!isObj(a)) return null
-  const driver = field(a, "driver")
-  if (typeof driver !== "string" || !driver.trim()) return null
-  const c = field(a, "confidence")
-  const share = typeof c === "number" && c >= 0 && c <= 1 ? c : null
-  const level = typeof c === "string" ? c.toLowerCase() : share === null ? "" : share >= 0.75 ? "high" : share >= 0.5 ? "medium" : "low"
-  const reasons = field(a, "reasons")
-  return {
-    driver: driver.trim().slice(0, 60),
-    llm: /(?:^|[^a-z])(?:llm|ai|agent|agentic)(?:[^a-z]|$)/i.test(driver),
-    confidence: Object.hasOwn(LEVELS, level) ? (level as Level) : null,
-    percent: share === null ? null : Math.round(share * 100),
-    reasons: (Array.isArray(reasons) ? reasons : []).filter((r): r is string => typeof r === "string" && r !== "").slice(0, MAX_REASONS).map((r) => r.slice(0, 300)),
-  }
-}
-
-/**
- * `Timing: {Commands, GapMedianMs, GapP90Ms, GapStdDevMs, GapMinMs, GapMaxMs, Backspaces?,
- * Corrections?, InputTraces?}` of an analysis. The traces aren't read.
- */
-export function readTiming(analysis: unknown): Timing | null {
-  const t = isObj(analysis) ? field(analysis, "timing") : null
-  if (!isObj(t)) return null
-  const num = (name: string) => {
-    const v = field(t, name)
-    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
-  }
-  const [commands, medianMs, p90Ms, stdDev, backspaces, corrections] = ["commands", "gapMedianMs", "gapP90Ms", "gapStdDevMs", "backspaces", "corrections"].map(num)
-  if (commands === undefined || medianMs === undefined) return null
-  return {
-    gaps: Math.max(0, commands - 1),
-    medianMs,
-    spread: stdDev !== undefined ? { kind: "stdDev", ms: stdDev } : p90Ms !== undefined ? { kind: "p90", ms: Math.max(0, p90Ms - medianMs) } : null,
-    reported: true,
-    ...(p90Ms !== undefined && { p90Ms }),
-    ...(backspaces !== undefined && { backspaces }),
-    ...(corrections !== undefined && { corrections }),
-  }
 }
 
 /** Null with fewer than MIN_GAPS gaps. `times` in order, epoch ms. */
@@ -261,20 +177,22 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
   const report = first(readReport)
   const timing = first(readTiming) ?? timingOf(inputs.map((e) => Date.parse(e.DateTime) || 0))
 
-  if (timing && timing.gaps >= MIN_GAPS) {
+  if (!report && timing && timing.gaps >= MIN_GAPS) {
     const { medianMs, spread } = timing
     if (medianMs <= FAST_MS) add("fast", { n: timing.gaps })
     else if (medianMs >= STEADY_MIN_MS && medianMs <= STEADY_MAX_MS && spread && spread.ms <= medianMs * STEADY_SPREAD[spread.kind]) add("steady", { n: timing.gaps })
   }
 
-  // MCP calls are named by gideon, so only what a client typed itself is a command here.
-  const commands = inputs.filter((e) => e.Command && e.Protocol !== "HTTP" && e.Protocol !== "MCP").map((e) => clip(e.Command))
-  const composed = commands.filter(isComposed)
-  if (commands.length >= MIN_COMMANDS && composed.length >= commands.length * COMPOSED_SHARE) add("composed", { n: composed.length, total: commands.length }, composed[0])
-  const prose = commands.map(proseIn).filter((x) => x !== null)
-  if (prose.length) add("prose", { n: prose.length }, prose[0])
-  const prompts = inputs.map((e) => promptIn(spaced(`${clip(e.Command)}\n${clip(e.RequestURI)}\n${clip(e.Body)}`))).filter((x) => x !== null)
-  if (prompts.length) add("prompt", { n: prompts.length }, prompts[0])
+  if (!report) {
+    // MCP calls are named by gideon, so only what a client typed itself is a command here.
+    const commands = inputs.filter((e) => e.Command && e.Protocol !== "HTTP" && e.Protocol !== "MCP").map((e) => clip(e.Command))
+    const composed = commands.filter(isComposed)
+    if (commands.length >= MIN_COMMANDS && composed.length >= commands.length * COMPOSED_SHARE) add("composed", { n: composed.length, total: commands.length }, composed[0])
+    const prose = commands.map(proseIn).filter((x) => x !== null)
+    if (prose.length) add("prose", { n: prose.length }, prose[0])
+    const prompts = inputs.map((e) => promptIn(spaced(`${clip(e.Command)}\n${clip(e.RequestURI)}\n${clip(e.Body)}`))).filter((x) => x !== null)
+    if (prompts.length) add("prompt", { n: prompts.length }, prompts[0])
+  }
 
   let read = 0
   let reacted = false
@@ -288,10 +206,10 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     else if (read && at - read <= BAIT_MS) reacted = true
   }
   if (hits.length) signals.push({ id: "promptBait", points: POINTS.promptBait, values: { n: hits.length }, hits: hits.slice(0, MAX_BAIT_HITS) })
-  if (reacted) add("bait")
+  if (reacted && !report) add("bait")
 
   const atlas = techniques.filter((id) => isTechniqueId(id) && frameworkOf(id) === "atlas")
-  if (atlas.length) add("atlas", { n: atlas.length })
+  if (atlas.length && !report) add("atlas", { n: atlas.length })
 
   if (!signals.length && !report) return null
   const score = Math.min(100, signals.reduce((n, s) => n + s.points, 0))
@@ -301,12 +219,12 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     score,
     signals: signals.sort((a, b) => b.points - a.points),
     timing,
-    techniques: [
+    techniques: [...new Set([
       // Style or sentences together with a second sign; one alone says too little.
       ...((has("composed") || has("prose")) && own && own !== "low" ? [GENERATED] : []),
       ...(has("prompt") && llmDecoy ? [INJECTION] : []),
-      ...atlas.filter((id) => id !== GENERATED && id !== INJECTION),
-    ],
+      ...atlas,
+    ])],
     report,
     confidence: report?.llm ? (report.confidence ?? own ?? "low") : report && !hits.length ? null : own,
   }
@@ -314,3 +232,10 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
 
 /** The strongest evidence there is: such a session comes before all others. */
 export const tookPromptBait = (a: Automation) => a.signals.some((s) => s.id === "promptBait")
+
+/** Who drove the session, or null when nobody has a view. Prompt bait outweighs another driver gideon names. */
+export function driverOf(a: Automation | null): SessionDriver | null {
+  if (!a) return null
+  if (a.report && (a.report.llm || !tookPromptBait(a))) return driverOfReport(a.report)
+  return a.confidence && { id: "llm_agent", confidence: a.confidence, percent: null, source: "dashboard" }
+}

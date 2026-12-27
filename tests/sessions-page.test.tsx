@@ -113,6 +113,73 @@ describe("the list", () => {
     expect(nav.went.map((u) => new URL(u, "http://localhost").search)).toEqual(["?range=all&sort=commands&dir=desc", "?range=all&upload=1"])
   })
 
+  describe("by driver", () => {
+    const judged = (ID: string, m: number, Automation?: object, SourceIp = A) => [
+      ev({ ID, SourceIp, DateTime: at(m), Command: "id" }),
+      analysis({ ID, SourceIp, DateTime: at(m - 1), Analysis: { Status: "ok", Provider: "none", ...(Automation && { Automation }) } }),
+    ]
+    const ids = async (q: string) => ((await (await get(`/api/threads?range=all&view=sessions&${q}`)).json()) as { items: { id: string }[] }).items.map((i) => i.id)
+    beforeEach(() => set(
+      ...judged("bot", 50, { Driver: "script", Confidence: 0.9 }),
+      ...judged("agent", 40, { Driver: "llm_agent", Confidence: 0.6, Reasons: [SCRIPT] }),
+      ...judged("person", 30, { Driver: "human", Confidence: 0.4 }, B),
+      ...judged("other", 20, { Driver: SCRIPT, Confidence: 0.8 }, B),
+      ...judged("old", 10, undefined, B),
+    ))
+
+    it("filters, also by least confidence, and sorts", async () => {
+      expect(await ids("driver=llm_agent")).toEqual(["agent"])
+      expect(await ids("driver=unknown")).toEqual(["other"])
+      expect((await ids("confidence=medium")).sort()).toEqual(["agent", "bot", "other"])
+      expect(await ids("driver=script&confidence=high")).toEqual(["bot"])
+      expect(await ids("driver=human&confidence=high")).toEqual([])
+      expect(await ids("driver=nobody&confidence=9")).toHaveLength(5) // not a value: no filter
+      expect(await ids("sort=driver&dir=desc")).toEqual(["agent", "person", "bot", "other", "old"])
+      expect(await ids("sort=driver&dir=asc")).toEqual(["other", "bot", "person", "agent", "old"])
+      expect((await ids("sort=sophistication&dir=desc")).slice(0, 2)).toEqual(["agent", "person"])
+    })
+
+    it("shows the driver, the score and what they are not for", async () => {
+      await open("range=all&view=sessions&sort=driver&dir=desc")
+      const table = within(await screen.findByRole("table"))
+      await waitFor(() => expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(4))
+      const rows = table.getAllByRole("row").slice(1)
+      expect(rows[0].textContent).toContain("Language model (AI agent)60%")
+      expect(rows[3].textContent).toContain(`${SCRIPT}80%`)
+      expect(document.querySelector("[data-slot=driver-badge]")!.getAttribute("title")).toBe("Source: gideon (heuristic)")
+      expect(screen.getByRole("note").textContent).toBe("Driver and sophistication are heuristics for sorting: not evidence, and not for blocking.")
+      fireEvent.click(screen.getByRole("button", { name: "How is sophistication calculated?" }))
+      expect((await screen.findByText("Different ATT&CK techniques")).closest("tr")!.textContent).toContain("25")
+      fireEvent.click(table.getByRole("button", { name: /^Sophistication/ }))
+      expect(nav.went.at(-1)).toContain("sort=sophistication&dir=desc")
+      assertNoLiveMarkup(document.body)
+    })
+
+    it("gives an attacker the most notable driver, and drops the filters in the thread", async () => {
+      await open("range=all&driver=llm_agent&confidence=medium")
+      await screen.findByText(A)
+      expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(1)
+      const link = paths().find((u) => u.searchParams.get("ip") === A)!
+      expect([link.searchParams.get("driver"), link.searchParams.get("confidence")]).toEqual([null, null])
+      fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }))
+      expect(nav.went.at(-1)).toBe("/sessions?range=all")
+    })
+
+    it("says that an analysis without a summary came from rules alone, and shows its timing", async () => {
+      const RULES = "Analysed by rules only, without a language model"
+      const Analysis = { Status: "ok", Provider: "none", Automation: { Driver: "script", Confidence: 0.9, Reasons: ["rapid_input"] }, Timing: { Commands: 3, GapMedianMs: 1000, GapP90Ms: 1200, GapStdDevMs: 100, GapMinMs: 900, GapMaxMs: 1200 } }
+      set(ev({ ID: "bot", DateTime: at(9), Command: "id" }), analysis({ ID: "bot", DateTime: at(8), Analysis }))
+      await open(`range=all&ip=${A}`)
+      const verdict = await screen.findByText(RULES, {}, { timeout: 5000 })
+      await act(async () => void fireEvent.click(verdict))
+      const dialog = await screen.findByRole("dialog")
+      await waitFor(() => expect(dialog.querySelector("[data-slot=analysis]")).toBeTruthy(), { timeout: 5000 })
+      const text = dialog.querySelector("[data-slot=analysis]")!.textContent!
+      for (const x of [RULES, "Script90%", "Source: gideon (heuristic)", "Very fast input: Commands arrive faster than a person types.", "shortest 0.9 s, longest 1.2 s"]) expect(text).toContain(x)
+      for (const x of ["Written by a language model", "unavailable", "GapMedianMs"]) expect(text).not.toContain(x)
+    })
+  })
+
   it.each(["range=all", `range=all&ip=${A}`])("says with Loki that it needs the log file (%s)", async (search) => {
     log.loki = "http://127.0.0.1:1"
     await open(search)

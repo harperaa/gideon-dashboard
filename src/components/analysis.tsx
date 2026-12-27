@@ -2,6 +2,7 @@
 
 import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
 import { AttackChips, AttackText } from "@/components/attack"
+import { ReportView, TimingLine } from "@/components/automation-report"
 import { useLocale, useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
@@ -79,7 +80,7 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
     <div data-slot="analysis" className={cn("space-y-3 rounded-lg border bg-muted/30 px-3 py-3", className)}>
       <div className="flex flex-wrap items-center gap-2">
         <RiskBadge risk={a.risk} />
-        {!a.ok && <Badge variant="outline">{t("模型分析不可用")}</Badge>}
+        {a.rulesOnly ? <Badge variant="outline">{t("仅按规则分析，未使用语言模型")}</Badge> : !a.ok && <Badge variant="outline">{t("模型分析不可用")}</Badge>}
         {a.truncated && <Badge variant="outline">{t("输入过长，仅分析了一部分")}</Badge>}
       </div>
       {a.summary && (
@@ -128,17 +129,29 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
             </ul>
           </Field>
         )}
+        {a.automation && (
+          <Field name={t("操作者")}>
+            <ReportView report={a.automation} />
+          </Field>
+        )}
+        {a.timing && (
+          <Field name={t("输入节奏")}>
+            <TimingLine timing={a.timing} />
+          </Field>
+        )}
         <OtherFields fields={a.other} />
       </dl>
-      <p className="text-[11px] text-muted-foreground">
-        {t("由语言模型生成，可能有误")}
-        {(a.provider || a.model) && (
-          <span className="font-mono">
-            {" · "}
-            <Printable text={[a.provider, a.model].filter(Boolean).join(" / ")} />
-          </span>
-        )}
-      </p>
+      {!a.rulesOnly && (
+        <p className="text-[11px] text-muted-foreground">
+          {t("由语言模型生成，可能有误")}
+          {(a.provider || a.model) && (
+            <span className="font-mono">
+              {" · "}
+              <Printable text={[a.provider, a.model].filter(Boolean).join(" / ")} />
+            </span>
+          )}
+        </p>
+      )}
     </div>
   )
 }

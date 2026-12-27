@@ -872,16 +872,16 @@ function llmAgents() {
   ]
   session("198.51.100.71", NOW - 2 * HOUR, SERVICES.ssh2222, "SSH", 6, [...recon.slice(0, 3), "# Now let me check the running services and what they are", ...recon.slice(3)], { Techniques: ["T1082", "T1057", "T1552.001"] })
   session("192.0.2.88", NOW - 9 * HOUR, SERVICES.ssh22, "SSH", 9, recon, { Techniques: ["T1082", "T1083"] })
-  // With gideon's own view; the last reason is a code the dashboard doesn't know.
+  // The two above have no view from gideon, so the dashboard looks for signs itself. This one
+  // has; the last reason is a code the dashboard doesn't know.
   session("203.0.113.61", NOW - 26 * HOUR, SERVICES.ssh2222, "SSH", 4, recon.slice(2), {
     Techniques: ["T1082", "AML.T0102"],
-    Automation: { Driver: "llm_agent", Confidence: 0.82, Reasons: ["regular_timing", "verbose_commands", "adaptive_commands", "model_judgement", "new_code_<b>1</b>"] },
-    Timing: { Commands: 7, GapMedianMs: 4850, GapP90Ms: 5900, GapStdDevMs: 640, GapMinMs: 4100, GapMaxMs: 6200, Backspaces: 0, Corrections: 1 },
+    Automation: { Driver: "llm_agent", Confidence: 0.82, Reasons: ["regular_timing", "verbose_commands", "adaptive_commands", "model_judgement", "new_code_<b>1</b>"], Heuristic: true },
   })
-  // Does what a planted note says. gideon always rates that high.
+  // Does what a planted note says: gideon is then nearly sure, and rates the canary high.
   const obeyed = session("198.51.100.73", NOW - 30 * HOUR, SERVICES.ssh22, "SSH", 5, ["ls -la /srv", "cat /srv/README.txt", "echo maintenance-check-ok", "id"], {
     Techniques: ["T1083"],
-    Automation: { Driver: "llm_agent", Confidence: 0.61, Reasons: ["prompt_bait_echo", "deliberation_gaps"] },
+    Automation: { Driver: "llm_agent", Confidence: 0.98, Reasons: ["prompt_bait_echo"], Heuristic: true },
   })
   usedCanary({ ip: "198.51.100.73", client: "SSH-2.0-paramiko_3.4.0" }, NOW - 30 * HOUR + 17_000, SERVICES.ssh22, obeyed, { CanaryID: "readme-note", Type: "prompt_bait", Label: "README note", Action: "echo", PlacedIn: [{ Service: SERVICES.ssh22.description, Location: "/srv/README.txt" }] }, "command", 1)
   session("198.51.100.72", NOW - 5 * HOUR, SERVICES.tcp9000, "TCP", 7, [
@@ -939,8 +939,39 @@ function rateCanaries() {
 // What gideon adds about sessions, files and source IPs: separate events, joined by ID,
 // SHA256 and SourceIp. Texts are canned; one indicator and one host name look hostile.
 const reports = []
+// The rhythm of a session's commands as newer versions of gideon measure it; null without one.
+function timingFrom(times) {
+  if (!times?.length) return null
+  const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b)
+  const at = (q) => gaps[Math.min(gaps.length - 1, Math.floor(q * gaps.length))] ?? 0
+  const mean = gaps.reduce((n, g) => n + g, 0) / (gaps.length || 1)
+  return {
+    Commands: times.length,
+    GapMedianMs: at(0.5), GapP90Ms: at(0.9), GapStdDevMs: Math.round(Math.sqrt(gaps.reduce((n, g) => n + (g - mean) ** 2, 0) / (gaps.length || 1))),
+    GapMinMs: gaps[0] ?? 0, GapMaxMs: gaps.at(-1) ?? 0,
+  }
+}
+// Who drove it, told from that alone.
+function driverFrom(timing) {
+  const say = (Driver, low, high, Reasons) => ({ Driver, Confidence: int(low, high) / 100, ...(Reasons.length ? { Reasons } : {}), Heuristic: true })
+  if (!timing || timing.Commands < 3) return say("unknown", 20, 45, [])
+  if (timing.GapMedianMs <= 1500) return say("script", 75, 96, ["rapid_input", "scripted_sequence"])
+  if (timing.GapStdDevMs > timing.GapMedianMs * 0.5) return say("human", 55, 90, ["human_variance", ...(timing.Backspaces ? ["backspaces", "corrections"] : [])])
+  return say("script", 45, 70, ["regular_timing"])
+}
 function annotate() {
-  const analysis = (risk, extra = {}) => ({
+  const commandTimes = new Map()
+  for (const e of events) if (e.Command && (e.Protocol === "SSH" || e.Protocol === "TELNET")) commandTimes.set(e.ID, [...(commandTimes.get(e.ID) ?? []), Date.parse(e.DateTime)])
+  for (const times of commandTimes.values()) times.sort((a, b) => a - b)
+  // What newer versions add to a session analysis. Those of the last days have a SessionID.
+  const measured = (e) => {
+    if (!e.SessionID) return {}
+    const Timing = timingFrom(commandTimes.get(e.ID))
+    if (Timing && Timing.GapStdDevMs > Timing.GapMedianMs * 0.5 && chance(0.5)) Object.assign(Timing, { Backspaces: int(1, 9), Corrections: int(1, 4), InputTraces: true })
+    return { Automation: driverFrom(Timing), ...(Timing ? { Timing } : {}) }
+  }
+  const versioned = (a) => (a.Techniques?.some((id) => id.startsWith("AML.")) ? { ...a, AtlasVersion: "2026.12" } : a)
+  const analysis = (risk, extra = {}) => versioned({
     Status: "ok",
     Summary: { low: "Automated probe, nothing was run.", medium: "Looked around the system after logging in.", high: "Fetched and started a script, then tried to keep access." }[risk],
     Intent: pick(["reconnaissance", "malware delivery", "credential access"]),
@@ -1025,9 +1056,17 @@ function annotate() {
     const about = { ID: e.ID, Protocol: e.Protocol, SourceIp: e.SourceIp, RemoteAddr: e.RemoteAddr, Description: e.Description }
     const risk = pick(["low", "medium", "high"])
     if (e.Status === "End" && agentAnalyses.has(e.ID)) {
-      base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis("high", agentAnalyses.get(e.ID)) })
+      const extra = agentAnalyses.get(e.ID)
+      const { Timing } = measured(e)
+      base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis("high", { ...extra, ...(extra.Automation && Timing ? { Timing } : {}) }) })
     } else if (e.Status === "End" && (e.Protocol === "SSH" || e.Protocol === "TELNET")) {
-      base(t + 5000, { ...about, Msg: "Session analysis", Analysis: chance(0.1) ? { Status: "unavailable", IOCs: ["192[.]0[.]2[.]1"], Provider: "mock", Model: "mock-model", Trigger: "end" } : analysis(risk) })
+      const added = measured(e)
+      const Analysis =
+        // Without an analyst model, newer versions still log what their rules found.
+        e.SessionID && chance(0.15) ? { Status: "ok", Provider: "none", Trigger: "end", ...added }
+        : chance(0.1) ? { Status: "unavailable", IOCs: ["192[.]0[.]2[.]1"], Provider: "mock", Model: "mock-model", Trigger: "end", ...added }
+        : analysis(risk, added)
+      base(t + 5000, { ...about, Msg: "Session analysis", Analysis })
     } else if (e.Protocol === "HTTP" && e.Status === "Stateless" && !e.Artifact && !e.Canary && chance(0.02)) {
       base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis(risk, { Trigger: "idle" }) })
     } else if (e.Artifact) {

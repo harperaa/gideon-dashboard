@@ -11,13 +11,14 @@ import { useSearchQuery } from "@/components/search"
 import { AttackFilter } from "@/components/sessions/attack-filter"
 import { LokiOff } from "@/components/sessions/loki-off"
 import { RankedTable } from "@/components/sessions/ranked"
-import { ScoreHelp } from "@/components/sessions/score"
+import { ScoreHelp, SophisticationHelp } from "@/components/sessions/score"
 import { ThreadView } from "@/components/sessions/thread-view"
 import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useApi } from "@/lib/fetcher"
 import { BASE_PROTOCOLS, PROTOCOL_KINDS, serviceKind } from "@/lib/protocols"
+import { DRIVER_IDS, DRIVERS } from "@/lib/threads/automation-report"
 import { ATTACK_STAGES, STAGE_LABELS } from "@/lib/threads/stages"
 import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threads/types"
 import type { ServiceFile } from "@/lib/types"
@@ -32,6 +33,11 @@ const RANGES = [
 const VIEWS = [
   { value: "attackers", label: "攻击者" },
   { value: "sessions", label: "会话数" },
+]
+/** The percentages are REPORT_LEVELS, for sessions gideon has a view on. */
+const CONFIDENCES = [
+  { value: "medium", label: "至少中等置信度（50%）" },
+  { value: "high", label: "高置信度（75% 起）" },
 ]
 
 /**
@@ -76,7 +82,7 @@ function SessionsView() {
   const options = (all: string, values: string[], active?: string) =>
     [{ value: "", label: t(all) }, ...(active && !values.includes(active) ? [active, ...values] : values).map((v) => ({ value: v, label: v }))]
 
-  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.tactics || filter.techniques)))
+  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.driver || filter.confidence || filter.tactics || filter.techniques)))
   const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
     <Button size="sm" variant={filter[key] ? "secondary" : "outline"} aria-pressed={filter[key]} onClick={() => set({ [key]: filter[key] ? null : "1" })}>
       <Icon /> {t(label)}
@@ -105,12 +111,14 @@ function SessionsView() {
                 options={[{ value: "", label: t("任意阶段") }, ...ATTACK_STAGES.slice(1).map((s) => ({ value: s, label: t("至少：{stage}", { stage: t(STAGE_LABELS[s]) }) }))]}
                 className="w-48"
               />
+              <SimpleSelect value={filter.driver ?? ""} onChange={(v) => set({ driver: v })} options={[{ value: "", label: t("任意操作者") }, ...DRIVER_IDS.map((d) => ({ value: d, label: t(DRIVERS[d]) }))]} className="w-52" />
+              <SimpleSelect value={filter.confidence ?? ""} onChange={(v) => set({ confidence: v })} options={[{ value: "", label: t("任意置信度") }, ...CONFIDENCES.map(({ value, label }) => ({ value, label: t(label) }))]} className="w-52" />
               {toggle("upload", "有上传", FileUpIcon)}
               {toggle("canary", "用过诱饵令牌", KeyRoundIcon)}
             </>
           )}
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, upload: null, canary: null, tactic: null, technique: null, ...(ip ? {} : { from: null, to: null }) })}>
+            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, driver: null, confidence: null, upload: null, canary: null, tactic: null, technique: null, ...(ip ? {} : { from: null, to: null }) })}>
               <XIcon /> {t("清除全部筛选")}
             </Button>
           )}
@@ -119,7 +127,7 @@ function SessionsView() {
         {ip ? (
           <ThreadView
             key={ip}
-            filter={{ ...filter, ip, stage: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
+            filter={{ ...filter, ip, stage: undefined, driver: undefined, confidence: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
             onZoom={(z) => set({ from: z && String(z.from), to: z && String(z.to) })}
             off={<LokiOff />}
           />
@@ -129,13 +137,15 @@ function SessionsView() {
             filter={filter}
             sort={sort}
             onSort={(s) => set({ sort: s.key, dir: s.dir })}
-            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, upload: null, canary: null, tactic: null, technique: null })}
+            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, driver: null, confidence: null, upload: null, canary: null, tactic: null, technique: null })}
             summary={(page, off) =>
               off ? <LokiOff /> : (
                 <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   {page && (view === "sessions" ? t("{n} 个会话", { n: page.total.toLocaleString(locale) }) : t("{n} 个攻击者", { n: page.total.toLocaleString(locale) }))}
                   {page?.source === "demo" && <Badge variant="secondary">{t("演示数据")}</Badge>}
                   <ScoreHelp />
+                  <SophisticationHelp />
+                  <span role="note" className="text-xs">{t("操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。")}</span>
                 </div>
               )
             }

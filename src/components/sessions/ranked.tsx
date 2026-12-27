@@ -4,6 +4,7 @@ import { Fragment, useState } from "react"
 import Link from "next/link"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import { AttackChips } from "@/components/attack"
+import { DriverBadge } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { CountryTag } from "@/components/drill/parts"
 import { useLocale, useT } from "@/components/i18n"
@@ -131,7 +132,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
       {t(label)}
     </SortHeader>
   )
-  const columns = 7 + COUNTS.length + (view === "attackers" ? 2 : hrefFor ? 2 : 1)
+  const columns = 9 + COUNTS.length + (view === "attackers" ? 2 : hrefFor ? 2 : 1)
   // Answers of the other view, until its own are there.
   const rows = data?.items.filter((r) => isSession(r) === (view === "sessions"))
   if (off) return summary?.(null, true)
@@ -148,6 +149,8 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
               {hrefFor && head("ip", "来源 IP")}
               {head("score", "关注分数")}
               {head("stage", "最远阶段")}
+              {head("driver", "操作者")}
+              {head("sophistication", "熟练程度")}
               <TableHead className="whitespace-nowrap">{t("ATT&CK 技术")}</TableHead>
               {view === "attackers" && head("sessions", "会话数", "right")}
               {view === "attackers" && head("services", "服务数", "right")}
@@ -184,6 +187,8 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                 )}
                 <TableCell><ScoreBar score={r.score} /></TableCell>
                 <TableCell><StageTrack mask={r.mask} /></TableCell>
+                <TableCell>{r.driver ? <DriverBadge driver={r.driver} /> : <span className="text-muted-foreground" title={t("没有判断")}>–</span>}</TableCell>
+                <TableCell title={t("操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。")}><ScoreBar score={r.sophistication} /></TableCell>
                 <TableCell className="min-w-40 whitespace-normal">{r.techniques.length > 0 && <AttackChips ids={r.techniques} max={2} />}</TableCell>
                 {!isSession(r) && <TableCell className={NUM}>{r.sessions.toLocaleString(locale)}</TableCell>}
                 {!isSession(r) && <TableCell className={NUM} title={printable(r.serviceList.map((s) => s.name).join(", "))}>{r.services.toLocaleString(locale)}</TableCell>}

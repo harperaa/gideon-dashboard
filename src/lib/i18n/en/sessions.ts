@@ -96,6 +96,23 @@ const d: Record<string, string> = {
   "时长（小时）": "Duration (hours)",
   "阶段如何识别": "How stages are recognised",
 
+  "熟练程度": "Sophistication",
+  "熟练程度如何计算？": "How is sophistication calculated?",
+  "0 到 100 分，为下列各项之和，表示会话显示出多少技巧或投入。攻击者取其会话中的最高分。":
+    "0 to 100, the sum of the parts below: how much skill or effort a session shows. An attacker has the highest score of their sessions.",
+  "「随机应变」按操作者判断的置信度计分：100% 得满分。脚本和无法判断的操作者为 0。技术来自分析员，没有分析的会话该项为 0。":
+    "“Adapts as it goes” counts the confidence in the driver: 100% gives full points, a script or an unknown driver none. Techniques come from the analyst, so a session without an analysis gets none for them.",
+  "操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。": "Driver and sophistication are heuristics for sorting: not evidence, and not for blocking.",
+  "不同的 ATT&CK 技术": "Different ATT&CK techniques",
+  "操作者会随机应变（人或 AI）": "Adapts as it goes (person or AI)",
+  "不同的程序": "Different programs",
+  "不同的阶段": "Different stages",
+  "隐藏痕迹或内容的方式": "Ways of hiding traces or content",
+  "任意操作者": "Any driver",
+  "任意置信度": "Any confidence",
+  "至少中等置信度（50%）": "Medium confidence or more (50%)",
+  "高置信度（75% 起）": "High confidence (from 75%)",
+
   "时间线": "Timeline",
   "放大": "Zoom in",
   "缩小": "Zoom out",
