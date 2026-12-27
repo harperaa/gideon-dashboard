@@ -42,6 +42,7 @@ import {
   type Severity,
 } from "@/lib/alerts/types"
 import { api, useApi } from "@/lib/fetcher"
+import { shown } from "@/lib/mask"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
@@ -120,12 +121,12 @@ function AlertsView() {
     if (await persist(next, t("已删除「{name}」", { name: deleting.name }))) setDeleting(null)
   }
 
-  const channelName = (id: string) => data?.channels.find((c) => c.id === id)?.name ?? "?"
+  const channelName = (id: string) => shown(data?.channels.find((c) => c.id === id)?.name ?? "?")
   const ruleColumns = useMemo<SortColumns<AlertRule>>(() => {
-    const names = new Map(data?.channels.map((c) => [c.id, c.name]))
+    const names = new Map(data?.channels.map((c) => [c.id, shown(c.name)]))
     return {
       enabled: { type: "number", value: (r) => (r.enabled ? 1 : 0) },
-      name: { type: "text", value: (r) => r.name },
+      name: { type: "text", value: (r) => shown(r.name) },
       severity: { type: "number", value: (r) => SEV_RANK[r.severity] },
       channels: { type: "text", value: (r) => r.channels.map((id) => names.get(id) ?? "?").join(", ") },
       status: { type: "number", value: (r) => ruleStateRank(r, data?.status[r.id]) },
@@ -224,9 +225,9 @@ function AlertsView() {
                               />
                             </TableCell>
                             <TableCell className="max-w-0">
-                              <div className="font-medium">{r.name}</div>
-                              <div className="truncate text-xs text-muted-foreground" title={describeRule(r, t)}>
-                                {describeRule(r, t)}
+                              <div className="font-medium">{shown(r.name)}</div>
+                              <div className="truncate text-xs text-muted-foreground" title={shown(describeRule(r, t))}>
+                                {shown(describeRule(r, t))}
                               </div>
                             </TableCell>
                             <TableCell>
@@ -241,8 +242,8 @@ function AlertsView() {
                             </TableCell>
                             <TableCell className="text-xs">
                               {st?.lastError ? (
-                                <span className="text-destructive" title={st.lastError}>
-                                  {t("评估出错：{error}", { error: st.lastError.slice(0, 40) })}
+                                <span className="text-destructive" title={shown(st.lastError)}>
+                                  {t("评估出错：{error}", { error: shown(st.lastError).slice(0, 40) })}
                                 </span>
                               ) : !r.enabled ? (
                                 <span className="text-muted-foreground">{t("已停用")}</span>
@@ -260,7 +261,7 @@ function AlertsView() {
                                 <Button variant="ghost" size="icon-sm" aria-label={t("编辑")} onClick={() => setEditingRule(structuredClone(r))}>
                                   <PencilIcon />
                                 </Button>
-                                <Button variant="ghost" size="icon-sm" aria-label={t("删除")} onClick={() => setDeleting({ kind: "rule", id: r.id, name: r.name })}>
+                                <Button variant="ghost" size="icon-sm" aria-label={t("删除")} onClick={() => setDeleting({ kind: "rule", id: r.id, name: shown(r.name) })}>
                                   <Trash2Icon />
                                 </Button>
                               </div>
@@ -291,7 +292,7 @@ function AlertsView() {
                       <Card key={c.id} size="sm" className={c.enabled ? "" : "opacity-60"}>
                         <CardHeader>
                           <CardTitle className="flex items-center justify-between gap-2">
-                            <span className="truncate">{c.name}</span>
+                            <span className="truncate">{shown(c.name)}</span>
                             <Switch
                               checked={c.enabled}
                               aria-label={t("启用渠道")}
@@ -303,13 +304,13 @@ function AlertsView() {
                           <CardDescription>{t(CHANNEL_TYPES.find((x) => x.value === c.type)?.label ?? c.type)}</CardDescription>
                         </CardHeader>
                         <CardContent className="grid gap-3">
-                          <code className="truncate text-xs text-muted-foreground" title={c.url}>
-                            {c.url.replace(/(key=|access_token=|bot)[^&/]+/, "$1••••")}
+                          <code className="truncate text-xs text-muted-foreground" title={shown(c.url)}>
+                            {shown(c.url)}
                           </code>
                           <div className="flex items-center justify-between">
                             <span className="text-xs text-muted-foreground">{t("{n} 条规则使用", { n: used })}</span>
                             <div className="flex gap-1">
-                              <Button variant="ghost" size="icon-sm" aria-label={t("删除")} onClick={() => setDeleting({ kind: "channel", id: c.id, name: c.name })}>
+                              <Button variant="ghost" size="icon-sm" aria-label={t("删除")} onClick={() => setDeleting({ kind: "channel", id: c.id, name: shown(c.name) })}>
                                 <Trash2Icon />
                               </Button>
                               <Button variant="outline" size="sm" onClick={() => setEditingChannel(structuredClone(c))}>

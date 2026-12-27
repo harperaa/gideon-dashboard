@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server"
 import { parseThreadFilter, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
 import { LOKI_URL } from "./loki"
+import { withServiceName } from "./service-param"
 
 export const pageParams = (sp: URLSearchParams) => ({
   cursor: sp.get("cursor"),
@@ -18,9 +19,12 @@ export async function threadAnswer(make: () => Promise<object>) {
   }
 }
 
+/** The filter of a request; `service` can be a file name. */
+export const threadFilter = async (sp: URLSearchParams) => parseThreadFilter(await withServiceName(sp))
+
 /** For the routes about one attacker. */
 export function attackerAnswer(sp: URLSearchParams, make: (f: ThreadFilter & { ip: string }) => Promise<object>) {
-  const { ip, ...rest } = parseThreadFilter(sp)
+  const { ip } = parseThreadFilter(sp)
   if (!ip) return NextResponse.json({ error: "ip required" }, { status: 400 })
-  return threadAnswer(() => make({ ...rest, ip }))
+  return threadAnswer(async () => make({ ...(await threadFilter(sp)), ip }))
 }

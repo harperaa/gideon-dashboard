@@ -4,8 +4,9 @@ import { useId } from "react"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Textarea } from "@/components/ui/textarea"
 import { useT } from "@/components/i18n"
+import { MaskedInput } from "@/components/masked-input"
+import { isMasked, shown } from "@/lib/mask"
 import type { SecretStatus } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -33,7 +34,7 @@ export function Field({
       </Label>
       {children(id)}
       {error ? (
-        <p className="text-xs text-destructive">{error}</p>
+        <p className="text-xs text-destructive">{shown(error)}</p>
       ) : (
         hint && <p className="text-xs text-muted-foreground">{hint}</p>
       )}
@@ -56,12 +57,12 @@ export function TextField(props: {
   return (
     <Field {...props}>
       {(id) => (
-        <Input
+        <MaskedInput
           id={id}
           type={props.type}
           value={props.value ?? ""}
           placeholder={props.placeholder}
-          onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
+          onChange={(v) => props.onChange(v === "" ? undefined : v)}
           className={cn(props.mono && "font-mono text-xs")}
           aria-invalid={!!props.error}
         />
@@ -109,17 +110,20 @@ export function TextAreaField(props: {
   className?: string
   disabled?: boolean
 }) {
+  const t = useT()
+  // Of a longer text, usually only a part should change.
+  const hint = isMasked(props.value) ? <>{t("输入会替换全部内容。只修改一部分时，请先点击眼睛图标显示实际值。")} {props.hint}</> : props.hint
   return (
-    <Field {...props}>
+    <Field {...props} hint={hint}>
       {(id) => (
-        <Textarea
+        <MaskedInput
           id={id}
           disabled={props.disabled}
           rows={props.rows ?? 4}
           aria-invalid={!!props.error}
           value={props.value ?? ""}
           placeholder={props.placeholder}
-          onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
+          onChange={(v) => props.onChange(v === "" ? undefined : v)}
           className="field-sizing-fixed font-mono text-xs"
         />
       )}

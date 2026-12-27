@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { CHANNEL_TYPES, type Channel, type ChannelType, type Delivery } from "@/lib/alerts/types"
 import { api } from "@/lib/fetcher"
+import { isMasked, shown } from "@/lib/mask"
 import { useT } from "@/components/i18n"
 
 const HINTS: Record<ChannelType, { url: string; secret?: string; secretHint?: string }> = {
@@ -67,7 +68,7 @@ function ChannelForm({ initial, onClose, onSave }: { initial: Channel; onClose: 
   const [headerLines, setHeaderLines] = useState<string[] | undefined>(headersToLines(initial.headers))
   const set = <K extends keyof Channel>(k: K, v: Channel[K]) => setCh((c) => ({ ...c, [k]: v }))
   const hint = HINTS[ch.type]
-  const urlOk = /^https?:\/\/\S+$/.test(ch.url)
+  const urlOk = isMasked(ch.url) || /^https?:\/\/\S+$/.test(ch.url)
   const final = (): Channel => ({ ...ch, headers: ch.type === "webhook" ? linesToHeaders(headerLines) : undefined })
 
   const test = async () => {
@@ -75,7 +76,7 @@ function ChannelForm({ initial, onClose, onSave }: { initial: Channel; onClose: 
     try {
       const r = await api<Delivery>("/api/alerts/test-channel", { method: "POST", body: JSON.stringify(final()), timeoutMs: 45_000 })
       if (r.ok) toast.success(t("测试消息已发送"))
-      else toast.error(t("发送失败"), { description: r.error })
+      else toast.error(t("发送失败"), { description: shown(r.error ?? "") })
     } catch (e) {
       toast.error(t("发送失败"), { description: (e as Error).message })
     } finally {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { decoyList } from "@/lib/decoys"
 import { addDecoys, UnconfirmedOverwrite } from "@/lib/server/decoys"
 import { guardOrigin } from "@/lib/server/guard"
+import { errorText } from "@/lib/server/mask"
 
 /** The bundled decoy pack. */
 export async function GET() {
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest) {
     const { files, overwrite } = await req.json()
     return NextResponse.json({ written: await addDecoys(files, overwrite) })
   } catch (e) {
-    const error = (e as Error).message
+    const error = errorText(e)
     if (e instanceof UnconfirmedOverwrite) return NextResponse.json({ error, existing: e.files }, { status: 409 })
     return NextResponse.json({ error }, { status: 400 })
   }

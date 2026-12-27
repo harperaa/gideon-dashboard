@@ -257,10 +257,18 @@ export interface StatsExtra {
   hourly: number[]
   hourlyStart: number
   geo: Record<string, GeoInfo>
-  /** Per service (by description): events, distinct IPs, last hit and per-bucket counts. */
   /** Totals for LLM-backed services only (SSH-LLM, …), the part of each KPI they answered. */
   llmTotals?: Record<TotalsKey, number>
-  serviceActivity: { key: string; kind: string; count: number; ips: number; lastSeen: string; spark: number[] }[]
+  /** Per service (by description). */
+  serviceActivity: ({ key: string; kind: string } & ServiceActivity)[]
+}
+
+/** Events, distinct IPs, last hit and per-bucket counts of one service. */
+export interface ServiceActivity {
+  count: number
+  ips: number
+  lastSeen: string
+  spark: number[]
 }
 
 /** `driver` and `sophistication`: absent with Loki. */

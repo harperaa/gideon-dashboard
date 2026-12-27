@@ -38,6 +38,8 @@ const d: Record<string, string> = {
   "字面子串，区分大小写，至少 3 个字符": "Literal, case-sensitive substrings, at least 3 characters",
   "在命令、路径/URI、请求体、请求头等字段中查找的字面子串，至少 3 个字符":
     "Literal substrings searched in the command, path/URI, body, headers and other fields; at least 3 characters",
+  "展开标识符": "Show identifiers",
+  "收起标识符": "Hide identifiers",
   "标识符已保存": "Identifiers saved",
   "无需重启；下次预览时生效": "No restart needed; used from the next preview",
   // server messages

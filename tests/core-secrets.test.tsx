@@ -4,6 +4,7 @@ import path from "node:path"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import YAML from "yaml"
+import { unmaskYaml } from "@/lib/server/mask"
 
 // Secrets in gideon.yaml never reach the browser, and no save from the browser can
 // change or erase them.
@@ -161,9 +162,9 @@ describe("GET /api/config/core", () => {
     }
   })
 
-  it("names the variable of a ${VAR} reference and leaves the text alone", async () => {
+  it("names the variable of a ${VAR} reference and leaves the text alone, except for masks", async () => {
     const { body } = await get(ENV)
-    expect(body.raw).toBe(ENV)
+    expect(unmaskYaml(body.raw)).toBe(ENV)
     for (const s of SECRETS.slice(0, 8)) expect(at(body.config.core, s.path)).toEqual({ set: true, source: "env", var: s.env })
   })
 
@@ -181,7 +182,7 @@ describe("GET /api/config/core", () => {
       expect(body.raw).toContain(c)
     }
     expect(at(body.config.core, ["analyst", "maxResponseTokens"])).toBe(2048)
-    expect(at(body.config.core, ["analyst", "host"])).toBe("https://model.example.com/v1")
+    expect(at(body.config.core, ["analyst", "host"])).toMatch(/^‹0\w{9}›https:\/\/model\.example\.com$/)
   })
 
   it.each([
@@ -433,7 +434,7 @@ describe("settings page", () => {
 
   it("saves another setting without touching the secrets", async () => {
     const { container, sent } = await renderPage(LITERAL)
-    fireEvent.change(screen.getByPlaceholderText("./logs"), { target: { value: "./other" } })
+    fireEvent.change(screen.getByPlaceholderText("…ogs"), { target: { value: "./other" } })
     // The first one is the page's; the identifiers card has its own.
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0])
     await waitFor(async () => expect(YAML.parse(await fs.readFile(file, "utf8")).core.logging.logsPath).toBe("./other"))

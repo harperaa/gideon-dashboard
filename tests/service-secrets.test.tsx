@@ -4,6 +4,8 @@ import path from "node:path"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import YAML from "yaml"
+import { shown } from "@/lib/mask"
+import { unmaskTree, unmaskYaml } from "@/lib/server/mask"
 
 // Secrets in service files never reach the browser, no save from the browser can change
 // or erase them, and a new service can only reference them.
@@ -121,11 +123,11 @@ describe("GET services", () => {
     expect(YAML.parse(body.raw).plugin).toMatchObject({ openAISecretKey: REDACTED, host: REDACTED, futureToken: REDACTED })
   })
 
-  it("names the variable of a reference and leaves the text alone", async () => {
+  it("names the variable of a reference and leaves the text alone, except for masks", async () => {
     const { body } = await get(ENV)
-    expect(body.raw).toBe(ENV)
+    expect(unmaskYaml(body.raw)).toBe(ENV)
     expect(body.config!.plugin.openAISecretKey).toEqual({ set: true, source: "env", var: "EXAMPLE_API_KEY" })
-    expect(body.config!.plugin.host).toBe("https://llm.example.com/v1")
+    expect(shown(String(body.config!.plugin.host))).toBe("https://llm.example.com")
   })
 
   it("reports a missing key as not set", async () => {
@@ -137,8 +139,8 @@ describe("GET services", () => {
     const { body } = await get(LITERAL)
     for (const c of ["# Example decoy", "# listener", "# Bait: shown to attackers, not a secret", "# key"]) expect(body.raw).toContain(c)
     const original = YAML.parse(LITERAL)
-    for (const k of ["passwordRegex", "commands", "unknownSetting"]) expect(body.config![k]).toEqual(original[k])
-    expect(body.config!.plugin.prompt).toBe(original.plugin.prompt)
+    for (const k of ["passwordRegex", "commands", "unknownSetting"]) expect(unmaskTree(body.config![k])).toEqual(original[k])
+    expect(unmaskTree(body.config!.plugin.prompt)).toBe(original.plugin.prompt)
   })
 
   it("shows nothing of a broken file and does not overwrite it", async () => {

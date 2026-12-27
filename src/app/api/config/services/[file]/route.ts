@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server"
 import { st } from "@/lib/server/lang"
 import { guardOrigin } from "@/lib/server/guard"
-import { deleteService, readServiceRedacted, setServiceEnabled, writeService } from "@/lib/server/config"
+import { deleteService, setServiceEnabled, writeService } from "@/lib/server/config"
+import { errorText } from "@/lib/server/mask"
+import { serviceView, unmaskService } from "@/lib/server/service-view"
 
 type Ctx = { params: Promise<{ file: string }> }
 
-function fail(e: unknown) {
-  return NextResponse.json({ error: (e as Error).message }, { status: 400 })
+function fail(e: unknown, used?: Map<string, string>) {
+  return NextResponse.json({ error: errorText(e, used) }, { status: 400 })
 }
 
 export async function GET(_: NextRequest, { params }: Ctx) {
   try {
-    const svc = await readServiceRedacted((await params).file)
+    const svc = await serviceView((await params).file)
     if (!svc) return NextResponse.json({ error: st("未找到服务") }, { status: 404 })
     return NextResponse.json(svc)
   } catch (e) {
@@ -22,13 +24,14 @@ export async function GET(_: NextRequest, { params }: Ctx) {
 export async function PUT(req: NextRequest, { params }: Ctx) {
   const denied = guardOrigin(req)
   if (denied) return denied
+  const used = new Map<string, string>()
   try {
     const { file } = await params
     const { config, raw } = await req.json()
-    await writeService(file, { config, raw })
-    return NextResponse.json(await readServiceRedacted(file))
+    await writeService(file, unmaskService({ config, raw }, used))
+    return NextResponse.json(await serviceView(file))
   } catch (e) {
-    return fail(e)
+    return fail(e, used)
   }
 }
 

@@ -51,6 +51,8 @@ interface EventsResponse {
   enrichment?: Record<string, unknown>
   /** A sort that covered only this many newest matches (log store with more than that). */
   sortWindow?: number
+  /** The service as events name it, when the filter has its file name. */
+  serviceName?: string
 }
 
 /** Input + response bytes, human-readable, exact count in the tooltip; "–" when nothing was measured. */
@@ -212,7 +214,8 @@ function EventsView() {
   // Live events that match this view (search, filters) since the table last loaded.
   const [unseen, setUnseen] = useState<{ data: unknown; n: number }>({ data, n: 0 })
   if (unseen.data !== data) setUnseen({ data, n: 0 })
-  const matchesView = useMemo(() => liveViewMatcher(query), [query])
+  const serviceName = query.service ? data?.serviceName : undefined
+  const matchesView = useMemo(() => liveViewMatcher(serviceName ? { ...query, service: serviceName } : query), [query, serviceName])
   useLiveEvents((e) => {
     if (matchesView(e)) setUnseen((u) => ({ ...u, n: u.n + 1 }))
   })

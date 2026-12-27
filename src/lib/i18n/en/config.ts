@@ -295,6 +295,21 @@ const d: Record<string, string> = {
   "不能小于单个文件上限": "Must not be smaller than the largest artifact",
   "URL 中不能包含凭据，请在服务器的环境变量文件中设置": "The URL must not contain credentials. Set it in the env file on the server.",
 
+  // masked values
+  "•••• 已设置": "•••• set",
+  "显示实际值": "Show the real value",
+  "隐藏实际值": "Hide the real value",
+  "清空此字段": "Clear this field",
+  "无法显示实际值": "Can't show the real value",
+  "输入会替换全部内容。只修改一部分时，请先点击眼睛图标显示实际值。":
+    "Typing replaces everything. To change only a part, show the real value with the eye button first.",
+  "被遮盖的值显示为 {example}。不修改就会保留实际值；要更改时，请替换整个标记。":
+    "Masked values look like {example}. Leave them alone to keep the real value; to change one, replace the whole mark.",
+  "无法还原被遮盖的值。请重新加载页面，或重新输入完整的值":
+    "A masked value can't be restored. Reload the page, or enter the full value again",
+  "无法显示此值，请重新加载页面": "This value can't be shown. Reload the page",
+  "更改 URL 后请重新输入请求头的值": "After changing the URL, enter the header values again",
+
   // server errors
   "空文件": "Empty file",
   "服务器上的 {file} 不是有效的 YAML，请先在服务器上修复":

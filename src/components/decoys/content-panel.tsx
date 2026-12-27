@@ -5,6 +5,7 @@ import Link from "next/link"
 import { PencilIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { useT } from "@/components/i18n"
+import { SavedContext } from "@/components/masked-input"
 import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useUnsaved } from "@/components/unsaved"
 import type { ContentUpdate } from "@/lib/decoys/content"
 import { api } from "@/lib/fetcher"
+import { shown } from "@/lib/mask"
 import type { ServiceConfig, ServiceFile } from "@/lib/types"
 
 export interface EditorProps<D> {
@@ -45,6 +47,7 @@ export function ContentPanel<D>({
   const [picked, setPicked] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, D | undefined>>({})
   const [saving, setSaving] = useState(false)
+  const [saves, setSaves] = useState(0)
   const list = (services ?? []).filter((s) => s.config?.protocol === protocol)
   const service = list.find((s) => s.file === picked) ?? list[0]
   const unsaved = Object.keys(drafts).filter((f) => drafts[f] !== undefined)
@@ -66,6 +69,7 @@ export function ContentPanel<D>({
       await api(`/api/config/services/${file}/content`, { method: "PUT", body: JSON.stringify(update(draft)) })
       await onSaved()
       setDraft(undefined)
+      setSaves((n) => n + 1)
       toast.success(t("已保存"), { description: t("点击「应用并重启」使其生效") })
     } catch (e) {
       toast.error(t("保存失败"), { description: t((e as Error).message) })
@@ -84,7 +88,7 @@ export function ContentPanel<D>({
           onChange={setPicked}
           options={list.map((s) => ({
             value: s.file,
-            label: `${s.file} · ${s.config?.description || s.config?.address}${drafts[s.file] === undefined ? "" : " *"}`,
+            label: `${s.file} · ${shown(s.config?.description || s.config?.address || "")}${drafts[s.file] === undefined ? "" : " *"}`,
           }))}
         />
         {!service.enabled && <Badge variant="secondary">{t("已停用")}</Badge>}
@@ -101,7 +105,9 @@ export function ContentPanel<D>({
         </div>
       </div>
       <fieldset disabled={saving} className="min-w-0">
-        <Editor key={file} config={service.config} draft={draft} onDraft={setDraft} />
+        <SavedContext value={saves}>
+          <Editor key={file} config={service.config} draft={draft} onDraft={setDraft} />
+        </SavedContext>
       </fieldset>
     </div>
   )

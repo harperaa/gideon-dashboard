@@ -7,7 +7,7 @@ import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
+import { MaskedInput } from "@/components/masked-input"
 import { Label } from "@/components/ui/label"
 import {
   ALERT_FIELDS,
@@ -22,6 +22,7 @@ import {
   type Evaluation,
 } from "@/lib/alerts/types"
 import { api } from "@/lib/fetcher"
+import { isMasked, shown } from "@/lib/mask"
 import type { GideonEvent } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useT } from "@/components/i18n"
@@ -115,7 +116,7 @@ function RuleForm({
     <>
       <DialogHeader>
         <DialogTitle>{t(isNew ? "新建告警规则" : "编辑告警规则")}</DialogTitle>
-        <DialogDescription>{describeRule(rule, t)}</DialogDescription>
+        <DialogDescription>{shown(describeRule(rule, t))}</DialogDescription>
       </DialogHeader>
 
       <div className="grid gap-5">
@@ -148,7 +149,7 @@ function RuleForm({
             const update = (patch: Partial<typeof c>) =>
               set("conditions", rule.conditions.map((x, j) => (j === i ? { ...x, ...patch } : x)))
             let reError: string | null = null
-            if (c.op === "regex" || c.op === "not_regex") {
+            if ((c.op === "regex" || c.op === "not_regex") && !isMasked(c.value)) {
               try {
                 new RegExp(c.value)
               } catch (e) {
@@ -161,11 +162,11 @@ function RuleForm({
                   <SimpleSelect className="w-36 shrink-0" value={c.field} onChange={(v) => update({ field: v as typeof c.field })} options={FIELD_OPTS} />
                   <SimpleSelect className="w-32 shrink-0" value={c.op} onChange={(v) => update({ op: v as typeof c.op })} options={opts(CONDITION_OPS, t)} />
                   {c.op !== "not_empty" && (
-                    <Input
-                      className={cn("flex-1 font-mono text-xs", reError && "border-destructive")}
+                    <MaskedInput
+                      className={cn("font-mono text-xs", reError && "border-destructive")}
                       value={c.value}
                       placeholder={c.op.includes("regex") ? "(wget|curl)\\s" : t("值")}
-                      onChange={(e) => update({ value: e.target.value })}
+                      onChange={(value) => update({ value })}
                     />
                   )}
                   <Button variant="ghost" size="icon" className="ml-auto" onClick={() => set("conditions", rule.conditions.filter((_, j) => j !== i))} aria-label={t("删除条件")}>
@@ -230,7 +231,7 @@ function RuleForm({
                     variant={on ? "default" : "outline"}
                     onClick={() => set("channels", on ? rule.channels.filter((x) => x !== c.id) : [...rule.channels, c.id])}
                   >
-                    {c.name}
+                    {shown(c.name)}
                     {!c.enabled && <span className="text-xs opacity-70">{t("（已停用）")}</span>}
                   </Button>
                 )
@@ -262,7 +263,7 @@ function RuleForm({
 }
 
 function DryRunResult({ rule, dry, t }: { rule: AlertRule; dry: DryRun; t: T }) {
-  if (dry.error) return <p className="rounded-lg border border-destructive/50 p-3 text-xs text-destructive">{dry.error}</p>
+  if (dry.error) return <p className="rounded-lg border border-destructive/50 p-3 text-xs text-destructive">{shown(dry.error)}</p>
   const firing = new Set(dry.firing.map((f) => f.key))
   return (
     <div className="grid gap-3 rounded-lg border bg-muted/40 p-3 text-xs">
@@ -274,7 +275,7 @@ function DryRunResult({ rule, dry, t }: { rule: AlertRule; dry: DryRun; t: T }) 
           <Badge variant="outline">{t("现在不会触发")}</Badge>
         )}
       </div>
-      {dry.query && <code className="block break-all text-muted-foreground">{dry.query}</code>}
+      {dry.query && <code className="block break-all text-muted-foreground">{shown(dry.query)}</code>}
       <ul className="grid gap-0.5">
         {dry.groups.slice(0, 10).map((g) => (
           <li key={g.key} className="flex justify-between gap-4 font-mono">

@@ -118,7 +118,7 @@ describe("LLM provider profiles", () => {
     const r = JSON.parse(text) as Mut
     expect(r.id).toMatch(/^[0-9a-f]{8}$/)
     const p = r.profiles.find((x) => x.id === r.id)!
-    expect(p).toMatchObject({ name: "Provider A", keySet: true, keyHint: "••••1111", keyVar: `LLM_PROFILE_${r.id.toUpperCase()}_API_KEY` })
+    expect(p).toMatchObject({ name: "Provider A", keySet: true, keyVar: `LLM_PROFILE_${r.id.toUpperCase()}_API_KEY` })
     expect(p.keyVar).toMatch(/^[A-Z][A-Z0-9_]*_API_KEY$/)
     expect(await t.readEnv()).toBe(`OTHER_SETTING=1\n${p.keyVar}=${KEY_A}\n`)
     expect(JSON.stringify(await t.readStore())).not.toContain(KEY_A)
@@ -254,12 +254,13 @@ describe("LLM provider profiles", () => {
     expect(await t.readEnv()).toContain(`${shared}=${KEY_A}`)
   })
 
-  it("never returns a key: GET shows only set / last-4", async () => {
+  it("never returns a key or a part of it: GET shows only whether it is set", async () => {
     const t = await setup({ env: `OPEN_AI_SECRET_KEY=${KEY_A}\n` })
     const res = await t.llm.GET()
     const text = await res.text()
     expect(text).not.toContain(KEY_A)
-    expect(JSON.parse(text).profiles[0]).toMatchObject({ keySet: true, keyHint: "••••1111" })
+    expect(text).not.toContain(KEY_A.slice(-4))
+    expect(JSON.parse(text).profiles[0]).toMatchObject({ keySet: true })
     expect(res.headers.get("cache-control")).toBe("no-store")
   })
 
@@ -314,7 +315,7 @@ describe("migration of an old single-settings llm.json", () => {
     expect(g.stored).toBe(true)
     expect(g.activeProfile).toBe("default")
     expect(g.profiles).toEqual([
-      expect.objectContaining({ id: "default", name: "Default", provider: "openai", model: "legacy-model", host: HOST_A, keyVar: "OPEN_AI_SECRET_KEY", keySet: true }),
+      expect.objectContaining({ id: "default", name: "Default", provider: "openai", model: "legacy-model", host: expect.stringMatching(/^‹0\w{9}›https:\/\/llm\.example\.com$/), keyVar: "OPEN_AI_SECRET_KEY", keySet: true }),
     ])
     expect(g.global).toEqual({ rateLimitEnabled: true, rateLimitRequests: 5, rateLimitWindowSeconds: 30, excluded: ["http-llm.yaml"] })
   })
@@ -322,7 +323,7 @@ describe("migration of an old single-settings llm.json", () => {
   it("uses GIDEON_LLM_KEY_VAR for the Default profile when it is a valid name", async () => {
     const t = await setup({ legacy, keyVar: "EXAMPLE_API_KEY", env: `EXAMPLE_API_KEY=${KEY_B}\n` })
     const g = await body(t.llm.GET())
-    expect(g.profiles[0]).toMatchObject({ keyVar: "EXAMPLE_API_KEY", keySet: true, keyHint: "••••2222" })
+    expect(g.profiles[0]).toMatchObject({ keyVar: "EXAMPLE_API_KEY", keySet: true })
   })
 
   it("falls back to OPEN_AI_SECRET_KEY for an invalid GIDEON_LLM_KEY_VAR", async () => {

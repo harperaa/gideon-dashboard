@@ -1,4 +1,5 @@
 import { zh, type T } from "@/lib/i18n"
+import { shown } from "@/lib/mask"
 import { hasHidden } from "@/lib/printable"
 import { LLM_PLUGIN, MAZE_PLUGIN } from "@/lib/protocols"
 import type { Command } from "@/lib/types"
@@ -49,7 +50,8 @@ export const CONTENT_LIMITS = {
 } as const
 
 const encoder = new TextEncoder()
-export const byteLength = (v: unknown) => (v === undefined || v === null ? 0 : encoder.encode(String(v)).length)
+/** In the form, a masked part counts as its mask; the server checks the real text. */
+export const byteLength = (v: unknown) => (v === undefined || v === null ? 0 : encoder.encode(shown(String(v))).length)
 const isScalar = (v: unknown) => v === undefined || v === null || typeof v !== "object"
 
 function tooLong(v: unknown, max: number, t: T): string | null {

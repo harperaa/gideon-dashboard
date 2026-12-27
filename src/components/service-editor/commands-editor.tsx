@@ -16,6 +16,7 @@ import {
 import type { Command } from "@/lib/types"
 import { useT } from "@/components/i18n"
 import type { T } from "@/lib/i18n"
+import { shown } from "@/lib/mask"
 import { LLM_PLUGIN, MAZE_PLUGIN } from "@/lib/protocols"
 import { cn } from "@/lib/utils"
 import { goRegexError, intError, RULE_SEVERITIES, severityError } from "@/lib/validate"
@@ -49,7 +50,7 @@ export function CommandFields({
   // A compiled-in plugin the dashboard does not know stays selectable.
   if (cmd.plugin && !plugins.some((x) => x.value === cmd.plugin)) plugins.push({ value: cmd.plugin, label: cmd.plugin })
   // Templates are chosen on the Decoy Content page; here one can only be kept or replaced.
-  const bait = cmd.bait ? String(cmd.bait) : ""
+  const bait = cmd.bait ? shown(String(cmd.bait)) : ""
   if (bait) plugins.push({ value: BAIT, label: t("诱饵模板：{name}", { name: bait }) })
   const severities = [
     { value: "none", label: t("未分级") },
@@ -171,7 +172,7 @@ export function CommandFields({
 function commandTitle(c: Command, protocol: string, t: T) {
   const parts = []
   if (protocol === "http" && c.methods?.length) parts.push(c.methods.join(","))
-  parts.push(c.regex || t("(空正则)"))
+  parts.push(shown(String(c.regex || t("(空正则)"))))
   return parts.join(" ")
 }
 

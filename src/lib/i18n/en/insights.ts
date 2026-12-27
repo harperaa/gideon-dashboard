@@ -256,7 +256,7 @@ const d: Record<string, string> = {
   "正在使用": "Active",
   "启用此配置": "Use this profile",
   "默认地址：{url}": "Default endpoint: {url}",
-  "Key 已设置 {hint}": "Key set {hint}",
+  "Key：•••• 已设置": "Key: •••• set",
   "未设置 Key": "No key set",
   "切换中…": "Switching…",
   "不能删除正在使用的配置": "The active profile can't be deleted",

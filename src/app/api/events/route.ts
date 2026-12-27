@@ -3,6 +3,7 @@ import { parseEventSort } from "@/lib/event-sort"
 import { parseFilter } from "@/lib/filters"
 import { enrichmentByIp } from "@/lib/server/context"
 import { findEvents } from "@/lib/server/query"
+import { withServiceName } from "@/lib/server/service-param"
 import { RANGES, type RangeKey } from "@/lib/server/stats"
 import { isSessionEvent, sessionStats, type SessionStat } from "@/lib/server/turns"
 import { eventBytes } from "@/lib/turns"
@@ -23,7 +24,10 @@ export async function GET(req: NextRequest) {
   const cursor = sp.get("cursor") || undefined
   const limit = Math.min(200, Math.max(10, Number(sp.get("pageSize") ?? 50) || 50))
   try {
-    const page = await findEvents(parseFilter(sp), range, { limit, cursor, sort: parseEventSort(sp) })
+    const named = await withServiceName(sp)
+    const found = await findEvents(parseFilter(named), range, { limit, cursor, sort: parseEventSort(sp) })
+    // What the service is called in events, when the filter names its file.
+    const page = named === sp ? found : { ...found, serviceName: named.get("service") }
     if (sp.get("withStats") !== "1") return NextResponse.json(page)
     // Per-session turns (replay badge) and bytes (Bytes column) for this page, in one lookup;
     // the page still loads without them.

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server"
 import { techniqueFacets } from "@/lib/server/threads"
-import { threadAnswer } from "@/lib/server/threads-api"
-import { parseThreadFilter, parseThreadView } from "@/lib/threads/types"
+import { threadAnswer, threadFilter } from "@/lib/server/threads-api"
+import { parseThreadView } from "@/lib/threads/types"
 
 /**
  * The ATT&CK and ATLAS tactics and techniques in the analyses of the sessions a filter
@@ -9,5 +9,5 @@ import { parseThreadFilter, parseThreadView } from "@/lib/threads/types"
  */
 export function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
-  return threadAnswer(() => techniqueFacets(parseThreadFilter(sp), parseThreadView(sp)))
+  return threadAnswer(async () => techniqueFacets(await threadFilter(sp), parseThreadView(sp)))
 }
