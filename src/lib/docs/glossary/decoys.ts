@@ -46,8 +46,8 @@ export const DECOYS: readonly GlossaryEntry[] = [
   },
   {
     id: "canary-where", group: "bait", term: ["诱饵令牌的使用方式", "Used in"], places: ["canaries", "event"],
-    labels: ["使用方式", "SSH 登录", "Telnet 登录", "FTP 登录", "HTTP 登录", "HTTP 请求头", "HTTP 查询参数", "HTTP 请求体", "HTTP 路径", "命令中"],
-    def: ["虚假密钥出现在哪里：某个协议的登录、HTTP 请求的某一部分，或一条命令中。", "Where the fake secret turned up: a login on some protocol, a part of an HTTP request, or a command."],
+    labels: ["使用方式", "SSH 登录", "Telnet 登录", "FTP 登录", "HTTP 登录", "HTTP 请求头", "HTTP 查询参数", "HTTP 请求体", "HTTP 路径", "MCP 参数", "命令中"],
+    def: ["虚假密钥出现在哪里：某个协议的登录、HTTP 请求的某一部分、MCP 调用的参数，或一条命令中。", "Where the fake secret turned up: a login on some protocol, a part of an HTTP request, the parameters of an MCP call, or a command."],
     why: ["从网页配置中得到、却用于 SSH 登录的密码，说明有人在尝试重复使用的密码。", "A password from a web config that is used for an SSH login shows someone testing for reused passwords."],
     also: "ssh ftp http login header query",
   },

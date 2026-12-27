@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
-import { CANARY_MSG, MAX_CANARY_BODY, MAX_HITS, parseMint, type Canary } from "@/lib/canary"
+import { CANARY_MSG, MAX_CANARY_BODY, MAX_HITS, parseMint, PROMPT_BAIT, type Canary } from "@/lib/canary"
 import { parseObject, readBounded } from "@/lib/server/analyst"
 
 /**
@@ -34,9 +34,15 @@ function seed(): Store {
     RemoteAddr: `${ip}:${50000 + HitCount}`, Description: `${Protocol} decoy <i>${HitCount}</i>`,
     Canary: { CanaryID: database.id, Type: database.type, Label: database.label, PlacedIn: [{ Service: "ftp", Location: "/backup/.env" }], Where, FirstHit: HitCount === 1, HitCount },
   })
+  const bait: Meta = {
+    id: "prompt-bait-ssh-22-0a1b2c3d4e", type: PROMPT_BAIT, label: "ssh :22", createdAt: ago(5000),
+    placements: [{ service: "ssh", location: ":22" }], hitCount: 1, lastHitAt: ago(90),
+  }
+  const followed = hit(90, "198.51.100.73", "SSH", "command", 1)
+  followed.Canary = { ...followed.Canary, CanaryID: bait.id, Type: bait.type, Label: bait.label, PlacedIn: [{ Service: "ssh", Location: ":22" }], ...{ Action: "echo" } }
   return {
-    canaries: new Map([database, report].map((c) => [c.id, c])),
-    hits: new Map([[database.id, [hit(4, "203.0.113.77", "HTTP", "http_login", 3), hit(50, "198.51.100.23", "TELNET", "telnet_login", 2), hit(200, "192.0.2.44", "SSH", "ssh_login", 1)]]]),
+    canaries: new Map([database, report, bait].map((c) => [c.id, c])),
+    hits: new Map([[bait.id, [followed]], [database.id, [hit(4, "203.0.113.77", "HTTP", "http_login", 3), hit(50, "198.51.100.23", "TELNET", "telnet_login", 2), hit(200, "192.0.2.44", "SSH", "ssh_login", 1)]]]),
   }
 }
 
