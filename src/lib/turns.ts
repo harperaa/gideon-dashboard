@@ -7,10 +7,11 @@
 // Bytes: UTF-8 size of what was said, the attacker's input (command, request body, and for
 // HTTP the request path) plus the honeypot's response (command output). This is measured
 // on the logged text, so a byte that wasn't valid UTF-8 (logged as U+FFFD) counts 3.
+import { isMcpOnWeb } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 
 type TurnFields = Pick<GideonEvent, "Command" | "CommandOutput">
-type ByteFields = Pick<GideonEvent, "Command" | "CommandOutput"> & Partial<Pick<GideonEvent, "Body" | "RequestURI" | "Protocol">>
+type ByteFields = Pick<GideonEvent, "Command" | "CommandOutput"> & Partial<Pick<GideonEvent, "Body" | "HTTPMethod" | "RequestURI" | "Protocol">>
 
 /** Turns one event adds: 1 for a non-blank command, 1 for a non-blank response. */
 export function eventTurns(e: TurnFields): number {
@@ -41,12 +42,14 @@ export function utf8Length(s: string | null | undefined): number {
   return n
 }
 
-/** Input plus response bytes of one event. */
+/** Input plus response bytes of one event. The `Command` of an MCP message to a web decoy is a name for what its body says. */
 export function eventBytes(e: ByteFields): number {
+  const { Protocol = "", HTTPMethod = "", RequestURI = "" } = e
+  const onWeb = isMcpOnWeb({ Protocol, HTTPMethod, RequestURI })
   return (
-    utf8Length(e.Command) +
+    (onWeb ? 0 : utf8Length(e.Command)) +
     utf8Length(e.Body) +
-    (e.Protocol === "HTTP" ? utf8Length(e.RequestURI) : 0) +
+    (onWeb || Protocol === "HTTP" ? utf8Length(RequestURI) : 0) +
     utf8Length(e.CommandOutput)
   )
 }

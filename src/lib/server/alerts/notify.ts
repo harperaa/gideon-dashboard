@@ -11,6 +11,7 @@ import {
   type GroupCount,
 } from "@/lib/alerts/types"
 import { linkForm, mapStrings, plainMasks } from "@/lib/mask-ref"
+import { isWebRequest } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 import { maskOut } from "@/lib/server/always-mask"
 import { st as t } from "@/lib/server/lang"
@@ -27,7 +28,7 @@ export interface Notification {
 }
 
 function summary(e: GideonEvent) {
-  if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
+  if (isWebRequest(e)) return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if (e.User || e.Password) return `${e.User} / ${e.Password}`
   return e.Msg

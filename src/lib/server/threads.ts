@@ -24,7 +24,7 @@ import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
 import { gateOf, isStrongEvent, withGates } from "@/lib/gate"
-import { kindOf } from "@/lib/protocols"
+import { serviceKindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
 import { automationOf, driverOf, LEVELS, newestOf, tookPromptBait, type Automation } from "@/lib/threads/automation"
@@ -217,7 +217,17 @@ export function diffEvents(prev: GideonEvent[], next: GideonEvent[]): { added: G
   return { added, removed }
 }
 
-const laneKey = (e: GideonEvent) => `${baseProtocol(e)}\0${e.Description ?? ""}`
+const keyFor = (protocol: string, service: string) => `${protocol}\0${service}`
+const laneKey = (e: GideonEvent) => keyFor(baseProtocol(e), e.Description ?? "")
+
+/**
+ * The session with the event's SessionID. A canary used in an MCP message has protocol MCP and
+ * nothing else of its request, so it goes to the web session with that ID, if there is one.
+ */
+function grouped(a: Attacker, e: GideonEvent, id: string): Session | undefined {
+  const web = e.Protocol === "MCP" && isAnnotation(e) && a.groups.get(keyFor("HTTP", e.Description ?? ""))?.get(id)
+  return web || a.groups.get(laneKey(e))?.get(id)
+}
 
 const findById = (idx: ThreadIndex, ip: string, id: string): Session[] => idx.byId.get(id)?.filter((s) => s.attacker.ip === ip) ?? []
 
@@ -292,7 +302,24 @@ class Update {
     }
     const id = groupId(e)
     if (!id) this.addToLane(a, laneKey(e), e)
-    else this.insert(a.groups.get(laneKey(e))?.get(id) ?? this.open(a, e, id), e)
+    else {
+      let s = grouped(a, e, id)
+      if (!s) {
+        s = this.open(a, e, id)
+        if (s.protocol === "HTTP") this.fetchCanaries(s)
+      }
+      this.insert(s, e)
+    }
+  }
+
+  /** Moves what `grouped` would now put into a new web session: a canary can be logged before the message it was in. */
+  private fetchCanaries(s: Session) {
+    const early = s.attacker.groups.get(keyFor("MCP", s.service))?.get(s.id)
+    if (!early?.log.every(isAnnotation)) return
+    const { log, verdicts } = early
+    this.kill(early)
+    if (verdicts) this.verdicts.push(...verdicts)
+    for (const e of log) this.insert(s, e)
   }
 
   private open(a: Attacker, e: GideonEvent, id: string): Session {
@@ -409,7 +436,7 @@ class Update {
       if (!a) continue
       const at = timeOf(e)
       const id = groupId(e)
-      const s = id ? a.groups.get(laneKey(e))?.get(id) : a.lanes.get(laneKey(e))?.find((x) => at >= x.start && at <= x.end)
+      const s = id ? grouped(a, e, id) : a.lanes.get(laneKey(e))?.find((x) => at >= x.start && at <= x.end)
       if (s) hit.add(s)
     }
     const split = new Map<string, Attacker>()
@@ -419,6 +446,11 @@ class Update {
       if (!log.length) {
         this.kill(s)
         if (!s.id) this.dropFromLane(s, key)
+      } else if (s.protocol === "HTTP" && log.every((e) => laneKey(e) !== key)) {
+        // Only canaries that had followed a web request here (see grouped).
+        if (s.verdicts) this.verdicts.push(...s.verdicts)
+        this.kill(s)
+        for (const e of log) this.add(e)
       } else {
         this.recount(s, log)
         if (!s.id && log.some((e, i) => i > 0 && timeOf(e) - timeOf(log[i - 1]) > GAP_MS)) split.set(key + `\0${s.attacker.ip}`, s.attacker)
@@ -517,7 +549,7 @@ function insertByTime(log: GideonEvent[], e: GideonEvent): GideonEvent[] {
 }
 
 /** The laneKey of all events of a session. */
-const serviceKey = (s: Session) => `${s.protocol}\0${s.service}`
+const serviceKey = (s: Session) => keyFor(s.protocol, s.service)
 
 /** The sessions that start within `window` of each other and have enough different keys between them; `sessions` in time order. */
 function together(sessions: readonly Session[], window: number, keysOf: (s: Session) => Iterable<string>, enough: (keys: number) => boolean): Set<Session> {
@@ -625,7 +657,8 @@ function view<T>(idx: ThreadIndex, key: string, make: () => T): T {
   return value
 }
 
-const kindOfSession = (s: Session) => kindOf(s.log[0])
+/** Of a web session, from an event that says so: a canary used in an MCP message has the protocol of the message. */
+const kindOfSession = (s: Session) => serviceKindOf(s.log.find((e) => baseProtocol(e) === s.protocol) ?? s.log[0])
 const serviceRef = (s: Session): ServiceRef => ({ name: s.service, kind: kindOfSession(s) })
 
 /** `top`: set when first asked for, and kept as long as the list this is in. */

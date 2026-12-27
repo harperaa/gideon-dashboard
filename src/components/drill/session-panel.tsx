@@ -25,7 +25,7 @@ import { useSearchQuery, withSearch } from "@/components/search"
 import { analysisOf } from "@/lib/analysis"
 import { threadHref } from "@/lib/threads/types"
 import type { SessionDetail } from "@/lib/types"
-import { LLM_SUFFIX } from "@/lib/protocols"
+import { isMcpOnWeb, LLM_SUFFIX } from "@/lib/protocols"
 import { AskAnalyst } from "./ask-analyst"
 import { AddedContext } from "./context"
 import { useDrill } from "./drill"
@@ -64,7 +64,7 @@ export function SessionPanel({ id }: { id: string }) {
 
   const start = Date.parse(data.start)
   const seen = { time: data.start, ip: data.ip, protocol: data.protocol, service: data.service }
-  const commands = data.events.filter((e) => e.Command).length
+  const commands = data.events.filter((e) => e.Command && !isMcpOnWeb(e)).length
   // The events of an inferred session have no common ID to filter by: its IP, service and time instead.
   const events = eventsHref(data.inferred ? { ip: data.ip, service: data.service, from: start, to: Date.parse(data.end) + 1000, range: "all" } : { session: data.id, range: "all" })
   return (
@@ -147,7 +147,7 @@ export function SessionPanel({ id }: { id: string }) {
                   {e.Command ? (
                     <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
                       <div className="px-3 py-1.5 break-all whitespace-pre-wrap">
-                        <span className="text-emerald-400 select-none">$ </span>
+                        {!isMcpOnWeb(e) && <span className="text-emerald-400 select-none">$ </span>}
                         <Printable text={e.Command} escapedClassName="text-zinc-500" />
                       </div>
                       {e.CommandOutput && (

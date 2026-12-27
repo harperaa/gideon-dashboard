@@ -108,7 +108,7 @@ describe("SessionID", () => {
   const sizes = async (q = "") => (await sessions(q)).map((s) => s.events).sort((x, y) => y - x)
 
   it.each(["HTTP", "MCP"])("groups %s requests by it, however far apart or mixed", async (Protocol) => {
-    const r = (m: number, SessionID: string) => http({ Protocol, DateTime: at(m), SessionID })
+    const r = (m: number, SessionID: string) => http({ Protocol, DateTime: at(m), SessionID, ...(Protocol === "MCP" && { HTTPMethod: "", RequestURI: "" }) })
     set(r(300, S1), r(299, S2), r(100, S1), r(99, S2), r(1, S1))
     const rows = await sessions()
     expect(rows.map((s) => [s.events, s.inferred]).sort()).toEqual([[2, false], [3, false]])
@@ -133,7 +133,7 @@ describe("SessionID", () => {
 
   it("never joins two services, protocols or IPs that show the same one", async () => {
     set(
-      http({ DateTime: at(5), SessionID: S1 }), http({ DateTime: at(4), SessionID: S1, Description: "Other decoy" }), http({ DateTime: at(3), SessionID: S1, Protocol: "MCP" }),
+      http({ DateTime: at(5), SessionID: S1 }), http({ DateTime: at(4), SessionID: S1, Description: "Other decoy" }), http({ DateTime: at(3), SessionID: S1, Protocol: "MCP", HTTPMethod: "", RequestURI: "" }),
       http({ DateTime: at(2), SessionID: S1, SourceIp: B }), ev({ DateTime: at(1), ID: S1, SessionID: S1 }), ev({ DateTime: at(1), ID: S1, SessionID: S1, Description: "Other SSH" }),
     )
     expect(await sizes()).toEqual([1, 1, 1, 1, 1, 1])
@@ -415,7 +415,11 @@ describe("updates", () => {
       const SourceIp = [A, B, C][rnd(3)]
       const DateTime = iso(start + t * MIN + rnd(MIN))
       const n = Math.floor(t / 90)
-      const kind = rnd(15)
+      const kind = rnd(18)
+      // An MCP message to a web decoy, and a canary used in one.
+      if (kind === 15) return http({ SourceIp, DateTime, Protocol: "MCP", Msg: "New MCP client", Command: "initialize", RequestURI: "/mcp", Description: `Web ${rnd(2)}`, SessionID: `web-${rnd(4)}-${n}` })
+      if (kind === 16) return canary({ SourceIp, DateTime, Protocol: "MCP", Description: `Web ${rnd(2)}`, SessionID: `web-${rnd(4)}-${n}`, ID: `c${t}` })
+      if (kind === 17) return http({ SourceIp, DateTime, RequestURI: `/p${rnd(30)}`, Description: `Web ${rnd(2)}`, SessionID: `web-${rnd(4)}-${n}` })
       // Old and new events, some with a SessionID or Stage that is not one.
       const Stage = [undefined, "", "scan", "command", "upload", "other"][rnd(6)]
       if (kind < 5) return http({ SourceIp, DateTime, RequestURI: `/p${rnd(30)}`, Description: `Web ${rnd(2)}`, SessionID: [undefined, "", `web-${rnd(4)}`, "not one"][rnd(4)], Stage })

@@ -5,7 +5,7 @@ import { analysisOf, analysisSummary, enrichmentOf, enrichmentSummary, isAnnotat
 import { artifactOf, artifactSummary } from "@/lib/artifacts"
 import { canaryOf, canarySummary } from "@/lib/canary"
 import { gateOf, gateSummary, isStrong, type Translate } from "@/lib/gate"
-import { kindOf } from "@/lib/protocols"
+import { isWebRequest, kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
 
 /** The single most informative field of an event (the table's details column, the feeds). With `t`, codes in the UI's words. */
@@ -21,7 +21,7 @@ export function eventSummary(e: GideonEvent, t?: Translate) {
     const enrichment = enrichmentOf(e)
     return (analysis && analysisSummary(analysis)) || (enrichment && enrichmentSummary(enrichment)) || e.Msg
   }
-  if (e.Protocol === "HTTP") return `${e.HTTPMethod} ${e.RequestURI}`
+  if (isWebRequest(e)) return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if ((e.User || e.Password) && e.Status !== "End") return `${e.User} / ${e.Password}`
   return e.Msg

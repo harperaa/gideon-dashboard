@@ -47,6 +47,17 @@ export function kindOf(e: Pick<GideonEvent, "Protocol" | "Kind">) {
   return typeof kind === "string" ? kind.toUpperCase() : ""
 }
 
+/**
+ * An MCP message to a web decoy. gideon logs it in the place of its "HTTP New request", with
+ * protocol MCP and the method and path of the request; events of an MCP decoy have neither.
+ */
+export const isMcpOnWeb = (e: Pick<GideonEvent, "Protocol" | "HTTPMethod" | "RequestURI">) => e.Protocol === "MCP" && !!e.HTTPMethod && !!e.RequestURI
+/** A request to a web decoy, whatever it is logged as: it counts as a request, and its `Command` is nothing anyone typed. */
+export const isWebRequest = (e: Pick<GideonEvent, "Protocol" | "HTTPMethod" | "RequestURI">) => e.Protocol === "HTTP" || isMcpOnWeb(e)
+
+/** Kind of the service an event is about: kindOf, but a web decoy stays one when it gets an MCP message. */
+export const serviceKindOf = (e: Pick<GideonEvent, "Protocol" | "Kind" | "HTTPMethod" | "RequestURI">) => (isMcpOnWeb(e) ? kindOf(e).replace(/^MCP/, "HTTP") : kindOf(e))
+
 /** True when a service answers (some) input through the LLM plugin. */
 export function serviceUsesLlm(c: ServiceConfig | null | undefined) {
   if (!c) return false
