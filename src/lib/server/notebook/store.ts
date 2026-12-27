@@ -96,13 +96,20 @@ export async function damagedFiles(): Promise<string[]> {
   const names = await fs.readdir(/*turbopackIgnore: true*/ dataDir()).catch(() => [])
   return names.filter((n) => DAMAGED.test(n)).sort()
 }
+/** `name` is one that damagedFiles returned. */
+export const readDamaged = (name: string) => fs.readFile(inDir(name), "utf8")
+export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
 
 // ---- Writing ----
 
-/** Temp file, fsync, rename, fsync of the directory: a crash leaves the old file or the new one. */
 async function save(nb: Notebook) {
   const text = JSON.stringify(nb)
   if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new NotebookError("too_large")
+  await replaceFile(NOTEBOOK_FILE, text)
+}
+
+/** Temp file, fsync, rename, fsync of the directory: a crash leaves the old file or the new one. */
+async function replaceFile(name: string, text: string) {
   const dir = dataDir()
   await fs.mkdir(/*turbopackIgnore: true*/ dir, { recursive: true })
   const tmp = inDir(`.${NOTEBOOK_FILE}.${randomBytes(6).toString("hex")}.tmp`)
@@ -115,7 +122,7 @@ async function save(nb: Notebook) {
     } finally {
       await h.close()
     }
-    await fs.rename(tmp, inDir(NOTEBOOK_FILE))
+    await fs.rename(tmp, inDir(name))
   } catch (e) {
     await fs.unlink(tmp).catch(() => {})
     throw e

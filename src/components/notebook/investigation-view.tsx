@@ -270,7 +270,8 @@ function Run({ entry, items, locked, onDelete }: { entry: Entry; items: Item[]; 
         {!locked && <Button type="button" variant="ghost" size="icon-xs" className="ml-auto" aria-label={t("删除")} title={t("删除")} onClick={onDelete}><Trash2Icon /></Button>}
       </div>
       <p className="text-sm font-medium break-words whitespace-pre-wrap"><Printable text={entry.body} multiline /></p>
-      {entry.answers!.map((a) => <AnswerView key={a.key} answer={a} item={items.find((i) => i.key === a.key)} />)}
+      {/* By position: after a purge several answers can have the same key. */}
+      {entry.answers!.map((a, n) => <AnswerView key={n}answer={a} item={items.find((i) => i.key === a.key)} />)}
     </>
   )
 }
