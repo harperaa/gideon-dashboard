@@ -3,8 +3,10 @@
 import Link from "next/link"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { SortHeader, useSort } from "@/components/sortable"
+import type { ItemInput } from "@/lib/notebook/types"
 import { printable } from "@/lib/printable"
 import type { Sort, SortColumns } from "@/lib/sort"
 import type { Counted } from "@/lib/types"
@@ -24,6 +26,8 @@ export interface RankListProps {
   onSelect?: (key: string) => void
   /** Extra content shown before the label (e.g. a country code). */
   prefixFor?: (key: string) => React.ReactNode
+  /** What a key is in an investigation: adds a "+" to each row. */
+  itemFor?: (key: string) => ItemInput
   /** Called when a link is followed (e.g. to close a drawer). */
   onNavigate?: () => void
   empty?: string
@@ -54,6 +58,7 @@ export function RankList({
   hrefFor,
   onSelect,
   prefixFor,
+  itemFor,
   onNavigate,
   empty,
   mono = true,
@@ -126,7 +131,8 @@ export function RankList({
                   {Math.round((item.count / sum) * 100)}%
                 </span>
               )}
-              <span role="cell" className="relative z-10 text-xs font-medium tabular-nums">
+              <span role="cell" className="relative z-10 flex items-center gap-1.5 text-xs font-medium tabular-nums">
+                {itemFor && <AddToInvestigation item={itemFor(item.key)} />}
                 {item.count.toLocaleString(locale)}
               </span>
             </div>

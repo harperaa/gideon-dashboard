@@ -5,6 +5,7 @@ import Link from "next/link"
 import { BanIcon, KeyRoundIcon, ListIcon, LoaderCircleIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import { CopyButton } from "@/components/artifacts"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { SimpleSelect } from "@/components/simple-select"
 import {
@@ -46,6 +47,7 @@ import {
 import { api, useApi } from "@/lib/fetcher"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { valueItem } from "@/lib/notebook/items"
 import { threadHref } from "@/lib/threads/types"
 
 /** Formats a time gideon sent, which may be missing. */
@@ -112,7 +114,9 @@ export function Canaries({ ready }: { ready: boolean }) {
                 <TableRow key={c.id} className={c.revokedAt ? "text-muted-foreground" : undefined}>
                   <TableCell className="max-w-64">
                     <div className="truncate font-medium"><Printable text={c.label} /></div>
-                    <div className="truncate font-mono text-[11px] text-muted-foreground">{c.id}</div>
+                    <div className="truncate font-mono text-[11px] text-muted-foreground">
+                      {c.id} <AddToInvestigation item={valueItem("canary", c.id, { title: c.label, ...(c.lastHitAt ? { time: c.lastHitAt } : {}) })} />
+                    </div>
                   </TableCell>
                   <TableCell><Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} /></TableCell>
                   <TableCell className="max-w-72"><Placements placements={c.placements} /></TableCell>
@@ -202,6 +206,7 @@ function Hits({ canary }: { canary: Canary }) {
             <div className="font-mono break-all">
               <Link href={eventsHref({ ip: h.ip, range: "all" })} className="hover:underline"><Printable text={h.ip} /></Link>
               {h.port && <>:<Printable text={h.port} /></>}
+              <AddToInvestigation item={valueItem("ip", h.ip, { service: h.service, ...(h.at ? { time: h.at } : {}) })} className="ml-1" />
               {h.ip && <Link href={threadHref(h.ip)} className="ml-3 font-sans font-medium hover:underline">{t("打开攻击者线索")}</Link>}
             </div>
             <div className="break-all text-muted-foreground">

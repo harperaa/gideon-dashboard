@@ -7,6 +7,8 @@ import { ShortHash } from "@/components/artifacts"
 import { AttackChips } from "@/components/attack"
 import { AskAnalyst } from "@/components/drill/ask-analyst"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { PageHeader } from "@/components/page-header"
 import { Printable } from "@/components/printable"
 import { RangeTabs } from "@/components/range-tabs"
@@ -21,6 +23,7 @@ import { analysisOf } from "@/lib/analysis"
 import { ANALYSIS_DEFAULT_SORT, ANALYSIS_KINDS, ANALYSIS_SORT_TYPES, analysisKind, analysisSubject, type AnalysisSortKey } from "@/lib/analysis-list"
 import { useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
+import { eventItem, seenIn, valueItem } from "@/lib/notebook/items"
 import { nextSort, type Sort } from "@/lib/sort"
 import { staticScore } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
@@ -146,7 +149,9 @@ function AnalystView() {
                   return (
                     <TableRow key={`${e.ID}-${sha256}-${e.DateTime}-${i}`} className="cursor-pointer" onClick={() => drill.openEvent(e)}>
                       <TableCell className="text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
-                        {relTime(e.DateTime, locale)}
+                        <span className="inline-flex items-center gap-1">
+                          {relTime(e.DateTime, locale)} <ItemActions item={eventItem(e)} />
+                        </span>
                       </TableCell>
                       <TableCell className="hidden text-xs sm:table-cell">{k ? t(ANALYSIS_KINDS[k].label) : "–"}</TableCell>
                       <TableCell>{a?.risk ? <RiskBadge risk={a.risk} /> : a && !a.ok ? <Badge variant="outline">{t("不可用")}</Badge> : "–"}</TableCell>
@@ -176,10 +181,11 @@ function AnalystView() {
                             <Printable text={ip} />
                           </button>
                         ) : sha256 ? (
-                          <ShortHash value={sha256} />
+                          <ShortHash value={sha256} event={e} />
                         ) : (
                           "–"
                         )}
+                        {ip && <AddToInvestigation item={valueItem("ip", ip, seenIn(e))} className="ml-1" />}
                       </TableCell>
                     </TableRow>
                   )

@@ -38,7 +38,7 @@ export function AttackMatrix({ framework, data, filter }: { framework: Framework
   const cell = (x: FacetItem, tactic?: string) => (
     <li key={x.id} style={shade(levelOf(x.count, max))} className="rounded p-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <AttackLabel id={x.id} />
+        <span><AttackLabel id={x.id} /></span>
         <Link href={href({ techniques: [x.id], tactics: tactic ? [tactic] : undefined })} aria-label={t("{name}：{n} 个会话", { name: x.id, n: n(x.count) })} className="rounded font-mono text-xs font-medium tabular-nums underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
           {n(x.count)}
         </Link>

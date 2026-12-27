@@ -9,6 +9,7 @@ import { blankRule, RuleDialog } from "@/components/alerts/rule-dialog"
 import { AlertsSummary, SEV_COLOR } from "@/components/alerts/alerts-summary"
 import { SeverityBadge } from "@/components/alerts/severity-badge"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { PageHeader } from "@/components/page-header"
 import {
   AlertDialog,
@@ -46,6 +47,8 @@ import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
 import { SortHeader, useSort } from "@/components/sortable"
 import type { T } from "@/lib/i18n"
+import { valueItem } from "@/lib/notebook/items"
+import type { ItemType } from "@/lib/notebook/types"
 import type { Sort, SortColumns } from "@/lib/sort"
 
 interface RuleStatus {
@@ -407,6 +410,8 @@ const HISTORY_COLUMNS: SortColumns<HistoryEntry> = {
   what: { type: "number", value: (h) => h.groups.reduce((s, g) => s + g.count, 0) },
   deliveries: { type: "text", value: (h) => h.deliveries.map((d) => d.channelName).join(", ") },
 }
+/** The grouping fields whose values can go in an investigation. */
+const GROUP_TYPES: Partial<Record<string, ItemType>> = { SourceIp: "ip", Command: "command", RequestURI: "path", UserAgent: "client", Client: "client" }
 /** History is stored newest first. */
 const HISTORY_DEFAULT: Sort = { key: "at", dir: "desc" }
 
@@ -465,17 +470,22 @@ function HistoryTable({ entries, t, fmt }: { entries: HistoryEntry[] | null; t: 
                   <div className="flex min-w-0 flex-wrap gap-1" title={what}>
                     {h.groupBy ? (
                       <>
-                        {h.groups.slice(0, 5).map((g, i) => (
-                          <button
-                            key={`${g.key}-${i}`}
-                            type="button"
-                            onClick={() => openGroup(h, g.key)}
-                            className="inline-flex max-w-full items-center gap-1 truncate rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-muted"
-                          >
-                            <span className="truncate">{g.key || t("(空)")}</span>
-                            <span className="text-muted-foreground">×{g.count}</span>
-                          </button>
-                        ))}
+                        {h.groups.slice(0, 5).map((g, i) => {
+                          const type = GROUP_TYPES[h.groupBy!]
+                          return (
+                            <span key={`${g.key}-${i}`} className="inline-flex max-w-full items-center">
+                              <button
+                                type="button"
+                                onClick={() => openGroup(h, g.key)}
+                                className="inline-flex min-w-0 items-center gap-1 truncate rounded-md border bg-muted/40 px-1.5 py-0.5 font-mono hover:bg-muted"
+                              >
+                                <span className="truncate">{g.key || t("(空)")}</span>
+                                <span className="text-muted-foreground">×{g.count}</span>
+                              </button>
+                              {type && g.key && <AddToInvestigation item={valueItem(type, g.key, { time: h.at })} />}
+                            </span>
+                          )
+                        })}
                         {h.groups.length > 5 && <span className="self-center text-muted-foreground">{t(" 等 {n} 个", { n: h.groups.length })}</span>}
                       </>
                     ) : (

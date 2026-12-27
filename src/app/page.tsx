@@ -22,6 +22,8 @@ import { useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
+import { valueItem } from "@/lib/notebook/items"
+import type { ItemType } from "@/lib/notebook/types"
 import { protocolColor } from "@/lib/protocols"
 import { KindLabel } from "@/components/protocol-badge"
 import { addLiveTotals, type LiveTotals } from "@/lib/live"
@@ -70,6 +72,7 @@ export default function OverviewPage() {
     return { ...fetched, totals }
   }, [fetched, added.totals])
   const href = (param: string) => (k: string) => eventsHref({ [param]: k, range })
+  const item = (type: ItemType) => (k: string) => valueItem(type, k)
   const geo = data?.extra?.geo ?? {}
   const serviceKinds = new Map((data?.extra?.serviceActivity ?? []).map((s) => [s.key, s.kind]))
 
@@ -121,6 +124,7 @@ export default function OverviewPage() {
                 keyLabel={t("来源 IP")}
                 keyType="ip"
                 onSelect={drill.openIp}
+                itemFor={item("ip")}
                 prefixFor={(ip) => <CountryTag code={geo[ip]?.country} title={geo[ip]?.countryName} />}
                 color="var(--chart-8)"
                 showShare
@@ -130,8 +134,8 @@ export default function OverviewPage() {
               ) : (
                 <BarList title={t("Top 密码")} items={data.topPasswords} keyLabel={t("密码")} hrefFor={href("password")} color="var(--chart-4)" />
               )}
-              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP / FTP" items={data.topCommands} keyLabel={t("命令")} hrefFor={href("command")} color="var(--chart-2)" />
-              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} keyLabel={t("请求路径")} hrefFor={href("uri")} />
+              <BarList title={t("Top 命令")} description="SSH / TELNET / TCP / MCP / FTP" items={data.topCommands} keyLabel={t("命令")} hrefFor={href("command")} itemFor={item("command")} color="var(--chart-2)" />
+              <BarList title={t("Top 请求路径")} description="HTTP" items={data.topUris} keyLabel={t("请求路径")} hrefFor={href("uri")} itemFor={item("path")} />
               <BarList title={t("命中服务")} description={t("按服务 description 统计")} items={data.services}
                 keyLabel={t("服务")}
                 hrefFor={href("service")}
@@ -144,11 +148,11 @@ export default function OverviewPage() {
               {data.extra ? (
                 <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} />
               ) : (
-                <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} />
+                <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} itemFor={item("client")} />
               )}
               <BarList title={t("Top 用户名")} items={data.topUsers} keyLabel={t("用户名")} hrefFor={href("user")} color="var(--chart-4)" />
               <BarList title={t("Top 密码")} items={data.topPasswords} keyLabel={t("密码")} hrefFor={href("password")} color="var(--chart-4)" />
-              {data.extra && <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} />}
+              {data.extra && <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} itemFor={item("client")} />}
             </div>
           </>
         )}

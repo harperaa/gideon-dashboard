@@ -89,6 +89,7 @@ const SESSIONS_LINK = { href: "/sessions", label: ["打开攻击会话", "Open S
 const ARTIFACTS_LINK = { href: "/artifacts", label: ["打开捕获文件", "Open Artifacts"] } as const
 const ANALYST_LINK = { href: "/analyst", label: ["打开分析员", "Open Analyst"] } as const
 const EVENTS_LINK = { href: "/events", label: ["打开事件日志", "Open Events"] } as const
+const NOTEBOOK_LINK = { href: "/notebook", label: ["打开事件响应笔记", "Open IR Notebook"] } as const
 
 export const HOWTOS: readonly HowTo[] = [
   {
@@ -145,6 +146,18 @@ export const HOWTOS: readonly HowTo[] = [
       { text: ["优先选择新的：只出现过一次，或由使用过诱饵令牌的来源留下。", "Prefer the unusual: seen only once, or left by a source that also used a canary."] },
       { text: ["可读的脚本通常不需要引爆。直接阅读它更快，也没有风险。", "A readable script rarely needs it. Reading it is faster and carries no risk."] },
       { text: ["之后打开沙箱运行的事件，阅读沙箱告警和最高严重程度。什么都没发生不代表安全：有些程序会察觉沙箱，或等待网络。", "Afterwards open the event of the sandbox run and read its sandbox alerts and highest severity. Nothing happening doesn't mean safe: some programs notice a sandbox, or wait for a network."], link: EVENTS_LINK },
+    ],
+  },
+  {
+    id: "investigate",
+    title: ["用事件响应笔记进行调查", "Run an investigation in the IR Notebook"],
+    intro: ["目标：把零散的线索变成别人能看懂的案例。", "The aim: turn scattered leads into a case that someone else can follow."],
+    steps: [
+      { text: ["点击任意 IP、会话、文件或命令旁的 +，选择一个调查或新建一个，并写下为什么添加它。", "Click the + beside any IP, session, file or command, choose an investigation or start one, and note why you add it."], link: SESSIONS_LINK },
+      { text: ["打开该调查，在时间线上检查顺序。缺少的一步往往就是下一个要找的东西。", "Open the investigation and check the order on its timeline. A missing step is often what to look for next."], link: NOTEBOOK_LINK },
+      { text: ["勾选最多三个会话、事件或文件，向分析员提问。回答会标记为模型输出保存。", "Tick up to three sessions, events or files and ask the analyst. The answers are saved, marked as model output."] },
+      { text: ["对照事件核实回答，然后在笔记中用自己的话写下结论。", "Check the answers against the events, then write your conclusion in a note, in your own words."] },
+      { text: ["复制指标列表或导出调查，然后关闭它。如果同一指标再次出现，+ 旁的数字会提醒你。", "Copy the indicator list or export the investigation, then close it. If one of its indicators turns up again, the number beside the + tells you."] },
     ],
   },
 ]

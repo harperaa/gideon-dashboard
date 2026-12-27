@@ -37,6 +37,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Analyst**: gideon's AI verdicts on sessions, files and sandbox runs, and a box for questions.
 - **ATT&CK and ATLAS**: filter sessions by tactic and technique, and see what any technique number means where it appears.
 - **ATT&CK page**: a heatmap of the techniques seen, and sessions that look driven by an AI agent, with the reasons.
+- **IR Notebook**: collect IPs, files, sessions and other indicators into investigations, with notes, analyst answers and exports.
 - **Alerts**: rules on the server that notify your chat or webhook.
 - **Canaries**: fake secrets that tell you when someone uses them.
 - **Live events**: new events as they happen, with optional voice alerts.
@@ -252,6 +253,13 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 - **What it is**: one list of everything gideon's language model analysed (sessions, files and sandbox runs), with risk, static score, summary and intent.
 - **Why it matters**: you can start with the high-risk entries. The model has read attacker input, so treat its verdicts as a lead and not as proof.
 
+### IR Notebook
+
+- **What it is**: a notebook of named investigations. The **+** beside an IP, session, event, file, hash, URL, command, credential, canary or ATT&CK or ATLAS technique adds it to one, and the star on a session or event bookmarks it for later.
+- **Why it matters**: the evidence, your notes, a timeline and the analyst's answers for one incident stay together after the log has rotated, and the indicators are ready to hand over.
+
+<!-- Screenshot to come: docs/images/dashboard-notebook.png -->
+
 ### Canary events
 
 - **What it is**: a canary is a fake secret you plant in bait. When someone uses it, Events shows a red "Canary used" badge, and the event says which canary it was, where you placed it, where it was used and how often.
@@ -351,6 +359,30 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 - **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, canary API, Prometheus, and any MCP service with the deploy tool).
   - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
   - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.
+
+</details>
+
+<details>
+<summary>IR Notebook: investigations, bookmarks, questions and exports</summary>
+
+### IR Notebook
+
+- **Adding things**: press **+** beside an indicator anywhere in the dashboard, pick an open investigation or start a new one, and add a note if you like. The number beside the **+** says how many investigations have it already; point at it for their names. The same item can be in several.
+- **An investigation** has a title, a summary and a status (open or closed). A closed one can be read and exported, and changed again after you reopen it.
+  - Items are grouped by type, each with its own comments, and link back to the page about them.
+  - A timeline puts the items in the order they were seen.
+  - Notes are Markdown and can refer to items. HTML and images in them are shown as text, and only links to pages of the dashboard can be clicked.
+- **Bookmarks**: the star on a session or event is a quick flag. Bookmarks have tags and comments of their own, and are listed on the notebook page.
+- **Asking the analyst**: tick up to 3 sessions, events or files and ask one question about them. Each item is asked about separately and counts against the usual limit of questions.
+  - The dashboard sends only your question and the item's session ID or SHA256. gideon looks up the data itself and marks it as untrusted for the model. Text that an attacker wrote is never put in the question.
+  - Items gideon has no ID for, such as an IP or a command, are never sent, and the page says so. That includes sessions the dashboard inferred: ask about one of their events instead.
+  - Answers are saved as model output, up to 8,000 characters each.
+- **Export**: an investigation, or the whole notebook, as Markdown or JSON, and a list of its indicators to copy. Addresses are defanged (`203[.]0[.]113[.]7`) unless you switch on raw values. A raw export can contain live malware addresses.
+- **Storage**: one file on the server, `ir-notebook.json` in `DASHBOARD_DATA_DIR`, with mode `0600`. Include it in your backups. It holds captured credentials if you add them. A damaged file is kept beside it as `ir-notebook.damaged-<time>.json`, and the page tells you.
+  - Everyone who logs in shares one notebook.
+  - Limits: 4 MB in total, 200 investigations, 300 items in each, 500 bookmarks and 10 KB per note.
+  - Two events of one session within the same second count as one item, because the log gives them the same ID and time.
+  - "Purge own test data" doesn't change the notebook.
 
 </details>
 
@@ -584,6 +616,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | Rotated logs (`<log>.1`, `<log>.2.gz`, `<log>-<date>.gz`, …) | Same as the raw log; `.gz` files are decompressed, filtered and recompressed. Other compression formats and symlinks are skipped and counted |
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted |
 | Events and stats caches | Cleared by the dashboard |
+| IR Notebook | **Not purged.** Remove your own test items on the notebook page |
 | Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
 
 **Editing the identifiers.** The **Core config** page has a section with one list per category (one entry per line). It has its own Save button and needs no restart. Saves are validated with the same rules as the file and rejected as a whole if any entry is invalid; the error names the entry by position. The file is written atomically to `GIDEON_PURGE_FILE` with mode `0600` (comments are not kept), and each save appends a counts-only audit line. For saving to work, the file (or its directory, if it does not exist yet) must be writable by the dashboard. The values are shown in the browser on this page, protected only by the dashboard's auth. A save that changes the file invalidates any open purge preview.
@@ -636,7 +669,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `pnpm dev`, on a loopback address only; ignored in production | — |
 | `DASHBOARD_HOST` | Address `pnpm dev` and `pnpm start` listen on. Set it in the environment; `.env.local` has no effect | `127.0.0.1` (Docker image: `0.0.0.0`) |
 | `PORT` | Port to listen on. Set it in the environment; `.env.local` has no effect | `3000` |
-| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history and LLM settings | `./data` |
+| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history, LLM settings and the IR notebook (`ir-notebook.json`) | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |

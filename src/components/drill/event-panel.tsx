@@ -6,6 +6,8 @@ import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon, WaypointsIco
 import { ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analysis"
 import { ARTIFACT_ANALYSIS_MSG, alertsOf, analysisOf, enrichmentOf } from "@/lib/analysis"
@@ -18,6 +20,8 @@ import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { credentialItem, eventItem, seenIn, sessionItem, valueItem } from "@/lib/notebook/items"
+import type { ItemInput } from "@/lib/notebook/types"
 import { staticOf } from "@/lib/static-analysis"
 import { threadHref, threadSearchHref } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
@@ -39,6 +43,31 @@ const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", 
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
+
+/** What a field is in an investigation, if anything; shown beside its value. */
+function fieldItem(e: GideonEvent, field: string, inSession: boolean): ItemInput | null {
+  const seen = seenIn(e)
+  switch (field) {
+    case "SourceIp":
+      return valueItem("ip", e.SourceIp, seen)
+    case "ID":
+      return inSession ? sessionItem({ id: e.ID, ip: e.SourceIp, protocol: kindOf(e), service: e.Description, start: e.DateTime }) : null
+    case "User":
+      return e.Password ? null : credentialItem(e.User, "", seen)
+    case "Password":
+      return credentialItem(e.User, e.Password, seen)
+    case "Client":
+      return valueItem("client", e.Client, seen)
+    case "UserAgent":
+      return valueItem("client", e.UserAgent, seen)
+    case "Command":
+      return valueItem("command", e.Command, seen)
+    case "RequestURI":
+      return valueItem("path", e.RequestURI, seen)
+    default:
+      return null
+  }
+}
 
 /** Every field of one event, grouped, with pivots to the IP, the session and similar events. */
 export function EventPanel({ event: annotated }: { event: GideonEvent }) {
@@ -100,6 +129,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           <BaitBadge event={event} />
           <CanaryBadge event={event} />
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
+          <ItemActions item={eventItem(annotated)} />
         </div>
         <div className="flex flex-wrap gap-2">
           {event.SourceIp && (
@@ -130,7 +160,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
       </div>
       {canary && (
         <Section title={t("诱饵令牌")}>
-          <CanaryView canary={canary} />
+          <CanaryView canary={canary} seen={seenIn(annotated)} />
         </Section>
       )}
       {/* First the file itself, above its analysis. */}
@@ -160,17 +190,19 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
       {(askSession || fileHash) && <AskAnalyst sessionId={askSession} sha256={fileHash} />}
       {urls.length > 0 && (
         <Section title={t("命令中的下载地址")}>
-          <ArtifactUrlList urls={urls} />
+          <ArtifactUrlList urls={urls} event={annotated} />
         </Section>
       )}
       <RelatedToEvent key={`${event.ID}|${event.DateTime}|${artifact?.sha256 ?? ""}`} event={event} />
       {groups.map((g) => (
         <Section key={g.title} title={t(g.title)}>
           <dl className="space-y-2 text-sm">
-            {g.entries.map(([k, v]) =>
-              BLOCK_FIELDS.has(k) ? (
+            {g.entries.map(([k, v]) => {
+              const item = fieldItem(annotated, k, inSession)
+              const add = item && <AddToInvestigation item={item} className="ml-1" />
+              return BLOCK_FIELDS.has(k) ? (
                 <div key={k} className="space-y-1">
-                  <dt className="font-mono text-[11px] text-muted-foreground">{k}</dt>
+                  <dt className="font-mono text-[11px] text-muted-foreground">{k}{add}</dt>
                   <dd>
                     <CodeBlock>{show(v)}</CodeBlock>
                   </dd>
@@ -178,10 +210,10 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
               ) : (
                 <div key={k} className="grid grid-cols-[8.5rem_1fr] gap-3">
                   <dt className="font-mono text-[11px] leading-5 text-muted-foreground">{k}</dt>
-                  <dd className="font-mono text-xs leading-5 break-all whitespace-pre-wrap">{show(v)}</dd>
+                  <dd className="font-mono text-xs leading-5 break-all whitespace-pre-wrap">{show(v)}{add}</dd>
                 </div>
-              ),
-            )}
+              )
+            })}
           </dl>
         </Section>
       ))}
