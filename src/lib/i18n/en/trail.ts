@@ -1,0 +1,26 @@
+const d: Record<string, string> = {
+  "凭据踪迹": "Credential trail",
+  "第 {n} 步，共 {total} 步": "step {n} of {total}",
+  "第 {n} 步": "step {n}",
+  "距第一步 {time}": "{time} after the first step",
+  "网页上的线索": "Clue on a web page",
+  "用线索登录 SSH": "SSH login from the clues",
+  "通过 SSH 读取便条": "Note read over SSH",
+  "打开构建服务器页面": "Build server page opened",
+  "账户名称": "Account name",
+  "密码规则": "Password rule",
+  "密码所需的信息": "Facts for the password",
+  "踪迹中的位置": "Position in the trail",
+  "线索内容": "What the clue tells",
+  "距第一步的时间": "Time since the first step",
+  "已到达的步骤": "Steps reached",
+  "只是线索：人也能跟着踪迹走。走完也不能证明对方是 AI。": "Only a lead: a person can follow the trail too. Even a finished one is no proof of an AI.",
+  "被拒绝的模型调用": "Refused model call",
+  "拒绝原因": "Reason for the refusal",
+  "没有有效的密钥": "No valid key",
+  "声明的长度": "Declared length",
+  "客户端没有声明": "Not declared",
+  "gideon 有意不保存被拒绝的模型调用的请求体、请求头、查询参数和密钥。这里没有丢失数据。": "On purpose, gideon keeps no body, headers, query or key of a refused model call. Nothing got lost here.",
+}
+
+export default d

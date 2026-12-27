@@ -26,7 +26,7 @@ export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DET
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
 /** Steps that are shown in the session of the event with their ID. */
-const STEP_MSGS = new Set<string>([GATE_MSG, TOOL_CHAIN_MSG])
+const STEP_MSGS = new Set<string>([GATE_MSG, TOOL_CHAIN_MSG, TRAIL_MSG])
 export const isStep = (e: { Msg?: string }) => STEP_MSGS.has(e.Msg ?? "")
 
 /**

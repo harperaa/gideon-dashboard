@@ -23,7 +23,7 @@ import { withParent } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
-import { gateOf, isStrongEvent, withGates } from "@/lib/gate"
+import { isStrongEvent, withGates } from "@/lib/gate"
 import { serviceKindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
@@ -39,6 +39,7 @@ import {
   ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSession, type AutomatedSessions, type DriverCounts, type Estimates, type LaneItem, type LoginLink, type Mark,
   type ServiceRef, type SessionRow, type SharedValue, type Step, type TechniqueFacets, type Thread, type ThreadFilter, type ThreadPage, type ThreadView,
 } from "@/lib/threads/types"
+import { isShownStep } from "@/lib/trail"
 import type { GideonEvent } from "@/lib/types"
 import { derivedFromEvents, loadEvents } from "./events"
 import { loadGeo } from "./geo"
@@ -136,7 +137,7 @@ interface Session extends Tally {
   log: GideonEvent[]
   /** Analyses of the session or its requests. */
   verdicts: GideonEvent[] | null
-  /** Steps of the reasoning gate, oldest first. Never in `log`: they are only shown, not counted. */
+  /** Steps of the reasoning gate, the tool chain and the credential trail, oldest first. Never in `log`: they are only shown, not counted. */
   gates: GideonEvent[] | null
   /** One of them is a strong pass. */
   strong: boolean
@@ -164,7 +165,7 @@ interface Attacker {
   /** Sessions inferred by time per service, in time order. */
   lanes: Map<string, Session[]>
   totals: Totals
-  /** Steps of the reasoning gate whose session is not in the log. */
+  /** Such steps whose session is not in the log. */
   strays: GideonEvent[]
 }
 
@@ -178,7 +179,7 @@ export interface ThreadIndex {
   /** Analyses of captured files, by SHA256. */
   files: Map<string, GideonEvent[]>
   enrichment: Map<string, GideonEvent>
-  /** Steps of the reasoning gate by IP, oldest first. */
+  /** Such steps by IP, oldest first. */
   gates: Map<string, GideonEvent[]>
   /** Filtered and sorted lists, until the next change. */
   views: Map<string, { at: number; value: unknown }>
@@ -275,7 +276,7 @@ class Update {
 
   private add(e: GideonEvent) {
     if (isStep(e)) {
-      if (!e.SourceIp || !gateOf(e)) return
+      if (!e.SourceIp || !isShownStep(e)) return
       this.idx.gates.set(e.SourceIp, insertByTime(this.idx.gates.get(e.SourceIp) ?? [], e))
       this.gateIps.add(e.SourceIp)
       return

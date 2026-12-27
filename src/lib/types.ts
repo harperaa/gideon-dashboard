@@ -195,6 +195,8 @@ export interface GideonEvent {
   Canary?: unknown
   /** A step of the reasoning gate. Unchecked JSON: read it with gateOf (lib/gate). */
   Gate?: unknown
+  /** A step of the credential trail. Unchecked JSON: read it with trailOf (lib/trail). */
+  Trail?: unknown
   /** What an MCP client said about itself. Unchecked JSON: read it with mcpOf (lib/mcp). */
   MCP?: unknown
   /** How a decoy with a language model came to its reply. Unchecked: read it with replySourceOf (lib/reply-source). */
@@ -334,7 +336,7 @@ export interface SessionDetail extends Partial<Estimates> {
   sessionId?: string
   /** Of an inferred session: a logged one is found by its ID. */
   analyses?: GideonEvent[]
-  /** Steps of the reasoning gate, oldest first; not among `events` (see lib/gate). */
+  /** Steps of the reasoning gate, the tool chain and the credential trail, oldest first; not among `events` (see lib/gate, lib/trail). */
   gates?: GideonEvent[]
 }
 

@@ -8,11 +8,14 @@ import { gateOf, gateSummary, isStrong, type Translate } from "@/lib/gate"
 import { mcpOf, mcpSummary } from "@/lib/mcp"
 import { isWebRequest, kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
+import { trailOf, trailSummary } from "@/lib/trail"
 
 /** The single most informative field of an event (the table's details column, the feeds). With `t`, codes in the UI's words. */
 export function eventSummary(e: GideonEvent, t?: Translate) {
   const gate = gateOf(e)
   if (gate) return (t ? t(isStrong(gate) ? "通过推理关卡（强）" : "推理关卡") + ": " : "") + gateSummary(gate, t)
+  const trail = trailOf(e)
+  if (trail) return (t ? t("凭据踪迹") + ": " : "") + trailSummary(trail, t)
   const artifact = artifactOf(e)
   if (artifact) return artifactSummary(artifact)
   if (isAnnotation(e)) {

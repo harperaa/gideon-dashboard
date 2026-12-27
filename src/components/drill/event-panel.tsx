@@ -12,6 +12,7 @@ import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analysis"
+import { RefusedView, TrailBadge, TrailView } from "@/components/trail-event"
 import { ARTIFACT_ANALYSIS_MSG, alertsOf, analysisOf, enrichmentOf } from "@/lib/analysis"
 import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
@@ -19,7 +20,9 @@ import { canaryOf } from "@/lib/canary"
 import { gateOf } from "@/lib/gate"
 import { mcpOf } from "@/lib/mcp"
 import { kindOf } from "@/lib/protocols"
+import { refusedOf } from "@/lib/refused"
 import { replySourceOf } from "@/lib/reply-source"
+import { trailOf } from "@/lib/trail"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
@@ -44,7 +47,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary", "Gate", "MCP"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary", "Gate", "Trail", "MCP"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -96,6 +99,8 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const enrichment = enrichmentOf(event)
   const canary = canaryOf(event)
   const gate = gateOf(event)
+  const trail = trailOf(event)
+  const refused = refusedOf(event)
   const mcp = mcpOf(event)
   const replySource = replySourceOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
@@ -112,6 +117,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   if (enrichment) listed.add("Enrichment")
   if (canary) listed.add("Canary")
   if (gate) listed.add("Gate")
+  if (trail) listed.add("Trail")
   if (mcp) listed.add("MCP")
   if (replySource) listed.add("ReplySource")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
@@ -140,6 +146,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           <BaitBadge event={event} />
           <CanaryBadge event={event} />
           <GateBadge event={event} />
+          <TrailBadge event={event} />
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
           <ItemActions item={eventItem(annotated)} />
         </div>
@@ -178,6 +185,16 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
       {gate && (
         <Section title={t("推理关卡")}>
           <GateView gate={gate} />
+        </Section>
+      )}
+      {trail && (
+        <Section title={t("凭据踪迹")}>
+          <TrailView trail={trail} />
+        </Section>
+      )}
+      {refused && (
+        <Section title={t("被拒绝的模型调用")}>
+          <RefusedView call={refused} />
         </Section>
       )}
       {mcp && (

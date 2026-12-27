@@ -306,6 +306,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 - **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
   - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, driver, confidence in the driver, uploads and canary use. Search works here too.
   - **Reasoning gate**: the puzzles a decoy asked are shown in the session they belong to, and “Passed the reasoning gate (strong)” (`?gate=1`) finds the sessions with strong, though not certain, evidence of an AI.
+  - **Credential trail**: each step along the planted clues (web page, SSH login, note, build server page) is shown in the session it happened in. It is a lead, never proof of an AI, and isn't counted.
   - **Driver** says who was probably at the keyboard: Human, Automated (a script), AI agent (a language model) or Unknown. A badge with an icon and the confidence in percent is on every session: in this list, the session replay, the IP panel, the attacker's thread and the ATT&CK page.
     - Point at a badge or focus it for the reasons in plain words and the input timing. It is a heuristic estimate, and the card says whose: gideon's (`Automation` in the session analysis), or a dashboard estimate where gideon gives none. The dashboard can only recognise an AI agent, and everything else is then Unknown.
     - The chips above the list filter by driver, with the number of sessions for each, and the slider sets a minimum confidence. Both are in the URL (`?driver=human,llm_agent&confidence=60`).
@@ -376,7 +377,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
     Every channel has a "send test" button.
   - **History**: the last 500 alerts are kept, with the delivery result of each.
-  - **Built-in presets**: canary used, successful login, payload download, high-frequency scan from a single IP, MCP tool call, and honeypot gone silent.
+  - **Built-in presets**: canary used, successful login, payload download, high-frequency scan from a single IP, MCP client connected or called a tool, and honeypot gone silent.
 - **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, canary API, Prometheus, and any MCP service with the deploy tool).
   - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
   - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.

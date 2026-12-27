@@ -146,8 +146,8 @@ export const ALERTS: readonly GlossaryEntry[] = [
   },
   {
     id: "alert-template", group: "alerts", term: ["告警规则模板", "Rule template"], places: ["rules"],
-    labels: ["从模板开始", "SSH/TELNET 登录成功", "攻击者登录成功", "下载执行恶意载荷", "恶意载荷下载", "单 IP 高频扫描", "高频扫描", "MCP 工具被调用", "AI Agent 调用 MCP 工具", "蜜罐无事件（疑似停摆）", "gideon 无事件"],
-    def: ["常见情况的预填规则，例如登录成功、下载载荷、高频扫描、调用 MCP 工具或没有事件。", "Pre-filled rules for common cases: a successful login, a payload download, fast scanning, an MCP tool call, or no events at all."],
+    labels: ["从模板开始", "SSH/TELNET 登录成功", "攻击者登录成功", "下载执行恶意载荷", "恶意载荷下载", "单 IP 高频扫描", "高频扫描", "MCP 客户端连接或调用工具","蜜罐无事件（疑似停摆）", "gideon 无事件"],
+    def: ["常见情况的预填规则，例如登录成功、下载载荷、高频扫描、MCP 客户端连接或调用工具，或没有事件。", "Pre-filled rules for common cases: a successful login, a payload download, fast scanning, an MCP client that connected or called a tool, or no events at all."],
     why: ["登录成功在这里是预期的：诱饵接受某些密码。它表示「有人进来了」，不表示系统被攻破。", "A successful login is expected here, as decoys accept some passwords. It means someone is inside the decoy, not that you were breached."],
     also: "preset",
   },

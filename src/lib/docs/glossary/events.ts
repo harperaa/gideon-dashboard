@@ -43,6 +43,13 @@ export const EVENTS: readonly GlossaryEntry[] = [
     also: "model context protocol initialize tools list agent",
   },
   {
+    id: "refused-call", group: "events", term: ["被拒绝的模型调用（AI 网关）", "Refused model call (AI gateway)"], places: ["event"],
+    labels: ["被拒绝的模型调用", "拒绝原因", "没有有效的密钥", "声明的长度", "客户端没有声明"],
+    def: ["AI 网关诱饵拒绝所有发给模型的请求。gideon 只保存路径、方法、地址和客户端声明的长度，有意不保存请求体、请求头、查询参数和密钥。", "The AI gateway decoy refuses every request for a model. gideon keeps only the path, the method, the addresses and the length the client declared. On purpose it keeps no body, headers, query or key."],
+    why: ["缺少的内容不是丢失的数据。请求可能带有别人的密钥或文字，所以不保存。它照常计为一个请求。", "What isn't there didn't get lost: such a request can hold somebody's key or text, so it isn't kept. It counts as one request like any other."],
+    also: "ai gateway llm api key declared length refused",
+  },
+  {
     id: "reply-source", group: "events", term: ["诱饵的回复来源", "Reply source"], places: ["event"],
     labels: ["回复来源", "固定回复", "缓存回复", "模型回复", "备用回复", "模型拒绝回答"],
     def: ["使用语言模型的 SSH、Telnet 或 TCP 诱饵如何得出回复：固定文本、之前的回答、模型、模型不可用时的备用文本，或模型拒绝后显示的错误。", "How an SSH, Telnet or TCP decoy with a language model came to its reply: fixed text, an earlier answer, the model, a stand-in while the model can't be asked, or an error shown because the model refused."],

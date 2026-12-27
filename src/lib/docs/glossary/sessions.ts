@@ -222,6 +222,16 @@ export const SESSIONS: readonly GlossaryEntry[] = [
     also: "puzzle challenge lead strong llm ai agent tool chain gateway notebook",
   },
   {
+    id: "credential-trail", group: "sessions", term: ["凭据踪迹（线索链）", "Credential trail (a chain of clues)"], places: ["sessions", "replay", "events", "event"],
+    labels: [
+      "凭据踪迹", "网页上的线索", "用线索登录 SSH", "通过 SSH 读取便条", "打开构建服务器页面", "账户名称", "密码规则", "密码所需的信息",
+      "踪迹中的位置", "线索内容", "距第一步的时间", "已到达的步骤",
+    ],
+    def: ["诱饵网页上的线索说明一个账户及其密码的构成。用它登录 SSH 诱饵后，那里的便条又指向构建服务器的一个页面。每一步都显示在它发生的会话中，但不计为请求、登录或命令。", "Clues on decoy web pages describe an account and how its password is made. It works on an SSH decoy, where a note leads to a page of a build server. Each step is shown in the session it happened in, but isn't counted as a request, login or command."],
+    why: ["它表明同一来源读懂了线索，并把几个诱饵上的信息联系起来。这只是线索：人也能做到，走完也不能证明对方是 AI，也不影响评分、阶段或操作者。", "It shows that one source understood the clues and put together what it found on several decoys. That is only a lead: a person can do this too. Even a finished trail is no proof of an AI, and it changes no score, stage or driver."],
+    also: "planted credentials clue note ssh build page lead",
+  },
+  {
     id: "bait-reads", group: "sessions", term: ["诱饵文件读取", "Bait reads"], places: ["sessions", "thread", "events"],
     labels: ["诱饵读取", "读取了诱饵文件"],
     def: ["由诱饵模板生成的文件被读取的次数。", "How often a file made from a bait template was read."],

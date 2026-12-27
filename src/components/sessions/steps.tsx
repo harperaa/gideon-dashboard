@@ -14,6 +14,7 @@ import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { Printable } from "@/components/printable"
 import { SimpleSelect } from "@/components/simple-select"
+import { TrailBadge } from "@/components/trail-event"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { analysisOf } from "@/lib/analysis"
@@ -78,6 +79,7 @@ export function Steps({ filter }: { filter: ThreadFilter }) {
                       <Printable text={eventSummary(e, t)} />
                     </button>
                     <GateBadge event={e} compact />
+                    <TrailBadge event={e} compact />
                     <ItemActions item={eventItem(e)} />
                   </span>
                 </TableCell>
