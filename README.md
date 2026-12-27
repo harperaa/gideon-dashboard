@@ -480,15 +480,15 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 ## Screenshots
 
 <details>
-<summary>Events, services, service editor, alerts, LLM and core config</summary>
+<summary>Events, services, service editor, alerts and core config</summary>
 
 | Events | Services |
 | --- | --- |
 | ![Events](docs/screenshots/en/events.png) | ![Services](docs/screenshots/en/services.png) |
 | **Service editor** | **Alerts** |
 | ![Service editor](docs/screenshots/en/service-editor.png) | ![Alerts](docs/screenshots/en/alerts.png) |
-| **LLM** | **Core config** |
-| ![LLM](docs/screenshots/en/llm.png) | ![Core config](docs/screenshots/en/settings.png) |
+| **Core config** | |
+| ![Core config](docs/screenshots/en/settings.png) | |
 
 > Screenshots use the built-in demo data.
 
