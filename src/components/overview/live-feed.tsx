@@ -104,7 +104,7 @@ export function LiveFeed({ className }: { className?: string }) {
                   </div>
                 </div>
                 <CanaryBadge event={e} />
-                <span className="relative z-10 empty:hidden"><GateBadge event={e} /></span>
+                <span className="relative z-10 empty:hidden"><GateBadge event={e} compact /></span>
                 <ItemActions item={eventItem(e)} className="relative z-10" />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>

@@ -77,7 +77,7 @@ export function Steps({ filter }: { filter: ThreadFilter }) {
                     <button type="button" className="block min-w-0 flex-1 truncate text-left font-mono text-xs hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openEvent(e) }}>
                       <Printable text={eventSummary(e, t)} />
                     </button>
-                    <GateBadge event={e} />
+                    <GateBadge event={e} compact />
                     <ItemActions item={eventItem(e)} />
                   </span>
                 </TableCell>

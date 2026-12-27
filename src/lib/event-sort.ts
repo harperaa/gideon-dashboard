@@ -4,14 +4,14 @@ import type { GideonEvent } from "@/lib/types"
 import { analysisOf, analysisSummary, enrichmentOf, enrichmentSummary, isAnnotation } from "@/lib/analysis"
 import { artifactOf, artifactSummary } from "@/lib/artifacts"
 import { canaryOf, canarySummary } from "@/lib/canary"
-import { gateOf, gateSummary, type Translate } from "@/lib/gate"
+import { gateOf, gateSummary, isStrong, type Translate } from "@/lib/gate"
 import { kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
 
 /** The single most informative field of an event (the table's details column, the feeds). With `t`, codes in the UI's words. */
 export function eventSummary(e: GideonEvent, t?: Translate) {
   const gate = gateOf(e)
-  if (gate) return gateSummary(gate, t)
+  if (gate) return (t ? t(isStrong(gate) ? "通过推理关卡（强）" : "推理关卡") + ": " : "") + gateSummary(gate, t)
   const artifact = artifactOf(e)
   if (artifact) return artifactSummary(artifact)
   if (isAnnotation(e)) {

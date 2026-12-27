@@ -85,12 +85,12 @@ describe("the reader", () => {
 describe("one line", () => {
   it.each(Object.keys(GATE_STEPS))("says in words what %s is", (Step) => {
     const e = gate({ Step, Action: "build_trigger", Family: "duty-calendar" })
-    expect(eventSummary(e, en)).toBe(`${en(GATE_STEPS[Step])} · Start a build · Duty calendar`)
+    expect(eventSummary(e, en)).toBe(`Reasoning gate: ${en(GATE_STEPS[Step])} · Start a build · Duty calendar`)
     expect(eventSummary(e)).toBe(`${Step} · build_trigger · duty-calendar`)
   })
 
   it("has the time to answer and the row so far", () => {
-    expect(eventSummary(gate(FULL), en)).toBe("Correct answer · Run a script in the console · Zone signing · answered after 4.9 s · 2 correct in a row · kinds solved fast: 2")
+    expect(eventSummary(gate(FULL), en)).toBe("Passed the reasoning gate (strong): Correct answer · Run a script in the console · Zone signing · answered after 4.9 s · 2 correct in a row · kinds solved fast: 2")
   })
 
   it("has English words for every known value", () => {

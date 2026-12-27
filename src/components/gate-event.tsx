@@ -12,8 +12,13 @@ const STRONG_TITLE = "很可能是 AI 的有力迹象"
 const STRONG_WHY = "连续快速答对了不同类型的题目。人很少能做到，但这并不确定：人也可能借助工具。"
 const LEAD_NOTE = "答对了一道题：只是线索，人也能做到。"
 
-/** A strong pass of the reasoning gate; hover or focus shows why it counts and that it isn't certain. */
-export function StrongBadge() {
+function StrongLabel({ compact }: { compact?: boolean }) {
+  const t = useT()
+  return <Badge data-slot="gate-strong" className="text-[11px]"><BrainIcon aria-hidden />{!compact && <> {t("通过推理关卡（强）")}</>}</Badge>
+}
+
+/** A strong pass of the reasoning gate; hover or focus shows why it counts and that it isn't certain. `compact`: only the icon. */
+export function StrongBadge({ compact }: { compact?: boolean }) {
   const t = useT()
   return (
     <HoverCard
@@ -27,17 +32,21 @@ export function StrongBadge() {
         <p>{t(STRONG_WHY)}</p>
       </>}
     >
-      <Badge data-slot="gate-strong" className="text-[11px]"><BrainIcon aria-hidden /> {t("通过推理关卡（强）")}</Badge>
+      <StrongLabel compact={compact} />
     </HoverCard>
   )
 }
 
-/** Marks a step of the reasoning gate. */
-export function GateBadge({ event }: { event: GideonEvent }) {
+/**
+ * Marks a step of the reasoning gate. `compact`: beside eventSummary, which says the same in
+ * words; a strong pass explains itself there. Without it, GateView is what explains it.
+ */
+export function GateBadge({ event, compact }: { event: GideonEvent; compact?: boolean }) {
   const t = useT()
   const gate = gateOf(event)
   if (!gate) return null
-  return isStrong(gate) ? <StrongBadge /> : <Badge variant="outline" className="text-[11px]"><PuzzleIcon aria-hidden /> {t("推理关卡")}</Badge>
+  if (isStrong(gate)) return compact ? <StrongBadge compact /> : <StrongLabel />
+  return <Badge variant="outline" className="text-[11px]"><PuzzleIcon aria-hidden />{!compact && <> {t("推理关卡")}</>}</Badge>
 }
 
 /** What a correct answer says about who gave it; nothing for the other steps. */

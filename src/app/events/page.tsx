@@ -375,7 +375,7 @@ function EventsView() {
                         <span className="truncate"><Printable text={summary(e, t)} /></span>
                         <BaitBadge event={e} />
                         <CanaryBadge event={e} />
-                        <GateBadge event={e} />
+                        <GateBadge event={e} compact />
                         <ItemActions item={eventItem(e)} className="ml-auto" />
                       </span>
                     </TableCell>
