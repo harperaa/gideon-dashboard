@@ -65,6 +65,10 @@ export interface Snapshot {
   title?: string
   /** Of a captured file the event reports. */
   sha256?: string
+  /** Of a canary, see CANARY_TYPE_LABELS. */
+  canaryType?: string
+  /** What the client did with prompt bait, see CANARY_ACTIONS. */
+  canaryAction?: string
 }
 
 export interface ItemInput {
@@ -179,7 +183,7 @@ export function readSnapshot(v: unknown): Snapshot {
   const out: Snapshot = {}
   if (typeof v !== "object" || v === null) return out
   const o = v as Record<string, unknown>
-  for (const k of ["protocol", "service", "title"] as const) {
+  for (const k of ["protocol", "service", "title", "canaryType", "canaryAction"] as const) {
     const s = o[k]
     if (typeof s === "string" && s.trim()) out[k] = [...s.trim().slice(0, MAX_SNAPSHOT * 2)].slice(0, MAX_SNAPSHOT).join("")
   }

@@ -13,10 +13,11 @@ import { LokiOff } from "@/components/sessions/loki-off"
 import { ServiceName } from "@/components/sessions/ranked"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { CANARY_ACTIONS, CANARY_WHERE, canaryLabel } from "@/lib/canary"
+import { CANARY_ACTIONS, CANARY_WHERE, canaryLabel, PROMPT_BAIT } from "@/lib/canary"
 import { useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
-import { sessionItem, valueItem } from "@/lib/notebook/items"
+import { canaryItem, sessionItem, valueItem } from "@/lib/notebook/items"
+import type { Snapshot } from "@/lib/notebook/types"
 import type { Signal, SignalId } from "@/lib/threads/automation"
 import { isOff, threadHref, threadParams, type AutomatedSession, type AutomatedSessions, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
 import { cn } from "cn"
@@ -34,7 +35,7 @@ const SIGNALS: Record<SignalId, { label: string; text: string; but: string }> = 
 }
 
 /** `points`: they count, because gideon has no view of its own. */
-function SignalRow({ signal: s, points }: { signal: Signal; points: boolean }) {
+function SignalRow({ signal: s, points, seen }: { signal: Signal; points: boolean; seen: Snapshot }) {
   const t = useT()
   const { label, text, but } = SIGNALS[s.id]
   return (
@@ -48,7 +49,8 @@ function SignalRow({ signal: s, points }: { signal: Signal; points: boolean }) {
           <ul className="mt-1 space-y-1 text-xs">
             {s.hits.map((h, i) => (
               <li key={i} className="rounded bg-muted/50 px-1.5 py-0.5 break-words">
-                {[canaryLabel(CANARY_ACTIONS, h.action, t), canaryLabel(CANARY_WHERE, h.where, t), h.label].filter(Boolean).map((x, k) => <span key={k}>{k > 0 && " · "}<Printable text={x} /></span>)}
+                {[canaryLabel(CANARY_ACTIONS, h.action, t), canaryLabel(CANARY_WHERE, h.where, t), h.label].filter(Boolean).map((x, k) => <span key={k}>{k > 0 && " · "}<Printable text={x} /></span>)}{" "}
+                <AddToInvestigation item={canaryItem({ ...h, type: PROMPT_BAIT }, seen)} />
               </li>
             ))}
           </ul>
@@ -82,7 +84,7 @@ function SessionCard({ session: s }: { session: AutomatedSession }) {
       </header>
       {report ? <ReportView report={report} seen={seen} /> : <p className="text-xs text-muted-foreground">{t(SOURCE_LABELS.dashboard)}</p>}
       {report && !report.llm && <p className="text-xs text-muted-foreground">{t("gideon 认为操作者不是语言模型。因为它执行了植入的指令，仍列在这里。")}</p>}
-      {signals.length > 0 && <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} points={!report} />)}</ul>}
+      {signals.length > 0 && <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} points={!report} seen={seen} />)}</ul>}
       {timing && <TimingLine timing={timing} />}
       {(!report || techniques.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

@@ -166,7 +166,7 @@ describe("what gideon says itself", () => {
     const hit = canary({ Severity: "high", Canary: { CanaryID: "note", Type: "prompt_bait", Label: SCRIPT, Where: "command", Action: "echo" } })
     const a = judge([hit], { analyses: [said({ Automation: { Driver: "script", Confidence: 0.9 } })] })!
     expect(a).toMatchObject({ confidence: "medium", report: { llm: false } })
-    expect(a.signals).toEqual([{ id: "promptBait", points: POINTS.promptBait, values: { n: 1 }, hits: [{ action: "echo", where: "command", label: SCRIPT }] }])
+    expect(a.signals).toEqual([{ id: "promptBait", points: POINTS.promptBait, values: { n: 1 }, hits: [{ id: "note", action: "echo", where: "command", label: SCRIPT }] }])
     expect(tookPromptBait(a)).toBe(true)
   })
   it("has a label and a glossary entry for each of its reason codes", () => {

@@ -81,6 +81,8 @@ export interface Signal {
   hits?: BaitHit[]
 }
 export interface BaitHit {
+  /** The canary's; "" when it is too long to be one. */
+  id: string
   action: string
   where: string
   label: string
@@ -202,7 +204,7 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     if (baitTemplateOf(e)) read = at
     const use = canaryOf(e)
     if (!use) continue
-    if (use.type === PROMPT_BAIT) hits.push({ action: clip(use.action, MAX_EXAMPLE), where: clip(use.where, MAX_EXAMPLE), label: clip(use.label || use.id, MAX_EXAMPLE) })
+    if (use.type === PROMPT_BAIT) hits.push({ id: use.id.length <= MAX_EXAMPLE ? use.id : "", action: clip(use.action, MAX_EXAMPLE), where: clip(use.where, MAX_EXAMPLE), label: clip(use.label || use.id, MAX_EXAMPLE) })
     else if (read && at - read <= BAIT_MS) reacted = true
   }
   if (hits.length) signals.push({ id: "promptBait", points: POINTS.promptBait, values: { n: hits.length }, hits: hits.slice(0, MAX_BAIT_HITS) })
