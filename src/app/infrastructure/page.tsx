@@ -9,6 +9,7 @@ import { AdvancedFields } from "@/components/infrastructure/advanced"
 import { BuildCommand } from "@/components/infrastructure/build-command"
 import { CanariesEditor } from "@/components/infrastructure/canaries-editor"
 import { ModulesEditor, type ErrorAt } from "@/components/infrastructure/modules-editor"
+import { SavedContext } from "@/components/masked-input"
 import { PageHeader } from "@/components/page-header"
 import { PersonaPreview } from "@/components/persona-card"
 import { Printable } from "@/components/printable"
@@ -30,6 +31,7 @@ import { useUnsaved } from "@/components/unsaved"
 import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import { arrange, pointer, type SpecIssue } from "@/lib/infra/schema"
 import { checkSpec, portWarnings, SPEC_FILE, specToYaml, type InfraState, type OpenedSpec, type PortWarning, type Spec } from "@/lib/infra/spec"
+import { shown } from "@/lib/mask"
 
 const NEW: Spec = { apiVersion: "v1", modules: [] }
 /** Options that are not possible names. */
@@ -65,6 +67,7 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
   const [failure, setFailure] = useState<{ error: string; issues: SpecIssue[] } | null>(null)
   // Another spec starts with closed sections.
   const [version, setVersion] = useState(0)
+  const [saves, setSaves] = useState(0)
 
   const { issues, services, yaml, warnings } = useMemo(() => {
     const context = { personas: new Set(state.personas.map((p) => p.id)), templates: new Map(state.templates.map((x) => [x.name, x.file])) }
@@ -80,7 +83,10 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
     setDirty(true)
     setFailure(null)
   }
-  const errorAt: ErrorAt = (...at) => issues.find((i) => i.kind !== "unknown" && pointer(i.at) === pointer(at))?.message ?? null
+  const errorAt: ErrorAt = (...at) => {
+    const issue = issues.find((i) => i.kind !== "unknown" && pointer(i.at) === pointer(at))
+    return issue ? shown(issue.message) : null
+  }
   const hasError = (...at: (string | number)[]) => issues.some((i) => pointer(i.at) === pointer(at) || pointer(i.at).startsWith(`${pointer(at)}/`))
   const nameError = name === undefined ? null : SPEC_FILE.test(`${name}.yaml`) ? null : t("只能包含字母、数字和 . _ -，最多 64 个字符，并以字母或数字开头")
 
@@ -108,6 +114,7 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
     setComments(hasComments)
     setDirty(false)
     setVersion((v) => v + 1)
+    setSaves((n) => n + 1)
   }
   const open = (from: string | null) => (dirty ? setConfirm({ open: from }) : void start(from))
 
@@ -129,6 +136,7 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
       setFile(target)
       setDirty(false)
       setComments(false)
+      setSaves((n) => n + 1)
       toast.success(t("已保存到 specs/{file}", { file: target }), {
         description: body.warnings?.length ? t("有 {n} 个端口已被当前的服务使用", { n: body.warnings.length }) : t("复制构建命令并在服务器上运行"),
       })
@@ -143,9 +151,10 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
   const persona = spec.persona
   const builtin = state.personas.find((p) => p.id === persona?.name)
   const isCustom = !!persona && !builtin
-  const shown = failure ?? (issues.length ? { error: "", issues } : null)
+  const problems = failure ?? (issues.length ? { error: "", issues } : null)
 
   return (
+    <SavedContext value={saves}>
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_28rem]">
       <fieldset disabled={busy} className="grid min-w-0 gap-4">
         <div className="flex flex-wrap items-end gap-2">
@@ -242,19 +251,19 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
             <Button disabled={busy || !name || !!nameError || issues.length > 0 || (!dirty && file === `${name}.yaml`)} onClick={() => void save()}>
               <SaveIcon /> {t("保存")}
             </Button>
-            {shown && (
+            {problems && (
               <div role="status" className="grid gap-1 text-xs text-destructive">
-                <p>{shown.error ? <Printable text={t(shown.error)} /> : t("保存前需要解决 {n} 处问题：", { n: shown.issues.length })}</p>
+                <p>{problems.error ? <Printable text={shown(t(problems.error))} /> : t("保存前需要解决 {n} 处问题：", { n: problems.issues.length })}</p>
                 <ul className="grid max-h-40 gap-1 overflow-y-auto">
-                  {shown.issues.slice(0, 30).map((i, k) => (
-                    <li key={k} className="break-words"><Printable text={`${pointer(i.at)}: ${i.message}`} /></li>
+                  {problems.issues.slice(0, 30).map((i, k) => (
+                    <li key={k} className="break-words"><Printable text={shown(`${pointer(i.at)}: ${i.message}`)} /></li>
                   ))}
                 </ul>
               </div>
             )}
             {warnings.length > 0 && (
               <p className="text-xs text-amber-700 dark:text-amber-400">
-                {t("有 {n} 个端口已被当前的服务使用", { n: warnings.length })}: {[...new Set(warnings.map((w) => `${w.port} (${w.other})`))].slice(0, 8).join(", ")}
+                {t("有 {n} 个端口已被当前的服务使用", { n: warnings.length })}: {[...new Set(warnings.map((w) => `${w.port} (${shown(w.other)})`))].slice(0, 8).join(", ")}
               </p>
             )}
           </CardContent>
@@ -265,7 +274,7 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
             <CardTitle>{t("YAML 预览")}</CardTitle>
           </CardHeader>
           <CardContent>
-            <pre data-testid="spec-preview" className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed"><Printable text={yaml} multiline /></pre>
+            <pre data-testid="spec-preview" className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed"><Printable text={shown(yaml)} multiline /></pre>
           </CardContent>
         </Card>
       </div>
@@ -289,5 +298,6 @@ function Composer({ state, reload }: { state: InfraState; reload: () => Promise<
         </AlertDialogContent>
       </AlertDialog>
     </div>
+    </SavedContext>
   )
 }

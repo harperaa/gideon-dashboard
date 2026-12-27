@@ -10,6 +10,7 @@ import { CANARY_TYPES, type Canary } from "@/lib/canary"
 import { useApi } from "@/lib/fetcher"
 import { INFRA_MODULES } from "@/lib/infra/modules"
 import { entryName, labelId, type CanaryRef, type Spec } from "@/lib/infra/spec"
+import { isMasked, shown } from "@/lib/mask"
 
 /** References to canaries by ID or label. There is no field for a value on purpose. */
 export function CanariesEditor({ spec, onChange, errorAt }: { spec: Spec; onChange: (s: Spec) => void; errorAt: ErrorAt }) {
@@ -33,7 +34,8 @@ export function CanariesEditor({ spec, onChange, errorAt }: { spec: Spec; onChan
         // An empty text stays set, so that the choice between the two does not jump back.
         const byLabel = c.label !== undefined && c.id === undefined
         const services = c.service && !holders.includes(c.service) ? [...holders, c.service] : holders
-        const id = byLabel ? labelId(c.label!) : c.id
+        // The ID made from a masked label is not known here.
+        const id = !byLabel ? c.id : isMasked(c.label) ? undefined : labelId(c.label!)
         const known = registered.find((x) => x.id === id)
         const note = known?.revokedAt
           ? t("此诱饵令牌已撤销")
@@ -51,13 +53,13 @@ export function CanariesEditor({ spec, onChange, errorAt }: { spec: Spec; onChan
                     options={[{ value: "id", label: "ID" }, { value: "label", label: t("标签") }]}
                     onChange={(v) => {
                       const text = c.id ?? c.label ?? ""
-                      set(v === "label" ? { id: undefined, label: text } : { id: labelId(text), label: undefined })
+                      set(v === "label" ? { id: undefined, label: text } : { id: isMasked(text) ? "" : labelId(text), label: undefined })
                     }}
                   />
                 )}
               </Field>
               {byLabel ? (
-                <TextField label={t("标签")} yamlKey="label" value={c.label} onChange={(v) => set({ label: v ?? "" })} placeholder="App database" error={at("label")} hint={note ?? (c.label ? t("ID：{id}", { id: id || "—" }) : undefined)} />
+                <TextField label={t("标签")} yamlKey="label" value={c.label} onChange={(v) => set({ label: v ?? "" })} placeholder="App database" error={at("label")} hint={note ?? (c.label && !isMasked(c.label) ? t("ID：{id}", { id: id || "—" }) : undefined)} />
               ) : (
                 <div className="grid gap-3">
                   {usable.length > 0 && (
@@ -89,14 +91,14 @@ export function CanariesEditor({ spec, onChange, errorAt }: { spec: Spec; onChan
                     placeholder={t("选择类型")}
                     options={[
                       ...Object.entries(CANARY_TYPES).map(([value, label]) => ({ value, label: `${t(label)} (${value})` })),
-                      ...(c.type && !Object.hasOwn(CANARY_TYPES, c.type) ? [{ value: c.type, label: c.type }] : []),
+                      ...(c.type && !Object.hasOwn(CANARY_TYPES, c.type) ? [{ value: c.type, label: shown(c.type) }] : []),
                     ]}
                     onChange={(type) => set({ type })}
                   />
                 )}
               </Field>
               <Field label={t("放置在")} yamlKey="service" error={at("service")} hint={holders.length ? undefined : t("需要先添加 HTTP 或 FTP 模块")}>
-                {(field) => <SimpleSelect id={field} value={c.service ?? ""} placeholder={t("选择模块")} options={services.map((value) => ({ value, label: value }))} onChange={(service) => set({ service })} />}
+                {(field) => <SimpleSelect id={field} value={c.service ?? ""} placeholder={t("选择模块")} options={services.map((value) => ({ value, label: shown(value) }))} onChange={(service) => set({ service })} />}
               </Field>
               <TextField label={t("路径")} yamlKey="path" mono value={c.path} onChange={(path) => set({ path })} placeholder="/it/access.txt" error={at("path")} />
             </div>

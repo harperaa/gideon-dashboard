@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { BindKind, ExposureResponse, Listener, TokenState } from "@/lib/exposure"
 import { useApi } from "@/lib/fetcher"
+import { shown } from "@/lib/mask"
 import { cn } from "cn"
 
 const BIND_LABELS: Record<BindKind, string> = {
@@ -25,7 +26,7 @@ const TOKEN_LABELS: Record<TokenState, string> = { set: "已设置", unset: "未
 
 function useName() {
   const t = useT()
-  return (l: Listener) => (l.builtin ? t(l.name) : l.name || l.source)
+  return (l: Listener) => (l.builtin ? t(l.name) : shown(l.name) || l.source)
 }
 
 /** What is wrong with a control-plane listener, as full sentences. */
@@ -52,7 +53,7 @@ function Findings({ l }: { l: Listener }) {
       ))}
       {l.collisions.map((c) => (
         <li key={`${c.port} ${c.name}`} className="text-destructive">
-          {t("端口 {port} 与 {name} 冲突", c)}
+          {t("端口 {port} 与 {name} 冲突", { port: c.port, name: shown(c.name) })}
         </li>
       ))}
       {l.error && <li className="text-destructive">{t("文件无法解析，gideon 不会启动它")}</li>}
@@ -92,11 +93,11 @@ function ListenerTable({ rows, operator }: { rows: Listener[]; operator: boolean
             <TableCell>{l.protocol ? <ProtocolBadge protocol={l.protocol} /> : "—"}</TableCell>
             <TableCell className="font-mono text-xs">
               {l.bind.port ?? "—"}
-              {l.passivePorts && <div className="text-muted-foreground">{t("被动 {ports}", { ports: l.passivePorts })}</div>}
+              {l.passivePorts && <div className="text-muted-foreground">{t("被动 {ports}", { ports: shown(l.passivePorts) })}</div>}
             </TableCell>
             <TableCell className="max-w-56 min-w-36 whitespace-normal">
               <div className="font-mono text-xs break-all">
-                <Printable text={l.address || "—"} />
+                <Printable text={shown(l.address) || "—"} />
               </div>
               <span className="text-xs text-muted-foreground">{t(BIND_LABELS[l.bind.kind])}</span>
             </TableCell>
@@ -135,7 +136,7 @@ function Summary({ listeners }: { listeners: Listener[] }) {
                 <Printable text={nameOf(l)} />
               </span>{" "}
               <code className="text-xs">
-                <Printable text={l.address} />
+                <Printable text={shown(l.address)} />
               </code>
               {" – "}
               {problemsOf(l).join(" · ")}
@@ -178,7 +179,7 @@ export default function ExposurePage() {
               <p className="text-sm">
                 <span className="text-muted-foreground">{t("公开入口")}</span>{" "}
                 <span className="font-medium break-words">
-                  <Printable text={data.publicLabel} />
+                  <Printable text={shown(data.publicLabel)} />
                 </span>
               </p>
             )}

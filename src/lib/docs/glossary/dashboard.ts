@@ -24,6 +24,13 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
     also: "bearer secret auth",
   },
   {
+    id: "masked-values", group: "config", term: ["被遮盖的值（直播时）", "Masked values (for live streams)"], places: ["core", "services", "editor", "llm", "exposure", "infra"],
+    labels: ["•••• 已设置", "Key：•••• 已设置", "显示实际值", "隐藏实际值", "清空此字段", "无法显示实际值"],
+    def: ["配置页面只显示 IP、主机名、URL、邮箱、用户名和路径的一小部分，例如 ***.***.***.42。不透露任何信息的地址会完整显示，例如 127.0.0.1 和文档专用地址 203.0.113.7。", "Config pages show only a small part of IPs, hosts, URLs, emails, usernames and paths, such as ***.***.***.42. Addresses that reveal nothing are shown in full: 127.0.0.1, or documentation ones like 203.0.113.7."],
+    why: ["你可以在直播中打开这些页面。眼睛图标会显示一个实际值，离开该字段后再次隐藏；密钥永远不会显示。事件、会话和告警历史不会被遮盖。", "You can open these pages on a live stream. The eye shows one real value until you leave the field; secrets are never shown. Events, sessions and alert history aren't masked."],
+    also: "mask hide reveal eye stream privacy dox",
+  },
+  {
     id: "queue-size", group: "config", term: ["处理队列长度", "Queue size"], places: ["core"],
     labels: ["队列长度"],
     def: ["最多有多少条目等待处理。队列满后，新条目会被丢弃。", "How many entries may wait to be processed. Once it is full, new ones are dropped."],

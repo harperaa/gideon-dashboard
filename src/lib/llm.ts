@@ -90,9 +90,8 @@ export interface LlmServiceInfo {
 }
 
 export interface LlmProfileView extends LlmProfile {
+  /** Whether a key is saved. No part of it is ever sent to the browser. */
   keySet: boolean
-  /** "••••abcd" or null. The key itself is never sent to the browser. */
-  keyHint: string | null
 }
 
 export interface LlmResponse {

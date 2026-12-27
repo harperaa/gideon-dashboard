@@ -5,6 +5,7 @@ import { Field } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
 import { SimpleSelect } from "@/components/simple-select"
 import type { BaitState } from "@/lib/bait/types"
+import { shown } from "@/lib/mask"
 
 /** The templates the editors offer; null until they are loaded. */
 export const BaitContext = createContext<BaitState | null>(null)
@@ -27,11 +28,11 @@ export function BaitSelect({
   const options = [
     { value: OWN, label: t("自定义内容") },
     ...(bait?.templates ?? []).map(({ name, description }) => ({ value: name, label: `${name} · ${description}` })),
-    ...(bait?.operator ?? []).map((name) => ({ value: name, label: t("{name} · 自己的模板", { name }) })),
+    ...(bait?.operator ?? []).map((name) => ({ value: name, label: t("{name} · 自己的模板", { name: shown(name) }) })),
   ]
   const current = value ? String(value) : OWN
   // A template the dashboard cannot see stays selected.
-  if (!options.some((o) => o.value === current)) options.push({ value: current, label: current })
+  if (!options.some((o) => o.value === current)) options.push({ value: current, label: shown(current) })
   return (
     <Field
       label={t("诱饵模板")}

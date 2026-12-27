@@ -8,6 +8,7 @@ import { useT } from "@/components/i18n"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
 import { checkFtpFiles, CONTENT_LIMITS, type FtpFile } from "@/lib/decoys/content"
+import { shown } from "@/lib/mask"
 
 /** `base` is the tree the edits started from, so the server can tell when it changed. */
 export interface FtpDraft {
@@ -50,7 +51,7 @@ export function FtpFilesEditor({ config, draft, onDraft }: EditorProps<FtpDraft>
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={t("删除 {path}", { path: f.path ?? "" })}
+                  aria-label={t("删除 {path}", { path: shown(f.path ?? "") })}
                   onClick={() => {
                     // Entries are keyed by position: those after this one move up.
                     setOpen(open.filter((v) => Number(v) !== i).map((v) => (Number(v) > i ? String(Number(v) - 1) : v)))

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server"
 import { fail, guardWrite } from "@/lib/server/guard"
-import { deleteProfile, getLlm, updateProfile } from "@/lib/server/llm"
+import { deleteProfile, updateProfile } from "@/lib/server/llm"
 import { llmWriteLimit } from "@/lib/server/llm-limits"
+import { llmView, unmaskProfile } from "@/lib/server/llm-view"
+import { errorText } from "@/lib/server/mask"
 
 type Ctx = { params: Promise<{ id: string }> }
 const NO_STORE = { "Cache-Control": "no-store" }
@@ -10,11 +12,13 @@ const NO_STORE = { "Cache-Control": "no-store" }
 export async function PUT(req: Request, { params }: Ctx) {
   const denied = guardWrite(req, llmWriteLimit)
   if (denied) return denied
+  const used = new Map<string, string>()
   try {
-    const result = await updateProfile((await params).id, await req.json())
-    return NextResponse.json({ ...(await getLlm()), ...result }, { headers: NO_STORE })
+    const { id } = await params
+    const result = await updateProfile(id, await unmaskProfile(await req.json(), id, used))
+    return NextResponse.json({ ...(await llmView()), ...result }, { headers: NO_STORE })
   } catch (e) {
-    return fail((e as Error).message, 400)
+    return fail(errorText(e, used), 400)
   }
 }
 
@@ -24,8 +28,8 @@ export async function DELETE(req: Request, { params }: Ctx) {
   if (denied) return denied
   try {
     const result = await deleteProfile((await params).id)
-    return NextResponse.json({ ...(await getLlm()), ...result }, { headers: NO_STORE })
+    return NextResponse.json({ ...(await llmView()), ...result }, { headers: NO_STORE })
   } catch (e) {
-    return fail((e as Error).message, 400)
+    return fail(errorText(e), 400)
   }
 }

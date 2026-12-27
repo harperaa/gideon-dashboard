@@ -42,6 +42,7 @@ import { api, useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { relTime } from "@/lib/format"
+import { isMasked, shown } from "@/lib/mask"
 import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
 import { TEMPLATES } from "@/lib/templates"
 import type { ServiceFile, Stats } from "@/lib/types"
@@ -97,7 +98,7 @@ export default function ServicesPage() {
 
   return (
     <>
-      <PageHeader title={t("蜜罐服务")} description={data ? data.dir : error ? undefined : t("加载中…")}>
+      <PageHeader title={t("蜜罐服务")} description={data ? shown(data.dir) : error ? undefined : t("加载中…")}>
         <RestartButton />
         <Button variant="outline" disabled={!data} onClick={() => setAdding(true)}>
           <LayersIcon /> {t("添加诱饵")}
@@ -119,7 +120,7 @@ export default function ServicesPage() {
             <CardHeader>
               <CardTitle>{t("还没有服务配置")}</CardTitle>
               <CardDescription>
-                {t("目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: data.dir })}
+                {t("目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: shown(data.dir) })}
               </CardDescription>
             </CardHeader>
           </Card>
@@ -138,14 +139,15 @@ export default function ServicesPage() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   {s.config ? <ProtocolBadge protocol={kind} /> : <Badge variant="destructive">{t("解析失败")}</Badge>}
-                  <span className="font-mono text-base">{s.config?.address}</span>
+                  <span className="font-mono text-base">{shown(s.config?.address ?? "")}</span>
                 </CardTitle>
-                <CardDescription className="truncate">{s.config?.description || "—"}</CardDescription>
+                <CardDescription className="truncate">{shown(s.config?.description || "—")}</CardDescription>
                 <CardAction>
                   <Switch checked={s.enabled} onCheckedChange={(v) => toggle(s.file, v)} aria-label={t("启用服务")} />
                 </CardAction>
               </CardHeader>
-              {s.config?.description && (
+              {/* Events are found by the description itself, which a mask does not tell. */}
+              {s.config?.description && !isMasked(s.config.description) && (
                 <CardContent>
                   <Link
                     href={eventsHref({ service: s.config.description, range: "24h" })}
@@ -171,7 +173,7 @@ export default function ServicesPage() {
               )}
               <CardContent className="flex flex-wrap gap-1.5 text-xs">
                 <Badge variant="outline">{t(s.config?.protocol === "mcp" ? "{n} 个工具" : "{n} 条规则", { n: rules })}</Badge>
-                {llm && <Badge variant="secondary">LLM · {s.config?.plugin?.llmModel ?? t("未配置模型")}</Badge>}
+                {llm && <Badge variant="secondary">LLM · {shown(s.config?.plugin?.llmModel ?? t("未配置模型"))}</Badge>}
                 {s.config?.tlsCertPath && <Badge variant="secondary">TLS</Badge>}
                 {conflict && (
                   <Badge variant="destructive"><AlertTriangleIcon /> {t("端口 {port} 冲突", { port })}</Badge>

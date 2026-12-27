@@ -65,7 +65,7 @@ const d: Record<string, string> = {
   "注意：地址是从 gideon 容器内访问的，localhost 指容器自身":
     "Note: the URL is reached from inside the gideon container; localhost means the container itself",
   "完整的 chat/completions 地址": "Full chat/completions URL",
-  "已设置 {hint}（留空保持不变）": "Set {hint} (leave empty to keep)",
+  "•••• 已设置（留空保持不变）": "•••• set (leave empty to keep)",
   "保存在 gideon 的 .env（{name}），对所有服务生效，不写入服务配置文件":
     "Stored in gideon's .env ({name}) for all services, never in service config files",
   "未配置 GIDEON_ENV_FILE：API Key 仅用于测试连接，不会保存，也不会写入服务配置":

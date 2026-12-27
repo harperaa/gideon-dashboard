@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server"
 import { fail, guardWrite } from "@/lib/server/guard"
-import { activateProfile, getLlm } from "@/lib/server/llm"
+import { activateProfile } from "@/lib/server/llm"
 import { llmWriteLimit } from "@/lib/server/llm-limits"
+import { llmView } from "@/lib/server/llm-view"
+import { errorText } from "@/lib/server/mask"
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -11,8 +13,8 @@ export async function POST(req: Request, { params }: Ctx) {
   if (denied) return denied
   try {
     const result = await activateProfile((await params).id)
-    return NextResponse.json({ ...(await getLlm()), ...result }, { headers: { "Cache-Control": "no-store" } })
+    return NextResponse.json({ ...(await llmView()), ...result }, { headers: { "Cache-Control": "no-store" } })
   } catch (e) {
-    return fail((e as Error).message, 400)
+    return fail(errorText(e), 400)
   }
 }

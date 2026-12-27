@@ -10,6 +10,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Skeleton } from "@/components/ui/skeleton"
 import { useUnsaved } from "@/components/unsaved"
 import { api, useApi } from "@/lib/fetcher"
+import { shown } from "@/lib/mask"
 import { usesPersona, type PersonaInfo, type PersonaState } from "@/lib/personas/types"
 import { savePersonaAndRestart } from "@/lib/restart"
 import type { ServiceFile } from "@/lib/types"
@@ -101,7 +102,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
           onChange={() => setDraft(id)}
         />
         <span className="font-medium">{title}</span>
-        {id && title !== id && <code className="ml-auto text-xs text-muted-foreground">{id}</code>}
+        {id && title !== shown(id) &&<code className="ml-auto text-xs text-muted-foreground">{id}</code>}
       </span>
       {children}
     </label>
@@ -112,7 +113,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <Building2Icon className="size-4" /> {t("公司画像")}
-          <Badge variant={data.name ? "secondary" : "outline"}>{current ? current.company : data.name || t("无")}</Badge>
+          <Badge variant={data.name ? "secondary" : "outline"}>{current ? current.company : shown(data.name) || t("无")}</Badge>
         </CardTitle>
         <CardDescription>
           {t("让所有服务看起来属于同一家虚构的公司：gideon 用它填写服务配置中留空的主机名、版本和横幅。服务自己的值始终优先。")}
@@ -131,7 +132,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
           {data.env && <Warning>{t("gideon 的环境变量文件设置了 GIDEON_PERSONA_NAME，它优先于这里的选择。")}</Warning>}
           {data.overrides.length > 0 && (
             <Warning>
-              {t("gideon.yaml 中的 core.persona.overrides 会替换画像的这些值：{keys}。删除它们之前不能选择「无」。", { keys: data.overrides.join(", ") })}
+              {t("gideon.yaml 中的 core.persona.overrides 会替换画像的这些值：{keys}。删除它们之前不能选择「无」。", { keys: shown(data.overrides.join(", ")) })}
             </Warning>
           )}
           {orphans.length > 0 && (
@@ -156,7 +157,7 @@ export function PersonaCard({ services }: { services: ServiceFile[] }) {
               {custom &&
                 option(
                   data.name,
-                  data.name,
+                  shown(data.name),
                   <p className="text-xs text-muted-foreground">
                     {t("不是内置画像：gideon 从 core.persona.directory 读取它。换成其他画像后，只能在 gideon.yaml 中重新选择它。")}
                   </p>,

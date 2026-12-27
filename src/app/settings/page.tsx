@@ -5,6 +5,7 @@ import Link from "next/link"
 import { SaveIcon } from "lucide-react"
 import { toast } from "sonner"
 import { CoreSectionCard } from "@/components/core-section-card"
+import { SavedContext } from "@/components/masked-input"
 import { PageHeader } from "@/components/page-header"
 import { PurgeIdentifiersCard } from "@/components/purge-identifiers-card"
 import { RestartButton } from "@/components/restart-button"
@@ -16,6 +17,7 @@ import { useT } from "@/components/i18n"
 import { useUnsaved } from "@/components/unsaved"
 import { CORE_FORM, coreProblems, getSetting, setSetting, typedCredentials, type EnvOnlyKey } from "@/lib/core-fields"
 import { api } from "@/lib/fetcher"
+import { shown } from "@/lib/mask"
 import type { CoreConfig, CoreSections, SecretStatus } from "@/lib/types"
 
 interface CoreResponse {
@@ -31,6 +33,7 @@ export default function SettingsPage() {
   const [cfg, setCfg] = useState<CoreConfig | null>(null)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saves, setSaves] = useState(0)
   const t = useT()
 
   useEffect(() => {
@@ -63,6 +66,7 @@ export default function SettingsPage() {
       setData(r)
       setCfg(r.config)
       setDirty(false)
+      setSaves((n) => n + 1)
       toast.success(t("核心配置已保存"), { description: t("点击「应用并重启」使其生效") })
     } catch (e) {
       toast.error(t("保存失败"), { description: t((e as Error).message) })
@@ -76,7 +80,7 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title={t("核心配置")} description={data?.path ?? "gideon.yaml"}>
+      <PageHeader title={t("核心配置")} description={data ? shown(data.path) : "gideon.yaml"}>
         <RestartButton />
         <Button onClick={save} disabled={!dirty || saving}>
           <SaveIcon /> {t("保存")}
@@ -87,14 +91,14 @@ export default function SettingsPage() {
         {!c ? (
           loadError ? <p className="text-sm text-destructive">{t(loadError)}</p> : <Skeleton className="h-96" />
         ) : (
-          <>
+          <SavedContext value={saves}>
             {/* Read-only: it is chosen on the Services page, and saving this form keeps it. */}
             <Card>
               <CardHeader>
                 <CardTitle>{t("公司画像")}</CardTitle>
                 <CardDescription className="flex flex-wrap gap-x-2">
                   <code>core.persona.name</code>
-                  <span className="text-foreground">{String(getSetting(c, "persona.name") || t("无"))}</span>
+                  <span className="text-foreground">{shown(String(getSetting(c, "persona.name") || t("无")))}</span>
                   <Link href="/services" className="underline underline-offset-4 hover:text-foreground">
                     {t("在「服务」页面选择")}
                   </Link>
@@ -165,7 +169,7 @@ export default function SettingsPage() {
                 }}
               />
             ))}
-          </>
+          </SavedContext>
         )}
         {/* Saved separately from gideon.yaml; needs no restart. */}
         <PurgeIdentifiersCard />

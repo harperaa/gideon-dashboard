@@ -1,9 +1,10 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { ArrowLeftIcon, CopyIcon, InfoIcon, SaveIcon } from "lucide-react"
 import { toast } from "sonner"
+import { RevealButton, SavedContext, useReveal } from "@/components/masked-input"
 import { PageHeader } from "@/components/page-header"
 import { RestartButton } from "@/components/restart-button"
 import { ServiceForm } from "@/components/service-editor/service-form"
@@ -17,6 +18,7 @@ import { useT } from "@/components/i18n"
 import { useUnsaved } from "@/components/unsaved"
 import { api, useApi } from "@/lib/fetcher"
 import type { LlmResponse } from "@/lib/llm"
+import { canReveal, isMasked, shown } from "@/lib/mask"
 import { statusesToText } from "@/lib/secrets"
 import type { ServiceConfig } from "@/lib/types"
 import { serviceIssues } from "@/lib/validate"
@@ -41,6 +43,7 @@ export function ServiceEditor({ file }: { file: string }) {
   // Which representation holds edits not yet reflected in the other one.
   const [dirty, setDirty] = useState<null | Mode>(null)
   const [saving, setSaving] = useState(false)
+  const [saves, setSaves] = useState(0)
   const t = useT()
 
   const llm = useApi<LlmResponse>("/api/llm")
@@ -60,7 +63,9 @@ export function ServiceEditor({ file }: { file: string }) {
 
   useUnsaved(!!dirty, file)
 
-  const preview = useMemo(() => (config ? serviceToYaml(statusesToText(config)) : ""), [config])
+  const preview = useMemo(() => (config ? shown(serviceToYaml(statusesToText(config))) : ""), [config])
+  const reveal = useReveal()
+  const yamlField = useRef<HTMLTextAreaElement>(null)
   const yamlError = mode === "yaml" ? parseYaml<ServiceConfig>(raw).error : null
   const hasComments = /^\s*#/m.test(loaded?.raw ?? "")
 
@@ -71,7 +76,7 @@ export function ServiceEditor({ file }: { file: string }) {
     } else {
       const { value, error } = parseYaml<ServiceConfig>(raw)
       if (!value) {
-        toast.error(t("YAML 有错误，无法切换到可视化编辑"), { description: error ? t(error) : undefined })
+        toast.error(t("YAML 有错误，无法切换到可视化编辑"), { description: error ? shown(t(error)) : undefined })
         return
       }
       if (dirty === "yaml") setConfig(value)
@@ -95,6 +100,7 @@ export function ServiceEditor({ file }: { file: string }) {
       setRaw(r.raw)
       setConfig(r.config)
       setDirty(null)
+      setSaves((n) => n + 1)
       toast.success(t("已保存"), { description: t("点击「应用并重启」使其生效") })
     } catch (e) {
       toast.error(t("保存失败"), { description: t((e as Error).message) })
@@ -134,14 +140,16 @@ export function ServiceEditor({ file }: { file: string }) {
                   {t("原文件中的 YAML 注释在可视化保存后不会保留。如需保留注释，请在 YAML 模式下编辑。")}
                 </p>
               )}
-              <ServiceForm
-                llmManaged={llmManaged}
-                config={config}
-                onChange={(c) => {
-                  setConfig(c)
-                  setDirty("visual")
-                }}
-              />
+              <SavedContext value={saves}>
+                <ServiceForm
+                  llmManaged={llmManaged}
+                  config={config}
+                  onChange={(c) => {
+                    setConfig(c)
+                    setDirty("visual")
+                  }}
+                />
+              </SavedContext>
             </div>
             <Card className="h-fit xl:sticky xl:top-20" size="sm">
               <CardHeader>
@@ -175,17 +183,35 @@ export function ServiceEditor({ file }: { file: string }) {
               ) : (
                 <Badge variant="outline">{t("YAML 有效")}</Badge>
               )}
-              <span className="truncate text-muted-foreground">{yamlError ? t(yamlError) : t("直接编辑原始文件，注释会被保留")}</span>
+              <span className="truncate text-muted-foreground">{yamlError ? shown(t(yamlError)) : t("直接编辑原始文件，注释会被保留")}</span>
             </div>
-            <Textarea
-              value={raw}
-              spellCheck={false}
-              onChange={(e) => {
-                setRaw(e.target.value)
-                setDirty("yaml")
-              }}
-              className="field-sizing-fixed min-h-[calc(100vh-11rem)] font-mono text-xs leading-relaxed"
-            />
+            {isMasked(raw) && (
+              <p className="text-xs text-muted-foreground">
+                {t("被遮盖的值显示为 {example}。不修改就会保留实际值；要更改时，请替换整个标记。", { example: "‹0…›****" })}
+              </p>
+            )}
+            <div {...reveal.bind} className="relative">
+              <Textarea
+                ref={yamlField}
+                aria-label="YAML"
+                value={reveal.value ?? raw}
+                // The real values are for reading: typed text goes into the masked one.
+                readOnly={reveal.value !== null}
+                spellCheck={false}
+                onChange={(e) => {
+                  setRaw(e.target.value)
+                  setDirty("yaml")
+                }}
+                className="field-sizing-fixed min-h-[calc(100vh-11rem)] font-mono text-xs leading-relaxed"
+              />
+              {canReveal(raw) && (
+                <RevealButton
+                  className="absolute top-2 right-4"
+                  pressed={reveal.value !== null}
+                  onClick={() => (reveal.value === null ? void reveal.show(raw, yamlField.current) : reveal.hide())}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>

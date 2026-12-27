@@ -8,6 +8,7 @@ import { Printable } from "@/components/printable"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
 import { byteLength, CONTENT_LIMITS, handlerError, usesHandler, type ResponseEdit } from "@/lib/decoys/content"
+import { shown } from "@/lib/mask"
 import type { Command } from "@/lib/types"
 
 /** Changed responses by rule: its position, or "fallback". */
@@ -42,11 +43,11 @@ export function HttpResponsesEditor({ config, draft, onDraft }: EditorProps<Resp
           <AccordionItem key={rule} value={String(rule)} className="px-3">
             <AccordionTrigger className="min-w-0 gap-2 hover:no-underline">
               <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-                {rule === "fallback" ? t("兜底响应") : <code className="min-w-0 break-all"><Printable text={c.regex} /></code>}
+                {rule === "fallback" ? t("兜底响应") : <code className="min-w-0 break-all"><Printable text={shown(c.regex ?? "")} /></code>}
                 {c.methods?.map((m) => <Badge key={m} variant="outline">{m}</Badge>)}
                 {c.statusCode != null && <Badge variant="outline">{c.statusCode}</Badge>}
                 {c.plugin && <Badge variant="secondary">{c.plugin}</Badge>}
-                {bait && <Badge variant="secondary">{t("诱饵模板")}: <Printable text={String(bait)} /></Badge>}
+                {bait && <Badge variant="secondary">{t("诱饵模板")}: <Printable text={shown(String(bait))} /></Badge>}
                 {edit && <Badge>{t("已修改")}</Badge>}
               </span>
             </AccordionTrigger>

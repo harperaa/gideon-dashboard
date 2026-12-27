@@ -423,6 +423,19 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - **Applying changes**: a switch or save edits the YAML of every LLMHoneypot service in place. Comments and each service's own prompt are kept. You can mark a single service to keep its own settings. Values a service takes from the environment (`${VAR}`) are left alone, with a warning.
   - **API keys**: with `GIDEON_ENV_FILE` set, each profile's key is stored in gideon's `.env`, so it never appears in the service files. The browser can set a key but never gets it back.
 - **Core config**: every core section of `gideon.yaml`: logging, Prometheus, RabbitMQ, live events, artifact capture, analyst and analyst chat, IP enrichment, detonation, Gideon Cloud and the deploy tool. Values are checked against gideon's ranges before saving. Other keys in the file are kept as they are when you save. Secrets (tokens, API keys, the bait seed, the RabbitMQ URI) are never sent to the browser: the page only shows whether they are set, and saving always keeps the values on the server.
+- **Masked values, for live streams**: the configuration pages (Core config with the persona and purge identifiers, Services, Decoy Content, Infrastructure, LLM, the rules and channels of Alerts, and Exposure) show only a small part of what could identify you. The server masks the values, so the real ones are not in the page or its requests.
+
+  | Value | Shown as |
+  | --- | --- |
+  | IPv4, IPv6 | `***.***.***.42`, `****:…:1a2b` |
+  | Host name, URL, email | `****.net`, `https://****.net:8443` (no path, query or credentials), `a***@***` |
+  | Username, file path | The last 4 characters, such as `….log` |
+  | Key, token, webhook URL | Only whether it is set (and the masked host of a webhook URL); never revealed |
+
+  - Shown in full, because they reveal nothing: ports, loopback and unspecified addresses (127.0.0.0/8, ::1, 0.0.0.0, ::), the documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 and 2001:db8::/32, `localhost`, and names reserved for examples such as `example.com`. File names of services and specs are shown as well.
+  - The eye button shows the real value of one field until you leave it. An untouched field keeps its value when you save; typing replaces it.
+  - After a restart of the dashboard, reload an open form before you save it.
+  - Not masked: Events, Sessions, Artifacts, the alert history and the canaries. Your own test traffic shows up there; see [Purging your own test data](#purging-your-own-test-data).
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
 </details>
@@ -619,7 +632,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | IR Notebook | **Not purged.** Remove your own test items on the notebook page |
 | Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
 
-**Editing the identifiers.** The **Core config** page has a section with one list per category (one entry per line). It has its own Save button and needs no restart. Saves are validated with the same rules as the file and rejected as a whole if any entry is invalid; the error names the entry by position. The file is written atomically to `GIDEON_PURGE_FILE` with mode `0600` (comments are not kept), and each save appends a counts-only audit line. For saving to work, the file (or its directory, if it does not exist yet) must be writable by the dashboard. The values are shown in the browser on this page, protected only by the dashboard's auth. A save that changes the file invalidates any open purge preview.
+**Editing the identifiers.** The **Core config** page has a section with one list per category (one entry per line). It has its own Save button and needs no restart. Saves are validated with the same rules as the file and rejected as a whole if any entry is invalid; the error names the entry by position. The file is written atomically to `GIDEON_PURGE_FILE` with mode `0600` (comments are not kept), and each save appends a counts-only audit line. For saving to work, the file (or its directory, if it does not exist yet) must be writable by the dashboard. The values are masked on this page until you reveal them, which only the dashboard's auth protects. A save that changes the file invalidates any open purge preview.
 
 **From the dashboard.** The dialog first shows a preview: match counts per category for the live log, rotated logs and alert history (counts only, never values). The browser never sends identifiers; the server reads them from the file. Confirming deletes the alert-history matches, clears the caches and, if `GIDEON_PURGE_TRIGGER` is set, writes a fixed token to that trigger file so the host can purge the raw log. The confirm request must carry the token issued by the preview; it expires after 5 minutes, works once and is bound to the file's hash, so editing the file needs a new preview. The endpoint (`POST /api/purge`) sits behind Basic auth, refuses cross-site requests and allows 5 previews/confirms per minute. If `GIDEON_PURGE_FILE` is unset or invalid, the button is disabled and shows why.
 

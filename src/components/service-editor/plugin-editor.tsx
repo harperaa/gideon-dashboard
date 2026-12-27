@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label"
 import { SimpleSelect } from "@/components/simple-select"
 import { NumberField, SecretField, SwitchField, TextAreaField, TextField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
+import { shown } from "@/lib/mask"
 import { editorSecret, isHidden } from "@/lib/secrets"
 import type { PluginConfig } from "@/lib/types"
 import { intError } from "@/lib/validate"
@@ -33,8 +34,8 @@ export function PluginEditor({
     <div className="grid gap-4">
       {managed ? (
         <div className="rounded-lg border border-dashed p-3 text-sm">
-          {t("模型")} <code className="text-xs">{plugin.llmProvider} · {plugin.llmModel}</code>
-          {plugin.host && !isHidden(plugin.host) && <code className="ml-1 text-xs text-muted-foreground">{String(plugin.host)}</code>}
+          {t("模型")} <code className="text-xs">{plugin.llmProvider} · {shown(plugin.llmModel ?? "")}</code>
+          {plugin.host && !isHidden(plugin.host) && <code className="ml-1 text-xs text-muted-foreground">{shown(String(plugin.host))}</code>}
           {t("、API Key 与限流由")}{" "}
           <Link href="/llm" className="underline">{t("LLM 模型")}</Link> {t("页统一管理。如需单独设置，请在该页关闭此服务的「跟随全局」。")}
         </div>

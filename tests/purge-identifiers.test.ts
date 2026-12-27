@@ -66,7 +66,7 @@ describe("/api/purge/identifiers", () => {
     expect(await res.json()).toEqual({
       configured: true,
       reason: null,
-      lists: { ips: ["198.51.100.7"], usernames: ["example-user"], userAgents: [], strings: [] },
+      lists: { ips: ["198.51.100.7"], usernames: [expect.stringMatching(/^‹0\w{9}›…user$/)], userAgents: [], strings: [] },
     })
   })
 
@@ -92,13 +92,15 @@ describe("/api/purge/identifiers", () => {
     const res = await route.PUT(put(LISTS))
     expect(res.status).toBe(200)
     expect(res.headers.get("cache-control")).toBe("no-store")
-    expect((await res.json()).lists).toEqual(LISTS)
+    const masked = (await res.json()).lists
+    expect(JSON.stringify(masked)).not.toMatch(/example-user|example-marker|ExampleAgent/)
     expect((await fs.stat(ids)).mode & 0o777).toBe(0o600)
     const first = await fs.readFile(ids, "utf8")
     expect(parseIdentifiers(first)).toEqual(LISTS) // "1234" stays a string
-    expect((await (await route.GET()).json()).lists).toEqual(LISTS)
+    expect((await (await route.GET()).json()).lists).toEqual(masked)
 
-    expect((await route.PUT(put(LISTS))).status).toBe(200)
+    // The page sends the masked lists back.
+    expect((await route.PUT(put(masked))).status).toBe(200)
     expect(await fs.readFile(ids, "utf8")).toBe(first)
     // no temp files left next to it
     expect((await fs.readdir(d)).filter((n) => n.includes(".purge-"))).toEqual([])

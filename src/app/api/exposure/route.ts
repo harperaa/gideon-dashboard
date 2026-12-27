@@ -1,7 +1,18 @@
 import { connection, NextResponse } from "next/server"
-import { buildExposure, cleanLabel, EXPOSURE_ENV, type ExposureResponse } from "@/lib/exposure"
+import { buildExposure, cleanLabel, EXPOSURE_ENV, type ExposureResponse, type Listener } from "@/lib/exposure"
 import { listServicesRedacted, readCoreRedacted } from "@/lib/server/config"
 import { envKeysDefined } from "@/lib/server/env-file"
+import { errorText, maskValue } from "@/lib/server/mask"
+
+/** How a listener is bound stays visible, its host is masked unless it reveals nothing. */
+const maskListener = (l: Listener): Listener => ({
+  ...l,
+  name: maskValue(l.name, "text"),
+  address: maskValue(l.address, "address"),
+  bind: { ...l.bind, host: maskValue(l.bind.host, "address") },
+  ...(l.passivePorts && { passivePorts: maskValue(l.passivePorts, "text") }),
+  ...(l.error && { error: errorText(l.error) }),
+})
 
 /**
  * What gideon is configured to listen on, from its files only: no connection is made.
@@ -11,12 +22,13 @@ export async function GET() {
   await connection() // always read the files at request time
   try {
     const [{ config }, services, env] = await Promise.all([readCoreRedacted(), listServicesRedacted(), envKeysDefined(EXPOSURE_ENV)])
+    const label = cleanLabel(process.env.DASHBOARD_PUBLIC_ENDPOINT_LABEL)
     const body: ExposureResponse = {
-      listeners: buildExposure(config.core, services, env),
-      publicLabel: cleanLabel(process.env.DASHBOARD_PUBLIC_ENDPOINT_LABEL),
+      listeners: buildExposure(config.core, services, env).map(maskListener),
+      publicLabel: label && maskValue(label, "text"),
     }
     return NextResponse.json(body)
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: errorText(e) }, { status: 500 })
   }
 }

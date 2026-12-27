@@ -89,7 +89,8 @@ export function PurgeIdentifiersCard() {
         <div className="grid gap-3 md:grid-cols-2">
           {CATEGORIES.map((c) => (
             <TextAreaField
-              key={c.key}
+              // The fields start over with what was loaded or saved.
+              key={`${c.key} ${view?.lists[c.key].join("\n")}`}
               label={t(c.label)}
               yamlKey={c.key}
               hint={t(c.hint)}

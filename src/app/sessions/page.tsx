@@ -17,6 +17,7 @@ import { SimpleSelect } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useApi } from "@/lib/fetcher"
+import { isMasked } from "@/lib/mask"
 import { BASE_PROTOCOLS, PROTOCOL_KINDS, serviceKind } from "@/lib/protocols"
 import { ATTACK_STAGES, STAGE_LABELS } from "@/lib/threads/stages"
 import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threads/types"
@@ -68,7 +69,8 @@ function SessionsView() {
     for (const { config } of svc?.services ?? []) {
       if (!config) continue
       kinds.add(serviceKind(config))
-      if (config.description) names.add(config.description)
+      // A masked description (lib/mask) finds no sessions.
+      if (config.description && !isMasked(config.description)) names.add(config.description)
     }
     return { protocols: PROTOCOL_KINDS.filter((k) => kinds.has(k)), services: [...names].sort() }
   }, [svc])
