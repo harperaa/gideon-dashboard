@@ -9,6 +9,7 @@ import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
 import { isObj, pointer, type SpecIssue } from "@/lib/infra/schema"
 import type { Spec } from "@/lib/infra/spec"
+import { shown } from "@/lib/mask"
 
 /** The spec without the value at a place. */
 export function without(spec: Spec, at: SpecIssue["at"]): Spec {
@@ -49,10 +50,10 @@ export function AdvancedFields({ spec, onChange, issues, errorAt }: { spec: Spec
       {kept.map(({ at, value, note }) => (
         <ReadOnly key={at.join(".")} path={at.join(".")} note={note} onRemove={() => onChange(without(spec, at))}>
           <pre className="max-h-60 overflow-auto rounded-md bg-muted p-2 font-mono text-xs break-all whitespace-pre-wrap">
-            <Printable text={YAML.stringify(value, { aliasDuplicateObjects: false }).trimEnd()} multiline />
+            <Printable text={shown(YAML.stringify(value, { aliasDuplicateObjects: false }).trimEnd())} multiline />
           </pre>
           {issues.filter((i) => i.kind !== "unknown" && pointer(i.at).startsWith(`${pointer(at)}/`)).map((i, j) => (
-            <p key={j} className="text-xs text-destructive"><Printable text={`${pointer(i.at)}: ${i.message}`} /></p>
+            <p key={j} className="text-xs text-destructive"><Printable text={shown(`${pointer(i.at)}: ${i.message}`)} /></p>
           ))}
         </ReadOnly>
       ))}
@@ -69,10 +70,10 @@ function ReadOnly({ path, note, onRemove, children }: { path: string; note: stri
     <div className="grid gap-2 rounded-lg border border-dashed p-3">
       <div className="flex items-start gap-2">
         <div className="grid min-w-0 flex-1 gap-1">
-          <code className="text-xs break-all"><Printable text={path} /></code>
+          <code className="text-xs break-all"><Printable text={shown(path)} /></code>
           <p className="text-xs text-muted-foreground">{note}</p>
         </div>
-        <Button variant="ghost" size="sm" aria-label={t("移除 {path}", { path })} onClick={onRemove}><XIcon /> {t("移除")}</Button>
+        <Button variant="ghost" size="sm" aria-label={t("移除 {path}", { path: shown(path) })} onClick={onRemove}><XIcon /> {t("移除")}</Button>
       </div>
       {children}
     </div>

@@ -173,8 +173,6 @@ async function removeEnvKey(name: string) {
   if (kept.length !== lines.length) await writeEnvLines(kept)
 }
 
-const hint = (k: string) => (k ? `••••${k.slice(-4)}` : null)
-
 // ---- sync into service YAML ------------------------------------------------------
 
 /**
@@ -260,10 +258,7 @@ export async function getLlm(): Promise<LlmResponse> {
   return {
     stored: !!saved,
     activeProfile: store.activeProfile,
-    profiles: store.profiles.map((p) => {
-      const key = ENV_FILE ? keyOf(p.keyVar) : ""
-      return { ...p, keySet: !!key, keyHint: hint(key) }
-    }),
+    profiles: store.profiles.map((p) => ({ ...p, keySet: !!ENV_FILE && !!keyOf(p.keyVar) })),
     global: cleanGlobal(store),
     settings,
     keyStore: ENV_FILE ? "env" : "yaml",

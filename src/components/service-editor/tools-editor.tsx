@@ -3,10 +3,11 @@
 import { PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { SwitchField, TextAreaField, TextField } from "@/components/form-fields"
 import { useT } from "@/components/i18n"
+import { MaskedInput } from "@/components/masked-input"
+import { shown } from "@/lib/mask"
 import type { Tool } from "@/lib/types"
 
 const HINTS = [
@@ -39,17 +40,18 @@ function ToolFields({ tool, onChange }: { tool: Tool; onChange: (t: Tool) => voi
         <Label>{t("参数")} <code className="text-[11px] font-normal text-muted-foreground">params</code></Label>
         {params.map((p, i) => (
           <div key={i} className="flex gap-2">
-            <Input
-              className="w-40 font-mono text-xs"
-              placeholder="name"
-              value={p.name}
-              onChange={(e) => set("params", params.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
-            />
-            <Input
-              className="flex-1"
+            <div className="flex w-40">
+              <MaskedInput
+                className="font-mono text-xs"
+                placeholder="name"
+                value={p.name}
+                onChange={(name) => set("params", params.map((x, j) => (j === i ? { ...x, name } : x)))}
+              />
+            </div>
+            <MaskedInput
               placeholder="description"
               value={p.description ?? ""}
-              onChange={(e) => set("params", params.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))}
+              onChange={(description) => set("params", params.map((x, j) => (j === i ? { ...x, description } : x)))}
             />
             <Button variant="ghost" size="icon" onClick={() => set("params", params.filter((_, j) => j !== i))} aria-label={t("删除参数")}>
               <XIcon />
@@ -82,7 +84,7 @@ export function ToolsEditor({ tools, onChange }: { tools: Tool[]; onChange: (t: 
             <AccordionItem key={i} value={String(i)} className="px-3">
               <div className="flex items-center gap-2">
                 <AccordionTrigger className="min-w-0 flex-1 py-2.5 hover:no-underline">
-                  <code className="truncate text-xs">{tool.name || t("(未命名工具)")}</code>
+                  <code className="truncate text-xs">{shown(tool.name || t("(未命名工具)"))}</code>
                 </AccordionTrigger>
                 <Button variant="ghost" size="icon-xs" onClick={() => onChange(tools.filter((_, j) => j !== i))} aria-label={t("删除工具")}>
                   <Trash2Icon className="text-destructive" />

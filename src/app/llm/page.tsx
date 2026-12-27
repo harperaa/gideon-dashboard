@@ -49,6 +49,7 @@ import {
   type LlmProvider,
   type LlmResponse,
 } from "@/lib/llm"
+import { shown } from "@/lib/mask"
 import { cn } from "cn"
 
 /** The server itself waits up to 30 s for the model. */
@@ -91,7 +92,7 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
     setBusy(p.id)
     try {
       const r = await api<Mutation>(`/api/llm/profiles/${encodeURIComponent(p.id)}/activate`, { method: "POST", body: "{}" })
-      announce(r, t("已切换到「{name}」", { name: p.name }))
+      announce(r, t("已切换到「{name}」", { name: shown(p.name) }))
     } catch (e) {
       toast.error(t("切换失败"), { description: t((e as Error).message) })
     } finally {
@@ -105,7 +106,7 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
     setDeleting(null)
     try {
       const r = await api<Mutation>(`/api/llm/profiles/${encodeURIComponent(p.id)}`, { method: "DELETE", body: "{}" })
-      announce(r, t("已删除「{name}」", { name: p.name }))
+      announce(r, t("已删除「{name}」", { name: shown(p.name) }))
     } catch (e) {
       toast.error(t("删除失败"), { description: t((e as Error).message) })
     }
@@ -176,12 +177,12 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
                   </Link>
                   {s.envManaged.host && (
                     <>
-                      {" · "}host <code>{s.host}</code>
+                      {" · "}host <code>{shown(s.host ?? "")}</code>
                     </>
                   )}
                   {s.envManaged.model && (
                     <>
-                      {" · "}llmModel <code>{s.model}</code>
+                      {" · "}llmModel <code>{shown(s.model ?? "")}</code>
                     </>
                   )}
                 </li>
@@ -194,7 +195,7 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
         </div>
       )}
 
-      <GlobalSettings key={JSON.stringify(data.global)} data={data} activeName={active?.name ?? ""} onSaved={onChange} />
+      <GlobalSettings key={JSON.stringify(data.global)} data={data} activeName={shown(active?.name ?? "")} onSaved={onChange} />
 
       <ProfileDialog
         key={editing === "new" ? "new" : (editing?.id ?? "closed")}
@@ -203,14 +204,14 @@ function LlmView({ data, onChange }: { data: LlmResponse; onChange: (d: LlmRespo
         onClose={() => setEditing(null)}
         onSaved={(r, name, isNew) => {
           setEditing(null)
-          announce(r, t(isNew ? "已新增「{name}」" : "已保存「{name}」", { name }))
+          announce(r, t(isNew ? "已新增「{name}」" : "已保存「{name}」", { name: shown(name) }))
         }}
       />
 
       <AlertDialog open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("删除配置「{name}」？", { name: deleting?.name ?? "" })}</AlertDialogTitle>
+            <AlertDialogTitle>{t("删除配置「{name}」？", { name: shown(deleting?.name ?? "") })}</AlertDialogTitle>
             <AlertDialogDescription>
               {t("配置会被删除；如果没有其他配置使用同一变量，gideon .env 中的 {name} 也会被移除。", { name: deleting?.keyVar ?? "" })}
             </AlertDialogDescription>
@@ -269,20 +270,20 @@ function ProfileRow({
         </button>
         <div className="min-w-0 flex-1 basis-56 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{p.name}</span>
+            <span className="font-medium">{shown(p.name)}</span>
             {active && <Badge>{t("正在使用")}</Badge>}
             <code className="text-xs text-muted-foreground">
-              {p.provider === "ollama" ? "Ollama" : t("OpenAI 兼容")} · {p.model}
+              {p.provider === "ollama" ? "Ollama" : t("OpenAI 兼容")} · {shown(p.model)}
             </code>
           </div>
-          <div className="truncate font-mono text-xs text-muted-foreground" title={p.host || DEFAULT_ENDPOINTS[p.provider]}>
-            {p.host || t("默认地址：{url}", { url: DEFAULT_ENDPOINTS[p.provider] })}
+          <div className="truncate font-mono text-xs text-muted-foreground" title={shown(p.host || DEFAULT_ENDPOINTS[p.provider])}>
+            {shown(p.host) || t("默认地址：{url}", { url: DEFAULT_ENDPOINTS[p.provider] })}
           </div>
           {keyStore === "env" && p.provider === "openai" && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <KeyRoundIcon className="size-3.5 text-muted-foreground" />
               {p.keySet ? (
-                <span className="text-muted-foreground">{t("Key 已设置 {hint}", { hint: p.keyHint ?? "" })}</span>
+                <span className="text-muted-foreground">{t("Key：•••• 已设置")}</span>
               ) : (
                 <span className="text-amber-600 dark:text-amber-400">{t("未设置 Key")}</span>
               )}
@@ -432,7 +433,7 @@ function ProfileDialog({
               mono
               value={f.apiKey ?? ""}
               onChange={(v) => set("apiKey", v ?? "")}
-              placeholder={cur?.keySet ? t("已设置 {hint}（留空保持不变）", { hint: cur.keyHint ?? "" }) : t("粘贴 API Key")}
+              placeholder={cur?.keySet ? t("•••• 已设置（留空保持不变）") : t("粘贴 API Key")}
               hint={
                 keyStore === "env"
                   ? cur
@@ -570,15 +571,15 @@ function GlobalSettings({ data, activeName, onSaved }: { data: LlmResponse; acti
                             {svc.file}
                           </Link>
                           <div className="text-xs text-muted-foreground">
-                            {svc.description}
+                            {shown(svc.description ?? "")}
                             {!svc.enabled && t("（已停用）")}
                           </div>
                         </TableCell>
                         <TableCell className="text-xs">
                           <code>
-                            {svc.provider ?? "—"} · {svc.model ?? "—"}
+                            {svc.provider ?? "—"} · {shown(svc.model ?? "—")}
                           </code>
-                          {svc.host && <div className="max-w-xs truncate text-muted-foreground">{svc.host}</div>}
+                          {svc.host && <div className="max-w-xs truncate text-muted-foreground">{shown(svc.host)}</div>}
                           <div className="mt-1 flex flex-wrap gap-1">
                             {(svc.envManaged.host || svc.envManaged.model) && (
                               <Badge variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-300">

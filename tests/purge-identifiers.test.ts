@@ -44,6 +44,7 @@ async function setup(opts: { file?: boolean; initial?: string } = {}) {
   return { d, ids, env, route, purge }
 }
 
+const get = (query = "") => new Request(`http://localhost/api/purge/identifiers${query}`)
 function put(body: unknown, headers: Record<string, string> = {}) {
   return new Request("http://localhost/api/purge/identifiers", {
     method: "PUT",
@@ -61,25 +62,32 @@ const post = (body: unknown) =>
 describe("/api/purge/identifiers", () => {
   it("loads the current lists, uncached", async () => {
     const { route } = await setup({ initial: "ips: [198.51.100.7]\nusernames: [example-user]\n" })
-    const res = await route.GET()
+    const res = await route.GET(get())
     expect(res.headers.get("cache-control")).toBe("no-store")
     expect(await res.json()).toEqual({
       configured: true,
       reason: null,
-      lists: { ips: ["198.51.100.7"], usernames: ["example-user"], userAgents: [], strings: [] },
+      lists: { ips: ["198.51.100.7"], usernames: [expect.stringMatching(/^‹0\w{9}›…user$/)], userAgents: [], strings: [] },
     })
+  })
+
+  it("gives only the number of entries with ?counts=1", async () => {
+    const { route } = await setup({ initial: "ips: [198.51.100.7, 192.0.2.1]\nusernames: [example-user]\n" })
+    const res = await route.GET(get("?counts=1"))
+    expect(res.headers.get("cache-control")).toBe("no-store")
+    expect(await res.json()).toEqual({ configured: true, reason: null, counts: { ips: 2, usernames: 1, userAgents: 0, strings: 0 } })
   })
 
   it("treats a missing file as empty and editable", async () => {
     const { route } = await setup()
-    const v = await (await route.GET()).json()
+    const v = await (await route.GET(get())).json()
     expect(v.configured).toBe(true)
     expect(v.lists).toEqual({ ips: [], usernames: [], userAgents: [], strings: [] })
   })
 
   it("is disabled when GIDEON_PURGE_FILE is unset", async () => {
     const { route } = await setup({ file: false })
-    const v = await (await route.GET()).json()
+    const v = await (await route.GET(get())).json()
     expect(v.configured).toBe(false)
     expect(v.reason).toMatch(/GIDEON_PURGE_FILE/)
     const res = await route.PUT(put(LISTS))
@@ -92,13 +100,15 @@ describe("/api/purge/identifiers", () => {
     const res = await route.PUT(put(LISTS))
     expect(res.status).toBe(200)
     expect(res.headers.get("cache-control")).toBe("no-store")
-    expect((await res.json()).lists).toEqual(LISTS)
+    const masked = (await res.json()).lists
+    expect(JSON.stringify(masked)).not.toMatch(/example-user|example-marker|ExampleAgent/)
     expect((await fs.stat(ids)).mode & 0o777).toBe(0o600)
     const first = await fs.readFile(ids, "utf8")
     expect(parseIdentifiers(first)).toEqual(LISTS) // "1234" stays a string
-    expect((await (await route.GET()).json()).lists).toEqual(LISTS)
+    expect((await (await route.GET(get())).json()).lists).toEqual(masked)
 
-    expect((await route.PUT(put(LISTS))).status).toBe(200)
+    // The page sends the masked lists back.
+    expect((await route.PUT(put(masked))).status).toBe(200)
     expect(await fs.readFile(ids, "utf8")).toBe(first)
     // no temp files left next to it
     expect((await fs.readdir(d)).filter((n) => n.includes(".purge-"))).toEqual([])

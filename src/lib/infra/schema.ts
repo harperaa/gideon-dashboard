@@ -1,4 +1,5 @@
 import { zh, type T } from "@/lib/i18n"
+import { isMasked } from "@/lib/mask"
 import SCHEMA from "./infra-spec.schema.json"
 
 // Checks a value against gideon's own schema of an infrastructure spec. Only the keywords
@@ -66,6 +67,7 @@ export function schemaIssues(value: unknown, t: T = zh, schema: Schema = SPEC_SC
     return out
   }
 
+  if (isMasked(value)) return out // the saved value, which the server checks
   if (typeof value === "string") {
     const length = [...value].length
     if (s.enum && !s.enum.includes(value)) add(t("可用的值：{values}", { values: s.enum.join(", ") }))

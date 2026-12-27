@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { INFRA_MODULES } from "@/lib/infra/modules"
 import { entryName, type BaitFile, type InfraState, type ModuleEntry, type PlannedService, type PortWarning, type Spec } from "@/lib/infra/spec"
+import { shown } from "@/lib/mask"
 import { cn } from "@/lib/utils"
 
 /** The message about the value at a place of the spec. */
@@ -69,7 +70,7 @@ export function ModulesEditor({
             const info = INFRA_MODULES.get(m.module ?? "")
             const own = services.filter((s) => s.entry === i)
             const clashes = warnings.filter((w) => w.entry === i)
-            const label = entryName(m) || t("未选择模块")
+            const label = shown(entryName(m)) || t("未选择模块")
             return (
               <AccordionItem key={i} value={String(i)} className="px-3">
                 <div className="flex items-center gap-2">
@@ -147,7 +148,7 @@ function ModuleFields({
   const t = useT()
   const set = (change: Partial<ModuleEntry>) => onChange({ ...entry, ...change })
   const info = INFRA_MODULES.get(entry.module ?? "")
-  const options = info || !entry.module ? MODULE_OPTIONS : [...MODULE_OPTIONS, { value: entry.module, label: entry.module }]
+  const options = info || !entry.module ? MODULE_OPTIONS : [...MODULE_OPTIONS, { value: entry.module, label: shown(entry.module) }]
   const bait = entry.bait ?? []
   const setBait = (next: BaitFile[]) => set({ bait: next.length ? next : undefined })
   return (
@@ -162,7 +163,7 @@ function ModuleFields({
       </div>
       {warnings.length > 0 && (
         <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-400">
-          {warnings.slice(0, 5).map((w, i) => <li key={i}>{t("{service}：端口 {port} 当前由 {other} 使用。只有在同一台主机上同时运行时才会冲突。", { service: w.service, port: w.port, other: w.other })}</li>)}
+          {warnings.slice(0, 5).map((w, i) => <li key={i}>{t("{service}：端口 {port} 当前由 {other} 使用。只有在同一台主机上同时运行时才会冲突。", { service: shown(w.service), port: w.port, other: shown(w.other) })}</li>)}
         </ul>
       )}
       {(info?.banner || entry.banner !== undefined) && (
@@ -194,7 +195,7 @@ function ModuleFields({
                       onChange={(template) => change({ template })}
                       options={[
                         ...templates.map((x) => ({ value: x.name, label: `${x.name} · ${x.description}` })),
-                        ...(b.template && !usual ? [{ value: b.template, label: b.template }] : []),
+                        ...(b.template && !usual ? [{ value: b.template, label: shown(b.template) }] : []),
                       ]}
                     />
                   )}

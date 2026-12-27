@@ -4,6 +4,7 @@ import { parseObject, readBounded } from "@/lib/server/analyst"
 import { fail, guardOrigin } from "@/lib/server/guard"
 import { InvalidSpec, readInfra, saveSpec, SpecExists } from "@/lib/server/infra"
 import { st } from "@/lib/server/lang"
+import { errorText, maskIssues, maskValue, maskYaml, settingKind, unmaskTree } from "@/lib/server/mask"
 
 /** The saved specs, and what the composer needs to know about gideon. */
 export async function GET() {
@@ -11,7 +12,7 @@ export async function GET() {
   try {
     return NextResponse.json(await readInfra())
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+    return NextResponse.json({ error: errorText(e) }, { status: 500 })
   }
 }
 
@@ -23,11 +24,17 @@ export async function POST(req: NextRequest) {
   if (text === null) return fail(st("请求过大"), 413)
   const body = parseObject(text)
   if (!body) return fail(st("请求无效"), 400)
+  const used = new Map<string, string>()
   try {
-    return NextResponse.json(await saveSpec(body))
+    const { file, yaml, warnings } = await saveSpec({ ...body, spec: unmaskTree(body.spec, used) })
+    return NextResponse.json({
+      file,
+      yaml: maskYaml(yaml, settingKind),
+      warnings: warnings.map((w) => ({ ...w, service: maskValue(w.service, "text") })),
+    })
   } catch (e) {
-    const error = (e as Error).message
+    const error = errorText(e, used)
     if (e instanceof SpecExists) return NextResponse.json({ error, existing: e.file }, { status: 409 })
-    return NextResponse.json({ error, ...(e instanceof InvalidSpec && { issues: e.issues }) }, { status: 400 })
+    return NextResponse.json({ error, ...(e instanceof InvalidSpec && { issues: maskIssues(e.issues, used) }) }, { status: 400 })
   }
 }

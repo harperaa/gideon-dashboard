@@ -42,9 +42,10 @@ import { api, useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { relTime } from "@/lib/format"
+import { shown } from "@/lib/mask"
 import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
 import { TEMPLATES } from "@/lib/templates"
-import type { ServiceFile, Stats } from "@/lib/types"
+import type { ServiceActivity, ServiceFile } from "@/lib/types"
 import { cn } from "cn"
 
 interface ListResponse {
@@ -54,10 +55,9 @@ interface ListResponse {
 
 export default function ServicesPage() {
   const { data, error, reload } = useApi<ListResponse>("/api/config/services")
-  // Live traffic per service (matched by description) for the last 24 h.
+  // Live traffic per service file for the last 24 h.
   const q = useSearchQuery()
-  const { data: stats } = useApi<Stats>(withSearch("/api/stats?range=24h", q), 30_000)
-  const activity = new Map((stats?.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
+  const { data: activity } = useApi<Record<string, ServiceActivity>>(withSearch("/api/config/services/activity", q), 30_000)
   const [creating, setCreating] = useState(false)
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -97,7 +97,7 @@ export default function ServicesPage() {
 
   return (
     <>
-      <PageHeader title={t("蜜罐服务")} description={data ? data.dir : error ? undefined : t("加载中…")}>
+      <PageHeader title={t("蜜罐服务")} description={data ? shown(data.dir) : error ? undefined : t("加载中…")}>
         <RestartButton />
         <Button variant="outline" disabled={!data} onClick={() => setAdding(true)}>
           <LayersIcon /> {t("添加诱饵")}
@@ -119,7 +119,7 @@ export default function ServicesPage() {
             <CardHeader>
               <CardTitle>{t("还没有服务配置")}</CardTitle>
               <CardDescription>
-                {t("目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: data.dir })}
+                {t("目录 {dir} 中没有 YAML 文件。设置 GIDEON_SERVICES_DIR 指向已有配置，或新建一个服务。", { dir: shown(data.dir) })}
               </CardDescription>
             </CardHeader>
           </Card>
@@ -130,7 +130,7 @@ export default function ServicesPage() {
           const rules = s.config?.protocol === "mcp" ? s.config?.tools?.length ?? 0 : s.config?.commands?.length ?? 0
           const llm = serviceUsesLlm(s.config)
           const kind = serviceKind(s.config)
-          const act = s.config?.description ? activity.get(s.config.description) : undefined
+          const act = activity?.[s.file]
           const color = protocolColor(kind)
           return (
             <Card key={s.file} className={cn("relative transition-shadow hover:ring-foreground/20", !s.enabled && "opacity-60")}>
@@ -138,9 +138,9 @@ export default function ServicesPage() {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   {s.config ? <ProtocolBadge protocol={kind} /> : <Badge variant="destructive">{t("解析失败")}</Badge>}
-                  <span className="font-mono text-base">{s.config?.address}</span>
+                  <span className="font-mono text-base">{shown(s.config?.address ?? "")}</span>
                 </CardTitle>
-                <CardDescription className="truncate">{s.config?.description || "—"}</CardDescription>
+                <CardDescription className="truncate">{shown(s.config?.description || "—")}</CardDescription>
                 <CardAction>
                   <Switch checked={s.enabled} onCheckedChange={(v) => toggle(s.file, v)} aria-label={t("启用服务")} />
                 </CardAction>
@@ -148,7 +148,7 @@ export default function ServicesPage() {
               {s.config?.description && (
                 <CardContent>
                   <Link
-                    href={eventsHref({ service: s.config.description, range: "24h" })}
+                    href={eventsHref({ service: s.file, range: "24h" })}
                     className="group block rounded-lg border bg-muted/30 px-3 py-2 transition-colors hover:bg-muted/60"
                   >
                     <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -171,7 +171,7 @@ export default function ServicesPage() {
               )}
               <CardContent className="flex flex-wrap gap-1.5 text-xs">
                 <Badge variant="outline">{t(s.config?.protocol === "mcp" ? "{n} 个工具" : "{n} 条规则", { n: rules })}</Badge>
-                {llm && <Badge variant="secondary">LLM · {s.config?.plugin?.llmModel ?? t("未配置模型")}</Badge>}
+                {llm && <Badge variant="secondary">LLM · {shown(s.config?.plugin?.llmModel ?? t("未配置模型"))}</Badge>}
                 {s.config?.tlsCertPath && <Badge variant="secondary">TLS</Badge>}
                 {conflict && (
                   <Badge variant="destructive"><AlertTriangleIcon /> {t("端口 {port} 冲突", { port })}</Badge>

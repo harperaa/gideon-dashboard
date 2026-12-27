@@ -8,6 +8,7 @@ import { useT } from "@/components/i18n"
 import { Printable } from "@/components/printable"
 import { artifactSize } from "@/lib/artifacts"
 import { byteLength, CONTENT_LIMITS, type FtpFile, type FtpFileErrors } from "@/lib/decoys/content"
+import { shown } from "@/lib/mask"
 import { cn } from "@/lib/utils"
 
 /** One line for an entry of `ftp.files`: its path, size and date. */
@@ -18,11 +19,11 @@ export function FtpEntryTitle({ file, invalid }: { file: FtpFile; invalid?: bool
     <span className="flex min-w-0 flex-1 items-center gap-2 text-xs">
       <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={file.directory ? t("目录") : undefined} />
       <code className={cn("min-w-0 truncate", invalid && "text-destructive")}>
-        {file.path ? <Printable text={file.path} /> : t("(空路径)")}
+        {file.path ? <Printable text={shown(file.path)} /> : t("(空路径)")}
       </code>
       <span className="ml-auto shrink-0 font-normal text-muted-foreground tabular-nums">
         {file.bait
-          ? <>{t("诱饵模板")}: <Printable text={String(file.bait)} /></>
+          ? <>{t("诱饵模板")}: <Printable text={shown(String(file.bait))} /></>
           : !file.directory && artifactSize(Math.max(Number(file.size) || 0, byteLength(file.content)))}
         {file.modified && ` · ${file.modified}`}
       </span>

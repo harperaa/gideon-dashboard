@@ -1,3 +1,4 @@
+import { isMasked } from "@/lib/mask"
 import { isSecretStatus, SECRET_URL } from "@/lib/secrets"
 import type { Vars } from "@/lib/i18n"
 
@@ -239,7 +240,8 @@ function isHttpUrl(v: string) {
 }
 
 function check(field: SettingField, value: unknown): Omit<CoreProblem, "path"> | null {
-  if (value === undefined || value === null || value === "" || isSecretStatus(value)) return null
+  // A masked value is the saved one: the server checks it.
+  if (value === undefined || value === null || value === "" || isSecretStatus(value) || isMasked(value)) return null
   switch (field.kind) {
     case "number": {
       if (value === 0) return null

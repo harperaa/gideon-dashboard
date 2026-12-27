@@ -1,28 +1,29 @@
 import { connection, NextRequest, NextResponse } from "next/server"
 import type { AlertsConfig } from "@/lib/alerts/types"
-import { ruleStatuses } from "@/lib/server/alerts/engine"
 import { validateRule } from "@/lib/server/alerts/evaluate"
 import { readAlertsConfig, writeAlertsConfig } from "@/lib/server/alerts/store"
+import { alertsView, unmaskAlerts } from "@/lib/server/alerts/view"
 import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
+import { errorText } from "@/lib/server/mask"
 
 export async function GET() {
   await connection()
-  return NextResponse.json({ ...(await readAlertsConfig()), status: ruleStatuses() })
+  return NextResponse.json(alertsView(await readAlertsConfig()))
 }
 
 export async function PUT(req: NextRequest) {
   const denied = guardOrigin(req)
   if (denied) return denied
+  const used = new Map<string, string>()
   try {
-    const body = (await req.json()) as AlertsConfig
-    for (const r of body.rules ?? []) {
+    const body = unmaskAlerts((await req.json()) as AlertsConfig, await readAlertsConfig(), used)
+    for (const r of body.rules) {
       const err = validateRule(r)
       if (err) throw new Error(st("规则「{name}」：{error}", { name: r.name, error: err }))
     }
-    const saved = await writeAlertsConfig(body)
-    return NextResponse.json({ ...saved, status: ruleStatuses() })
+    return NextResponse.json(alertsView(await writeAlertsConfig(body)))
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 400 })
+    return NextResponse.json({ error: errorText(e, used) }, { status: 400 })
   }
 }

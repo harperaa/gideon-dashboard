@@ -1,4 +1,5 @@
 import { zh, type T } from "@/lib/i18n"
+import { isMasked } from "@/lib/mask"
 import { LLM_PLUGIN, MAZE_PLUGIN } from "@/lib/protocols"
 import type { Command, FtpConfig, ServiceConfig } from "@/lib/types"
 
@@ -29,7 +30,8 @@ const TOKENS = /\\[\s\S]|\[\^?\]?(?:\\[\s\S]|\[:\^?\w+:\]|[^\]\\])*\]|\(\?P<|\(\
  * and (?P<name>), is translated for the browser's parser; what Go lacks is refused.
  */
 export function goRegexError(src: string | undefined, t: T = zh): string | null {
-  if (!src) return null
+  // A masked value is the saved one. The same goes for the checks below.
+  if (!src || isMasked(src)) return null
   let unsupported = ""
   const js = src
     .replace(/\\Q([\s\S]*?)(?:\\E|$)/g, (_, text: string) => text.replace(/[^\w\s]/g, "\\$&"))
@@ -64,6 +66,7 @@ export function intError(v: unknown, t: T = zh, min = 0, max = Number.MAX_SAFE_I
 
 export function addressError(addr: string | undefined, t: T = zh): string | null {
   if (!addr) return t("必填")
+  if (isMasked(addr)) return null
   const m = /^(?:[^\s:]*|\[[0-9A-Fa-f:.]+\]):(\d{1,5})$/.exec(addr)
   if (!m) return t("格式应为 :端口 或 host:端口")
   return Number(m[1]) >= 1 && Number(m[1]) <= 65535 ? null : t("端口必须在 1 到 65535 之间")
@@ -92,7 +95,7 @@ export function ownPortError(config: ServiceConfig, t: T = zh): string | null {
 }
 
 export function ipv4Error(v: string | undefined, t: T = zh): string | null {
-  if (!v) return null
+  if (!v || isMasked(v)) return null
   const ok = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/.test(v)
   return ok ? null : t("必须是 IPv4 地址")
 }
