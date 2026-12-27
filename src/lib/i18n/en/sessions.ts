@@ -29,6 +29,8 @@ const d: Record<string, string> = {
   "{total} 个会话中有 {n} 个经过分析。没有分析的会话不计入以上数量，选择战术或技术后也不会列出。":
     "{n} of {total} session(s) have an analysis. Sessions without one aren't in these counts, and aren't listed once you choose a tactic or technique.",
   "不在内置的 {name} v{version} 中": "not in bundled {name} v{version}",
+  "MITRE 已撤销 {old}，由 {id} 取代。": "MITRE revoked {old} and replaced it with {id}.",
+  "含已撤销的 {ids}": "includes the revoked {ids}",
   "在 MITRE 网站上查看": "Open on the MITRE site",
   "再显示 {n} 项技术": "Show {n} more technique(s)",
 

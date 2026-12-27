@@ -43,7 +43,8 @@ export const useCatalogue = (): Catalogue | null => useSyncExternalStore(subscri
  * one within a sentence in its popup.
  */
 export function AttackLabel(props: { id: string; inText?: boolean; className?: string }) {
-  const title = useCatalogue()?.findTechnique(props.id)?.fullName
+  const technique = useCatalogue()?.findTechnique(props.id)
+  const title = technique && (technique.id === props.id ? technique.fullName : `${technique.id} ${technique.fullName}`)
   const add = <AddToInvestigation item={valueItem("technique", props.id, title ? { title } : undefined)} />
   return (
     <>
@@ -56,7 +57,8 @@ export function AttackLabel(props: { id: string; inText?: boolean; className?: s
 /**
  * A technique ID, with its name, tactics and description on hover, keyboard focus or tap, and
  * a link to its page on MITRE's site. The link can be reached with Tab. `inText` is for IDs
- * within a sentence: no note when it is unknown.
+ * within a sentence: no note when it is unknown. An ID MITRE revoked is shown with the current
+ * one, whose details these are; within a sentence only the popup has that one.
  */
 function AttackTerm({ id, inText = false, className, extra }: { id: string; inText?: boolean; className?: string; extra?: React.ReactNode }) {
   const t = useT()
@@ -75,11 +77,12 @@ function AttackTerm({ id, inText = false, className, extra }: { id: string; inTe
     )
   }
   const info = data!.infoFor(id)
+  const revoked = technique.id !== id
   return (
     <HoverCard
       slot="attack-label"
       cardSlot="attack-tooltip"
-      name={`${technique.id} ${technique.fullName}`}
+      name={`${revoked ? `${id} → ` : ""}${technique.id} ${technique.fullName}`}
       className={cn(
         "cursor-help rounded font-mono text-xs underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 outline-none hover:text-chart-1 focus-visible:ring-2 focus-visible:ring-ring",
         inText && "text-[length:inherit]",
@@ -90,6 +93,7 @@ function AttackTerm({ id, inText = false, className, extra }: { id: string; inTe
         <PopoverTitle className="text-sm">
           <span className="font-mono text-xs text-muted-foreground">{technique.id}</span> <span lang="en">{technique.fullName}</span> {extra}
         </PopoverTitle>
+        {revoked && <p className="text-xs">{t("MITRE 已撤销 {old}，由 {id} 取代。", { old: id, id: technique.id })}</p>}
         <p className="text-xs">
           <span className="text-muted-foreground">{t("战术")}: </span>
           <span lang="en">{technique.tactics.map((x) => x.name).join(", ")}</span>
@@ -103,9 +107,16 @@ function AttackTerm({ id, inText = false, className, extra }: { id: string; inTe
         </p>
       </>}
     >
-      {technique.id}
+      {id}{revoked && !inText && ` → ${technique.id}`}
     </HoverCard>
   )
+}
+
+/** The revoked IDs that count for a technique, as the analyses gave them. */
+export function RevokedIds({ ids, className }: { ids?: readonly string[]; className?: string }) {
+  const t = useT()
+  if (!ids?.length) return null
+  return <span className={cn("block text-[11px] text-muted-foreground", className)}>{t("含已撤销的 {ids}", { ids: ids.join(", ") })}</span>
 }
 
 /** A list of technique IDs; past `max`, the rest are behind a button. */

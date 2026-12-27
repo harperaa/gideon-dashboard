@@ -56,8 +56,14 @@ export const FRAMEWORKS: Record<Framework, FrameworkInfo> = { attack: read("atta
 const TECHNIQUES = new Map(Object.values(FRAMEWORKS).flatMap((f) => f.techniques.map((t) => [t.id, t] as const)))
 const TACTICS = new Map(Object.values(FRAMEWORKS).flatMap((f) => f.tactics.map((t) => [t.id, t] as const)))
 
-/** Null for anything that is not an ID, or not in the bundled versions. */
-export const findTechnique = (id: unknown): Technique | null => (isTechniqueId(id) ? (TECHNIQUES.get(id) ?? null) : null)
+/** Technique IDs MITRE revoked, and the current one in place of each (ATLAS has no such list). */
+const REVOKED = new Map(data.attack.revoked.map((r) => [r.id, r.by]))
+
+/**
+ * Null for anything that is not an ID, or not in the bundled versions. For a revoked ID, the
+ * technique that replaced it: its `id` is then another than the one asked for.
+ */
+export const findTechnique = (id: unknown): Technique | null => (isTechniqueId(id) ? (TECHNIQUES.get(REVOKED.get(id) ?? id) ?? null) : null)
 export const findTactic = (id: unknown): Tactic | null => (isTacticId(id) ? (TACTICS.get(id) ?? null) : null)
 export const infoFor = (id: string): FrameworkInfo => FRAMEWORKS[frameworkOf(id)]
 

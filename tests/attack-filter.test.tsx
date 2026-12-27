@@ -99,6 +99,19 @@ describe("counts", () => {
     for (const x of f.tactics) expect(await rows(`tactic=${x.id}`), x.id).toHaveLength(x.count)
     for (const x of f.techniques) expect(await rows(`technique=${x.id}`), x.id).toHaveLength(x.count)
   })
+  it("count a revoked ID as the current technique, and still find it by the old one", async () => {
+    log.events = newestFirst([...analysed("old", ["T1562.001"]), ...analysed("older", ["T1562.002"], { SourceIp: B }), ...analysed("new", ["T1685"], { SourceIp: C })])
+    const { techniques, tactics } = await facetsFor("")
+    expect(techniques).toEqual([
+      { id: "T1685", name: "Disable or Modify Tools", count: 3, revoked: ["T1562.001"] },
+      { id: "T1685.001", name: "Disable or Modify Tools: Disable or Modify Windows Event Log", count: 1, revoked: ["T1562.002"] },
+    ])
+    expect(tactics.map((x) => x.count)).toEqual([3])
+    expect(await rows("technique=T1685")).toEqual(["new", "old", "older"])
+    expect(await rows("technique=T1685.001")).toEqual(["older"])
+    expect(await rows("technique=T1562.001")).toEqual(["old"])
+    expect(await rows("technique=T1562")).toEqual(["old", "older"])
+  })
   it("a tactic narrows the techniques but not the tactics, and the other way round", async () => {
     const byTactic = await facetsFor("tactic=TA0007")
     expect(counts(byTactic.tactics)).toEqual(counts((await facetsFor("")).tactics))

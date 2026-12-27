@@ -238,8 +238,8 @@ export const FILES: readonly GlossaryEntry[] = [
     id: "attack-technique", group: "analysis", term: ["ATT&CK 技术编号", "ATT&CK technique"], places: ["sessions", "thread", "analyst", "event"],
     labels: ["ATT&CK 技术", "技术"],
     def: ["MITRE ATT&CK 目录中某种行为的编号，例如 T1105 表示把工具传入目标。指向、聚焦或点按编号，可看到名称、战术、简介和 MITRE 页面的链接。", "The number of a behaviour in the MITRE ATT&CK catalogue, such as T1105 for bringing tools onto a target. Point at a number, focus it or tap it for its name, tactics, a short description and a link to MITRE's page."],
-    why: ["让你与其他报告和检测规则使用同一种语言。编号由模型选择，请核对描述。「不在内置的 ATT&CK 中」表示编号有误，或 MITRE 已将其停用。", "It gives you a common language with other reports and detection rules. A model picked it, so check the description fits. “Not in bundled ATT&CK” means that the number is wrong or that MITRE has retired it."],
-    also: "mitre ttp T1105 sub-technique",
+    why: ["让你与其他报告和检测规则使用同一种语言。编号由模型选择，请核对描述。「T1562.001 → T1685」表示 MITRE 已撤销前一个编号，由后一个取代，并按后者计数。「不在内置的 ATT&CK 中」表示编号有误，或 MITRE 已将其停用。", "It gives you a common language with other reports and detection rules. A model picked it, so check the description fits. “T1562.001 → T1685” means that MITRE revoked the first number and replaced it with the second, which it counts as. “Not in bundled ATT&CK” means that the number is wrong or that MITRE has retired it."],
+    also: "mitre ttp T1105 sub-technique revoked T1562",
   },
   {
     id: "attack-tactic", group: "analysis", term: ["ATT&CK 战术", "ATT&CK tactic"], places: ["sessions"],
