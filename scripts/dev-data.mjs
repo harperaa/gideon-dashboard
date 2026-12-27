@@ -1260,7 +1260,7 @@ function notebook() {
     session(shell, 299, { comments: [comment("Looked at `/root/.aws/credentials` before the download.", 290)] }),
     event(download, `$ ${download.Command}`, 295),
     item("url", url, download, 294),
-    item("domain", new URL(url).hostname, download, 293),
+    item("ip", new URL(url).hostname, download, 293),
     item("sha256", file.Artifact.SHA256, file, 280),
     event(canary, "Backup API key · http_header", 270, { comments: [comment("The key was only in `/config/.env` on the FTP decoy.", 268)] }),
     item("canary", canary.Canary.CanaryID, canary, 270, { title: canary.Canary.Label }),

@@ -111,7 +111,7 @@ describe("item identity", () => {
   it.each<[ItemType, string, string | null]>([
     ["ip", " 203.0.113.7 ", "203.0.113.7"], ["ip", "2001:DB8:0:0::1", "2001:db8::1"], ["ip", "203.0.113.256", null], ["ip", "203.0.113", null], ["ip", "example.com", null], ["ip", "1:2/x", null],
     ["sha256", SHA.toUpperCase(), SHA], ["sha256", "ab", null], ["md5", "A".repeat(32), "a".repeat(32)], ["sha1", "a".repeat(32), null],
-    ["domain", "Files.Example.COM.", "files.example.com"], ["domain", "no dots", null], ["domain", "a.b/c", null],
+    ["domain", "Files.Example.COM.", "files.example.com"], ["domain", "no dots", null], ["domain", "192.0.2.1", null], ["domain", "a.b/c", null],
     ["url", "HTTP://User@Files.Example.com/Path?Q=A", "http://User@files.example.com/Path?Q=A"], ["url", "javascript:alert(1)", "javascript:alert(1)"],
     ["technique", "t1059.004", "T1059.004"], ["technique", "aml.t0051", "AML.T0051"], ["technique", "TA0002", null],["technique", "T1", null],
     ["command", "  uname -a ", "uname -a"], ["command", " ", null], ["command", "x".repeat(5000), null],

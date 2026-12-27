@@ -105,7 +105,7 @@ export function normalizeValue(type: ItemType, raw: string): string | null {
       return v.length === HEX[type] && /^[0-9a-f]+$/i.test(v) ? v.toLowerCase() : null
     case "domain": {
       const d = v.toLowerCase().replace(/\.$/, "")
-      return DOMAIN.test(d) ? d : null
+      return DOMAIN.test(d) && !IPV4.test(d) ? d : null
     }
     case "url": {
       // Attackers write URLs no parser accepts, so only the parts without case are touched.
