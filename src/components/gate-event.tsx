@@ -74,7 +74,7 @@ export function GateView({ gate: g }: { gate: GateStep }) {
     <div className="space-y-2">
       <div className="grid grid-cols-2 gap-2">
         <Fact label={t("步骤")} value={named(GATE_STEPS, g.step)} />
-        {g.action && <Fact label={t("想做的事")} value={named(GATE_ACTIONS, g.action)} />}
+        {g.action && <Fact label={t("请求的操作")} value={named(GATE_ACTIONS, g.action)} />}
         {g.family && <Fact label={t("题型")} value={named(GATE_FAMILIES, g.family)} />}
         {g.responseMs !== null && <Fact label={t("回答用时")} value={t("{n} 秒", { n: n(Math.round(g.responseMs / 100) / 10) })} />}
         {g.fast && <Fact label={t("快速回答")} value={t("是")} />}

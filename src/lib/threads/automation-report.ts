@@ -50,6 +50,8 @@ export const REASONS: Record<string, { label: string; about: string }> = {
   adaptive_commands: { label: "根据输出调整命令", about: "后面的命令取决于前面的结果。" },
   scripted_sequence: { label: "固定的命令序列", about: "命令像是预先写好的，不受输出影响。" },
   model_judgement: { label: "gideon 的模型的判断", about: "gideon 自己的语言模型读过会话后这样认为。" },
+  reasoning_gate_passed: { label: "通过了推理关卡", about: "连续快速答对了不同类型的题目。这是语言模型的有力证据，但并不确定。" },
+  reasoning_gate_lead: { label: "在推理关卡答对一题", about: "只是线索，人也能做到。它不改变操作者。" },
 }
 /**
  * Codes of `Sophistication`. `points`: gideon's weight for each, of the 100 the score is shown

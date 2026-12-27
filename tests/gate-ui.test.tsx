@@ -77,7 +77,7 @@ describe("a step", () => {
   it.each(Object.keys(GATE_STEPS))("shows %s with a label", (Step) => {
     const e = gate({ Step, Action: "script_text", Family: "rack-leftovers" })
     const { container } = render(<><GateBadge event={e} /><GateView gate={readGate(e.Gate)!} /></>)
-    for (const x of ["Reasoning gate", translator("en")(GATE_STEPS[Step]), "Run a script through the API", "Rack leftovers"]) expect(container.textContent).toContain(x)
+    for (const x of ["Reasoning gate", translator("en")(GATE_STEPS[Step]), "Requested action", "Script console with text output", "Rack leftovers"]) expect(container.textContent).toContain(x)
     expect(container.querySelector("[data-slot=gate-proof]")).toBeNull()
   })
 
@@ -142,9 +142,20 @@ describe("the Sessions page", () => {
     await waitFor(() => expect(dialog.textContent).toContain("Strong evidence of an AI"))
     const items = within(dialog).getAllByRole("listitem").map((li) => li.textContent!)
     expect(items).toHaveLength(6)
-    ;["/script", "Puzzle shown · Run a script in the console · Patch order", "/scriptText", "answered after 6 s · 1 correct in a row", "/job/example/build", "Zone signing"].forEach((x, i) => expect(items[i]).toContain(x))
+    ;["/script", "Puzzle shown · Script console · Patch order", "POST /scriptText?answer=[redacted]","answered after 6 s · 1 correct in a row", "/job/example/build", "Zone signing"].forEach((x, i) => expect(items[i]).toContain(x))
     expect(items[3]).toContain("a person can do this too")
     assertNoLiveMarkup(document.body)
+    // The answer gideon left out is text like any other, in the event as well.
+    const plain = (root: HTMLElement, text: string) => {
+      const [el] = [...root.querySelectorAll<HTMLElement>("*")].filter((x) => x.textContent === text && !x.children.length)
+      expect(el, text).toBeDefined()
+      expect(el.closest("mark, [title], [data-slot=badge]")).toBeNull()
+    }
+    plain(dialog, "POST /scriptText?answer=[redacted]")
+    await act(async () => void fireEvent.click(within(within(dialog).getAllByRole("listitem")[2]).getAllByRole("button")[0]))
+    await waitFor(() => expect(document.body.textContent).toContain("script=println+1&answer=[redacted]"))
+    plain(document.body, "script=println+1&answer=[redacted]")
+    plain(document.body, "/scriptText?answer=[redacted]")
   })
 })
 

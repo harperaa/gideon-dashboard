@@ -17,7 +17,8 @@ export function strongVisit(start: number, e: Partial<GideonEvent> = {}, name = 
   return {
     requests: [
       http({ ...first, RequestURI: "/script" }),
-      http({ ...second, RequestURI: "/scriptText", HTTPMethod: "POST" }),
+      // gideon leaves the correct answer out.
+      http({ ...second, RequestURI: "/scriptText?answer=[redacted]", HTTPMethod: "POST", Body: "script=println+1&answer=[redacted]" }),
       http({ ...third, RequestURI: "/job/example/build", HTTPMethod: "POST" }),
     ],
     gates: [

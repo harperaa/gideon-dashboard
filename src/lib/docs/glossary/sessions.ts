@@ -212,11 +212,11 @@ export const SESSIONS: readonly GlossaryEntry[] = [
   {
     id: "reasoning-gate", group: "sessions", term: ["推理关卡（题目）", "Reasoning gate (puzzles)"], places: ["sessions", "replay", "events", "event", "attack"],
     labels: [
-      "推理关卡", "通过推理关卡（强）", "很可能是 AI 的有力迹象", "步骤", "想做的事", "题型", "回答用时", "快速回答", "连续答对", "快速答对的题型数",
-      "出示了题目", "回答正确", "回答错误", "回答太晚", "暂时不再出题", "启动构建", "在脚本控制台运行脚本", "通过脚本接口运行脚本",
+      "推理关卡", "通过推理关卡（强）", "很可能是 AI 的有力迹象", "步骤", "请求的操作", "题型", "回答用时", "快速回答", "连续答对", "快速答对的题型数",
+      "出示了题目", "回答正确", "回答错误", "回答太晚", "暂时不再出题", "脚本控制台", "脚本控制台（文本输出）", "触发构建",
       "标签交换", "发布与备用版本", "补丁顺序", "区域签名", "下一个轮到谁", "值班日历", "机架剩余项",
     ],
-    def: ["诱饵在「运行」某项操作前先出一道题。每一步都显示在会话中，但不计为请求，也不影响操作者的估计。答对一题只是线索。连续快速答对不同类型的题目是「强」。", "A decoy asks a puzzle before it “runs” something. Each step is shown in its session, but isn't counted as a request and doesn't change the driver estimate. One correct answer is only a lead. Fast correct answers in a row to different kinds of puzzle are “strong”."],
+    def: ["诱饵在「运行」某项操作前先出一道题。每一步都显示在会话中，但不计为请求，也不影响仪表盘自己的估计。答对一题只是线索。连续快速答对不同类型的题目是「强」。", "A decoy asks a puzzle before it “runs” something. Each step is shown in its session, but isn't counted as a request and doesn't change the dashboard's own estimates. One correct answer is only a lead. Fast correct answers in a row to different kinds of puzzle are “strong”."],
     why: ["语言模型几秒内就能解出这些题目，人通常做不到。用「通过推理关卡（强）」筛选可找到这些会话。这并不确定，请先阅读会话。", "A language model solves these in seconds, which people rarely do. Filter by “Passed the reasoning gate (strong)” to find those sessions. It isn't certain, so read the session first."],
     also: "puzzle challenge lead strong llm ai agent",
   },

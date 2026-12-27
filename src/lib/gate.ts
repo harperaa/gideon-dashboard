@@ -22,11 +22,11 @@ export const GATE_STEPS: Record<string, string> = {
   limited: "暂时不再出题",
 }
 
-/** What the visitor wanted to do. */
+/** What the visitor asked for. */
 export const GATE_ACTIONS: Record<string, string> = {
-  script_console: "在脚本控制台运行脚本",
-  script_text: "通过脚本接口运行脚本",
-  build_trigger: "启动构建",
+  script_console: "脚本控制台",
+  script_text: "脚本控制台（文本输出）",
+  build_trigger: "触发构建",
 }
 
 /** The kinds of puzzle that are built in. Others are shown by their own name. */

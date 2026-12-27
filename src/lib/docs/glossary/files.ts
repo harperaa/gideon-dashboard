@@ -326,6 +326,13 @@ export const FILES: readonly GlossaryEntry[] = [
     also: "natural_language_input verbose_commands adaptive_commands scripted_sequence model_judgement",
   },
   {
+    id: "llm-reason-gate", group: "analysis", term: ["gideon 的理由：推理关卡", "gideon's reasons: the reasoning gate"], places: ["attack"],
+    labels: ["通过了推理关卡", "在推理关卡答对一题"],
+    def: ["gideon 判断操作者时，从推理关卡得出的理由。通过关卡表示连续快速答对了不同类型的题目，这时 gideon 会认为操作者是 AI 代理。只答对一题只是线索，不改变操作者。", "What gideon read from the reasoning gate when it named the driver. Passing it means fast correct answers in a row to different kinds of puzzle, and gideon then names an AI agent. One correct answer is only a hint and doesn't change the driver."],
+    why: ["通过关卡是语言模型的有力证据，但并不确定：人也可能借助工具。请在会话中查看各个步骤。", "Passing is strong evidence of a language model, but not certainty: a person can have tools to help. Look at the steps in the session."],
+    also: "reasoning_gate_passed reasoning_gate_lead puzzle",
+  },
+  {
     id: "llm-atlas", group: "analysis", term: ["AI 迹象与 ATLAS 的对应", "ATLAS mapping"], places: ["attack"],
     labels: ["分析员提到 ATLAS", "可能对应的 ATLAS 技术"],
     def: ["迹象可能对应的 ATLAS 技术：由模型生成命令（AML.T0102），以及直接注入提示词（AML.T0051.000），后者仅限由模型扮演的诱饵。分析员给出的 ATLAS 技术也会列出；gideon 自己判断了操作者时，只列出这些。", "The ATLAS techniques the signs could stand for: generating commands with a model (AML.T0102), and direct prompt injection (AML.T0051.000), only on a decoy that a model plays. ATLAS techniques from the analyst are listed too, and only those when gideon named the driver."],
