@@ -51,6 +51,8 @@ const CASES: Case[] = [
   { route: "llm/profiles/[id]", method: "DELETE", json: true, limit: { n: 30, body: {} } },
   { route: "llm/profiles/[id]/activate", method: "POST", json: true, limit: { n: 30, body: {} } },
   { route: "llm/test", method: "POST", json: true, limit: { n: 10, body: { profileId: "nope", settings: { host: "http://127.0.0.1:9/x" } } } },
+  { route: "notebook", method: "POST", json: true, limit: { n: 60, body: {} } },
+  { route: "notebook/investigations/[id]/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "purge", method: "POST", json: true, limit: { n: 5, body: { action: "preview" } } },
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
 ]

@@ -23,9 +23,9 @@ const MAX_EXCERPTS = 8
  */
 export const MAX_ANSWER_CHARS = 2400
 
-export function clipAnswer(answer: string): { answer: string; clipped?: true } {
+export function clipAnswer(answer: string, max = MAX_ANSWER_CHARS): { answer: string; clipped?: true } {
   const chars = [...answer]
-  return chars.length > MAX_ANSWER_CHARS ? { answer: `${chars.slice(0, MAX_ANSWER_CHARS).join("").trimEnd()}…`, clipped: true } : { answer }
+  return chars.length > max ? { answer: `${chars.slice(0, max).join("").trimEnd()}…`, clipped: true } : { answer }
 }
 
 interface Excerpt {

@@ -3,6 +3,8 @@
 import { useMemo } from "react"
 import { PlayIcon } from "lucide-react"
 import { ArtifactCard } from "@/components/artifacts"
+import { ItemActions } from "@/components/notebook/star-toggle"
+import { eventItem } from "@/lib/notebook/items"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
@@ -54,13 +56,13 @@ function Files({ event }: { event: GideonEvent }) {
   useLiveEvents((e) => {
     if (e.event.ID === event.ID && artifactOf(e.event)) void reload()
   })
-  const files = useMemo(() => (data?.items ?? []).flatMap((e) => artifactOf(e) ?? []), [data])
+  const files = useMemo(() => (data?.items ?? []).flatMap((e) => ({ e, a: artifactOf(e)! })).filter((f) => f.a), [data])
   if (!files.length && !error) return null
   return (
     <Section title={t("捕获文件")}>
       {error && <LoadError error={error} />}
-      {files.map((a, i) => (
-        <ArtifactCard key={`${a.sha256}-${i}`} artifact={a} />
+      {files.map(({ e, a }, i) => (
+        <ArtifactCard key={`${a.sha256}-${i}`} artifact={a} event={e} />
       ))}
     </Section>
   )
@@ -85,17 +87,19 @@ function Origin({ event }: { event: GideonEvent }) {
         </Button>
       ) : (
         others.slice(0, 5).map((e, i) => (
-          <button
-            key={i}
-            type="button"
-            onClick={() => drill.openEvent(e)}
-            className="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/50"
-          >
-            <ProtocolBadge protocol={kindOf(e)} />
-            <span className="min-w-0 truncate font-mono text-xs">
-              <Printable text={eventSummary(e)} />
-            </span>
-          </button>
+          <div key={i} className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => drill.openEvent(e)}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/50"
+            >
+              <ProtocolBadge protocol={kindOf(e)} />
+              <span className="min-w-0 truncate font-mono text-xs">
+                <Printable text={eventSummary(e)} />
+              </span>
+            </button>
+            <ItemActions item={eventItem(e)} />
+          </div>
         ))
       )}
     </Section>

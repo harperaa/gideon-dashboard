@@ -2,8 +2,11 @@
 
 import { BotIcon, CircleHelpIcon, TerminalIcon, UserIcon } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
+import { valueItem } from "@/lib/notebook/items"
+import type { Snapshot } from "@/lib/notebook/types"
 import { DRIVERS, driverOfReport, REASONS, type DriverId, type Level, type Report, type SessionDriver, type Timing } from "@/lib/threads/automation-report"
 
 // Who drove a session, why gideon thinks so, and the timing it is based on. Codes the
@@ -40,15 +43,15 @@ export function ReasonLabel({ code }: { code: string }) {
   )
 }
 
-/** Who gideon thinks drove the session, how sure it is and why. */
-export function ReportView({ report: r }: { report: Report }) {
+/** Who gideon thinks drove the session, how sure it is and why. `seen`: where, for the "+" beside each reason. */
+export function ReportView({ report: r, seen }: { report: Report; seen?: Snapshot }) {
   const t = useT()
   return (
     <div data-slot="automation-report" className="space-y-1.5">
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <DriverBadge driver={driverOfReport(r)} /> {t(SOURCE_LABELS.gideon)}
       </p>
-      {r.reasons.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">{r.reasons.map((code, i) => <li key={i}><ReasonLabel code={code} /></li>)}</ul>}
+      {r.reasons.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">{r.reasons.map((code, i) => <li key={i}><ReasonLabel code={code} /> <AddToInvestigation item={valueItem("automation_reason", code, seen)} /></li>)}</ul>}
     </div>
   )
 }

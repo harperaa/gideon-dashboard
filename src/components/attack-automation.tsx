@@ -6,6 +6,8 @@ import { AttackChips } from "@/components/attack"
 import { LEVEL_LABELS, ReportView, SOURCE_LABELS, TimingLine } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { Printable } from "@/components/printable"
 import { LokiOff } from "@/components/sessions/loki-off"
 import { ServiceName } from "@/components/sessions/ranked"
@@ -14,6 +16,7 @@ import { Button } from "@/components/ui/button"
 import { CANARY_ACTIONS, CANARY_WHERE, canaryLabel } from "@/lib/canary"
 import { useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
+import { sessionItem, valueItem } from "@/lib/notebook/items"
 import type { Signal, SignalId } from "@/lib/threads/automation"
 import { isOff, threadHref, threadParams, type AutomatedSession, type AutomatedSessions, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
 import { cn } from "cn"
@@ -60,17 +63,24 @@ function SessionCard({ session: s }: { session: AutomatedSession }) {
   const locale = useLocale()
   const drill = useDrill()
   const { confidence, score, signals, timing, techniques, report } = s.automation
+  const session = sessionItem({ ...s, protocol: s.service.kind, service: s.service.name })
+  const { time, ip, protocol, service } = session.snapshot!
+  const seen = { time, ip, protocol, service }
   const percent = report?.percent == null ? "" : ` · ${report.percent}%`
   return (
     <article className="space-y-3 rounded-xl border bg-card p-4">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Badge variant={confidence === "high" ? "default" : confidence === "medium" ? "secondary" : "outline"}>{t(LEVEL_LABELS[confidence])}{report?.llm && percent}</Badge>
         <Link href={threadHref(s.ip)} title={t("打开攻击者线索")} className="font-mono text-xs font-medium hover:underline"><Printable text={s.ip} /></Link>
+        <AddToInvestigation item={valueItem("ip", s.ip, seen)} className="-ml-2" />
         <ServiceName service={s.service} />
         <span className="text-xs text-muted-foreground tabular-nums">{dateTime(locale).format(s.start)} · {duration(s.end - s.start)}</span>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={() => drill.openSession(s.id)}>{t("会话回放")}</Button>
+        <span className="ml-auto flex items-center gap-1">
+          <ItemActions item={session} />
+          <Button size="sm" variant="outline" onClick={() => drill.openSession(s.id)}>{t("会话回放")}</Button>
+        </span>
       </header>
-      {report ? <ReportView report={report} /> : <p className="text-xs text-muted-foreground">{t(SOURCE_LABELS.dashboard)}</p>}
+      {report ? <ReportView report={report} seen={seen} /> : <p className="text-xs text-muted-foreground">{t(SOURCE_LABELS.dashboard)}</p>}
       {report && !report.llm && <p className="text-xs text-muted-foreground">{t("gideon 认为操作者不是语言模型。因为它执行了植入的指令，仍列在这里。")}</p>}
       {signals.length > 0 && <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} points={!report} />)}</ul>}
       {timing && <TimingLine timing={timing} />}

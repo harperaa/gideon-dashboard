@@ -9,10 +9,11 @@ import { DASHBOARD } from "./glossary/dashboard.ts"
 import { DECOYS } from "./glossary/decoys.ts"
 import { EVENTS } from "./glossary/events.ts"
 import { FILES } from "./glossary/files.ts"
+import { NOTEBOOK } from "./glossary/notebook.ts"
 import { SESSIONS } from "./glossary/sessions.ts"
 import type { GlossaryEntry, GroupId, PlaceId, Text } from "./types.ts"
 
-export const GLOSSARY: readonly GlossaryEntry[] = [...EVENTS, ...SESSIONS, ...FILES, ...ALERTS, ...DECOYS, ...DASHBOARD]
+export const GLOSSARY: readonly GlossaryEntry[] = [...EVENTS, ...SESSIONS, ...FILES, ...NOTEBOOK, ...ALERTS, ...DECOYS, ...DASHBOARD]
 
 export const termAnchor = (id: string) => `term-${id}`
 
@@ -24,6 +25,7 @@ export const GROUPS: readonly { id: GroupId; title: Text }[] = [
   { id: "analysis", title: ["分析员的结果", "The analyst"] },
   { id: "detonation", title: ["引爆与沙箱", "Detonation"] },
   { id: "source", title: ["来源 IP 的信息", "About a source IP"] },
+  { id: "notebook", title: ["调查与笔记", "Investigations and notes"] },
   { id: "alerts", title: ["告警与通知", "Alerting"] },
   { id: "bait", title: ["诱饵、诱饵令牌与画像", "Bait, canaries and persona"] },
   { id: "services", title: ["诱饵服务的设置", "Settings of a decoy service"] },
@@ -44,6 +46,7 @@ export const PLACES: Record<PlaceId, { title: Text; href?: string }> = {
   attack: { title: ["ATT&CK 技战术", "ATT&CK"], href: "/attack" },
   artifacts: { title: ["捕获文件", "Artifacts"], href: "/artifacts" },
   analyst: { title: ["分析员", "Analyst"], href: "/analyst" },
+  notebook: { title: ["事件响应笔记", "IR Notebook"], href: "/notebook" },
   rules: { title: ["告警 → 规则和渠道", "Alerts → Rules and channels"], href: "/alerts" },
   history: { title: ["告警 → 历史", "Alerts → History"], href: "/alerts" },
   exposure: { title: ["暴露面", "Exposure"], href: "/exposure" },

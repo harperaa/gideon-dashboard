@@ -6,6 +6,8 @@ import { ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 import { StaticScore } from "@/components/analysis"
 import { ArtifactFlags, ShortHash } from "@/components/artifacts"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { PageHeader } from "@/components/page-header"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -21,6 +23,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { ARTIFACT_DEFAULT_SORT, ARTIFACT_SORT_TYPES, artifactOf, artifactSize, type ArtifactSortKey } from "@/lib/artifacts"
 import { useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
+import { eventItem, seenIn, valueItem } from "@/lib/notebook/items"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import { nextSort, type Sort } from "@/lib/sort"
 import type { GideonEvent } from "@/lib/types"
@@ -149,7 +152,9 @@ function ArtifactsView() {
                   <TableRow key={`${e.ID}-${a?.sha256}-${i}`} className="cursor-pointer" onClick={() => drill.openEvent(e)}>
                     <TableCell className="relative text-xs tabular-nums text-muted-foreground" title={dt.format(new Date(e.DateTime))}>
                       <span className="absolute inset-y-1 left-0 w-0.5 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
-                      {relTime(e.DateTime, locale)}
+                      <span className="inline-flex items-center gap-1">
+                        {relTime(e.DateTime, locale)} <ItemActions item={eventItem(e)} />
+                      </span>
                     </TableCell>
                     <TableCell className="hidden sm:table-cell">{kindOf(e) ? <ProtocolBadge protocol={kindOf(e)} /> : "–"}</TableCell>
                     <TableCell className="font-mono text-xs">
@@ -168,11 +173,12 @@ function ArtifactsView() {
                       ) : (
                         "–"
                       )}
+                      <AddToInvestigation item={valueItem("ip", e.SourceIp, seenIn(e))} className="ml-1" />
                     </TableCell>
                     <TableCell className="hidden font-mono text-xs md:table-cell"><Printable text={a?.source || "–"} /></TableCell>
                     <TableCell className="hidden max-w-48 truncate font-mono text-xs sm:table-cell"><Printable text={a?.mimeType || "–"} /></TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{(a && artifactSize(a.size)) || "–"}</TableCell>
-                    <TableCell>{a ? <ShortHash value={a.sha256} /> : "–"}</TableCell>
+                    <TableCell>{a ? <ShortHash value={a.sha256} event={e} /> : "–"}</TableCell>
                     {hasScores && <TableCell className="hidden md:table-cell">{a && Object.hasOwn(scores, a.sha256) ? <StaticScore score={scores[a.sha256]} /> : "–"}</TableCell>}
                     <TableCell className="hidden lg:table-cell">
                       <div className="flex gap-1">{a && <ArtifactFlags artifact={a} />}</div>

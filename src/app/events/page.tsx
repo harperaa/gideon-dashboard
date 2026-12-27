@@ -22,6 +22,9 @@ import { PageHeader } from "@/components/page-header"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { RangeTabs } from "@/components/range-tabs"
 import { SimpleSelect } from "@/components/simple-select"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
+import { eventItem, seenIn, valueItem } from "@/lib/notebook/items"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -335,6 +338,7 @@ function EventsView() {
                       ) : (
                         "–"
                       )}
+                      <AddToInvestigation item={valueItem("ip", e.SourceIp, seenIn(e))} className="ml-1" />
                       {enrichment && <EnrichmentLine enrichment={enrichment} />}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">
@@ -362,6 +366,7 @@ function EventsView() {
                         <span className="truncate"><Printable text={summary(e)} /></span>
                         <BaitBadge event={e} />
                         <CanaryBadge event={e} />
+                        <ItemActions item={eventItem(e)} className="ml-auto" />
                       </span>
                     </TableCell>
                     <TableCell className="hidden max-w-0 truncate text-xs text-muted-foreground xl:table-cell">{e.Description}</TableCell>

@@ -6,6 +6,8 @@ import { ArrowUpRightIcon } from "lucide-react"
 import { CanaryBadge } from "@/components/canary-event"
 import { useDrill } from "@/components/drill/drill"
 import { useLive, useLiveEvents } from "@/components/live"
+import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { ItemActions } from "@/components/notebook/star-toggle"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
@@ -17,6 +19,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { relTime } from "@/lib/format"
+import { eventItem, seenIn, valueItem } from "@/lib/notebook/items"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 import { cn } from "cn"
@@ -92,6 +95,7 @@ export function LiveFeed({ className }: { className?: string }) {
                         <button type="button" onClick={() => drill.openIp(e.SourceIp)} className="relative z-10 font-mono hover:text-foreground hover:underline">
                           {e.SourceIp}
                         </button>
+                        <AddToInvestigation item={valueItem("ip", e.SourceIp, seenIn(e))} className="relative z-10" />
                         <span>·</span>
                       </>
                     )}
@@ -99,6 +103,7 @@ export function LiveFeed({ className }: { className?: string }) {
                   </div>
                 </div>
                 <CanaryBadge event={e} />
+                <ItemActions item={eventItem(e)} className="relative z-10" />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>
             ))}

@@ -71,7 +71,7 @@ describe("glossary data", () => {
   })
   it("links to the real pages", () => {
     const hrefs = HOWTOS.flatMap((h) => h.steps.flatMap((s) => (s.link ? [s.link.href] : [])))
-    expect(new Set(hrefs)).toEqual(new Set(["/sessions", "/artifacts", "/analyst", "/events"]))
+    expect(new Set(hrefs)).toEqual(new Set(["/sessions", "/artifacts", "/analyst", "/events", "/notebook"]))
     const pages = new Set(SOURCES.map((s) => /^app\/(.*?)\/?page\.tsx$/.exec(s.file)?.[1]).filter((p) => p !== undefined).map((p) => `/${p}`))
     for (const href of [...hrefs, ...Object.values(PLACES).flatMap((p) => (p.href ? [p.href] : []))]) expect(pages).toContain(href)
   })
