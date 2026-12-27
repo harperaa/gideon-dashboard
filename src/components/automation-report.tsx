@@ -24,17 +24,28 @@ export const SOURCE_LABELS: Record<Source, string> = {
 }
 export const ESTIMATE = "启发式估计"
 export const NOT_EVIDENCE = "操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。"
+const CARD_NOTE = "启发式估计，不是证据。不要用它来封锁或归因。"
 
 const BADGE = "cursor-help rounded-4xl outline-none focus-visible:ring-2 focus-visible:ring-ring"
 const CARD = "w-80 space-y-2 text-left font-sans text-xs whitespace-normal"
 
-function Reasons({ codes, seen }: { codes: readonly string[]; seen?: { snapshot?: Snapshot } }) {
+/** `skill`: reasons for the sophistication, with the weight of each. */
+function Reasons({ codes, seen, skill }: { codes: readonly string[]; seen?: { snapshot?: Snapshot }; skill?: boolean }) {
   if (!codes.length) return null
   return (
     <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
-      {codes.map((code, i) => <li key={i}><ReasonLabel code={code} />{seen && <> <AddToInvestigation item={valueItem("automation_reason", code, seen.snapshot)} /></>}</li>)}
+      {codes.map((code, i) => <li key={i}><ReasonLabel code={code} />{skill && <Points code={code} />}{seen && <> <AddToInvestigation item={valueItem("automation_reason", code, seen.snapshot)} /></>}</li>)}
     </ul>
   )
+}
+
+/** What a reason does to gideon's score, in words; nothing for a code without a known weight. */
+function Points({ code }: { code: string }) {
+  const t = useT()
+  if (!Object.hasOwn(SKILL_REASONS, code)) return null
+  const [n, less] = SKILL_REASONS[code].points
+  const text = less ? t("加 {n} 分或减 {less} 分", { n, less: -less }) : n > 0 ? t("加 {n} 分", { n }) : t("减 {n} 分", { n: -n })
+  return <> <span data-slot="reason-points" className="font-medium whitespace-nowrap text-foreground tabular-nums">({text})</span></>
 }
 
 /** The end of both cards: whose sessions a row's estimate is from, and what it must not be used for. */
@@ -43,7 +54,7 @@ function CardNotes({ highest }: { highest?: boolean }) {
   return (
     <div className="space-y-1 border-t pt-2 text-[11px] text-muted-foreground">
       {highest && <p>{t("此攻击者各会话中的最高者")}</p>}
-      <p>{t(NOT_EVIDENCE)}</p>
+      <p className="font-medium text-foreground">{t(CARD_NOTE)}</p>
     </div>
   )
 }
@@ -96,7 +107,7 @@ export function SkillBadge({ skill: s, named, highest }: { skill: SessionSkill; 
       card={<>
         <PopoverTitle className="text-sm">{title}: {level} <span className="font-normal tabular-nums">{s.score} / 100</span></PopoverTitle>
         <p>{t(SOURCE_LABELS[s.source])}</p>
-        <Reasons codes={s.reasons} />
+        <Reasons codes={s.reasons} skill />
         <CardNotes highest={highest} />
       </>}
     >
@@ -141,7 +152,7 @@ export function SkillView({ skill }: { skill: SessionSkill }) {
       <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <SkillBadge skill={skill} /> {t(SOURCE_LABELS[skill.source])}
       </p>
-      <Reasons codes={skill.reasons} />
+      <Reasons codes={skill.reasons} skill />
     </div>
   )
 }

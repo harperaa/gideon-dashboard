@@ -187,14 +187,14 @@ describe("the list", () => {
 
     it("prefers gideon's sophistication to the dashboard's own, for sorting and the attacker's highest too", async () => {
       set(
-        ...judged("said", 50, undefined, A, { Sophistication: { Level: "high", Score: 0.804, Reasons: ["evasion", SCRIPT], Heuristic: true } }),
+        ...judged("said", 50, undefined, A, { Sophistication: { Level: "high", Score: 0.804, Reasons: ["evasion", "single_command", "model_judgement", SCRIPT], Heuristic: true } }),
         ...judged("own", 40, { Driver: "human", Confidence: 0.9 }),
         ...judged("odd", 30, undefined, B, { Sophistication: { Level: "high", Score: 80, Reasons: ["evasion"] } }),
       )
       const rows = async (q: string) => ((await (await get(`/api/threads?range=all&${q}`)).json()) as { items: (SessionRow & AttackerRow)[] }).items
       const sessions = await rows("view=sessions&sort=sophistication&dir=desc")
       expect(sessions.map((r) => r.id)).toEqual(["said", "own", "odd"])
-      expect(sessions[0].sophistication).toEqual({ level: "high", score: 80, source: "gideon", reasons: ["evasion", SCRIPT] })
+      expect(sessions[0].sophistication).toEqual({ level: "high", score: 80, source: "gideon", reasons: ["evasion", "single_command", "model_judgement", SCRIPT] })
       for (const r of sessions.slice(1)) {
         expect(r.sophistication).toMatchObject({ source: "dashboard", reasons: [] })
         expect(r.sophistication.score).toBeLessThan(80)
@@ -206,7 +206,9 @@ describe("the list", () => {
       const trigger = await screen.findByRole("button", { name: "Sophistication: High 80 / 100 (heuristic estimate)" })
       await act(async () => void fireEvent.click(trigger))
       const card = await waitFor(() => document.querySelector<HTMLElement>("[data-slot=skill-card]")!)
-      for (const x of ["Sophistication: High 80 / 100", "from gideon", "Covered their tracks: ", SCRIPT, "not evidence, and not for blocking"]) expect(card.textContent).toContain(x)
+      for (const x of ["Sophistication: High 80 / 100", "from gideon", "Covered their tracks: ", SCRIPT, "Heuristic estimate, not evidence. Don't use it to block or attribute."]) expect(card.textContent).toContain(x)
+      // Each known reason with its weight; an unknown one has none.
+      expect([...card.querySelectorAll("li")].map((li) => li.querySelector("[data-slot=reason-points]")?.textContent)).toEqual(["(adds 25 points)", "(takes off 15 points)", "(adds 10 or takes off 15 points)", undefined])
       expect(nav.went).toEqual([]) // the row wasn't clicked
       expect(document.querySelectorAll("[data-slot=skill-badge][data-source=dashboard]")).toHaveLength(2)
       assertNoLiveMarkup(document.body)
@@ -248,7 +250,8 @@ describe("the list", () => {
         return waitFor(() => document.querySelector<HTMLElement>("[data-slot=driver-card]")!)
       }
       const card = await openCard("llm_agent")
-      for (const x of ["AI agent 60%", "Heuristic estimate · from gideon", SCRIPT]) expect(card.textContent).toContain(x)
+      for (const x of ["AI agent 60%", "Heuristic estimate · from gideon", SCRIPT, "Don't use it to block or attribute."]) expect(card.textContent).toContain(x)
+      expect(card.querySelector("[data-slot=reason-points]")).toBeNull()
       expect(badge("llm_agent").closest("button")!.getAttribute("aria-label")).toBe("AI agent 60% (heuristic estimate)")
       assertNoLiveMarkup(document.body)
       cleanup()

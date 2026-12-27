@@ -105,6 +105,10 @@ const d: Record<string, string> = {
   "「随机应变」按操作者判断的置信度计分：100% 得满分。脚本和无法判断的操作者为 0。技术来自分析员，没有分析的会话该项为 0。":
     "“Adapts as it goes” counts the confidence in the driver: 100% gives full points, a script or an unknown driver none. Techniques come from the analyst, so a session without an analysis gets none for them.",
   "操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。": "Driver and sophistication are heuristics for sorting: not evidence, and not for blocking.",
+  "启发式估计，不是证据。不要用它来封锁或归因。": "Heuristic estimate, not evidence. Don't use it to block or attribute.",
+  "加 {n} 分": "adds {n} points",
+  "减 {n} 分": "takes off {n} points",
+  "加 {n} 分或减 {less} 分": "adds {n} or takes off {less} points",
   "不同的 ATT&CK 技术": "Different ATT&CK techniques",
   "操作者会随机应变（人或 AI）": "Adapts as it goes (person or AI)",
   "不同的程序": "Different programs",
