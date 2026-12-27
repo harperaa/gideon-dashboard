@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server"
 import { driverCounts } from "@/lib/server/threads"
-import { threadAnswer } from "@/lib/server/threads-api"
-import { parseThreadFilter, parseThreadView } from "@/lib/threads/types"
+import { threadAnswer, threadFilter } from "@/lib/server/threads-api"
+import { parseThreadView } from "@/lib/threads/types"
 
 /**
  * How many of the sessions a filter selects had each driver, whichever drivers it names.
@@ -9,5 +9,5 @@ import { parseThreadFilter, parseThreadView } from "@/lib/threads/types"
  */
 export function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams
-  return threadAnswer(() => driverCounts(parseThreadFilter(sp), parseThreadView(sp)))
+  return threadAnswer(async () => driverCounts(await threadFilter(sp), parseThreadView(sp)))
 }

@@ -21,6 +21,10 @@ vi.mock("@/lib/server/loki", async (original) => {
   const real = await original<typeof import("@/lib/server/loki")>()
   return { ...real, get LOKI_URL() { return log.loki } }
 })
+vi.mock("@/lib/server/config", async (original) => {
+  const real = await original<typeof import("@/lib/server/config")>()
+  return { ...real, readService: async (file: string) => (file === "web.yaml" ? { file, enabled: true, raw: "", config: { description: "Web decoy" } } : null) }
+})
 
 const nav = vi.hoisted(() => ({ search: "", went: [] as string[] }))
 vi.mock("next/navigation", () => ({
@@ -159,6 +163,19 @@ describe("the list", () => {
       for (const d of ["llm_agent", "human", "script", "unknown"] as const) expect(await ids(`driver=${d}`)).toHaveLength(all[d])
       log.loki = "http://127.0.0.1:1"
       expect(await (await get("/api/threads/drivers?range=all")).json()).toEqual({ unavailable: "loki" })
+    })
+
+    it("counts the same for a service's file name as for its description", async () => {
+      const web = { Protocol: "HTTP", Description: "Web decoy" }
+      set(
+        ...judged("bot", 50, { Driver: "script", Confidence: 0.9 }).map((e) => ({ ...e, ...web })),
+        ...judged("agent", 40, { Driver: "llm_agent", Confidence: 0.6 }, B).map((e) => ({ ...e, ...web })),
+        ...judged("person", 30, { Driver: "human", Confidence: 0.4 }),
+      )
+      const web1 = { llm_agent: 1, human: 0, script: 1, unknown: 0 }
+      expect(await counts("service=Web%20decoy")).toEqual(web1)
+      expect(await counts("service=web.yaml")).toEqual(web1)
+      expect(await counts("service=other.yaml")).toEqual({ llm_agent: 0, human: 0, script: 0, unknown: 0 })
     })
 
     it("reads its filters back from the URL it writes", () => {
