@@ -25,10 +25,11 @@ const MAX_KNOWN = 2000
 /** gideon's own rule (`slug` in its internal/canary). */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
 
+/** An address or range: the lowest and highest value of each of its 8 groups. */
 interface Entry {
   addr: string
-  groups: number[]
-  prefix: number
+  low: number[]
+  high: number[]
 }
 function entryOf(raw: string): Entry | null {
   const [addr, prefix] = raw.split("/")
@@ -38,31 +39,49 @@ function entryOf(raw: string): Entry | null {
   const [head, rest] = new URL(`http://[${ip.addr}]`).hostname.slice(1, -1).split("::")
   const read = (s = "") => (s ? s.split(":").map((g) => parseInt(g, 16)) : [])
   const [a, b] = [read(head), read(rest)]
-  return { addr: ip.addr, groups: [...a, ...Array<number>(8 - a.length - b.length).fill(0), ...b], prefix: prefix === undefined ? 128 : Number(prefix) }
+  const groups = [...a, ...Array<number>(8 - a.length - b.length).fill(0), ...b]
+  const free = groups.map((_, k) => 0xffff >> Math.min(16, Math.max(0, (prefix === undefined ? 128 : Number(prefix)) - 16 * k)))
+  return { addr: ip.addr, low: groups.map((g, k) => g & ~free[k]), high: groups.map((g, k) => g | free[k]) }
 }
 
-/** The values a group can have that starts with these digits; `whole`: that has no others. */
-function ranges(digits: string, whole: boolean): [number, number][] {
+/** The values a group can have that starts with these digits. */
+function ranges(digits: string): [number, number][] {
   const v = parseInt(digits, 16)
-  return Array.from({ length: whole ? 1 : 5 - digits.length }, (_, more) => [v * 16 ** more, (v + 1) * 16 ** more - 1])
+  return Array.from({ length: 5 - digits.length }, (_, more) => [v * 16 ** more, (v + 1) * 16 ** more - 1])
 }
 
-/** Whether `groups` can be the address of `e`, with "::" anywhere. `cut`: the last one, and what follows it, is not all there. */
-function fits(groups: string[], cut: boolean, e: Entry): boolean {
-  const missing = 8 - groups.length
-  for (let gap = cut ? 0 : missing; gap <= missing; gap++) {
-    for (let at = 0; at <= (gap ? groups.length : 0); at++) {
-      const ok = e.groups.every((g, k) => {
-        const bits = Math.min(16, Math.max(0, e.prefix - 16 * k))
-        const i = k < at ? k : k < at + gap ? -1 : k - gap
-        if (!bits || i >= groups.length) return true
-        const rest = 0xffff >> bits
-        const low = g & ~rest
-        const can = i < 0 ? [[0, 0]] : ranges(groups[i], !cut || i < groups.length - 1)
-        return can.some(([from, to]) => from <= (low | rest) && to >= low)
-      })
-      if (ok) return true
+// An attacker chooses the names, and each is compared with the whole list in every way it can
+// be read. So the two functions below only compare numbers and create nothing.
+
+/** Whether the `n` groups from `first` on are the address of `e`, with `gap` zero groups in front of the one at `at`. */
+function fitsAt(values: number[], first: number, n: number, last: [number, number][] | null, e: Entry, gap: number, at: number): boolean {
+  for (let k = 0; k < 8; k++) {
+    const i = k < at ? k : k < at + gap ? -1 : k - gap
+    if (i >= n) return true
+    const low = e.low[k]
+    const high = e.high[k]
+    if (last && i === n - 1) {
+      let can = false
+      for (const r of last) if (r[0] <= high && r[1] >= low) can = true
+      if (!can) return false
+    } else {
+      const v = i < 0 ? 0 : values[first + i]
+      if (v < low || v > high) return false
     }
+  }
+  return true
+}
+
+/**
+ * Whether the `n` groups (two or more) from `first` on can be the address of `e`, with "::"
+ * anywhere. `last`: the last one, and what follows it, is not all there; what it can be.
+ */
+function fits(values: number[], first: number, n: number, last: [number, number][] | null, e: Entry): boolean {
+  // Nothing can stand in front of a first group that isn't 0. This settles nearly every case.
+  if (e.low[0] && (values[first] < e.low[0] || values[first] > e.high[0])) return false
+  const missing = 8 - n
+  for (let gap = last ? 0 : missing; gap <= missing; gap++) {
+    for (let at = 0; at <= (gap ? n : 0); at++) if (fitsAt(values, first, n, last, e, gap, at)) return true
   }
   return false
 }
@@ -96,15 +115,17 @@ export function canaryIdFinder(addresses: string[], hostnames: string[]): (text:
       }
     }
 
-    for (let i = 0; entries.length && i < words.length; i++) {
+    // -1: no group of an address.
+    const values = entries.length ? words.map((w) => (isGroup(w.text) ? parseInt(w.text, 16) : -1)) : []
+    const last = cut && values.length && values[values.length - 1] >= 0 ? ranges(words[words.length - 1].text) : null
+    for (let i = 0; i < values.length; i++) {
       let end = i
-      while (end < words.length && end - i < 8 && isGroup(words[end].text)) end++
+      while (end < values.length && end - i < 8 && values[end] >= 0) end++
       for (; end - i >= 2; end--) {
-        const groups = words.slice(i, end).map((w) => w.text)
+        const n = end - i
         const span = { from: words[i].from, to: words[end - 1].to }
-        const exact = entries.find((e) => fits(groups, false, e))
-        if (exact) return { ...span, ip: v6Mask(groups.join(":")) }
-        const part = cut && end === words.length && (i === 0 || groups.length > 2) ? entries.find((e) => fits(groups, true, e)) : undefined
+        if (entries.some((e) => fits(values, i, n, null, e))) return { ...span, ip: v6Mask(words.slice(i, end).map((w) => w.text).join(":")) }
+        const part = last && end === words.length && (i === 0 || n > 2) ? entries.find((e) => fits(values, i, n, last, e)) : undefined
         if (part) return { ...span, ip: v6Mask(part.addr) }
       }
     }

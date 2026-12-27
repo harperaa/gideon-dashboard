@@ -91,14 +91,20 @@ const ALL = [...probes, planted, ...odd, ...gates, ...mcp, ...shell]
 
 let own: Own
 let failed: string[]
+let running = 0
 async function start(events: GideonEvent[]) {
   own = await setup({ events })
   fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, maskOnlyIps: [V4], hostnames: [HOST] }))
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    const res = await own.call(String(url), init)
-    if (res.status >= 500 && res.status !== 503) failed.push(`${url}: ${res.status}`)
-    return res
+    running++
+    try {
+      const res = await own.call(String(url), init)
+      if (res.status >= 500 && res.status !== 503) failed.push(`${url}: ${res.status}`)
+      return res
+    } finally {
+      running--
+    }
   })
 }
 beforeEach(async () => {
@@ -252,7 +258,9 @@ describe("ordinary events", () => {
 })
 
 describe("pages", () => {
-  const expectWell = () => {
+  const expectWell = async () => {
+    // Its data goes away after the test, so no request may still be running then.
+    await waitFor(() => expect(running).toBe(0), SLOW)
     expect(failed).toEqual([])
     expectClean(document.documentElement.outerHTML)
     assertNoLiveMarkup(document.body)
@@ -260,7 +268,7 @@ describe("pages", () => {
   it("Events, and an event with unknown fields", async () => {
     await show("/events?range=all", () => import("@/app/events/page"))
     for (const text of ["Reasoning gate", "GET /llms.txt", "$ cat README.md", "aws backup"]) await waitFor(() => expect(body()).toContain(text), SLOW)
-    expectWell()
+    await expectWell()
   })
   it.each([["unknown fields", odd[1], ["NewText", "NewObject", "from ***.***.***.10", SCRIPT]], ["unknown codes", odd[3], ["__proto__", "Canary"]], ["a gate", gates[2], ["Reasoning gate", "Gate"]], ["an MCP client", mcp[0], ["New MCP client", "ClientName", SCRIPT]], ["listed MCP tools", mcp[1], ["MCP tools listed", "ToolsListed", SCRIPT]],["a secret from a bait file", planted, ["Secret in a bait file"]]] as const)("the details of an event with %s", async (_, event, texts) => {
     const { EventPanel } = await import("@/components/drill/event-panel")
@@ -268,25 +276,25 @@ describe("pages", () => {
     const shown = maskOut(event) as GideonEvent
     await show("/events", async () => ({ default: () => <EventPanel event={shown} /> }))
     for (const text of texts) await waitFor(() => expect(plainMasks(body())).toContain(text), SLOW)
-    expectWell()
+    await expectWell()
   })
   it("Sessions, and one attacker", async () => {
     await show("/sessions?range=all&view=sessions", () => import("@/app/sessions/page"))
     await waitFor(() => expect(body()).toContain(A), SLOW)
-    expectWell()
+    await expectWell()
     cleanup()
     await show(`/sessions?range=all&ip=${A}`, () => import("@/app/sessions/page"))
     await waitFor(() => expect(document.querySelector("h2")?.textContent).toContain(A), SLOW)
-    expectWell()
+    await expectWell()
   })
   it("Overview, and AI-driven attackers", async () => {
     await show("/?range=all", () => import("@/app/page"))
     await waitFor(() => expect(body()).toContain("/llms.txt"), SLOW)
-    expectWell()
+    await expectWell()
     cleanup()
     await show("/attack?range=all&tab=ai", () => import("@/app/attack/page"))
     await waitFor(() => expect(screen.getByRole("note")).toBeTruthy(), SLOW)
     fireEvent.click(document.body)
-    expectWell()
+    await expectWell()
   })
 })

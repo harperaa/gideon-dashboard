@@ -250,10 +250,12 @@ function maskWords(text: string, words: Word[]): string {
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
 
+const BAIT = /bait-/i
 /** `words`: also the names, not only the addresses. */
 function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
-  let out = aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), (mask) => mask))
+  // Few texts have an ID of a canary in them, and every string of an answer comes through here.
+  let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), (mask) => mask)) : text
   if (words) out = maskWords(out, list.first)
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))

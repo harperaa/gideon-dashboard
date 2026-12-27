@@ -103,7 +103,7 @@ describe("the ID of a canary", () => {
     list({ hostnames: Array.from({ length: 100 }, (_, i) => `h${i}.example.com`), ips: Array.from({ length: 100 }, (_, i) => `2001:db8::${i}`) })
     const maskOut = await mask()
     const start = performance.now()
-    maskOut(Array.from({ length: 2000 }, (_, i) => `prompt-bait-ssh-a-b-c-d-e-f-${i.toString(16)}-${HASH}`).join(" "))
+    for (const s of ["a-b-c-d-e-f", "2001-db8-a-b-c"]) maskOut(Array.from({ length: 2000 }, (_, i) => `prompt-bait-ssh-${s}-${i.toString(16)}-${HASH}`).join(" "))
     for (const s of ["prompt-bait-", "a-", "bait-a-", "0-"]) maskOut(`prompt-bait-ssh-${s.repeat(20_000)}`)
     expect(performance.now() - start).toBeLessThan(5000)
   })
