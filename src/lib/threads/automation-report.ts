@@ -45,6 +45,7 @@ export const REASONS: Record<string, { label: string; about: string }> = {
   backspaces: { label: "使用了退格键", about: "有字符被删除，脚本很少这样做。" },
   deliberation_gaps: { label: "有像在思考的停顿", about: "命令之间有停顿，像是在阅读输出再决定。" },
   prompt_bait_echo: { label: "照做了植入的指令", about: "执行了诱饵中写给语言模型的指令，这是最有力的证据。" },
+  prompt_bait_fetch: { label: "诱饵中的令牌再次出现", about: "诱饵中植入的令牌又出现了，例如在打开的地址、请求头或登录中。爬虫、扫描器和复制的文字也会这样：这只是线索，不能证明是语言模型。" },
   natural_language_input: { label: "输入了自然语言", about: "在应该是命令的地方出现了句子。" },
   verbose_commands: { label: "命令冗长", about: "命令比通常需要的更长、更周到。" },
   adaptive_commands: { label: "根据输出调整命令", about: "后面的命令取决于前面的结果。" },

@@ -11,8 +11,8 @@
 //   prose          35  English sentences where commands belong    a person talking to the decoy
 //   prompt         20  text that instructs a language model       a scanner looking for AI services
 //   bait           10  a canary used within 5 min of reading bait anyone who reads quickly
-//   promptBait     60  did what a planted instruction says        hardly anything
-//                      (a canary of type prompt_bait)
+//   promptBait     60  did what a planted instruction says (a     hardly anything
+//                      canary of type prompt_bait, action echo)
 //   atlas          20  the analyst named a MITRE ATLAS technique  the analyst can be wrong
 //
 // Timing alone never gets a session on the list: it shows automation, not what kind. Speed
@@ -21,14 +21,16 @@
 // This is only for sessions gideon says nothing about, as older versions do. When a session
 // analysis has `Automation`, its driver, confidence and reasons count and none of the signs
 // above are looked for; when it has `Timing`, that is used instead of the times in the log.
-// One thing outweighs gideon's driver: a session with a prompt bait hit is always listed, and
-// before all others.
+// One thing outweighs gideon's driver: a session that echoed prompt bait is always listed, and
+// before all others. Any other use of prompt bait, where its token only came back (in an opened
+// address, a header, a login), is a lead, for crawlers, scanners and copied text do that too:
+// it is no sign here and changes nothing.
 //
 // Everything here comes from attackers or a model that read them: clipped, bounded, text only.
 import { isAnnotation } from "@/lib/analysis"
 import { frameworkOf, isTechniqueId } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
-import { canaryOf, PROMPT_BAIT } from "@/lib/canary"
+import { canaryOf, PROMPT_BAIT, PROMPT_ECHO } from "@/lib/canary"
 import type { GideonEvent } from "@/lib/types"
 import { driverOfReport, readReport, readTiming, type Level, type Report, type SessionDriver, type Timing } from "./automation-report"
 
@@ -207,8 +209,9 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     if (baitTemplateOf(e)) read = at
     const use = canaryOf(e)
     if (!use) continue
-    if (use.type === PROMPT_BAIT) hits.push({ id: use.id.length <= MAX_EXAMPLE ? use.id : "", action: clip(use.action, MAX_EXAMPLE), where: clip(use.where, MAX_EXAMPLE), label: clip(use.label || use.id, MAX_EXAMPLE) })
-    else if (read && at - read <= BAIT_MS) reacted = true
+    if (use.type === PROMPT_BAIT) {
+      if (use.action === PROMPT_ECHO) hits.push({ id: use.id.length <= MAX_EXAMPLE ? use.id : "", action: use.action, where: clip(use.where, MAX_EXAMPLE), label: clip(use.label || use.id, MAX_EXAMPLE) })
+    } else if (read && at - read <= BAIT_MS) reacted = true
   }
   if (hits.length) signals.push({ id: "promptBait", points: POINTS.promptBait, values: { n: hits.length }, hits: hits.slice(0, MAX_BAIT_HITS) })
   if (reacted && !report) add("bait")
@@ -235,11 +238,11 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
   }
 }
 
-/** The strongest evidence there is: such a session comes before all others. */
+/** It echoed prompt bait, the strongest evidence there is: such a session comes before all others. */
 export const tookPromptBait = (a: Automation) => a.signals.some((s) => s.id === "promptBait")
 
 /**
- * Who drove the session. Prompt bait outweighs another driver gideon names. Without gideon's
+ * Who drove the session. An echo of prompt bait outweighs another driver gideon names. Without gideon's
  * view this only recognises a language model, and everything else is unknown. The percentage
  * is then the points, below those of "high" when there are too few different signs for that.
  */

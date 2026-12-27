@@ -176,8 +176,29 @@ describe("AI-driven attackers", () => {
     })
     expect(cards[0].textContent).toContain("Medium confidence")
     expect(cards[1].textContent).toContain("High confidence")
-    for (const text of [B, "Followed planted instructions (prompt bait)", "The strongest evidence", `Repeated the planted text · In a command · Note ${SCRIPT}`]) expect(cards[0].textContent).toContain(text)
+    for (const text of [B, "Followed planted instructions (prompt bait)", "The strongest evidence", `Did what the planted text asks · In a command · Note ${SCRIPT}`]) expect(cards[0].textContent).toContain(text)
     assertNoLiveMarkup(document.body)
+  })
+  it("doesn't list a session where a bait token only came back, or move one that is", async () => {
+    const fetched = (ID: string, SourceIp: string, Where: string, Driver?: string) => [
+      ev({ ID, SourceIp, DateTime: at(10), Command: "id" }),
+      canary({ ID, SourceIp, DateTime: at(9), Canary: { CanaryID: "note", Type: "prompt_bait", Label: "note", Where, Action: "fetch" } }),
+      ...(Driver ? [analysis({ ID, SourceIp, DateTime: at(8), Analysis: { Status: "ok", Automation: { Driver, Confidence: 0.3, Reasons: ["prompt_bait_fetch"] } } })] : []),
+    ]
+    const ids = async (q = "") => ((await (await get(`/api/threads?range=all&view=sessions${q}`)).json()) as { items: SessionRow[] }).items.map((s) => [s.id, s.driver.id])
+    log.events = newestFirst([...AGENT, ...fetched("f1", A, "http_path"), ...fetched("f2", B, "http_header", "script"), ...fetched("f3", B, "ssh_login", "llm_agent")])
+    const { items, total } = (await (await get("/api/threads/automation?range=all")).json()) as AutomatedSessions
+    expect([total, items.map((s) => s.id)]).toEqual([2, ["agent", "f3"]])
+    expect(await ids("&sort=driver&dir=desc")).toEqual([["agent", "llm_agent"], ["f3", "llm_agent"], ["f2", "script"], ["f1", "unknown"]])
+    expect((await ids("&driver=llm_agent")).map(([id]) => id).sort()).toEqual(["agent", "f3"])
+    expect(await ids("&driver=unknown")).toEqual([["f1", "unknown"]])
+    // It is still found as a session that used a canary.
+    expect((await ids("&canary=1")).map(([id]) => id).sort()).toEqual(["f1", "f2", "f3"])
+
+    await open("range=all&tab=ai")
+    await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(2))
+    expect(document.body.textContent).toContain("Bait token seen again: A token planted in bait came back, for example in an opened address, a header or a login. Crawlers, scanners and copied text do that too: a lead, not proof of a language model.")
+    expect(document.body.textContent).not.toContain("strongest evidence")
   })
   it("follows the filters", async () => {
     const total = async (q: string) => ((await (await get(`/api/threads/automation?${q}`)).json()) as AutomatedSessions).total

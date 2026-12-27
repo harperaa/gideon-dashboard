@@ -48,6 +48,7 @@ import {
 import { api, useApi } from "@/lib/fetcher"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
+import { linkForm } from "@/lib/mask-ref"
 import { canaryItem, valueItem } from "@/lib/notebook/items"
 import { threadHref } from "@/lib/threads/types"
 
@@ -74,7 +75,7 @@ export function Canaries({ ready }: { ready: boolean }) {
     setRevoking(null)
     setFailed(null)
     try {
-      await api(`/api/canaries/${encodeURIComponent(id)}`, { method: "DELETE" })
+      await api(`/api/canaries/${encodeURIComponent(linkForm(id))}`, { method: "DELETE" })
     } catch (e) {
       setFailed((e as Error).message)
     }
@@ -188,7 +189,7 @@ function Placements({ placements }: { placements: Placement[] }) {
 function Hits({ canary }: { canary: Canary }) {
   const t = useT()
   const when = useWhen()
-  const { data, error } = useApi<{ hits: CanaryHit[] }>(`/api/canaries/${encodeURIComponent(canary.id)}/hits`)
+  const { data, error } = useApi<{ hits: CanaryHit[] }>(`/api/canaries/${encodeURIComponent(linkForm(canary.id))}/hits`)
   return (
     <div className="space-y-3 p-4">
       <p className="text-xs text-muted-foreground">{t("最近 100 次，最新的在前。gideon 重启后这里会清空，事件日志中仍可查到。")}</p>

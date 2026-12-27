@@ -34,6 +34,10 @@ describe("alerts for used canaries", () => {
     expect(await run(rule(USED))).toEqual([["critical", [B]]])
     expect(await run(rule(BAIT))).toEqual([["warning", [A]]])
   })
+  it("call no opened address proof, for the preset is for every action", () => {
+    expect(BAIT.name).toBe("触发了提示词诱饵")
+    expect(BAIT).toMatchObject({ severity: "warning", cooldownMinutes: 30, threshold: 1 })
+  })
   it("only warn where prompt bait alone fires a critical rule", async () => {
     set(bait(A), bait(A), ordinary(B), bait(B))
     expect(await run(saved())).toEqual([["critical", [B]], ["warning", [A]]])

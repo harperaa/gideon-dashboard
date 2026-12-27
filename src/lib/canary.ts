@@ -17,11 +17,17 @@ export type CanaryType = keyof typeof CANARY_TYPES
  * they can't be created here, and always gives a hit the severity "high", however often.
  */
 export const PROMPT_BAIT = "prompt_bait"
-/** Every type an event or list can have. */
-export const CANARY_TYPE_LABELS: Record<string, string> = { ...CANARY_TYPES, [PROMPT_BAIT]: "提示词诱饵" }
+/** Every type an event or list can have. "bait": a secret gideon made up for a bait file. */
+export const CANARY_TYPE_LABELS: Record<string, string> = { ...CANARY_TYPES, bait: "诱饵文件中的密钥", [PROMPT_BAIT]: "提示词诱饵" }
 
-/** What a client did with prompt bait. */
-export const CANARY_ACTIONS: Record<string, string> = { echo: "复述了植入的文字", fetch: "访问了植入的地址" }
+/**
+ * What a client did with prompt bait. Only an echo shows a language model: it did what the
+ * text asks. A fetch is a lead: the token came back, in an opened address, a header, a login
+ * or a body, and crawlers, scanners and copied text do that too. Bait on a web decoy asks for
+ * a page request, so a hit on it is always a fetch.
+ */
+export const PROMPT_ECHO = "echo"
+export const CANARY_ACTIONS: Record<string, string> = { echo: "照做了植入的指令", fetch: "诱饵中的令牌再次出现" }
 
 /** Where a client used it. */
 export const CANARY_WHERE: Record<string, string> = {

@@ -206,9 +206,10 @@ export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channe
     },
   },
   {
-    label: "执行了植入的指令（提示词诱饵）",
+    // For every action: a token that only came back is a lead, so the name claims no more than a use.
+    label: "触发了提示词诱饵",
     rule: {
-      name: "执行了植入的指令（提示词诱饵）",
+      name: "触发了提示词诱饵",
       enabled: true,
       severity: "warning",
       conditions: [{ field: "Msg", op: "eq", value: CANARY_MSG }, { field: "Canary.Type", op: "eq", value: PROMPT_BAIT }],
