@@ -12,6 +12,7 @@ import { ItemActions } from "@/components/notebook/star-toggle"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
+import { withText } from "@/lib/event-text"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -46,13 +47,13 @@ export function LiveFeed({ className }: { className?: string }) {
   useLiveEvents((e) => setPushed((p) => (p.q === q ? { ...p, items: [e.event, ...p.items].slice(0, SIZE) } : p)))
   const items = useMemo(() => {
     const seen = new Set<string>()
-    return [...pushed.items, ...(data?.items ?? [])].filter((e) => !seen.has(key(e)) && !!seen.add(key(e))).slice(0, SIZE)
+    return [...pushed.items, ...(data?.items ?? [])].map(withText).filter((e) => !seen.has(key(e)) && !!seen.add(key(e))).slice(0, SIZE)
   }, [pushed.items, data])
   // Keys of the previous response (state adjusted during render when new data arrives).
   const [snap, setSnap] = useState<{ data: unknown; prev: Set<string> | null; cur: Set<string> | null }>({ data: null, prev: null, cur: null })
-  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(data.items.map(key)) })
+  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(data.items.map((e) => key(withText(e)))) })
   const fresh = new Set(snap.prev ? items.map(key).filter((k) => !snap.prev!.has(k)) : [])
-  for (const e of pushed.items) fresh.add(key(e))
+  for (const e of pushed.items) fresh.add(key(withText(e)))
 
   return (
     <Card size="sm" className={cn("min-w-0", className)}>

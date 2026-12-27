@@ -33,7 +33,10 @@ export const CANARY_WHERE: Record<string, string> = {
   http_query: "HTTP 查询参数",
   http_body: "HTTP 请求体",
   http_path: "HTTP 路径",
+  mcp_header: "MCP 请求头",
+  mcp_method: "MCP 方法",
   mcp_params: "MCP 参数",
+  tcp_payload: "TCP 数据",
   command: "命令中",
 }
 

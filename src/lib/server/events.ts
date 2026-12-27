@@ -105,7 +105,8 @@ function parseLine(line: Buffer): GideonEvent | null {
   try {
     const entry = JSON.parse(line.toString("utf8"))
     // Debug-level "Event published" lines repeat the same event; keep one copy.
-    return entry.msg === "New Event" && entry.event ? (entry.event as GideonEvent) : null
+    const { msg, event } = entry
+    return msg === "New Event" && event && typeof event === "object" && !Array.isArray(event) ? (event as GideonEvent) : null
   } catch {
     return null // non-JSON / truncated line
   }

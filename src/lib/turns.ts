@@ -14,7 +14,8 @@ type ByteFields = Pick<GideonEvent, "Command" | "CommandOutput"> & Partial<Pick<
 
 /** Turns one event adds: 1 for a non-blank command, 1 for a non-blank response. */
 export function eventTurns(e: TurnFields): number {
-  return (e.Command?.trim() ? 1 : 0) + (e.CommandOutput?.trim() ? 1 : 0)
+  const said = (v: unknown) => (typeof v === "string" && v.trim() ? 1 : 0)
+  return said(e.Command) + said(e.CommandOutput)
 }
 
 /** Turns across the events of one session. */
@@ -26,7 +27,7 @@ export function countTurns(events: TurnFields[]): number {
 
 /** UTF-8 length of a string without encoding it (a lone surrogate counts as U+FFFD, 3 bytes). */
 export function utf8Length(s: string | null | undefined): number {
-  if (!s) return 0
+  if (typeof s !== "string") return 0
   let n = 0
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i)

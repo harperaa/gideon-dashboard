@@ -3,6 +3,7 @@ import { isAnnotation } from "@/lib/analysis"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
 import { isCommand, isCredential, isSessionActivity } from "@/lib/event-facts"
+import { withText } from "@/lib/event-text"
 import { topCredentials } from "./insights-core"
 
 export const RANGES = {
@@ -180,7 +181,7 @@ export function computeStats(
   geo: Map<string, GeoInfo> | null = null,
 ): Stats {
   const now = Date.now()
-  const all = logged.filter((e) => !isAnnotation(e))
+  const all = logged.filter((e) => !isAnnotation(e)).map(withText)
   const events = filterByRange(all, range, now)
   const { ms, bucket } = RANGES[range]
 

@@ -156,6 +156,12 @@ describe("canary events", () => {
     expect(container.innerHTML).toBe("")
   })
 
+  it.each([["tcp_payload", "TCP data"], ["mcp_header", "MCP header"], ["mcp_method", "MCP method"], ["mcp_params", "MCP parameters"], ["new_place", "new_place"]])("say where it was used: %s", (Where, text) => {
+    const { container } = render(<CanaryView canary={canaryOf(event({ CanaryID: "a", Where }))!} />)
+    expect(container.textContent).toContain(text)
+    if (text !== Where) expect(container.textContent).not.toContain(Where)
+  })
+
   it("show every field as text", () => {
     const e = event({ CanaryID: SCRIPT, Type: ATTR_BREAK, Label: SCRIPT, PlacedIn: [{ Service: SCRIPT, Location: BINARY }], Where: SCRIPT, HitCount: 3, Revoked: true })
     render(<CanaryView canary={canaryOf(e)!} />)
