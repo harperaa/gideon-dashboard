@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { NextRequest } from "next/server"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { GideonEvent } from "@/lib/types"
@@ -51,6 +51,8 @@ const NOW = Date.now()
 const at = (m: number) => iso(NOW - m * MIN)
 const set = (...list: GideonEvent[]) => void (log.events = newestFirst(list))
 
+// The first import compiles the page, which can take longer than a test may.
+beforeAll(async () => void (await import("@/app/sessions/page")), 60_000)
 beforeEach(() => {
   localStorage.setItem("lang", "en")
   Element.prototype.scrollIntoView ??= () => {}

@@ -26,6 +26,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   CANARY_ERRORS,
+  CANARY_TYPE_LABELS,
   CANARY_TYPES,
   CANARY_WHERE,
   canaryLabel,
@@ -113,7 +114,7 @@ export function Canaries({ ready }: { ready: boolean }) {
                     <div className="truncate font-medium"><Printable text={c.label} /></div>
                     <div className="truncate font-mono text-[11px] text-muted-foreground">{c.id}</div>
                   </TableCell>
-                  <TableCell><Printable text={canaryLabel(CANARY_TYPES, c.type, t)} /></TableCell>
+                  <TableCell><Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} /></TableCell>
                   <TableCell className="max-w-72"><Placements placements={c.placements} /></TableCell>
                   <TableCell className="text-xs tabular-nums">{when(c.createdAt)}</TableCell>
                   <TableCell className="text-xs tabular-nums">{when(c.revokedAt)}</TableCell>

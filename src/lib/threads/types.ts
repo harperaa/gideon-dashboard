@@ -3,6 +3,7 @@ import { isTacticId, isTechniqueId, parseIds } from "@/lib/attack/ids"
 import { normalizeQuery } from "@/lib/search"
 import { parseSort, type Sort, type SortType } from "@/lib/sort"
 import type { GeoInfo, GideonEvent } from "@/lib/types"
+import type { Automation, Level } from "./automation"
 import type { Totals } from "./score"
 import { ATTACK_STAGES, isStage, type Stage } from "./stages"
 
@@ -56,6 +57,26 @@ export interface TechniqueFacets {
   /** Most sessions first. */
   techniques: FacetItem[]
 }
+
+/** A session that a language model may have driven (see lib/threads/automation). */
+export interface AutomatedSession extends Pick<SessionRow, "id" | "ip" | "service" | "start" | "end" | "commands" | "inferred"> {
+  automation: Automation & { confidence: Level }
+}
+
+/** Answer of /api/threads/automation. */
+export interface AutomatedSessions {
+  source: "log" | "demo"
+  /** Sessions the filters select. */
+  sessions: number
+  /** How many of them are likely enough to list, also per confidence. */
+  total: number
+  levels: Record<Level, number>
+  /** gideon itself names the driver of this many. */
+  reported: number
+  /** Highest confidence first, at most MAX_AUTOMATED. */
+  items: AutomatedSession[]
+}
+export const MAX_AUTOMATED = 100
 
 /** With Loki there is no thread index. */
 export interface ThreadsOff {

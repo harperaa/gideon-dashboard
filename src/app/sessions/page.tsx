@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/page-header"
 import { RangeTabs } from "@/components/range-tabs"
 import { useSearchQuery } from "@/components/search"
 import { AttackFilter } from "@/components/sessions/attack-filter"
+import { LokiOff } from "@/components/sessions/loki-off"
 import { RankedTable } from "@/components/sessions/ranked"
 import { ScoreHelp } from "@/components/sessions/score"
 import { ThreadView } from "@/components/sessions/thread-view"
@@ -32,18 +33,6 @@ const VIEWS = [
   { value: "attackers", label: "攻击者" },
   { value: "sessions", label: "会话数" },
 ]
-
-function LokiOff() {
-  const t = useT()
-  return (
-    <div className="rounded-xl border border-dashed p-8 text-center">
-      <p className="text-sm font-medium">{t("仅在使用日志文件数据源时可用")}</p>
-      <p className="mx-auto mt-1 max-w-prose text-sm text-muted-foreground">
-        {t("此页面需要完整的日志来把事件归入会话。当前数据源是 Loki；请改用 GIDEON_LOG_FILE。事件日志页面仍可使用。")}
-      </p>
-    </div>
-  )
-}
 
 /**
  * Attackers ranked by interest, and with `ip` the thread of one of them. The URL holds the

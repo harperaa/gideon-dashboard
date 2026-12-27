@@ -1,9 +1,9 @@
 // Shared (client + server) alerting model.
 // Labels are Chinese i18n keys: render them through t() (see @/lib/i18n).
-import { CANARY_MSG } from "@/lib/canary"
+import { CANARY_MSG, PROMPT_BAIT } from "@/lib/canary"
 import { zh, type T } from "@/lib/i18n"
 
-/** Event fields a condition or group-by can reference (tracer.Event keys). */
+/** Event fields a condition or group-by can reference (tracer.Event keys, or a path into one). */
 export const ALERT_FIELDS = [
   { value: "Protocol", label: "协议" },
   { value: "Status", label: "状态" },
@@ -19,6 +19,7 @@ export const ALERT_FIELDS = [
   { value: "Msg", label: "消息" },
   { value: "Client", label: "客户端" },
   { value: "Handler", label: "处理器" },
+  { value: "Canary.Type", label: "诱饵令牌的类型" },
 ] as const
 export type AlertField = (typeof ALERT_FIELDS)[number]["value"]
 
@@ -132,6 +133,8 @@ export interface HistoryEntry {
   ruleId: string
   ruleName: string
   severity: Severity
+  /** Fired for prompt bait only, so below the rule's own level (see byLevel). */
+  promptBait?: boolean
   window: AlertWindow
   thresholdOp: ThresholdOp
   threshold: number
@@ -183,6 +186,8 @@ export function describeRule(r: AlertRule, t: T = zh) {
   })
 }
 
+export const NOT_PROMPT_BAIT: Condition = { field: "Canary.Type", op: "neq", value: PROMPT_BAIT }
+
 /** Starter rules offered in the UI. */
 export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channels"> }[] = [
   {
@@ -191,7 +196,22 @@ export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channe
       name: "诱饵令牌被使用",
       enabled: true,
       severity: "critical",
-      conditions: [{ field: "Msg", op: "eq", value: CANARY_MSG }],
+      conditions: [{ field: "Msg", op: "eq", value: CANARY_MSG }, NOT_PROMPT_BAIT],
+      window: "5m",
+      thresholdOp: "gte",
+      threshold: 1,
+      groupBy: "SourceIp",
+      intervalSeconds: 60,
+      cooldownMinutes: 30,
+    },
+  },
+  {
+    label: "执行了植入的指令（提示词诱饵）",
+    rule: {
+      name: "执行了植入的指令（提示词诱饵）",
+      enabled: true,
+      severity: "warning",
+      conditions: [{ field: "Msg", op: "eq", value: CANARY_MSG }, { field: "Canary.Type", op: "eq", value: PROMPT_BAIT }],
       window: "5m",
       thresholdOp: "gte",
       threshold: 1,

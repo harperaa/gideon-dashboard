@@ -150,4 +150,12 @@ describe("canary events", () => {
     expect(document.body.textContent).toContain(BINARY_SHOWN)
     assertNoLiveMarkup(document.body)
   })
+
+  it("say what was done with prompt bait", () => {
+    const show = (Action?: string) => render(<CanaryView canary={canaryOf(event({ CanaryID: "note", Type: "prompt_bait", Where: "command", Action }))!} />).container.textContent
+    expect(show("fetch")).toMatch(/Prompt bait.*What it did.*Opened the planted address/)
+    expect(show(SCRIPT)).toContain(SCRIPT)
+    expect(show()).not.toContain("What it did")
+    assertNoLiveMarkup(document.body)
+  })
 })

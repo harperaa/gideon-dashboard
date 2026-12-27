@@ -26,13 +26,14 @@ import { isCommand, isCredential } from "@/lib/event-facts"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
+import { automationOf, LEVELS, tookPromptBait, type Automation } from "@/lib/threads/automation"
 import { interest, type Totals } from "@/lib/threads/score"
 import {
   ATTACKER_RULES, baseProtocol, classifyEvent, ENUM_PATHS, eventRules, isUpload, SCAN_WINDOW, SESSION_RULES, sessionStages, stageBit, stageRank, stagesIn, STAGES,
   SWEEP_PATHS, SWEEP_WINDOW, type Rule, type SessionFacts, type Stage,
 } from "@/lib/threads/stages"
 import {
-  ATTACKER_SORT_TYPES, inferredId, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type LaneItem, type LoginLink, type Mark,
+  ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSession, type AutomatedSessions, type LaneItem, type LoginLink, type Mark,
   type ServiceRef, type SessionRow, type SharedValue, type Step, type TechniqueFacets, type Thread, type ThreadFilter, type ThreadPage, type ThreadView,
 } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
@@ -141,6 +142,8 @@ interface Session extends Tally {
   mask: number
   /** Built when first shown. */
   marks: Mark[] | null
+  /** Set when first asked for; null: no signs. */
+  automation?: Automation | null
   dead: boolean
 }
 interface Attacker {
@@ -227,6 +230,7 @@ class Update {
       s.judged = verdicts.length > 0
       s.techniques = techniquesOf(verdicts)
       s.marks = null
+      s.automation = undefined
     }
     for (const a of this.attackers) this.finish(a)
   }
@@ -690,6 +694,37 @@ export async function techniqueFacets(f: ThreadFilter, of: ThreadView): Promise<
       source, sessions: every.length, analysed: every.filter((s) => s.judged).length,
       tactics: [...tactics].map(([id, count]) => ({ id, name: findTactic(id)?.name ?? "", count })).sort((a, b) => tacticOrder(a.id) - tacticOrder(b.id)),
       techniques: ranked(techniques).map((id) => ({ id, name: findTechnique(id)?.fullName ?? "", count: techniques.get(id)! })),
+    }
+  })
+}
+
+function automationIn(s: Session): Automation | null {
+  if (s.automation === undefined) s.automation = automationOf({ log: s.log, analyses: s.verdicts ?? [], techniques: s.techniques ?? [], llmDecoy: kindOfSession(s).endsWith("-LLM") })
+  return s.automation
+}
+
+/** The sessions `f` selects that a language model may have driven: those that took prompt bait, then the most likely. */
+export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessions> {
+  const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
+  return view(idx, `l\0${JSON.stringify(f)}`, () => {
+    const ok = reached(f)
+    const all = select(idx, f, qIps).flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s))
+    const levels = { low: 0, medium: 0, high: 0 }
+    let reported = 0
+    const found: { s: Session; automation: AutomatedSession["automation"] }[] = []
+    for (const s of all) {
+      const a = automationIn(s)
+      if (a?.report) reported++
+      if (!a?.confidence) continue
+      levels[a.confidence]++
+      found.push({ s, automation: { ...a, confidence: a.confidence } })
+    }
+    found.sort((a, b) => Number(tookPromptBait(b.automation)) - Number(tookPromptBait(a.automation)) || LEVELS[b.automation.confidence] - LEVELS[a.automation.confidence] || b.automation.score - a.automation.score || b.s.end - a.s.end)
+    return {
+      source, sessions: all.length, total: found.length, levels, reported,
+      items: found.slice(0, MAX_AUTOMATED).map(({ s, automation }) => ({
+        id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), start: s.start, end: s.end, commands: s.commands, automation,
+      })),
     }
   })
 }

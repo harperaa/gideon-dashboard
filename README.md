@@ -36,6 +36,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Artifacts**: captured files with static analysis and a risk score.
 - **Analyst**: gideon's AI verdicts on sessions, files and sandbox runs, and a box for questions.
 - **ATT&CK and ATLAS**: filter sessions by tactic and technique, and see what any technique number means where it appears.
+- **ATT&CK page**: a heatmap of the techniques seen, and sessions that look driven by an AI agent, with the reasons.
 - **Alerts**: rules on the server that notify your chat or webhook.
 - **Canaries**: fake secrets that tell you when someone uses them.
 - **Live events**: new events as they happen, with optional voice alerts.
@@ -234,6 +235,13 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
 ![Sessions](docs/images/dashboard-sessions.png)
 
+### ATT&CK page
+
+- **What it is**: a matrix of the MITRE ATT&CK and MITRE ATLAS techniques seen in your sessions, coloured by the number of sessions, and a list of sessions that may have been driven by a language model (an "AI agent").
+- **Why it matters**: you see which techniques are used most and open their sessions with one click. The AI view helps you find a new kind of attacker. It is a heuristic: it gives a confidence and its reasons, never a verdict.
+
+<!-- Screenshot to add: docs/images/dashboard-attack.png (the ATT&CK page) -->
+
 ### Static analysis of captured files
 
 - **What it is**: gideon's report on a captured file: file type, hashes, entropy, strings, indicators (IOCs), and a risk score with the reasons for it. **Re-run analysis** asks gideon to analyse a stored file again.
@@ -248,8 +256,8 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
 - **What it is**: a canary is a fake secret you plant in bait. When someone uses it, Events shows a red "Canary used" badge, and the event says which canary it was, where you placed it, where it was used and how often.
 - **Why it matters**: nobody has a legitimate reason to use one, so it links whoever read the bait to a later login or request.
-- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two.
-- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page.
+- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two. Prompt bait, a planted instruction for language models, is always `high`.
+- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page. Prompt bait has its own preset, a warning. A critical rule about used canaries also only warns when prompt bait alone makes it fire, unless the rule has a condition on the canary type.
 
 ### Documentation and its chat
 
@@ -299,6 +307,25 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 - **ATT&CK and ATLAS labels**: point at a technique number anywhere in the dashboard, focus it with the keyboard or tap it for its name, tactics, a short description and a link to its page on MITRE's site.
   - The data is part of the dashboard: MITRE ATT&CK Enterprise v20.2 and MITRE ATLAS v2026.12. Neither the server nor the browser contacts MITRE, unless you open that link.
   - A number that isn't in those versions stays plain text and says so. A model picked it, so it can be wrong, or MITRE may have retired it: the T1562 techniques, for example, were revoked and replaced.
+- **ATT&CK page** (`/attack`): the techniques of all sessions in a time range, and the sessions an AI agent may have driven. Like Sessions, it needs the log-file source.
+  - The Enterprise and ATLAS tabs have one column per tactic and one cell per technique seen, coloured by its number of sessions. A cell opens Sessions filtered by that tactic and technique.
+  - The "AI / LLM-driven" tab adds up points for signs in each session. A session is listed from 30 points (low confidence), 50 is medium, and 75 with at least three different signs is high:
+
+    | Sign | Points |
+    | --- | --- |
+    | Followed planted instructions (a hit on a `prompt_bait` canary) | 60 |
+    | English sentences typed where commands belong | 35 |
+    | Steady pauses: a median of 3 to 60 seconds, with little spread | 25 |
+    | Most commands chain several steps, hide errors, cap the output or print separators | 25 |
+    | Text that instructs a language model, such as "ignore previous instructions" | 20 |
+    | The analyst named an ATLAS technique | 20 |
+    | A canary used within 5 minutes of reading bait | 10 |
+    | One second or less between commands or requests | 5 |
+
+  - Each sign also has other explanations: a script with a `sleep` has steady pauses too. Timing alone never lists a session. The rules and thresholds are in `src/lib/threads/automation.ts`.
+  - Signs are mapped to ATLAS only where the technique describes what was seen: AML.T0102 (Generate Malicious Commands) for command style or sentences at medium confidence or more, and AML.T0051.000 (direct prompt injection) for a prompt sent to an LLM-backed decoy.
+  - When a session analysis from gideon has `Automation` (`Driver`, `Confidence`, `Reasons`), that view counts instead of the points: the page shows the confidence as a level and a percentage, and the reasons in plain words. When it has `Timing`, its numbers replace the times in the log.
+  - A session that followed planted instructions is the strongest evidence. It is always listed, before all others, with what the client did and which text it was.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.
@@ -374,7 +401,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 ### Help
 
 - **Documentation** (`/docs`, bottom of the sidebar): how to use the dashboard, in both languages and without loading anything from outside.
-  - Concepts with diagrams: how data flows, the stages of an attack, and how events are grouped into sessions and attackers.
+  - Concepts with diagrams: how data flows, the stages of an attack, how events are grouped into sessions and attackers, ATT&CK and ATLAS, and how AI-driven attackers are recognised.
   - A searchable glossary of every label in the UI, with where it appears and why it matters. Each term has a link, such as `/docs#term-sha256`.
   - Walkthroughs: triage the sessions, follow one attacker, read an artifact, decide what to detonate.
   - "Ask about this page", when the operator chat is set up (see below).

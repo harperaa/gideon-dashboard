@@ -41,6 +41,7 @@ export const PLACES: Record<PlaceId, { title: Text; href?: string }> = {
   profile: { title: ["攻击者画像", "Attacker profile"] },
   sessions: { title: ["攻击会话", "Sessions"], href: "/sessions" },
   thread: { title: ["攻击者线索（点击一个攻击者）", "Attacker thread (click an attacker)"], href: "/sessions" },
+  attack: { title: ["ATT&CK 技战术", "ATT&CK"], href: "/attack" },
   artifacts: { title: ["捕获文件", "Artifacts"], href: "/artifacts" },
   analyst: { title: ["分析员", "Analyst"], href: "/analyst" },
   rules: { title: ["告警 → 规则和渠道", "Alerts → Rules and channels"], href: "/alerts" },

@@ -16,6 +16,7 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar"
+import { AmpersandIcon } from "@/components/attack-icon"
 import { useT } from "@/components/i18n"
 import { PurgeButton } from "@/components/purge-button"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -26,6 +27,7 @@ const nav = [
     { href: "/", label: "概览", icon: LayoutDashboardIcon },
     { href: "/events", label: "事件日志", icon: ActivityIcon },
     { href: "/sessions", label: "攻击会话", icon: WaypointsIcon },
+    { href: "/attack", label: "ATT&CK 技战术", icon: AmpersandIcon },
     { href: "/artifacts", label: "捕获文件", icon: FileSearchIcon },
     { href: "/analyst", label: "分析员", icon: BotMessageSquareIcon },
     { href: "/alerts", label: "告警", icon: BellRingIcon },

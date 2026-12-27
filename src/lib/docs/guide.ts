@@ -51,6 +51,27 @@ export const CONCEPTS: readonly Concept[] = [
     ],
     terms: ["session-id", "inferred", "attacker", "login-shell", "related-sources"],
   },
+  {
+    id: "attack",
+    title: ["ATT&CK 与 ATLAS", "ATT&CK and ATLAS"],
+    diagrams: [],
+    body: [
+      ["MITRE ATT&CK 是攻击者行为的公开目录：战术是目的，技术是做法。ATLAS 是针对 AI 系统的同类目录。两者的固定版本内置于仪表盘，不会向 MITRE 查询任何内容。", "MITRE ATT&CK is a public catalogue of what attackers do: a tactic is the aim, a technique the way. ATLAS is its counterpart for AI systems. Fixed versions of both are part of the dashboard, and nothing is looked up at MITRE."],
+      ["技术由 gideon 的分析员给出，所以只有经过分析的会话才有。ATT&CK 页面的热力图按战术排列它们，点击数字可打开相应的会话。", "The techniques come from gideon's analyst, so only analysed sessions have any. The heatmap on the ATT&CK page sorts them by tactic, and a click on a number opens those sessions."],
+    ],
+    terms: ["attack-technique", "attack-tactic", "atlas", "attack-matrix", "attack-filter"],
+  },
+  {
+    id: "llm-attackers",
+    title: ["识别由 AI 驱动的攻击者", "Spotting AI-driven attackers"],
+    diagrams: [],
+    body: [
+      ["越来越多的攻击者让语言模型选择下一条命令。日志中没有字段说明这一点，因此仪表盘寻找迹象并给出分数：节奏均匀 25，机器速度 5，命令写法统一 25，句子 35，提示词 20，很快用上诱饵 10，提示词诱饵 60，ATLAS 技术 20。", "More and more attackers let a language model choose the next command. No field in the log says so. The dashboard looks for signs and gives points: steady rhythm 25, machine speed 5, uniform command style 25, sentences 35, prompts 20, quick use of bait 10, prompt bait 60, an ATLAS technique 20."],
+      ["30 分起会话进入列表。仅凭节奏不够：它只能说明是自动化。日志只精确到秒，因此无法衡量更短的间隔。", "From 30 points a session is listed. Rhythm alone isn't enough: it only shows automation. The log has whole seconds, so shorter gaps can't be told apart."],
+      ["这是启发式判断。写得好的脚本可能得分，而由人监督或放慢速度的代理可能不会被发现。如果 gideon 在分析中注明了操作者，则采用它的判断。只有一个例外：执行了植入指令的会话始终列出，并排在最前。", "This is a heuristic. A well-made script can score, and an agent that is supervised or slowed down can be missed. When gideon names the driver in its analysis, its view counts instead. There is one exception: a session that followed planted instructions is always listed, and comes first."],
+    ],
+    terms: ["llm-driven", "llm-confidence", "prompt-bait", "llm-timing", "llm-text", "llm-bait", "llm-reason-timing", "llm-reason-text", "llm-atlas"],
+  },
 ]
 
 export interface Step {
