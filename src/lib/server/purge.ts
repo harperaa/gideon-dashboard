@@ -3,29 +3,25 @@ import fs from "node:fs/promises"
 import {
   appendAudit,
   auditFile,
-  buildMatcher,
   countIdentifiers,
-  filterHistory,
   loadIdentifiersFile,
-  processLogs,
+  loadPurgeList,
+  noIdentifiers,
   PurgeFileError,
-  TRIGGER_TOKEN,
+  RunWaitingError,
   writeIdentifiersFile,
-  type Counts,
+  type Ident,
   type Identifiers,
-  type LogReport,
   type PurgeErrorCode,
 } from "@/lib/purge/core"
-import { readHistory, rewriteHistory } from "./alerts/store"
-import { invalidateEventsCache, resolveLogFile } from "./events"
+import { sumOf, totalOf, type PurgeCount, type PurgePreview, type PurgeResult, type PurgeStatus } from "@/lib/purge/kinds"
 import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
-import { invalidateStatsCache } from "./stats-cache"
+import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
 
 // Read at call time so tests (and a changed environment) take effect.
 const purgeFile = () => gideonEnv("PURGE_FILE")
-const purgeTrigger = () => gideonEnv("PURGE_TRIGGER")
 
 /** Explains an identifiers-file problem without echoing any value from it. */
 const FILE_ERRORS: Record<PurgeErrorCode, string> = {
@@ -55,7 +51,7 @@ export function describeFileError(e: PurgeFileError): string {
 }
 
 // ---------------------------------------------------------------------------
-// Preview tokens: short-lived, single-use, bound to the identifiers file's hash.
+// Preview tokens: short-lived, single-use, bound to the list that was looked for.
 // ---------------------------------------------------------------------------
 
 export const TOKEN_TTL_MS = 5 * 60_000
@@ -118,21 +114,12 @@ export const saveRateLimit = limiter(SAVE_RATE_LIMIT)
 // Actions
 // ---------------------------------------------------------------------------
 
-export interface PurgeStatus {
-  /** GIDEON_PURGE_FILE is set, readable and valid. */
-  available: boolean
-  /** Why the purge is unavailable (no identifier values). */
-  reason: string | null
-  /** GIDEON_PURGE_TRIGGER is set: the host can complete the raw-log purge. */
-  trigger: boolean
-  /** Events come from Loki, which this does not purge. */
-  loki: boolean
-}
+const setting = () => ({ logPurge: logPurge(), loki: !!LOKI_URL })
 
 export async function purgeStatus(): Promise<PurgeStatus> {
-  const base = { trigger: !!purgeTrigger(), loki: !!LOKI_URL }
+  const base = setting()
   try {
-    await loadIdentifiersFile(purgeFile())
+    await loadPurgeList(purgeFile())
     return { available: true, reason: null, ...base }
   } catch (e) {
     if (e instanceof PurgeFileError) return { available: false, reason: describeFileError(e), ...base }
@@ -176,45 +163,49 @@ export async function saveIdentifiers(input: unknown): Promise<IdentifiersView> 
   return { configured: true, reason: null, lists: ids }
 }
 
-export interface PurgePreview extends PurgeStatus {
-  token: string
-  expiresAt: number
-  logs: LogReport | null
-  /** Why the log files could not be scanned, if they could not. */
-  logsError: string | null
-  alerts: { entries: number; groups: Counts }
+/** For the number on the button. 0 when the list can't be used: then nothing would be deleted either. */
+export async function purgeCount(): Promise<PurgeCount> {
+  let groups: PurgePreview["groups"] = []
+  try {
+    groups = (await countAll()).tally.groups
+  } catch (e) {
+    if (!(e instanceof PurgeFileError)) throw e
+  }
+  const n = sumOf(groups)
+  return { total: totalOf(n), ...n }
 }
 
-async function scanLogs(matcher: ReturnType<typeof buildMatcher>) {
-  try {
-    return { logs: await processLogs(await resolveLogFile(), matcher, "scan"), logsError: null }
-  } catch {
-    return { logs: null, logsError: st("无法读取日志文件") }
-  }
-}
+/** The list a token is for. Signed, for a plain hash of a list with one address could be guessed back. */
+const listMark = (hash: string) => sign(`list.${hash}`)
+/** As many rows as one can look through. The rest shows up once these are gone. */
+export const MAX_ROWS = 500
+
+/** What each token stands for. A confirmation names rows by position, so it can't name anything else. */
+const previews = new Map<string, { idents: Ident[]; groups: PurgePreview["groups"]; logFailed: boolean; expiresAt: number }>()
 
 export async function purgePreview(): Promise<PurgePreview> {
-  const { ids, hash } = await loadIdentifiersFile(purgeFile())
-  const matcher = buildMatcher(ids)
-  const { logs, logsError } = await scanLogs(matcher)
-  const history = filterHistory(await readHistory(), matcher)
+  const { tally, hash, hostnames } = await countAll()
+  const idents = tally.idents.slice(0, MAX_ROWS)
+  const groups = tally.groups.map((g) => ({ of: g.of.filter((i) => i < idents.length), n: g.n })).filter((g) => g.of.length)
+  const issued = issueToken(listMark(hash))
+  for (const [t, p] of previews) if (p.expiresAt < Date.now()) previews.delete(t)
+  previews.set(issued.token, { idents, groups, logFailed: tally.log.failed, expiresAt: issued.expiresAt })
   return {
     available: true,
     reason: null,
-    trigger: !!purgeTrigger(),
-    loki: !!LOKI_URL,
-    ...issueToken(hash),
-    logs,
-    logsError,
-    alerts: { entries: history.removedEntries, groups: history.removedGroups },
+    ...setting(),
+    ...issued,
+    rows: idents.map(({ type, value }) => ({ type, value })),
+    groups,
+    more: tally.idents.length - idents.length,
+    hostnames,
+    waiting: await purgeWaiting().catch(() => false), // confirming tells what is wrong
+    log: { read: tally.log.read, skipped: tally.log.skipped, error: tally.log.failed ? st("无法读取日志文件") : null },
   }
 }
 
-export interface PurgeResult {
-  alerts: { entries: number; groups: Counts }
-  /** The raw-log purge was handed to the host through the trigger file. */
-  rawLogRequested: boolean
-}
+/** No rows, or rows that the preview did not have. It never means "all". */
+export class PurgeSelectionError extends Error {}
 
 export class PurgeTokenError extends Error {
   problem: TokenProblem
@@ -224,24 +215,37 @@ export class PurgeTokenError extends Error {
   }
 }
 
-export async function purgeConfirm(token: unknown): Promise<PurgeResult> {
-  const { ids, hash } = await loadIdentifiersFile(purgeFile())
-  const problem = verifyToken(token, hash)
+let confirming: Promise<unknown> = Promise.resolve()
+
+/**
+ * Deletes what the chosen rows of a preview match, and nothing else. One at a time. Throws
+ * RunWaitingError while the host has yet to carry out an earlier confirmation.
+ */
+export function purgeConfirm(token: unknown, selected: unknown): Promise<PurgeResult> {
+  const run = confirming.then(() => confirmNow(token, selected))
+  confirming = run.catch(() => {})
+  return run
+}
+
+async function confirmNow(token: unknown, selected: unknown): Promise<PurgeResult> {
+  if (!Array.isArray(selected) || !selected.length || selected.length > MAX_ROWS) throw new PurgeSelectionError()
+  if (await purgeWaiting()) throw new RunWaitingError()
+  const { ids } = await loadPurgeList(purgeFile())
+  const problem = verifyToken(token, listMark(hashOf(ids)))
   if (problem) throw new PurgeTokenError(problem)
-  const matcher = buildMatcher(ids)
+  const preview = previews.get(token as string)
+  previews.delete(token as string)
+  if (!preview) throw new PurgeTokenError("expired")
+  const chosen = new Set<number>()
+  for (const i of selected) {
+    if (!Number.isInteger(i) || i < 0 || i >= preview.idents.length) throw new PurgeSelectionError()
+    chosen.add(i)
+  }
 
-  const alerts = await rewriteHistory((list) => {
-    const r = filterHistory(list, matcher)
-    const changed = r.removedEntries > 0 || r.removedGroups.total > 0
-    return { list: changed ? r.kept : null, result: { entries: r.removedEntries, groups: r.removedGroups } }
-  })
-  invalidateEventsCache()
-  invalidateStatsCache()
-
-  // The live log is gideon's to write; the host stops gideon and runs the CLI.
-  const trigger = purgeTrigger()
-  if (trigger) await fs.writeFile(trigger, TRIGGER_TOKEN)
-
-  await appendAudit(auditFile(), { source: "ui", action: "confirm", alertHistory: alerts, rawLogRequested: !!trigger })
-  return { alerts, rawLogRequested: !!trigger }
+  const pick = noIdentifiers()
+  for (const i of chosen) pick[preview.idents[i].type].push(preview.idents[i].value)
+  const purged = sumOf(preview.groups, chosen)
+  const log = await purgeAll(pick, preview.logFailed || purged.events > 0)
+  await appendAudit(auditFile(), { source: "ui", action: "confirm", identifiers: countIdentifiers(pick), stores: purged, rawLogRequested: log === "requested" })
+  return { purged, log }
 }

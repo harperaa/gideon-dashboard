@@ -5,7 +5,8 @@
 //   node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs     # dry run
 //   node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
 //
-// --apply is refused unless --writer-stopped is passed: stop gideon first.
+// --apply is refused unless --writer-stopped is passed: stop gideon first. With --confirmed,
+// only what was confirmed in the dashboard is purged; a trigger must always pass it.
 // See "Purging your own test data" in README.md.
 import { runCli } from "../src/lib/purge/core.ts"
 

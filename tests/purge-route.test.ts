@@ -38,7 +38,7 @@ async function setup(opts: { trigger?: boolean; file?: boolean } = {}) {
     GIDEON_PURGE_AUDIT: path.join(d, "audit.log"),
   }
   if (opts.file !== false) env.GIDEON_PURGE_FILE = ids
-  if (opts.trigger) env.GIDEON_PURGE_TRIGGER = path.join(d, "purge-trigger")
+  if (opts.trigger) Object.assign(env, { GIDEON_PURGE_TRIGGER: path.join(d, "purge-trigger"), GIDEON_PURGE_TRIGGER_ENABLED: "true" })
   vi.resetModules()
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   const route = await import("@/app/api/purge/route")
@@ -97,7 +97,8 @@ describe("/api/purge access control", () => {
 })
 
 describe("/api/purge flow", () => {
-  it("reports unavailable when GIDEON_PURGE_FILE is unset", async () => {
+  it("reports unavailable when there is nothing to look for", async () => {
+    vi.stubEnv("DASHBOARD_OWNER_DEFAULTS", "false")
     const { route } = await setup({ file: false })
     const s = await (await route.POST(req({ action: "status" }))).json()
     expect(s.available).toBe(false)
@@ -112,14 +113,13 @@ describe("/api/purge flow", () => {
     expect(res.status).toBe(200)
     expect(text).not.toContain(MY_IP)
     const p = JSON.parse(text)
-    expect(p.logs.current.total).toBe(1)
-    expect(p.logs.current.byCategory.ips).toBe(1)
-    expect(p.alerts).toMatchObject({ entries: 1, groups: { total: 1 } })
-    expect(p.trigger).toBe(true)
+    expect(p.rows).toEqual([{ type: "ips", value: expect.any(String) }])
+    expect(p.groups).toEqual([{ of: [0], n: { events: 1, sessions: 1, alerts: 1 } }])
+    expect(p.logPurge).toBe("requested")
 
-    const c = await route.POST(req({ action: "confirm", previewToken: p.token }))
+    const c = await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
     expect(c.status).toBe(200)
-    expect(await c.json()).toMatchObject({ rawLogRequested: true, alerts: { entries: 1 } })
+    expect(await c.json()).toEqual({ log: "requested", purged: { events: 1, sessions: 1, files: 0, alerts: 1, notebook: 0 } })
 
     const history = JSON.parse(await fs.readFile(path.join(d, "alert-history.json"), "utf8"))
     expect(history.map((h: { id: string }) => h.id)).toEqual(["b"])
@@ -133,34 +133,135 @@ describe("/api/purge flow", () => {
     expect(audit).not.toContain(MY_IP)
 
     // the token is single-use
-    expect((await route.POST(req({ action: "confirm", previewToken: p.token }))).status).toBe(409)
+    expect((await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).status).toBe(409)
     // idempotent: a new preview finds nothing left in alert history
     const again = await (await route.POST(req({ action: "preview" }))).json()
-    expect(again.alerts.groups.total).toBe(0)
+    expect(again.groups).toEqual([{ of: [0], n: { events: 1, sessions: 1 } }])
   })
 
   it("says to run the CLI when no trigger is configured", async () => {
-    const { route } = await setup()
+    const { d, route } = await setup()
     const p = await (await route.POST(req({ action: "preview" }))).json()
-    const c = await (await route.POST(req({ action: "confirm", previewToken: p.token }))).json()
-    expect(c.rawLogRequested).toBe(false)
+    const c = await (await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).json()
+    expect(c.log).toBe("manual")
+    expect(await fs.readFile(path.join(d, "purge-run.json"), "utf8")).toContain(MY_IP)
+  })
+
+  it("does not write the trigger unless that is turned on", async () => {
+    for (const value of ["", "false", "1"]) {
+      const { env, route } = await setup({ trigger: true })
+      vi.stubEnv("GIDEON_PURGE_TRIGGER_ENABLED", value)
+      const p = await (await route.POST(req({ action: "preview" }))).json()
+      expect(p.logPurge, value).toBe("manual")
+      expect((await (await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).json()).log).toBe("manual")
+      await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+    }
+  })
+
+  it("refuses a second confirmation while one is waiting, and deletes nothing by it", async () => {
+    const { d, env, route } = await setup({ trigger: true })
+    const preview = async () => (await route.POST(req({ action: "preview" }))).json()
+    const confirm = (p: { token: string }) => route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
+    const [a, b] = [await preview(), await preview()]
+    expect([a.waiting, b.waiting]).toEqual([false, false])
+    // At the same time: one is carried out.
+    const codes = (await Promise.all([confirm(a), confirm(b)])).map((r) => r.status)
+    expect(codes).toEqual([200, 409])
+
+    const run = await fs.readFile(path.join(d, "purge-run.json"), "utf8")
+    await fs.rm(env.GIDEON_PURGE_TRIGGER)
+    const history = JSON.stringify([{ id: "c", at: "2026-01-01T00:00:00Z", groupBy: "SourceIp", groups: [{ key: MY_IP, count: 1 }], deliveries: [] }])
+    await fs.writeFile(path.join(d, "alert-history.json"), history)
+    expect((await preview()).waiting).toBe(true)
+    vi.resetModules() // also after a restart
+    vi.stubEnv("GIDEON_PURGE_TRIGGER_ENABLED", "")
+    const again = await import("@/app/api/purge/route")
+    const p = await (await again.POST(req({ action: "preview" }))).json()
+    const res = await again.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/still waiting/)
+    expect(await fs.readFile(path.join(d, "alert-history.json"), "utf8")).toBe(history)
+    expect(await fs.readFile(path.join(d, "purge-run.json"), "utf8")).toBe(run)
+    await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+
+    // The host is done.
+    await fs.writeFile(path.join(d, "purge-run.json"), JSON.stringify({ at: new Date().toISOString(), done: true }))
+    expect((await again.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).status).toBe(200)
+  })
+
+  it("takes the confirmation back when the trigger can't be written", async () => {
+    const { d, route } = await setup({ trigger: true })
+    vi.stubEnv("GIDEON_PURGE_TRIGGER", path.join(d, "missing", "trigger"))
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const p = await (await route.POST(req({ action: "preview" }))).json()
+    expect((await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).status).toBe(500)
+    error.mockRestore()
+    await expect(fs.access(path.join(d, "purge-run.json"))).rejects.toThrow()
+  })
+
+  it("deletes nothing and starts nothing when the run file can't be written", async () => {
+    const { d, ids, env, route } = await setup({ trigger: true })
+    // The identifiers are in a directory of their own, which is mounted read-only.
+    const ro = path.join(d, "ro")
+    await fs.mkdir(ro)
+    await fs.copyFile(ids, path.join(ro, "ids.purge.yaml"))
+    vi.stubEnv("GIDEON_PURGE_FILE", path.join(ro, "ids.purge.yaml"))
+    await fs.chmod(ro, 0o500)
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const history = await fs.readFile(path.join(d, "alert-history.json"), "utf8")
+    try {
+      const p = await (await route.POST(req({ action: "preview" }))).json()
+      const res = await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
+      expect(res.status).toBe(500)
+      expect((await res.json()).error).toMatch(/Nothing was deleted/)
+    } finally {
+      error.mockRestore()
+      await fs.chmod(ro, 0o700)
+    }
+    expect(await fs.readFile(path.join(d, "alert-history.json"), "utf8")).toBe(history)
+    await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+  })
+
+  it("never writes the trigger without a run file: not without GIDEON_PURGE_FILE", async () => {
+    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", MY_IP)
+    const { d, env, route } = await setup({ trigger: true, file: false })
+    const p = await (await route.POST(req({ action: "preview" }))).json()
+    expect(p.logPurge).toBe("unset")
+    const c = await (await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).json()
+    expect(c).toMatchObject({ log: "unset", purged: { alerts: 1 } })
+    expect(await fs.readFile(path.join(d, "alert-history.json"), "utf8")).not.toContain(MY_IP)
+    await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+  })
+
+  it("deletes nothing without a valid selection, and never takes that for all", async () => {
+    const { d, env, route } = await setup({ trigger: true })
+    const history = await fs.readFile(path.join(d, "alert-history.json"), "utf8")
+    const p = await (await route.POST(req({ action: "preview" }))).json()
+    for (const selected of [undefined, [], "all"]) {
+      expect((await route.POST(req({ action: "confirm", previewToken: p.token, selected }))).status).toBe(400)
+    }
+    // A row that the preview did not have.
+    expect((await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0, 7] }))).status).toBe(400)
+    expect(await fs.readFile(path.join(d, "alert-history.json"), "utf8")).toBe(history)
+    await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+    await expect(fs.access(path.join(d, "purge-run.json"))).rejects.toThrow()
   })
 
   it("rejects a token after the identifiers file changes", async () => {
     const { ids, route } = await setup()
     const p = await (await route.POST(req({ action: "preview" }))).json()
     await fs.writeFile(ids, `ips: ["${MY_IP}", "203.0.113.0/24"]\n`)
-    const res = await route.POST(req({ action: "confirm", previewToken: p.token }))
+    const res = await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
     expect(res.status).toBe(409)
     expect((await res.json()).error).toMatch(/changed/)
   })
 
   it("rejects missing or forged tokens", async () => {
     const { route } = await setup()
-    expect((await route.POST(req({ action: "confirm" }))).status).toBe(409)
+    expect((await route.POST(req({ action: "confirm", selected: [0] }))).status).toBe(409)
     const p = await (await route.POST(req({ action: "preview" }))).json()
     const forged = p.token.slice(0, -2) + (p.token.endsWith("AA") ? "BB" : "AA")
-    expect((await route.POST(req({ action: "confirm", previewToken: forged }))).status).toBe(409)
+    expect((await route.POST(req({ action: "confirm", previewToken: forged, selected: [0] }))).status).toBe(409)
   })
 })
 

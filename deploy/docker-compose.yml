@@ -28,6 +28,8 @@ services:
       # GIDEON_ENV_FILE: /gideon-env/.env         # (3)
       # GIDEON_RESTART_TRIGGER: /trigger/restart  # (4)
       # GIDEON_PURGE_TRIGGER: /trigger/purge      # (4)
+      # Only once the host's purge unit runs the command with --confirmed:
+      # GIDEON_PURGE_TRIGGER_ENABLED: "true"      # (4)
       # GIDEON_PURGE_FILE: /purge/purge.yaml      # (5)
     # Keeps the rest of /gideon read-only, so that saving to a directory that isn't
     # mounted fails with an error instead of being lost with the container.
@@ -51,7 +53,8 @@ services:
       # - /opt/gideon/env:/gideon-env
       # (4) "Apply & restart" and the raw-log purge. Needs the systemd units in deploy/.
       # - ./trigger:/trigger
-      # (5) Purge identifiers. With ":ro", purging works but editing the list doesn't.
+      # (5) Purge identifiers. Must be writable: what is confirmed in the dashboard is
+      #     handed to the purge command in purge-run.json there.
       # - ./purge:/purge
       # (6) Purge the raw log from inside this container, as deploy/examples/ does.
       #     Replaces the read-only logs line above. Running the purge command on the

@@ -1,6 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import Link from "next/link"
 import { EraserIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -12,83 +13,136 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+import { SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
 import { useT } from "@/components/i18n"
-import { api } from "@/lib/fetcher"
+import { useLiveEvents } from "@/components/live"
+import { api, useApi } from "@/lib/fetcher"
+import { linkForm } from "@/lib/mask-ref"
+import { threadHref } from "@/lib/threads/types"
+import { sumOf, totalOf, type KindCounts, type PurgeCount, type PurgePreview, type PurgeResult, type PurgeStatus } from "@/lib/purge/kinds"
 
-const CATEGORIES = [
-  { key: "ips", label: "IP 地址" },
-  { key: "usernames", label: "用户名" },
-  { key: "userAgents", label: "User-Agent" },
-  { key: "strings", label: "文本子串" },
-] as const
+const TYPES = { ips: "IP 地址", usernames: "用户名", userAgents: "User-Agent", strings: "文本子串" } as const
 
-type Category = (typeof CATEGORIES)[number]["key"]
-interface Counts {
-  total: number
-  byCategory: Record<Category, number>
-}
-interface Status {
-  available: boolean
-  reason: string | null
-  trigger: boolean
-  loki: boolean
-}
-interface Preview extends Status {
-  token: string
-  expiresAt: number
-  logs: { current: Counts; rotated: Counts; files: number; skipped: number } | null
-  logsError: string | null
-  alerts: { entries: number; groups: Counts }
-}
-interface Result {
-  alerts: { entries: number; groups: Counts }
-  rawLogRequested: boolean
-}
-
-const CLI = "node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped"
+const CLI = "node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped"
+/** Live events come in bursts; the count follows once in this time. */
+const LIVE_DELAY_MS = 5_000
 /** Reads all log files, rotated ones too, which takes a while. */
 const post = <T,>(body: object) => api<T>("/api/purge", { method: "POST", body: JSON.stringify(body), timeoutMs: 180_000 })
 
-/** Sidebar footer item: preview and confirm removal of the owner's own test traffic. */
+/** The number of records per place, for the tooltip and the popup. Never a value. */
+export function PurgeBreakdown({ n }: { n: KindCounts }) {
+  const t = useT()
+  return (
+    <ul className="tabular-nums">
+      <li>{t("{n} 个事件（{sessions} 个会话）", { n: n.events, sessions: n.sessions })}</li>
+      <li>{t("{n} 条告警记录", { n: n.alerts })}</li>
+      <li>{t("{n} 处事件响应笔记", { n: n.notebook })}</li>
+      {n.files > 0 && <li>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: n.files })}</li>}
+    </ul>
+  )
+}
+
+/** Sidebar footer item: how much of one's own test traffic there is, and the popup that deletes it. */
 export function PurgeButton() {
   const t = useT()
-  const [status, setStatus] = useState<Status | null>(null)
+  const [status, setStatus] = useState<PurgeStatus | null>(null)
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [preview, setPreview] = useState<Preview | null>(null)
-  const [result, setResult] = useState<Result | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data: count, reload } = useApi<PurgeCount>("/api/purge/count", 60_000)
 
   useEffect(() => {
-    post<Status>({ action: "status" })
+    post<PurgeStatus>({ action: "status" })
       .then(setStatus)
-      .catch((e) => setStatus({ available: false, reason: (e as Error).message, trigger: false, loki: false }))
+      .catch((e) => setStatus({ available: false, reason: (e as Error).message, logPurge: "unset", loki: false }))
   }, [])
 
-  const runPreview = async () => {
-    setBusy(true)
-    setError(null)
-    setResult(null)
-    try {
-      setPreview(await post<Preview>({ action: "preview" }))
-    } catch (e) {
-      setPreview(null)
-      setError((e as Error).message)
-    } finally {
-      setBusy(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  useLiveEvents(() => {
+    timer.current ??= setTimeout(() => {
+      timer.current = undefined
+      void reload()
+    }, LIVE_DELAY_MS)
+  })
+
+  const disabled = !status?.available
+  return (
+    <>
+      <PurgeMenuItem count={count} disabled={disabled} reason={(disabled && status?.reason) || null} onOpen={() => setOpen(true)} />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("清除自己的测试数据")}</DialogTitle>
+            <DialogDescription>{t("从日志、告警历史和事件响应笔记中永久删除所选标识符的记录。")}</DialogDescription>
+          </DialogHeader>
+          {open && <PurgePanel onClose={() => setOpen(false)} onPurged={reload} />}
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+/** The entry in the sidebar. The number is not shown at 0; on the narrow sidebar it is a dot. */
+export function PurgeMenuItem({ count, disabled, reason, onOpen }: { count: PurgeCount | null; disabled: boolean; reason: string | null; onOpen: () => void }) {
+  const t = useT()
+  const label = t("清除自己的测试数据")
+  const total = disabled ? 0 : (count?.total ?? 0)
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          tooltip={total && count ? { hidden: false, children: <div><p className="font-medium">{label}</p><PurgeBreakdown n={count} /></div> } : reason ? t(reason) : label}
+          aria-label={total ? `${label} (${total})` : undefined}
+          disabled={disabled}
+          aria-disabled={disabled}
+          onClick={onOpen}
+        >
+          <EraserIcon />
+          <span className={total ? "pr-8" : undefined}>{label}</span>
+        </SidebarMenuButton>
+        {total > 0 && (
+          <>
+            <SidebarMenuBadge aria-hidden className="bg-primary/15">{total > 9999 ? "9999+" : total}</SidebarMenuBadge>
+            <span aria-hidden className="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-primary group-data-[collapsible=icon]:block" />
+          </>
+        )}
+        {reason && <p className="px-2 pb-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{t(reason)}</p>}
+      </SidebarMenuItem>
+    </SidebarMenu>
+  )
+}
+
+/** Shows what was found, and deletes what stays checked once it is confirmed. */
+function PurgePanel({ onClose, onPurged }: { onClose: () => void; onPurged: () => void }) {
+  const t = useT()
+  const [preview, setPreview] = useState<PurgePreview | null>(null)
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set())
+  const [result, setResult] = useState<PurgeResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let current = true
+    post<PurgePreview>({ action: "preview" }).then(
+      (p) => {
+        if (!current) return
+        setPreview(p)
+        setChosen(new Set(p.rows.keys()))
+      },
+      (e) => current && setError((e as Error).message),
+    )
+    return () => {
+      current = false
     }
-  }
+  }, [])
 
   const confirm = async () => {
     if (!preview) return
     setBusy(true)
     setError(null)
     try {
-      const r = await post<Result>({ action: "confirm", previewToken: preview.token })
-      setResult(r)
-      setPreview(null)
+      setResult(await post<PurgeResult>({ action: "confirm", previewToken: preview.token, selected: [...chosen] }))
       toast.success(t("已清除仪表盘数据"))
+      onPurged()
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -96,134 +150,129 @@ export function PurgeButton() {
     }
   }
 
-  const onOpenChange = (next: boolean) => {
-    setOpen(next)
-    if (next) {
-      setPreview(null)
-      setResult(null)
-      void runPreview()
-    }
-  }
-
-  const disabled = !status?.available
-  // Only "nothing to do" when the logs were actually scanned; otherwise the host may still find matches.
-  const nothing =
-    !!preview?.logs && preview.logs.current.total + preview.logs.rotated.total + preview.alerts.groups.total === 0
-
   return (
     <>
-      <SidebarMenu>
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            tooltip={disabled && status?.reason ? t(status.reason) : t("清除自己的测试数据")}
-            disabled={disabled}
-            aria-disabled={disabled}
-            onClick={() => onOpenChange(true)}
-          >
-            <EraserIcon />
-            <span>{t("清除自己的测试数据")}</span>
-          </SidebarMenuButton>
-          {disabled && status?.reason && (
-            <p className="px-2 pb-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">{t(status.reason)}</p>
-          )}
-        </SidebarMenuItem>
-      </SidebarMenu>
-
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t("清除自己的测试数据")}</DialogTitle>
-            <DialogDescription>
-              {t("删除与标识符文件匹配的全部事件。标识符只在服务器上读取，这里只显示数量。")}
-            </DialogDescription>
-          </DialogHeader>
-
-          {busy && !preview && !result && <p className="text-muted-foreground">{t("正在统计…")}</p>}
-          {error && <p className="text-destructive">{t(error)}</p>}
-
-          {preview && (
-            <div className="grid gap-3">
-              {preview.logsError ? (
-                <p className="text-destructive">{t(preview.logsError)}</p>
-              ) : null}
-              <table className="w-full text-sm">
-                <thead className="text-muted-foreground">
-                  <tr>
-                    <th className="text-left font-normal">{t("类别")}</th>
-                    <th className="text-right font-normal">{t("当前日志")}</th>
-                    <th className="text-right font-normal">{t("轮转日志")}</th>
-                    <th className="text-right font-normal">{t("告警历史记录")}</th>
-                  </tr>
-                </thead>
-                <tbody className="tabular-nums">
-                  {CATEGORIES.map((c) => (
-                    <tr key={c.key}>
-                      <td>{t(c.label)}</td>
-                      <td className="text-right">{preview.logs?.current.byCategory[c.key] ?? "–"}</td>
-                      <td className="text-right">{preview.logs?.rotated.byCategory[c.key] ?? "–"}</td>
-                      <td className="text-right">{preview.alerts.groups.byCategory[c.key]}</td>
-                    </tr>
-                  ))}
-                  <tr className="border-t font-medium">
-                    <td>{t("合计（去重）")}</td>
-                    <td className="text-right">{preview.logs?.current.total ?? "–"}</td>
-                    <td className="text-right">{preview.logs?.rotated.total ?? "–"}</td>
-                    <td className="text-right">{preview.alerts.groups.total}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-                {preview.logs && (
-                  <li>
-                    {t("已扫描 {files} 个日志文件，跳过 {skipped} 个（符号链接或不支持的压缩格式）。", {
-                      files: preview.logs.files,
-                      skipped: preview.logs.skipped,
-                    })}
-                  </li>
-                )}
-                <li>{t("告警历史：删除匹配的告警分组；分组全部匹配的告警记录整条删除（{entries} 条）。", { entries: preview.alerts.entries })}</li>
-                <li>
-                  {preview.trigger
-                    ? t("原始日志：确认后由宿主机停止 gideon、清除日志并重新启动。")
-                    : t("原始日志：未配置 GIDEON_PURGE_TRIGGER，请在宿主机上停止 gideon 后运行命令行工具。")}
-                </li>
-                {preview.loki && <li>{t("Loki 中的数据不会被清除，需要使用 Loki 的删除 API 并配置保留策略。")}</li>}
-              </ul>
-              {nothing && <p>{t("没有匹配的数据。")}</p>}
-            </div>
-          )}
-
-          {result && (
-            <div className="grid gap-2">
-              <p>
-                {t("已从告警历史删除 {groups} 个告警分组（{entries} 条记录），并刷新了缓存。", {
-                  groups: result.alerts.groups.total,
-                  entries: result.alerts.entries,
-                })}
-              </p>
-              {result.rawLogRequested ? (
-                <p>{t("已请求清除原始日志；由宿主机完成。")}</p>
-              ) : (
-                <>
-                  <p>{t("请在宿主机上停止 gideon 后运行命令行工具清除原始日志：")}</p>
-                  <code className="block rounded bg-muted p-2 text-xs break-all">{CLI}</code>
-                </>
-              )}
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              {t("关闭")}
-            </Button>
-            {!result && (
-              <Button variant="destructive" disabled={busy || !preview || !!nothing} onClick={confirm}>
-                {t("确认删除")}
-              </Button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {!preview && !error && <p className="text-muted-foreground">{t("正在统计…")}</p>}
+      {error && <p className="text-destructive">{t(error)}</p>}
+      {preview && !result && <PurgeSelection preview={preview} chosen={chosen} onChange={setChosen} />}
+      {result && <PurgeDone result={result} />}
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose}>
+          {t("关闭")}
+        </Button>
+        {!result && (
+          <Button variant="destructive" disabled={busy || !preview || preview.waiting || !chosen.size} onClick={confirm}>
+            {t("确认删除")}
+          </Button>
+        )}
+      </DialogFooter>
     </>
+  )
+}
+
+export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePreview; chosen: ReadonlySet<number>; onChange: (next: ReadonlySet<number>) => void }) {
+  const t = useT()
+  const { rows, groups, log } = preview
+  const sum = sumOf(groups, chosen)
+  const toggle = (i: number) => {
+    const next = new Set(chosen)
+    if (!next.delete(i)) next.add(i)
+    onChange(next)
+  }
+  return (
+    <div className="grid gap-3">
+      {log.error && <p className="text-destructive">{t(log.error)}</p>}
+      {preview.waiting && <p role="status">{t("上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。")}</p>}
+      {rows.length ? (
+        <>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={chosen.size === rows.length} onClick={() => onChange(new Set(rows.keys()))}>{t("全选")}</Button>
+            <Button size="sm" variant="outline" disabled={!chosen.size} onClick={() => onChange(new Set())}>{t("全不选")}</Button>
+          </div>
+          <div className="max-h-[45vh] overflow-auto rounded border">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-popover text-muted-foreground">
+                <tr className="[&>th]:px-2 [&>th]:py-1 [&>th]:font-normal">
+                  <th />
+                  <th className="text-left">{t("标识符")}</th>
+                  <th className="text-left">{t("类别")}</th>
+                  <th className="text-right">{t("事件")}</th>
+                  <th className="text-right">{t("告警历史记录")}</th>
+                  <th className="text-right">{t("事件响应笔记")}</th>
+                  <th className="text-right">{t("合计（去重）")}</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {rows.map((row, i) => {
+                  const n = sumOf(groups, new Set([i]))
+                  return (
+                    <tr key={i} className="border-t [&>td]:px-2 [&>td]:py-1">
+                      <td>
+                        <input type="checkbox" className="block size-4 accent-primary" checked={chosen.has(i)} onChange={() => toggle(i)} aria-label={t("选择 {name}", { name: row.value })} />
+                      </td>
+                      <td className="max-w-56 truncate font-mono text-xs">
+                        <Link
+                          href={row.type === "ips" ? threadHref(row.value) : `/events?${new URLSearchParams({ range: "all", q: linkForm(row.value) })}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline-offset-2 hover:underline"
+                        >
+                          {row.value}
+                        </Link>
+                      </td>
+                      <td>{t(TYPES[row.type])}</td>
+                      <td className="text-right">{log.error ? "–" : n.events}</td>
+                      <td className="text-right">{n.alerts}</td>
+                      <td className="text-right">{n.notebook}</td>
+                      <td className="text-right font-medium">{totalOf(n)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="text-sm" aria-live="polite">
+            <p className="font-medium">{t("将删除 {n} 条记录（已选 {chosen}/{all} 个标识符）", { n: totalOf(sum), chosen: chosen.size, all: rows.length })}</p>
+            <PurgeBreakdown n={sum} />
+          </div>
+        </>
+      ) : (
+        !log.error && <p>{t("没有匹配的数据。")}</p>
+      )}
+      <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+        {rows.length > 1 && <li>{t("匹配多个标识符的记录在每一行中都会计入，但在合计中只计一次；只要选中其中一个就会删除。")}</li>}
+        {preview.more > 0 && <li>{t("还有 {n} 个标识符未显示；清除这些后再次打开即可看到。", { n: preview.more })}</li>}
+        {preview.hostnames && <li>{t("列出的主机名会被遮盖，但不用于选择记录：攻击者也会发送它们。")}</li>}
+        {!log.error && <li>{t("已扫描 {files} 个日志文件，跳过 {skipped} 个（符号链接或不支持的压缩格式）。", { files: log.read, skipped: log.skipped })}</li>}
+        <li>{t("值或 IP 匹配的笔记条目会被移除；在其他文字中，标识符替换为 [purged]。")}</li>
+        <li>
+          {preview.logPurge === "requested"
+            ? t("原始日志：确认后由宿主机停止 gideon、清除日志并重新启动。")
+            : preview.logPurge === "manual"
+              ? t("原始日志：仪表盘未获准通知宿主机（GIDEON_PURGE_TRIGGER 和 GIDEON_PURGE_TRIGGER_ENABLED），请在宿主机上停止 gideon 后运行命令行工具。")
+              : t("原始日志：未配置 GIDEON_PURGE_FILE，因此无法清除；所选内容要通过它旁边的文件交给宿主机。")}
+        </li>
+        {preview.loki && <li>{t("Loki 中的数据不会被清除，需要使用 Loki 的删除 API 并配置保留策略。")}</li>}
+      </ul>
+    </div>
+  )
+}
+
+function PurgeDone({ result }: { result: PurgeResult }) {
+  const t = useT()
+  const { purged, log } = result
+  return (
+    <div className="grid gap-2">
+      <p>{t("已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。", { alerts: purged.alerts, notebook: purged.notebook })}</p>
+      {purged.files > 0 && <p>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: purged.files })}</p>}
+      {log === "requested" && <p>{t("已请求清除原始日志；由宿主机完成。")}</p>}
+      {log === "manual" && (
+        <>
+          <p>{t("请在一小时内在宿主机上停止 gideon 后运行命令行工具，只清除所选内容：")}</p>
+          <code className="block rounded bg-muted p-2 text-xs break-all">{CLI}</code>
+        </>
+      )}
+      {log === "unset" && <p>{t("原始日志：未配置 GIDEON_PURGE_FILE，因此无法清除；所选内容要通过它旁边的文件交给宿主机。")}</p>}
+    </div>
   )
 }

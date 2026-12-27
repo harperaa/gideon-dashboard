@@ -6,6 +6,10 @@
 # The CLI runs inside the dashboard container. That needs gideon's logs/ mounted
 # writable and GIDEON_PURGE_FILE set, which deploy/docker-compose.yml doesn't do by
 # default: see (4), (5) and (6) there. Or change ExecStart to run the CLI on the host.
+# Keep --confirmed: with it, only what was confirmed in the dashboard is purged
+# (purge-run.json next to GIDEON_PURGE_FILE, so both must see the same directory).
+# Without it, a trigger that comes late purges everything on the list. Once this unit
+# is installed, set GIDEON_PURGE_TRIGGER_ENABLED=true to let the dashboard start it.
 # It rewrites each log file through a temp file + fsync + rename and appends one
 # line to the purge audit log.
 [Unit]
@@ -14,5 +18,5 @@ Description=Purge own test data from gideon's log (requested from dashboard)
 [Service]
 Type=oneshot
 ExecStartPre=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml stop gideon
-ExecStart=/usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+ExecStart=/usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped
 ExecStopPost=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml start gideon

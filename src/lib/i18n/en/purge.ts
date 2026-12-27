@@ -1,31 +1,51 @@
 // "Purge own test data": sidebar dialog and /api/purge messages.
 const d: Record<string, string> = {
   "清除自己的测试数据": "Purge own test data",
-  "删除与标识符文件匹配的全部事件。标识符只在服务器上读取，这里只显示数量。":
-    "Deletes every event that matches the identifiers file. Identifiers are read on the server only; this dialog shows counts.",
+  "从日志、告警历史和事件响应笔记中永久删除所选标识符的记录。":
+    "Permanently deletes the records of the selected identifiers from the log, the alert history and the IR Notebook.",
   "正在统计…": "Counting…",
+  "无法统计": "Counting failed",
   "类别": "Category",
-  "当前日志": "Live log",
-  "轮转日志": "Rotated logs",
+  "标识符": "Identifier",
+  "全选": "Select all",
+  "全不选": "Select none",
+  "未删除任何内容：无法在 GIDEON_PURGE_FILE 所在目录读写 purge-run.json": "Nothing was deleted: purge-run.json can't be read or written in the directory of GIDEON_PURGE_FILE",
+  "未删除任何内容：上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。":
+    "Nothing was deleted: the last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
+  "上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。":
+    "The last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
+  "请至少选择一项": "Select at least one row of the preview",
   "告警历史记录": "Alert history",
+  "{n} 个事件（{sessions} 个会话）": "{n} event(s) in {sessions} session(s)",
+  "保留：{n} 个捕获的文件，仍在 gideon 的隔离区中": "Not deleted: {n} captured file(s), which stay in gideon's quarantine",
+  "{n} 条告警记录": "{n} alert record(s)",
+  "{n} 处事件响应笔记": "{n} IR Notebook record(s)",
+  "将删除 {n} 条记录（已选 {chosen}/{all} 个标识符）": "{n} record(s) will be deleted ({chosen} of {all} identifiers selected)",
+  "匹配多个标识符的记录在每一行中都会计入，但在合计中只计一次；只要选中其中一个就会删除。":
+    "A record that matches several identifiers counts in each of their rows but once in the total. It is deleted when any of them is selected.",
+  "还有 {n} 个标识符未显示；清除这些后再次打开即可看到。": "{n} more identifier(s) are not shown. Purge these, then open this again to see them.",
+  "列出的主机名会被遮盖，但不用于选择记录：攻击者也会发送它们。": "Listed host names are masked but don't select records: attackers send them too.",
+  "值或 IP 匹配的笔记条目会被移除；在其他文字中，标识符替换为 [purged]。":
+    "Notebook items whose value or IP matches are removed. In all other text, the identifier is replaced with [purged].",
+  "原始日志：未配置 GIDEON_PURGE_FILE，因此无法清除；所选内容要通过它旁边的文件交给宿主机。":
+    "Raw log: can't be purged because GIDEON_PURGE_FILE is not set. The selection is handed to the host in a file next to it.",
+  "已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。":
+    "Purged {alerts} alert record(s) and {notebook} IR Notebook record(s), and cleared the caches.",
+  "请在一小时内在宿主机上停止 gideon 后运行命令行工具，只清除所选内容：":
+    "To purge the selection from the raw log, stop gideon and run the CLI on the host within an hour:",
   "IP 地址": "IP addresses",
   "文本子串": "Text substrings",
   "合计（去重）": "Total (distinct)",
   "已扫描 {files} 个日志文件，跳过 {skipped} 个（符号链接或不支持的压缩格式）。":
     "Scanned {files} log file(s); skipped {skipped} (symlinks or unsupported compression).",
-  "告警历史：删除匹配的告警分组；分组全部匹配的告警记录整条删除（{entries} 条）。":
-    "Alert history: matching alert groups are deleted; records whose groups all match are deleted entirely ({entries}).",
   "原始日志：确认后由宿主机停止 gideon、清除日志并重新启动。":
     "Raw log: after you confirm, the host stops gideon, purges the log and starts gideon again.",
-  "原始日志：未配置 GIDEON_PURGE_TRIGGER，请在宿主机上停止 gideon 后运行命令行工具。":
-    "Raw log: GIDEON_PURGE_TRIGGER is not set. Stop gideon and run the CLI on the host.",
+  "原始日志：仪表盘未获准通知宿主机（GIDEON_PURGE_TRIGGER 和 GIDEON_PURGE_TRIGGER_ENABLED），请在宿主机上停止 gideon 后运行命令行工具。":
+    "Raw log: the dashboard is not set up to start the purge on the host (GIDEON_PURGE_TRIGGER and GIDEON_PURGE_TRIGGER_ENABLED). Stop gideon and run the CLI there.",
   "Loki 中的数据不会被清除，需要使用 Loki 的删除 API 并配置保留策略。":
     "Data already in Loki is not purged. That needs Loki's delete API and retention settings.",
   "没有匹配的数据。": "Nothing matches.",
-  "已从告警历史删除 {groups} 个告警分组（{entries} 条记录），并刷新了缓存。":
-    "Deleted {groups} alert group(s) ({entries} record(s)) from alert history and cleared the caches.",
   "已请求清除原始日志；由宿主机完成。": "Raw-log purge requested; the host completes it.",
-  "请在宿主机上停止 gideon 后运行命令行工具清除原始日志：": "To purge the raw log, stop gideon and run the CLI on the host:",
   "已清除仪表盘数据": "Dashboard data purged",
   "关闭": "Close",
   "确认删除": "Confirm delete",

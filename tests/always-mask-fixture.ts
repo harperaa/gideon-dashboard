@@ -47,8 +47,8 @@ type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) 
 const HEADERS = { origin: "http://localhost", "sec-fetch-site": "same-origin", "content-type": "application/json" }
 
 /** Writes the log and the lists to a new directory, and gives access to them through the routes. */
-export async function setup({ events = EVENTS, env = {} as Record<string, string> } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "always-mask-"))
+export async function setup({ events = EVENTS, env = {} as Record<string, string>, root = os.tmpdir() } = {}) {
+  const dir = fs.mkdtempSync(path.join(root, "always-mask-"))
   fs.mkdirSync(path.join(dir, "services"))
   fs.writeFileSync(path.join(dir, "services/web.yaml"), `apiVersion: v1\nprotocol: http\naddress: ":8080"\ndescription: Front of ${HOST}\n`)
   fs.writeFileSync(path.join(dir, "gideon.yaml"), `core:\n  logging:\n    logsPath: ${dir}/events.log\n`)
@@ -89,6 +89,8 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     "/api/config/services/activity": () => import("@/app/api/config/services/activity/route"),
     "/api/config/core": () => import("@/app/api/config/core/route"),
     "/api/config/masking": () => import("@/app/api/config/masking/route"),
+    "/api/purge": () => import("@/app/api/purge/route"),
+    "/api/purge/count": () => import("@/app/api/purge/count/route"),
     "/api/purge/identifiers": () => import("@/app/api/purge/identifiers/route"),
     "/api/exposure": () => import("@/app/api/exposure/route"),
     "/api/analyst/ask": () => import("@/app/api/analyst/ask/route"),
