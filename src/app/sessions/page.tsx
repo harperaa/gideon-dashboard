@@ -20,7 +20,9 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useApi } from "@/lib/fetcher"
 import { isMasked, shown } from "@/lib/mask"
+import { linkForm } from "@/lib/mask-ref"
 import { BASE_PROTOCOLS, PROTOCOL_KINDS, serviceKind } from "@/lib/protocols"
+import { useShown } from "@/lib/shown"
 import { ATTACK_STAGES, STAGE_LABELS } from "@/lib/threads/stages"
 import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threads/types"
 import type { ServiceFile } from "@/lib/types"
@@ -57,7 +59,7 @@ function SessionsView() {
   const href = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params.toString())
     for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v)
+      if (v) next.set(k, linkForm(v))
       else next.delete(k)
     }
     return `/sessions?${next}`
@@ -82,10 +84,11 @@ function SessionsView() {
     }
   }, [svc])
   // Links and bookmarks can have the description.
-  const service = services.find((s) => s.name === filter.service)?.value ?? filter.service ?? ""
+  const service = services.find((s) => linkForm(s.name) === filter.service)?.value ?? filter.service ?? ""
+  const serviceShown = useShown(service) ?? "…"
   // A value from a link is offered too, also when no service has it.
-  const options = (all: string, values: Option[], active?: string) =>
-    [{ value: "", label: t(all) }, ...(active && !values.some((v) => v.value === active) ? [{ value: active, label: active }] : []), ...values]
+  const options = (all: string, values: Option[], active?: string, label = active) =>
+    [{ value: "", label: t(all) }, ...(active && !values.some((v) => v.value === active) ? [{ value: active, label: label! }] : []), ...values]
 
   const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.drivers || filter.confidence || filter.tactics || filter.techniques)))
   const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
@@ -107,7 +110,7 @@ function SessionsView() {
           {!ip && <RangeTabs value={view} onChange={(v) => set({ view: v === "sessions" ? v : null, sort: null, dir: null })} options={VIEWS} />}
           <RangeTabs value={filter.range} onChange={(range) => set({ range, from: null, to: null })} options={RANGES} />
           <SimpleSelect value={filter.protocol ?? ""} onChange={(v) => set({ protocol: v })} options={options("全部协议", protocols, filter.protocol)} className="w-36" />
-          <SimpleSelect value={service} onChange={(v) => set({ service: v })} options={options("全部服务", services, service)} className="w-44" />
+          <SimpleSelect value={service} onChange={(v) => set({ service: v })} options={options("全部服务", services, service, serviceShown)} className="w-44" />
           {!ip && (
             <>
               <SimpleSelect

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse } from "@/lib/server/response"
 import { fail, guardWrite } from "@/lib/server/guard"
 import { testLlm } from "@/lib/server/llm"
 import { llmTestLimit } from "@/lib/server/llm-limits"

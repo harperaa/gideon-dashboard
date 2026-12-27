@@ -1,4 +1,4 @@
-import { connection, NextResponse } from "next/server"
+import { connection, NextResponse } from "@/lib/server/response"
 import { readBait } from "@/lib/server/bait"
 import { errorText, maskValue } from "@/lib/server/mask"
 

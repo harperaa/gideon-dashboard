@@ -1,4 +1,4 @@
-import { connection, NextRequest, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "@/lib/server/response"
 import { listServicesRedacted, writeService } from "@/lib/server/config"
 import { guardOrigin } from "@/lib/server/guard"
 import { errorText, maskValue } from "@/lib/server/mask"

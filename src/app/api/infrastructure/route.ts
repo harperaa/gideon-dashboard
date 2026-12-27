@@ -1,4 +1,4 @@
-import { connection, NextRequest, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "@/lib/server/response"
 import { MAX_SPEC_BYTES } from "@/lib/infra/spec"
 import { parseObject, readBounded } from "@/lib/server/analyst"
 import { fail, guardOrigin } from "@/lib/server/guard"

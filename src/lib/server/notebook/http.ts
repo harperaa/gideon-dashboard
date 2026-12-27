@@ -1,7 +1,7 @@
 // What the /api/notebook routes share.
-import { NextResponse } from "next/server"
 import { NOTEBOOK_ERRORS, type NotebookErrorCode } from "@/lib/notebook/types"
 import { st } from "@/lib/server/lang"
+import { NextResponse } from "@/lib/server/response"
 import { NotebookError } from "./store"
 
 export const NO_STORE = { "Cache-Control": "no-store" }

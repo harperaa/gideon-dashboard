@@ -1,4 +1,5 @@
 // The indicators of an investigation as a list to copy, defanged unless asked otherwise.
+import { refShape } from "@/lib/mask-ref"
 import type { Item } from "./types"
 
 export interface Indicators {
@@ -29,6 +30,7 @@ export function defangText(text: string): string {
 
 /** An item's value, defanged by what it is. */
 export function defangValue(type: Item["type"], value: string): string {
+  if (refShape(value)) return value // a mask leads nowhere
   if (type === "ip") return value.includes(":") ? value.replace(/:/g, "[:]").replace(/\./g, "[.]") : value.replace(/\./g, "[.]")
   if (type === "domain") return value.replace(/\./g, "[.]")
   if (type === "url") return /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? defangUrl(value) : value.replace(/\./g, "[.]")

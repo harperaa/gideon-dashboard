@@ -3,12 +3,15 @@
 // The global search: one query, kept in the URL as `q`, that filters every view.
 // Pages read it with useSearchQuery() and pass it to their API calls (withSearch);
 // SearchSync carries it across navigation, SearchBar / SearchChip edit and clear it.
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { SearchIcon, XIcon } from "lucide-react"
+import { toast } from "sonner"
 import { useT } from "@/components/i18n"
 import { Input } from "@/components/ui/input"
+import { linkForm } from "@/lib/mask-ref"
 import { MAX_QUERY, normalizeQuery } from "@/lib/search"
+import { maskedText, useShown } from "@/lib/shown"
 
 const listeners = new Set<() => void>()
 // Read the URL once on load so the first data requests already carry the query.
@@ -44,8 +47,32 @@ export function withSearch(url: string, q: string): string {
 
 type Router = ReturnType<typeof useRouter>
 
+/** Counts what was applied, so that a late answer about an older text changes nothing. */
+let applied = 0
+
+function clearQuery(router: Router) {
+  applied++
+  writeQuery(router, "")
+}
+
+/**
+ * Searches for what was typed. The server sees it first: a value that is always masked must
+ * not get into the URL. Resolves to the text to show, or null when another one came after it.
+ */
+async function applyQuery(router: Router, text: string): Promise<string | null> {
+  if (!text) {
+    clearQuery(router)
+    return ""
+  }
+  const id = ++applied
+  const safe = await maskedText(text)
+  if (id !== applied) return null
+  writeQuery(router, normalizeQuery(linkForm(safe)))
+  return safe
+}
+
 /** Sets (or with "" clears) the query and writes it to the current URL. */
-function applyQuery(router: Router, q: string) {
+function writeQuery(router: Router, q: string) {
   setCurrent(q) // before the URL changes, so SearchSync doesn't put the old one back
   const sp = new URLSearchParams(window.location.search)
   if (q) sp.set("q", q)
@@ -81,6 +108,7 @@ export function SearchSync() {
     const fromHistory = Date.now() - historyNavAt < HISTORY_NAV_WINDOW
     historyNavAt = 0
     if (hasQ || fromHistory) {
+      if ((hasQ ? urlQ : "") !== current) applied++
       setCurrent(hasQ ? urlQ : "")
       return
     }
@@ -98,19 +126,31 @@ export function SearchBar() {
   const t = useT()
   const router = useRouter()
   const q = useSearchQuery()
-  const [text, setText] = useState(q)
+  const shown = useShown(q)
+  const [text, setText] = useState(shown ?? "")
   // Follow changes made elsewhere (chip cleared, link followed, back/forward).
-  const [seen, setSeen] = useState(q)
-  if (q !== seen) {
-    setSeen(q)
-    setText(q)
+  const [seen, setSeen] = useState(shown)
+  if (shown !== seen) {
+    setSeen(shown)
+    setText(shown ?? "")
   }
+  const apply = useCallback(
+    async (typed: string) => {
+      try {
+        const safe = await applyQuery(router, normalizeQuery(typed))
+        // The same search can be typed again in full, and then nothing else changes the field.
+        if (safe !== null && safe !== normalizeQuery(typed)) setText((now) => (now === typed ? safe : now))
+      } catch (e) {
+        toast.error(t("搜索失败"), { description: (e as Error).message })
+      }
+    },
+    [router, t],
+  )
   useEffect(() => {
-    const next = normalizeQuery(text)
-    if (next === q) return
-    const timer = setTimeout(() => applyQuery(router, next), 300)
+    if (shown === null || normalizeQuery(linkForm(text)) === q) return
+    const timer = setTimeout(() => void apply(text), 300)
     return () => clearTimeout(timer)
-  }, [text, q, router])
+  }, [text, q, shown, apply])
 
   return (
     <div role="search" className="relative w-36 sm:w-56 lg:w-72">
@@ -121,10 +161,10 @@ export function SearchBar() {
         maxLength={MAX_QUERY}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter") applyQuery(router, normalizeQuery(text)) // no need to wait for the pause
+          if (e.key === "Enter") void apply(text) // no need to wait for the pause
           if (e.key === "Escape") {
             setText("")
-            applyQuery(router, "")
+            clearQuery(router)
           }
         }}
         placeholder={t("搜索 IP、主机名、UA、用户名…")}
@@ -134,7 +174,7 @@ export function SearchBar() {
       {text && (
         <button
           type="button"
-          onClick={() => (setText(""), applyQuery(router, ""))}
+          onClick={() => (setText(""), clearQuery(router))}
           className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
           aria-label={t("清除搜索")}
         >
@@ -150,16 +190,17 @@ export function SearchChip() {
   const t = useT()
   const router = useRouter()
   const q = useSearchQuery()
+  const shown = useShown(q) ?? "…"
   if (!q) return null
   return (
     <div className="flex items-center gap-2 border-t bg-muted/30 px-4 py-1.5 text-xs">
       <span className="shrink-0 text-muted-foreground">{t("所有视图仅显示匹配搜索的数据")}</span>
       <span className="inline-flex h-6 min-w-0 items-center gap-1 rounded-full border bg-background pr-0.5 pl-2.5">
         <SearchIcon className="size-3 shrink-0 text-muted-foreground" />
-        <span className="truncate font-mono" title={q}>
-          {q}
+        <span className="truncate font-mono" title={shown}>
+          {shown}
         </span>
-        <button type="button" onClick={() => applyQuery(router, "")} className="rounded-full p-0.5 hover:bg-muted" aria-label={t("清除搜索")}>
+        <button type="button" onClick={() => clearQuery(router)} className="rounded-full p-0.5 hover:bg-muted" aria-label={t("清除搜索")}>
           <XIcon className="size-3" />
         </button>
       </span>

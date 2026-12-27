@@ -768,6 +768,8 @@ describe("session replay turn badge", () => {
 describe("global search", () => {
   it("shows the query in the header bar and the chip as text only", async () => {
     const { SearchBar, SearchChip } = await import("@/components/search")
+    // The server answers with what was typed, as nothing in it is always masked.
+    vi.stubGlobal("fetch", async (_: string, init: RequestInit) => Response.json(JSON.parse(String(init.body))))
     const query = PAYLOADS.join(" ")
     const { container } = render(
       <div>
@@ -781,8 +783,8 @@ describe("global search", () => {
       fireEvent.keyDown(box, { key: "Enter" }) // applies at once (no 300 ms pause)
     })
     expect((box as HTMLInputElement).value).toBe(query)
-    const chip = [...container.querySelectorAll("[title]")].find((e) => e.getAttribute("title") === query)
-    expect(chip?.textContent).toBe(query)
+    const chip = () => [...container.querySelectorAll("[title]")].find((e) => e.getAttribute("title") === query)
+    await vi.waitFor(() => expect(chip()?.textContent).toBe(query))
     expectEscapedText(container)
     // Clearing from the chip empties the bar too.
     await act(async () => {
@@ -790,5 +792,6 @@ describe("global search", () => {
     })
     expect((box as HTMLInputElement).value).toBe("")
     expect(container.textContent).not.toContain(SCRIPT)
+    vi.unstubAllGlobals()
   })
 })

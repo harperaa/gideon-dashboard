@@ -1,4 +1,5 @@
 import { MAX_CANARY_BODY, parseMint } from "@/lib/canary"
+import { resolveTree } from "@/lib/server/always-mask"
 import { parseObject, readBounded } from "@/lib/server/analyst"
 import { canaryFailure, canaryJson, guardCanary, listCanaries, mintCanary } from "@/lib/server/canary"
 
@@ -17,7 +18,7 @@ export async function POST(req: Request) {
   if (Number(req.headers.get("content-length")) > MAX_CANARY_BODY) return canaryFailure("too_large")
   const text = await readBounded(req.body, MAX_CANARY_BODY).catch(() => "")
   if (text === null) return canaryFailure("too_large")
-  const mint = parseMint(parseObject(text))
+  const mint = parseMint(resolveTree(parseObject(text)))
   if (!mint) return canaryFailure("invalid")
   const r = await mintCanary(mint)
   return r.ok ? canaryJson(r.data, 201) : canaryFailure(r.code, r.retryAfterMs)

@@ -1,4 +1,7 @@
 // The notebook file: DASHBOARD_DATA_DIR/ir-notebook.json, mode 0600, read and written only here.
+// It holds the real values, so it needs no other file to be read and a purge can match them.
+// What is always masked is masked in the answers (../response). References that got into the
+// file are resolved when it is read.
 import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -6,6 +9,7 @@ import {
   canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
+import { resolveText, resolveTree } from "../always-mask"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
 const DAMAGED = /^ir-notebook\.damaged-[\w-]+\.json$/
@@ -78,7 +82,7 @@ async function load(): Promise<Notebook> {
   }
   let v: unknown
   try {
-    v = JSON.parse(text)
+    v = resolveTree(JSON.parse(text))
   } catch {}
   if (isObj(v) && typeof v.version === "number" && v.version > 1) throw new Error(`${NOTEBOOK_FILE} was written by a newer dashboard`)
   if (isObj(v) && Array.isArray(v.investigations) && Array.isArray(v.bookmarks)) {
@@ -97,7 +101,7 @@ export async function damagedFiles(): Promise<string[]> {
   return names.filter((n) => DAMAGED.test(n)).sort()
 }
 /** `name` is one that damagedFiles returned. */
-export const readDamaged = (name: string) => fs.readFile(inDir(name), "utf8")
+export const readDamaged = async (name: string) => resolveText(await fs.readFile(inDir(name), "utf8"))
 export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
 
 // ---- Writing ----

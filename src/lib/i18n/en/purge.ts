@@ -42,7 +42,20 @@ const d: Record<string, string> = {
   "收起标识符": "Hide identifiers",
   "标识符已保存": "Identifiers saved",
   "无需重启；下次预览时生效": "No restart needed; used from the next preview",
+  // core config page: values that are masked everywhere
+  "始终遮盖的值": "Always masked values",
+  "这些值在所有页面、回答、导出和通知中都会被遮盖，无法在那里显示。每行一个；立即生效，无需重启。":
+    "Masked on every page and in answers, exports and notifications, with no way to show them there. One per line; takes effect at once, no restart needed.",
+  "主机名或域名，包括其下的所有名称": "Host names or domains, with every name below them",
+  "不区分大小写，匹配完整的词": "Whole words, in upper or lower case",
+  "已在所有视图中生效": "Now in effect in every view",
+  "搜索失败": "Search failed",
+  "共享地址 100.64.0.0/10": "shared addresses 100.64.0.0/10",
+  "{n} 个清除标识符": "{n} purge identifier(s)",
+  "{n} 个来自环境变量": "{n} from the environment",
+  "同样遮盖：{list}": "Also masked: {list}",
   // server messages
+  "无效的主机名": "Invalid host name",
   "未配置 GIDEON_PURGE_FILE": "GIDEON_PURGE_FILE is not set",
   "无法读取标识符文件": "The identifiers file cannot be read",
   "标识符文件过大": "The identifiers file is too large",

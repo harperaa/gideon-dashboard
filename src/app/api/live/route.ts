@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server"
 import type { LiveEvent, LiveStatus } from "@/lib/live"
 import { normalizeQuery, searchMatcher } from "@/lib/search"
+import { maskOut, queryOf } from "@/lib/server/always-mask"
 import { liveConfig, liveUpstream } from "@/lib/server/live"
 import { searchGeoIps } from "@/lib/server/query"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 
 /**
  * Live events for the browser, as text/event-stream (behind the dashboard's Basic auth).
@@ -30,7 +31,8 @@ const HEADERS = {
   "X-Accel-Buffering": "no",
 }
 
-const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+/** Masked like every answer (lib/server/response), which a stream does not go through. */
+const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(maskOut(data))}\n\n`
 
 export async function GET(req: NextRequest) {
   // EventSource and fetch send "empty"; anything else (an <img>, <script>, <iframe>
@@ -55,7 +57,7 @@ export async function GET(req: NextRequest) {
   }
   let matches: ((e: LiveEvent["event"]) => boolean) | null
   try {
-    const q = normalizeQuery(req.nextUrl.searchParams.get("q"))
+    const q = normalizeQuery(queryOf(req).get("q"))
     matches = q ? searchMatcher(q, await searchGeoIps(q)) : null
   } catch (err) {
     release()

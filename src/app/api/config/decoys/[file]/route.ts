@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { DECOYS } from "@/lib/decoys"
 import { st } from "@/lib/server/lang"
 

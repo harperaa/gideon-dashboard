@@ -454,7 +454,11 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - Shown in full, because they reveal nothing: ports, loopback and unspecified addresses (127.0.0.0/8, ::1, 0.0.0.0, ::), the documentation ranges 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24 and 2001:db8::/32, `localhost`, and names reserved for examples such as `example.com`. File names of services and specs are shown as well.
   - The eye button shows the real value of one field until you leave it. An untouched field keeps its value when you save; typing replaces it.
   - After a restart of the dashboard, reload an open form before you save it.
-  - Not masked: Events, Sessions, Artifacts, the alert history and the canaries. Your own test traffic shows up there; see [Purging your own test data](#purging-your-own-test-data).
+  - Other pages show what attackers did in full, except for the values that are always masked.
+- **Always masked**: IP addresses and ranges, host names and usernames that are yours are masked in every view, with the same masks and no eye button: Overview, Events, Sessions and replays, the live feed, Artifacts, ATT&CK, the IR notebook, Canaries, alerts and their notifications, answers of the analyst, exports, links and page addresses.
+  - **The list** is put together from the **Always masked values** card on the Core config page (saved to `owner-identifiers.json` in `DASHBOARD_DATA_DIR`, mode `0600`), `DASHBOARD_OWNER_IDENTIFIERS`, and the identifiers in `GIDEON_PURGE_FILE`. The shared address space 100.64.0.0/10, which private networks between machines use, is on it unless you set `DASHBOARD_OWNER_DEFAULTS=false`. An address on the list is masked even if it is a private or documentation one. A host name covers the names below it. A change takes effect at once.
+  - **How it works**: the server replaces the values in everything it sends, in one place, so new views are covered too. With each mask goes an encrypted reference that only the server can read; in links it looks like `m:Zk3…`. Filters, links and bookmarks therefore still work, and you can still search for the real value: the search box sends it to the server and puts the reference in the address. The key is `mask.key` in `DASHBOARD_DATA_DIR`; without that file, old links and bookmarks with a masked value stop working, and nothing else is lost.
+  - **Not covered**: the country and network of a listed public address, a value you type into the browser's address bar until the page loads, and files on the server, such as gideon's log, the alert history and the notebook, which hold the real values. Masking deletes nothing; for that, see [Purging your own test data](#purging-your-own-test-data).
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
 </details>
@@ -709,6 +713,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_ENV_FILE` | gideon's `.env`; when set, LLM API keys are written there: `OPEN_AI_SECRET_KEY` for the default profile, `LLM_PROFILE_<ID>_API_KEY` for the others | — |
 | `GIDEON_BAIT_TEMPLATES_DIRECTORY` | Directory of your own bait templates (`<name>.tmpl`), as the dashboard sees it; only the names are read | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
+| `DASHBOARD_OWNER_IDENTIFIERS` | Your own IPs, CIDR ranges, host names and usernames, separated by commas; masked in every view (see "Always masked") | — |
+| `DASHBOARD_OWNER_DEFAULTS` | `false` stops masking the shared address space 100.64.0.0/10 | `true` |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
 | `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log | — |
 | `GIDEON_PURGE_AUDIT` | Purge audit log (time, source, counts) | `<DASHBOARD_DATA_DIR>/purge-audit.log` |

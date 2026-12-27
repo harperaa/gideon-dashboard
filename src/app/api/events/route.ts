@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server"
 import { parseEventSort } from "@/lib/event-sort"
 import { parseFilter } from "@/lib/filters"
+import { queryOf } from "@/lib/server/always-mask"
 import { enrichmentByIp } from "@/lib/server/context"
 import { findEvents } from "@/lib/server/query"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { withServiceName } from "@/lib/server/service-param"
 import { RANGES, type RangeKey } from "@/lib/server/stats"
 import { isSessionEvent, sessionStats, type SessionStat } from "@/lib/server/turns"
@@ -18,7 +19,7 @@ import { eventBytes } from "@/lib/turns"
  * extra lookups (four queries with Loki), so pollers such as the live feed leave it off.
  */
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams
+  const sp = queryOf(req)
   const r = sp.get("range") ?? "7d"
   const range = (Object.hasOwn(RANGES, r) ? r : "all") as RangeKey | "all"
   const cursor = sp.get("cursor") || undefined

@@ -1,4 +1,4 @@
-import { connection, NextResponse } from "next/server"
+import { connection, NextResponse } from "@/lib/server/response"
 import { fail, guardWrite } from "@/lib/server/guard"
 import { saveLlm } from "@/lib/server/llm"
 import { llmWriteLimit } from "@/lib/server/llm-limits"

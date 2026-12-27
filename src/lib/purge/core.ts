@@ -45,6 +45,7 @@ export type PurgeErrorCode =
   | "control_char"
   | "bad_ip"
   | "bad_cidr"
+  | "bad_hostname"
   | "too_broad"
   | "too_short"
   | "no_identifiers"

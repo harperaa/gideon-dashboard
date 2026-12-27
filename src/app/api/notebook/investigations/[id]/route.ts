@@ -1,7 +1,7 @@
-import { NextResponse } from "next/server"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
 import { investigationOf } from "@/lib/server/notebook/ops"
 import { readNotebook } from "@/lib/server/notebook/store"
+import { NextResponse } from "@/lib/server/response"
 
 /** One investigation with its items, comments and entries. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {

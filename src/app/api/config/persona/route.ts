@@ -1,4 +1,4 @@
-import { connection, NextRequest, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "@/lib/server/response"
 import type { PersonaState } from "@/lib/personas/types"
 import { guardOrigin } from "@/lib/server/guard"
 import { errorText, maskValue, unmaskTree } from "@/lib/server/mask"

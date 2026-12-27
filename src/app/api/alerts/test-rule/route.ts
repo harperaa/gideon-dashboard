@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import type { AlertRule } from "@/lib/alerts/types"
 import { evaluateRule, sampleEvents } from "@/lib/server/alerts/evaluate"
 import { hideUsed } from "@/lib/server/alerts/view"

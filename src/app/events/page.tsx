@@ -35,6 +35,7 @@ import { useSearchQuery } from "@/components/search"
 import { FIELD_FILTER_KEYS, FIELD_FILTERS, GEO_FILTERS, type FieldFilterKey, type GeoFilterKey } from "@/lib/filters"
 import { relTime } from "@/lib/format"
 import { BASE_PROTOCOLS, kindOf, PROTOCOL_KINDS, protocolColor, serviceKind } from "@/lib/protocols"
+import { useShown } from "@/lib/shown"
 import type { GideonEvent, ServiceFile } from "@/lib/types"
 
 interface EventsResponse {
@@ -111,6 +112,11 @@ function filtersFrom(params: URLSearchParams): Filters {
     chips,
     sort: parseEventSort(params),
   }
+}
+
+function ChipValue({ value }: { value: string }) {
+  const text = useShown(value) ?? "…"
+  return <span className="truncate font-mono" title={text}>{text}</span>
 }
 
 /** The query string this page last wrote to the URL itself (vs. a link from elsewhere). */
@@ -232,7 +238,6 @@ function EventsView() {
   if (data && data.total >= 0 && (data.sortWindow ?? null) !== sortWindow) setSortWindow(data.sortWindow ?? null)
   const pickSlice = (from: number, to: number) => update({ range: "all", chips: { ...chips, from: String(from), to: String(to) } })
 
-  const chipValue = (k: ChipKey, v: string) => (k === "from" || k === "to" ? dt.format(new Date(Number(v))) : v)
   const activeChips = Object.entries(chips).filter(([, v]) => v) as [ChipKey, string][]
   const filtered = activeChips.length > 0 || protocol !== "all" || status !== "all"
 
@@ -260,7 +265,7 @@ function EventsView() {
             {activeChips.map(([k, v]) => (
               <span key={k} className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-muted/40 pr-1 pl-2.5 text-xs">
                 <span className="text-muted-foreground">{t(chipLabel(k))}</span>
-                <span className="truncate font-mono" title={v}>{chipValue(k, v)}</span>
+                {k === "from" || k === "to" ? <span className="truncate font-mono">{dt.format(new Date(Number(v)))}</span> : <ChipValue value={v} />}
                 <button type="button" onClick={() => removeChip(k)} className="rounded-full p-0.5 hover:bg-muted" aria-label={t("移除筛选")}>
                   <XIcon className="size-3" />
                 </button>

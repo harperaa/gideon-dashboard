@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse } from "@/lib/server/response"
 import { isSha256, REANALYZE_ERRORS } from "@/lib/analyst"
 import { clientLimiter, clientOf } from "@/lib/server/analyst"
 import { st } from "@/lib/server/lang"

@@ -1,7 +1,7 @@
 // What the /api/threads routes share.
-import { NextResponse } from "next/server"
 import { parseThreadFilter, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
 import { LOKI_URL } from "./loki"
+import { NextResponse } from "./response"
 import { withServiceName } from "./service-param"
 
 export const pageParams = (sp: URLSearchParams) => ({

@@ -1,12 +1,13 @@
-import { NextResponse } from "next/server"
 import { byteLength, isSha256, MAX_QUESTION_BYTES, MAX_SESSION_ID_BYTES, type AskErrorCode, type AskRequest } from "@/lib/analyst"
+import { resolveTree } from "@/lib/server/always-mask"
 import { analystConfig, askAnalyst } from "@/lib/server/analyst"
 import { admitAsk, askFailure, NO_STORE } from "@/lib/server/ask-gate"
+import { NextResponse } from "@/lib/server/response"
 
 function parseAsk(text: string): AskRequest | AskErrorCode {
   let v: unknown
   try {
-    v = JSON.parse(text)
+    v = resolveTree(JSON.parse(text))
   } catch {
     return "invalid"
   }

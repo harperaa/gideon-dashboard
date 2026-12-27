@@ -1,4 +1,4 @@
-import { connection, NextResponse } from "next/server"
+import { connection, NextResponse } from "@/lib/server/response"
 import { buildExposure, cleanLabel, EXPOSURE_ENV, type ExposureResponse, type Listener } from "@/lib/exposure"
 import { listServicesRedacted, readCoreRedacted } from "@/lib/server/config"
 import { envKeysDefined } from "@/lib/server/env-file"

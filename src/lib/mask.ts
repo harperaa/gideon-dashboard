@@ -17,3 +17,14 @@ export const canReveal = (v: string) => /‹0[0-9a-z]{9}›/.test(v) && !v.inclu
 
 /** The text for people: the masks without their IDs. */
 export const shown = (text: string) => text.replace(ID, "")
+
+// ---- What a mask keeps of a value ----
+
+export const v4Mask = (ip: string) => `***.***.***.${ip.split(".").at(-1)}`
+export const v6Mask = (ip: string) => `****:…:${ip.replace(/%.*$/, "").split(/[:.]/).at(-1) || "0"}`
+
+/** For a path or username: at most the last 4 characters. */
+export function tail(text: string): string {
+  const chars = [...text]
+  return `…${chars.slice(chars.length - Math.min(4, Math.floor(chars.length / 2))).join("")}`
+}

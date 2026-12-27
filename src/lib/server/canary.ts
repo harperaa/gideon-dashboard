@@ -2,7 +2,6 @@
 // analyst, the bearer token goes in the Authorization header to the configured host and
 // nowhere else. A new canary's value passes through once, from gideon's answer to the
 // browser: it is never logged, cached or kept.
-import { NextResponse } from "next/server"
 import {
   CANARY_ERRORS,
   isCanaryId,
@@ -21,6 +20,7 @@ import { clientLimiter, parseObject, readBounded } from "./analyst"
 import { endpointConfig, parseRetryAfter, type EndpointResult } from "./endpoint"
 import { guardOrigin } from "./guard"
 import { st } from "./lang"
+import { NextResponse } from "./response"
 
 /**
  * GIDEON_CANARY_URL (base URL, or the full `…/canaries` URL) and GIDEON_CANARY_TOKEN.

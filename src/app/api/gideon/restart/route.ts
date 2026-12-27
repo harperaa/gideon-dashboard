@@ -1,5 +1,5 @@
 import fs from "node:fs/promises"
-import { connection, NextResponse } from "next/server"
+import { connection, NextResponse } from "@/lib/server/response"
 import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 import { gideonEnv } from "@/lib/server/paths"
