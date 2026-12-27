@@ -22,6 +22,7 @@ import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCredential } from "@/lib/event-facts"
+import { isMcpOnWeb } from "@/lib/protocols"
 import type { GideonEvent } from "@/lib/types"
 
 /** In order. "verdict" is what the analyst said, not a step of the attacker's. */
@@ -71,7 +72,8 @@ const MAX_SEGMENTS = 64
 // ---- Reading events ----
 
 const text = (v: unknown) => (typeof v === "string" ? v.slice(0, MAX_TEXT) : "")
-export const baseProtocol = (e: Pick<GideonEvent, "Protocol">) => (typeof e.Protocol === "string" ? e.Protocol.toUpperCase() : "")
+/** The protocol of the decoy: HTTP also for an MCP message that a web decoy got. */
+export const baseProtocol = (e: Pick<GideonEvent, "Protocol" | "HTTPMethod" | "RequestURI">) => (typeof e.Protocol !== "string" ? "" : isMcpOnWeb(e) ? "HTTP" : e.Protocol.toUpperCase())
 const isShell = (e: GideonEvent) => {
   const p = baseProtocol(e)
   return p === "SSH" || p === "TELNET"
@@ -154,8 +156,8 @@ const isTcp = (e: GideonEvent) => baseProtocol(e) === "TCP" && !!e.Command
 const NOT_TEXT = /[\u0000-\u0008\u000e-\u001f\ufffd]|^(GET|HEAD|OPTIONS) \S* HTTP\//
 const TCP_QUESTION = /^\s*(info|help|\?|status|version|users|stats|ping|show|describe|select\s+@@|select\s+version)\b|^\s*(\?|select\s+@@)/i
 
-/** gideon logs "New MCP tool invocation". */
-const isMcpCall = (e: GideonEvent) => baseProtocol(e) === "MCP" && /tool (call|invocation)/i.test(text(e.Msg))
+/** gideon logs "New MCP tool invocation", on a web decoy as well. */
+const isMcpCall = (e: GideonEvent) => (baseProtocol(e) === "MCP" || isMcpOnWeb(e)) && /tool (call|invocation)/i.test(text(e.Msg))
 
 /** A file read from a decoy, as opposed to a command that names one. */
 export const isDownload = (e: GideonEvent) => !isAnnotation(e) && (ftpVerb(e) === "RETR" || e.Handler === "sensitive-download" || baitTemplateOf(e) !== "")

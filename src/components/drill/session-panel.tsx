@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, PuzzleIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, PlugIcon, PuzzleIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { DriverBadge, ESTIMATE, SkillBadge } from "@/components/automation-report"
@@ -10,6 +10,7 @@ import { GateProof } from "@/components/gate-event"
 import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { gateOf, gateSummary, withGates } from "@/lib/gate"
+import { mcpOf, mcpSummary } from "@/lib/mcp"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -25,7 +26,7 @@ import { useSearchQuery, withSearch } from "@/components/search"
 import { analysisOf } from "@/lib/analysis"
 import { threadHref } from "@/lib/threads/types"
 import type { SessionDetail } from "@/lib/types"
-import { LLM_SUFFIX } from "@/lib/protocols"
+import { isMcpOnWeb, LLM_SUFFIX } from "@/lib/protocols"
 import { AskAnalyst } from "./ask-analyst"
 import { AddedContext } from "./context"
 import { useDrill } from "./drill"
@@ -64,7 +65,7 @@ export function SessionPanel({ id }: { id: string }) {
 
   const start = Date.parse(data.start)
   const seen = { time: data.start, ip: data.ip, protocol: data.protocol, service: data.service }
-  const commands = data.events.filter((e) => e.Command).length
+  const commands = data.events.filter((e) => e.Command && !isMcpOnWeb(e)).length
   // The events of an inferred session have no common ID to filter by: its IP, service and time instead.
   const events = eventsHref(data.inferred ? { ip: data.ip, service: data.service, from: start, to: Date.parse(data.end) + 1000, range: "all" } : { session: data.id, range: "all" })
   return (
@@ -126,7 +127,10 @@ export function SessionPanel({ id }: { id: string }) {
           {withGates(data.events, data.gates ?? []).map((e, i) => {
             const artifact = artifactOf(e)
             const gate = gateOf(e)
-            const Icon = gate ? PuzzleIcon : artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
+            const mcp = mcpOf(e)
+            // The name of a message is no input; with a reply of the decoy it stands above that.
+            const command = mcp && !e.CommandOutput ? "" : e.Command
+            const Icon = gate ? PuzzleIcon : mcp ? PlugIcon : artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
             return (
               <li key={`${e.DateTime}-${i}`} className="relative">
                 <span className="absolute top-0.5 -left-[27px] flex size-5 items-center justify-center rounded-full border bg-background">
@@ -136,19 +140,20 @@ export function SessionPanel({ id }: { id: string }) {
                   {/* Room for the star and "+", which can't be inside the button. */}
                   <div className="flex min-h-5 items-center gap-2 pr-14 text-[11px] text-muted-foreground tabular-nums">
                     <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
-                    <span>{gate ? t("推理关卡") : e.Msg}</span>
+                    <span>{gate ? t("推理关卡") : mcp ? t("MCP 客户端") : e.Msg}</span>
                   </div>
+                  {mcp && <div className="mt-1 text-xs break-words"><Printable text={mcpSummary(mcp, t)} /></div>}
                   {gate && <div className="mt-1 text-xs break-words"><Printable text={gateSummary(gate, t)} /></div>}
                   {!gate && e.RequestURI && (
                     <div className="mt-1 font-mono text-xs break-all">
                       {e.HTTPMethod} <Printable text={e.RequestURI} />
                     </div>
                   )}
-                  {e.Command ? (
+                  {command ? (
                     <div className="mt-1 overflow-hidden rounded-md bg-zinc-950 font-mono text-xs text-zinc-100 ring-1 ring-foreground/10 hover:ring-chart-1/60">
                       <div className="px-3 py-1.5 break-all whitespace-pre-wrap">
-                        <span className="text-emerald-400 select-none">$ </span>
-                        <Printable text={e.Command} escapedClassName="text-zinc-500" />
+                        {!mcp && !isMcpOnWeb(e) && <span className="text-emerald-400 select-none">$ </span>}
+                        <Printable text={command} escapedClassName="text-zinc-500" />
                       </div>
                       {e.CommandOutput && (
                         <div className="border-t border-white/10 px-3 py-1.5 break-all whitespace-pre-wrap text-zinc-400">

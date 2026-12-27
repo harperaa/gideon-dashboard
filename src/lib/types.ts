@@ -195,6 +195,10 @@ export interface GideonEvent {
   Canary?: unknown
   /** A step of the reasoning gate. Unchecked JSON: read it with gateOf (lib/gate). */
   Gate?: unknown
+  /** What an MCP client said about itself. Unchecked JSON: read it with mcpOf (lib/mcp). */
+  MCP?: unknown
+  /** How a decoy with a language model came to its reply. Unchecked: read it with replySourceOf (lib/reply-source). */
+  ReplySource?: unknown
   /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
   Detonation?: unknown
   /** Rules that matched the sandbox run, and the highest severity of them. Unchecked: read both with alertsOf (lib/analysis). */

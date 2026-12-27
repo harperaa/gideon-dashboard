@@ -271,7 +271,7 @@ describe("pages", () => {
     for (const text of ["Reasoning gate", "GET /llms.txt", "$ cat README.md", "aws backup"]) await waitFor(() => expect(body()).toContain(text), SLOW)
     await expectWell()
   })
-  it.each([["unknown fields", odd[1], ["NewText", "NewObject", "from ***.***.***.10", SCRIPT]], ["unknown codes", odd[3], ["__proto__", "Canary"]], ["a gate", gates[2], ["Reasoning gate", "Step__proto__", `Kind of puzzle${SCRIPT}`]], ["a gate that can't be read", gates[3], ["Reasoning gate"]], ["an MCP client", mcp[0], ["New MCP client", "ClientName", SCRIPT]], ["listed MCP tools", mcp[1], ["MCP tools listed", "ToolsListed", SCRIPT]],["a secret from a bait file", planted, ["Secret in a bait file"]]] as const)("the details of an event with %s", async (_, event, texts) => {
+  it.each([["unknown fields", odd[1], ["NewText", "NewObject", "from ***.***.***.10", SCRIPT]], ["unknown codes", odd[3], ["__proto__", "Canary"]], ["a gate", gates[2], ["Reasoning gate", "Step__proto__", `Kind of puzzle${SCRIPT}`]], ["a gate that can't be read", gates[3], ["Reasoning gate"]], ["an MCP client", mcp[0], ["New MCP client", "Client name", SCRIPT]], ["listed MCP tools", mcp[1], ["MCP tools listed", "Listed the tools", SCRIPT]],["a secret from a bait file", planted, ["Secret in a bait file"]]] as const)("the details of an event with %s", async (_, event, texts) => {
     const { EventPanel } = await import("@/components/drill/event-panel")
     const { maskOut } = await import("@/lib/server/always-mask")
     const shown = maskOut(event) as GideonEvent

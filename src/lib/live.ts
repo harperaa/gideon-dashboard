@@ -51,10 +51,10 @@ const STRING_FIELDS = [
   "SourceIp", "SourcePort", "TLSServerName", "Handler",
 ] as const satisfies readonly (keyof GideonEvent)[]
 /** Sent only when they have a value. */
-const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw", "SessionID", "Stage"] as const satisfies readonly (keyof GideonEvent)[]
+const OPTIONAL_STRING_FIELDS = ["Severity", "CommandRaw", "SessionID", "Stage", "ReplySource"] as const satisfies readonly (keyof GideonEvent)[]
 const STRING_SET = new Set<string>([...STRING_FIELDS, ...OPTIONAL_STRING_FIELDS])
 /** Known fields that aren't plain strings, and the derived one gideon never sends. */
-const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Canary", "Gate", "Alerts", "MaxSeverity", "Kind"])
+const OTHER_KNOWN = new Set(["HeadersMap", "Metadata", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Canary", "Gate", "MCP", "Alerts", "MaxSeverity", "Kind"])
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
@@ -92,8 +92,8 @@ export function toLiveEvent(raw: unknown): Pick<LiveEvent, "event" | "extra"> | 
     const v = src[k]
     if (typeof v === "string" && v) event[k] = v
   }
-  // Their contents are checked where they are used (lib/artifacts, lib/analysis, lib/static-analysis, lib/canary, lib/gate).
-  for (const k of ["Artifact", "Analysis", "Static", "Enrichment", "Canary", "Gate"] as const) if (isObject(src[k])) event[k] = src[k]
+  // Their contents are checked where they are used (lib/artifacts, lib/analysis, lib/static-analysis, lib/canary, lib/gate, lib/mcp).
+  for (const k of ["Artifact", "Analysis", "Static", "Enrichment", "Canary", "Gate", "MCP"] as const) if (isObject(src[k])) event[k] = src[k]
   for (const k of ["ArtifactURLs", "Alerts"] as const) if (Array.isArray(src[k])) event[k] = src[k]
   if (typeof src.MaxSeverity === "string" && src.MaxSeverity) event.MaxSeverity = src.MaxSeverity
   let extra: Record<string, unknown> | undefined

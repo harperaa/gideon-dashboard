@@ -2,7 +2,7 @@ import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/typ
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { gateOf } from "@/lib/gate"
-import { kindOf } from "@/lib/protocols"
+import { isWebRequest, kindOf, serviceKindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { isInferredId } from "@/lib/threads/types"
 import { loadGeo } from "./geo"
@@ -76,14 +76,14 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
     truncated,
     protocols: topCounts(events.map(kindOf)),
     services: topCounts(events.map((e) => e.Description)),
-    serviceKinds: Object.fromEntries(events.filter((e) => e.Description).map((e) => [e.Description, kindOf(e)])),
+    serviceKinds: Object.fromEntries(events.filter((e) => e.Description).map((e) => [e.Description, serviceKindOf(e)])),
     credentials: topCredentials(events, 25),
     commands: topCounts(
-      events.filter((e) => e.Protocol !== "HTTP").map((e) => e.Command.trim()),
+      events.filter((e) => !isWebRequest(e)).map((e) => e.Command.trim()),
       25,
     ),
     uris: topCounts(
-      events.filter((e) => e.Protocol === "HTTP").map((e) => e.RequestURI),
+      events.filter(isWebRequest).map((e) => e.RequestURI),
       25,
     ),
     userAgents: topCounts(events.map((e) => e.UserAgent), 8),
@@ -108,7 +108,7 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     id,
     ip: first.SourceIp,
     geo: geo?.get(first.SourceIp) ?? null,
-    protocol: kindOf(first),
+    protocol: serviceKindOf(first),
     service: first.Description,
     user: pick("User"),
     password: pick("Password"),

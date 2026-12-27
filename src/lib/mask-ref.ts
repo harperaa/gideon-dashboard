@@ -70,6 +70,20 @@ export function refParts(text: string): { text: string; id?: Uint8Array }[] {
 export const aroundRefs = (text: string, fn: (part: string) => string): string =>
   refParts(text).map((p) => (p.id ? p.text : fn(p.text))).join("")
 
+/** At most `max` characters; "" when it isn't text. A mask counts as one, so its reference is never cut in two. */
+export function clipText(v: unknown, max: number): string {
+  if (typeof v !== "string") return ""
+  let out = ""
+  let room = max
+  for (const part of refParts(v)) {
+    if (room <= 0) break
+    const chars = [...part.text.slice(0, 2 * max)]
+    out += part.id ? part.text : chars.slice(0, room).join("")
+    room -= part.id ? 1 : chars.length
+  }
+  return out
+}
+
 /** What a text that is one mask and nothing else stands for, by the look of the mask. */
 export function refShape(text: string): "ip" | "host" | "text" | null {
   if (!hasRef(text)) return null

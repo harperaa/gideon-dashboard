@@ -1,7 +1,7 @@
 import type { GideonEvent, Counted, GeoInfo, MapPoint, Stats, StatsExtra, TotalsKey } from "@/lib/types"
 import { isAnnotation } from "@/lib/analysis"
 import { baitTemplateOf } from "@/lib/bait/types"
-import { isLlmKind, kindOf, PROTOCOL_KINDS } from "@/lib/protocols"
+import { isLlmKind, isWebRequest, kindOf, PROTOCOL_KINDS, serviceKindOf } from "@/lib/protocols"
 import { isCommand, isCredential, isSessionActivity } from "@/lib/event-facts"
 import { withText } from "@/lib/event-text"
 import { topCredentials } from "./insights-core"
@@ -90,7 +90,7 @@ function extraStats(
     const i = Math.floor((Date.parse(e.DateTime) - start) / bucket)
     if (e.Description) {
       let s = perService.get(e.Description)
-      if (!s) perService.set(e.Description, (s = { kind: kindOf(e), count: 0, ips: new Set(), lastSeen: e.DateTime, spark: new Array(buckets).fill(0) }))
+      if (!s) perService.set(e.Description, (s = { kind: serviceKindOf(e), count: 0, ips: new Set(), lastSeen: e.DateTime, spark: new Array(buckets).fill(0) }))
       s.count++
       s.ips.add(e.SourceIp)
       if (e.DateTime > s.lastSeen) s.lastSeen = e.DateTime
@@ -210,8 +210,8 @@ export function computeStats(
     topIps,
     topUsers: top(events.map((e) => e.User)),
     topPasswords: top(events.map((e) => e.Password)),
-    topCommands: top(events.filter((e) => e.Protocol !== "HTTP").map((e) => e.Command.trim())),
-    topUris: top(events.filter((e) => e.Protocol === "HTTP").map((e) => e.RequestURI)),
+    topCommands: top(events.filter((e) => !isWebRequest(e)).map((e) => e.Command.trim())),
+    topUris: top(events.filter(isWebRequest).map((e) => e.RequestURI)),
     topUserAgents: top(events.map((e) => e.UserAgent), 8),
     services: top(events.map((e) => e.Description), 10),
     baitReads: top(events.map(baitTemplateOf), BAIT_READS),

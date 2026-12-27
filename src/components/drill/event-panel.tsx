@@ -7,6 +7,7 @@ import { ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
 import { GateBadge, GateView } from "@/components/gate-event"
+import { McpView, ReplySourceView } from "@/components/mcp-event"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -16,7 +17,9 @@ import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
 import { canaryOf } from "@/lib/canary"
 import { gateOf } from "@/lib/gate"
+import { mcpOf } from "@/lib/mcp"
 import { kindOf } from "@/lib/protocols"
+import { replySourceOf } from "@/lib/reply-source"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
@@ -41,7 +44,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary", "Gate"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary", "Gate", "MCP"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -93,6 +96,8 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const enrichment = enrichmentOf(event)
   const canary = canaryOf(event)
   const gate = gateOf(event)
+  const mcp = mcpOf(event)
+  const replySource = replySourceOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
   // Only what gideon analyses; the session itself is asked about in its replay.
   const askSession = !artifact && event.ID && (event.Protocol.toUpperCase() === "HTTP" || analysis) ? event.ID : undefined
@@ -107,6 +112,8 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   if (enrichment) listed.add("Enrichment")
   if (canary) listed.add("Canary")
   if (gate) listed.add("Gate")
+  if (mcp) listed.add("MCP")
+  if (replySource) listed.add("ReplySource")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
   const groups = [
     ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
@@ -171,6 +178,16 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
       {gate && (
         <Section title={t("推理关卡")}>
           <GateView gate={gate} />
+        </Section>
+      )}
+      {mcp && (
+        <Section title={t("MCP 客户端")}>
+          <McpView client={mcp} />
+        </Section>
+      )}
+      {replySource && (
+        <Section title={t("回复来源")}>
+          <ReplySourceView source={replySource} />
         </Section>
       )}
       {/* First the file itself, above its analysis. */}

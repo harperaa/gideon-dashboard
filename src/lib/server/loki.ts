@@ -55,6 +55,9 @@ async function topk(sel: string, key: string, range: string, n = 10, extra = "")
   }
 }
 
+/** Without the requests to web decoys (isWebRequest in lib/protocols; gideon writes the method after the protocol). */
+const NOT_WEB = '!~ `"Protocol":"(HTTP"|MCP".*"HTTPMethod":"[^"])`'
+
 /** Protocol, service and handler labels: enough to tell SSH from SSH-LLM (see kinds.ts). */
 const KIND_FIELDS = `| json p="event.Protocol", d="event.Description", h="event.Handler"`
 
@@ -100,7 +103,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<strin
       instant(`sum(count_over_time(${SEL} [${r}]))`).then(num),
       instant(`count(sum by (f) (count_over_time(${SEL} ${field("f", "SourceIp")} [${r}])))`).then(num).catch(() => 0),
       instant(`sum(count_over_time(${SEL} ${field("f", "Password")} | f!="" [${r}]))`).then(num),
-      instant(`sum(count_over_time(${SEL} !~ \`"Protocol":"HTTP"\` ${field("f", "Command")} | f!="" [${r}]))`).then(num),
+      instant(`sum(count_over_time(${SEL} ${NOT_WEB} ${field("f", "Command")} | f!="" [${r}]))`).then(num),
       instant(`count(sum by (f) (count_over_time(${SEL} |~ \`"Status":"(Start|Interaction)"\` ${field("f", "ID")} [${r}])))`).then(num).catch(() => 0),
       loki<Matrix>("/loki/api/v1/query_range", {
         query: `sum by (p, d, h) (count_over_time(${SEL} ${KIND_FIELDS} [${step}s]))`,
@@ -113,7 +116,7 @@ export async function lokiStats(range: RangeKey, q = "", qIps: ReadonlySet<strin
       topk(SEL, "SourceIp", r),
       topk(SEL, "User", r),
       topk(SEL, "Password", r),
-      topk(SEL, "Command", r, 10, '!~ `"Protocol":"HTTP"`'),
+      topk(SEL, "Command", r, 10, NOT_WEB),
       topk(SEL, "RequestURI", r),
       topk(SEL, "UserAgent", r, 8),
       topk(SEL, "Description", r),
