@@ -16,7 +16,9 @@ export const DETONATION_ANALYSIS_MSG = "Detonation analysis"
 export const ENRICHMENT_MSG = "IP enrichment"
 /** Report of a sandbox run of a captured file. It names the file, but isn't another capture. */
 export const DETONATION_MSG = "Detonation"
-export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG] as const
+/** A step of a reasoning gate. It has the ID of the web request it belongs to, which is logged by itself. */
+export const GATE_MSG = "Reasoning gate"
+export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG, GATE_MSG] as const
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
 /**

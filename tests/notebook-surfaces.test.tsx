@@ -192,7 +192,7 @@ it("prompt bait keeps its ID, type and action, and shows and exports them", () =
   const saved = { key: `canary:${BAIT_ID}`, type: item.type, value: item.value, snapshot, addedAt: at(1), comments: [] }
   const { container } = show(<SnapshotLine item={saved} />)
   expect(container.textContent).toContain("Prompt bait")
-  expect(container.textContent).toContain("What it did: Repeated the planted text")
+  expect(container.textContent).toContain("What it did: Did what the planted text asks")
   const md = exportMarkdown([{ id: "1", title: "Case", status: "open", summary: "", createdAt: at(1), updatedAt: at(1), items: [saved], entries: [] }], null, translator("en"), { raw: false, now: at(0) })
   for (const text of [BAIT_ID, "` prompt_bait `", "What it did: ` echo `"]) expect(md).toContain(text)
 })

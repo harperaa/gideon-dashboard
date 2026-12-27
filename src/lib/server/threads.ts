@@ -788,7 +788,7 @@ export async function sessionEstimates(ip: string, ids: readonly string[]): Prom
 /** Within a level: gideon's percentage, or the dashboard's points. */
 const strength = (a: Automation) => (a.report?.llm ? a.report.percent : null) ?? a.score
 
-/** The sessions `f` selects that a language model may have driven: those that took prompt bait, then the most likely. */
+/** The sessions `f` selects that a language model may have driven: those that echoed prompt bait, then the most likely. */
 export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessions> {
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
   return view(idx, `l\0${JSON.stringify(f)}`, () => {

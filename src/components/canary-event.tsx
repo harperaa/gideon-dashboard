@@ -29,7 +29,7 @@ export function CanaryView({ canary: c, seen }: { canary: CanaryUse; seen?: Snap
         <Fact label={t("名称")} value={<Printable text={c.label} />} />
         <Fact label="ID" mono value={<><Printable text={c.id} /> <AddToInvestigation item={canaryItem(c, seen)} /></>} />
         <Fact label={t("类型")} value={<Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} />} />
-        {c.action && <Fact label={t("照做方式")} value={<Printable text={canaryLabel(CANARY_ACTIONS, c.action, t)} />} />}
+        {c.action && <Fact label={t("客户端的行为")} value={<Printable text={canaryLabel(CANARY_ACTIONS, c.action, t)} />} />}
         <Fact label={t("使用方式")} value={<Printable text={canaryLabel(CANARY_WHERE, c.where, t)} />} />
         <Fact label={t("使用次数")} value={c.hitCount} />
         <Fact label={t("首次使用")} value={c.first ? t("是") : t("否")} />

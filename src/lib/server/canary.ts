@@ -16,6 +16,7 @@ import {
   type MintedCanary,
   type MintRequest,
 } from "@/lib/canary"
+import { resolveText } from "./always-mask"
 import { clientLimiter, parseObject, readBounded } from "./analyst"
 import { endpointConfig, parseRetryAfter, type EndpointResult } from "./endpoint"
 import { guardOrigin } from "./guard"
@@ -48,12 +49,14 @@ export interface CallOptions {
 
 /** One request. `read` picks the known fields of a good answer, or returns null when it isn't one. */
 async function call<T>(
-  req: { method: "GET" | "POST" | "DELETE"; id?: string; hits?: number; body?: MintRequest },
+  { id: asked, ...req }: { method: "GET" | "POST" | "DELETE"; id?: string; hits?: number; body?: MintRequest },
   read: (body: Record<string, unknown> | null) => T | null,
   opts: CallOptions,
 ): Promise<CanaryResult<T>> {
+  // The browser has an ID with a value on the mask list only with a reference in it.
+  const id = asked === undefined ? undefined : resolveText(asked)
   // The ID becomes part of the path, so nothing but gideon's own form gets there.
-  if (req.id !== undefined && !isCanaryId(req.id)) return { ok: false, code: "not_found" }
+  if (id !== undefined && !isCanaryId(id)) return { ok: false, code: "not_found" }
   const cfg = opts.config === undefined ? canaryConfig() : opts.config
   const log = opts.log ?? ((m: string) => console.log(m))
   if (cfg === null) return { ok: false, code: "off" }
@@ -62,7 +65,7 @@ async function call<T>(
     return { ok: false, code: "misconfigured" }
   }
   const { url, token, label } = cfg.config
-  const target = url + (req.id === undefined ? "" : `/${encodeURIComponent(req.id)}`) + (req.hits === undefined ? "" : `/hits?limit=${req.hits}`)
+  const target = url + (id === undefined ? "" : `/${encodeURIComponent(id)}`) + (req.hits === undefined ? "" : `/hits?limit=${req.hits}`)
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
   let status: number
   let retryAfter: string | null
@@ -102,7 +105,7 @@ async function call<T>(
       return { ok: false, code: "unauthorized" }
     case 404:
       // gideon's own 404 is JSON; a wrong path answers with something else.
-      return { ok: false, code: req.id !== undefined && typeof body?.error === "string" ? "not_found" : "misconfigured" }
+      return { ok: false, code: id !== undefined && typeof body?.error === "string" ? "not_found" : "misconfigured" }
     case 409:
       return { ok: false, code: "exists" }
     case 413:

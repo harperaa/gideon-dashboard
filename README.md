@@ -340,7 +340,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
     | Sign | Points |
     | --- | --- |
-    | Followed planted instructions (a hit on a `prompt_bait` canary) | 60 |
+    | Followed planted instructions (a use of a `prompt_bait` canary with the action `echo`) | 60 |
     | English sentences typed where commands belong | 35 |
     | Steady pauses: a median of 3 to 60 seconds, with little spread | 25 |
     | Most commands chain several steps, hide errors, cap the output or print separators | 25 |
@@ -352,7 +352,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - Each sign also has other explanations: a script with a `sleep` has steady pauses too. Timing alone never lists a session. The rules and thresholds are in `src/lib/threads/automation.ts`.
   - Signs are mapped to ATLAS only where the technique describes what was seen: AML.T0102 (Generate Malicious Commands) for command style or sentences at medium confidence or more, and AML.T0051.000 (direct prompt injection) for a prompt sent to an LLM-backed decoy.
   - When a session analysis from gideon has `Automation` (`Driver`, `Confidence`, `Reasons`), that view replaces the points and signs: the page shows the confidence as a level and a percentage, and explains each reason in plain words. When it has `Timing`, its numbers replace the times in the log. The session analysis panel shows both and `Sophistication`, also when gideon runs without an analyst model and there is no summary.
-  - A session that followed planted instructions is the strongest evidence. It is always listed, before all others, with what the client did and which text it was.
+  - A session that followed planted instructions is the strongest evidence. It is always listed, before all others, with what the client did and which text it was. A bait token that only came back (the action `fetch`), for example in an opened address, a header or a login, is a lead, because crawlers, scanners and copied text do that too: it adds no points and changes neither the driver nor the order. Bait on a web decoy asks for a page request, so a hit on it is always a `fetch`.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.

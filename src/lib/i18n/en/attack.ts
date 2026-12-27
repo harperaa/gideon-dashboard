@@ -56,8 +56,9 @@ const d: Record<string, string> = {
   "有字符被删除，脚本很少这样做。": "Characters were deleted, which scripts rarely do.",
   "有像在思考的停顿": "Pauses as if thinking",
   "命令之间有停顿，像是在阅读输出再决定。": "Pauses between commands, as if reading the output before deciding.",
-  "照做了植入的指令": "Did what planted text said",
   "执行了诱饵中写给语言模型的指令，这是最有力的证据。": "It followed an instruction for language models planted in bait. This is the strongest evidence.",
+  "诱饵中植入的令牌又出现了，例如在打开的地址、请求头或登录中。爬虫、扫描器和复制的文字也会这样：这只是线索，不能证明是语言模型。":
+    "A token planted in bait came back, for example in an opened address, a header or a login. Crawlers, scanners and copied text do that too: a lead, not proof of a language model.",
   "输入了自然语言": "Natural language typed",
   "在应该是命令的地方出现了句子。": "Sentences where a command belongs.",
   "命令冗长": "Long, wordy commands",

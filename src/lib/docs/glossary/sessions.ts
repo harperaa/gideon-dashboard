@@ -110,7 +110,7 @@ export const SESSIONS: readonly GlossaryEntry[] = [
   {
     id: "estimate-source", group: "sessions", term: ["gideon 估计与仪表盘估计", "gideon or dashboard estimate"], places: ["sessions", "thread", "attack", "event", "analyst"],
     labels: ["启发式估计", "启发式估计 · 来自 gideon", "启发式估计 · 仪表盘估计（gideon 没有给出）"],
-    def: ["操作者和熟练程度都是估计。gideon 的会话分析包含它们时，采用 gideon 的估计。旧版本不包含，这时仪表盘根据日志自己估计，并且只能识别 AI 代理。唯一的例外：执行了植入指令的会话始终算作 AI 代理。", "Driver and sophistication are both estimates. When gideon's session analysis has them, gideon's count. Older versions send none, so the dashboard makes its own from the log, and can only recognise an AI agent. One exception: a session that followed planted instructions always counts as an AI agent."],
+    def: ["操作者和熟练程度都是估计。gideon 的会话分析包含它们时，采用 gideon 的估计。旧版本不包含，这时仪表盘根据日志自己估计，并且只能识别 AI 代理。唯一的例外：执行了植入指令的会话始终算作 AI 代理。诱饵中的令牌仅仅再次出现不算。", "Driver and sophistication are both estimates. When gideon's session analysis has them, gideon's count. Older versions send none, so the dashboard makes its own from the log, and can only recognise an AI agent. One exception: a session that followed planted instructions always counts as an AI agent. A bait token that only came back doesn't count."],
     why: ["两者的依据不同，不要直接比较。gideon 直接测量输入，仪表盘只看得到以秒为单位的日志。", "They rest on different data, so don't compare them directly. gideon measures the input itself, the dashboard only sees a log with whole seconds."],
     also: "heuristic source fallback",
   },

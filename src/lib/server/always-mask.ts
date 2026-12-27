@@ -19,6 +19,7 @@ import {
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
+import { canaryIdFinder } from "./mask-canary-ids"
 import { nameFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
@@ -37,6 +38,8 @@ interface Word {
 }
 interface Compiled {
   addresses: AddressList
+  /** In the IDs of canaries, where a value has dashes only and can be cut. `ip` is the mask. */
+  canaryIds: (text: string) => AddressSpan[]
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
@@ -60,7 +63,9 @@ const finder = (source: string) => (text: string): AddressSpan[] =>
 function compile(lists: MaskLists, texts: string[]): Compiled {
   // An address among the host names is matched as an address. It is on that list so that no
   // purge selects it (see loadPurgeList), which is what `maskOnlyIps` is for as well.
-  const addresses = addressList([...lists.ips, ...lists.maskOnlyIps, ...lists.hostnames.filter(isIp)])
+  const ips = [...lists.ips, ...lists.maskOnlyIps, ...lists.hostnames.filter(isIp)]
+  const addresses = addressList(ips)
+  const canaryIds = canaryIdFinder(ips, lists.hostnames.filter((h) => !isIp(h)))
   const words: (Word & { text: string; host?: boolean })[] = []
   // With the names below it: they lead to the same owner.
   for (const h of new Set(lists.hostnames.filter((h) => !isIp(h)))) {
@@ -82,7 +87,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
   const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length)
   const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
-  return { addresses, first: sorted.filter(hasAddress), words: sorted.filter((w) => !hasAddress(w)) }
+  return { addresses, canaryIds, first: sorted.filter(hasAddress), words: sorted.filter((w) => !hasAddress(w)) }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -248,7 +253,8 @@ const HASH = /^[0-9a-f]{32,128}$/i
 /** `words`: also the names, not only the addresses. */
 function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
-  let out = words ? maskWords(text, list.first) : text
+  let out = aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), (mask) => mask))
+  if (words) out = maskWords(out, list.first)
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))
   return words ? maskWords(out, list.words) : out
