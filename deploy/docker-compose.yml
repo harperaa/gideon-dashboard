@@ -51,7 +51,8 @@ services:
       # - /opt/gideon/env:/gideon-env
       # (4) "Apply & restart" and the raw-log purge. Needs the systemd units in deploy/.
       # - ./trigger:/trigger
-      # (5) Purge identifiers. With ":ro", purging works but editing the list doesn't.
+      # (5) Purge identifiers. Must be writable: what is confirmed in the dashboard is
+      #     handed to the purge command in purge-run.json there.
       # - ./purge:/purge
       # (6) Purge the raw log from inside this container, as deploy/examples/ does.
       #     Replaces the read-only logs line above. Running the purge command on the

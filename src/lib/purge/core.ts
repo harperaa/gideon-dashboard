@@ -213,8 +213,292 @@ export const countIdentifiers = (ids: Identifiers): Record<Category, number> => 
 })
 
 // ---------------------------------------------------------------------------
+// The merged list: the identifiers file and the values that are always masked
+// ---------------------------------------------------------------------------
+
+/** In the data directory; edited on the core config page. */
+export const LIST_FILE = "owner-identifiers.json"
+/** Shared address space (RFC 6598), which private networks between one's own machines use. */
+export const DEFAULT_IPS = ["100.64.0.0/10"]
+
+export const LISTS = ["ips", "hostnames", "usernames"] as const
+export type MaskLists = Record<(typeof LISTS)[number], string[]>
+export const noLists = (): MaskLists => ({ ips: [], hostnames: [], usernames: [] })
+export const noIdentifiers = (): Identifiers => ({ ips: [], usernames: [], userAgents: [], strings: [] })
+
+export const HOSTNAME = /^(?=.{1,253}$)[\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?$/u
+export const isIpOrRange = (v: string) => normalizeIp(v.split("/")[0]) !== null
+
+/** Checks lists from the file or a form, by the same rules as the purge file. Throws PurgeFileError. */
+export function checkLists(input: unknown): MaskLists {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new PurgeFileError("not_mapping")
+  const { ips = [], hostnames = [], usernames = [], ...rest } = input as Record<string, unknown>
+  const [unknown] = Object.keys(rest).filter((k) => k !== "version")
+  if (unknown !== undefined) throw new PurgeFileError("unknown_key", unknown.slice(0, 40))
+  const checked = (key: "ips" | "usernames", list: unknown) => (Array.isArray(list) && !list.length ? [] : validateIdentifiers({ [key]: list })[key])
+  // As usernames, for the rules that hold for any text; the position is named after the real list.
+  let hosts: string[]
+  try {
+    hosts = checked("usernames", hostnames).map((h) => h.trim().replace(/\.$/, ""))
+  } catch (e) {
+    throw e instanceof PurgeFileError ? new PurgeFileError(e.code, e.where.replace("usernames", "hostnames")) : e
+  }
+  const bad = hosts.findIndex((h) => !HOSTNAME.test(h))
+  if (bad >= 0) throw new PurgeFileError("bad_hostname", `hostnames[${bad}]`)
+  return { ips: checked("ips", ips), hostnames: hosts, usernames: checked("usernames", usernames) }
+}
+
+/** DASHBOARD_OWNER_IDENTIFIERS: what each entry is, is told by its form. Bad entries are skipped. */
+export function parseListVar(raw: string | undefined): MaskLists & { bad: number } {
+  const out = { ...noLists(), bad: 0 }
+  for (const entry of (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
+    const key = isIpOrRange(entry) ? "ips" : entry.includes(".") && HOSTNAME.test(entry) ? "hostnames" : "usernames"
+    try {
+      out[key].push(...checkLists({ [key]: [entry] })[key])
+    } catch {
+      out.bad++
+    }
+  }
+  return out
+}
+
+export interface PurgeList {
+  ids: Identifiers
+  /** Host names are on the list. They are masked, but select nothing: attackers send them too. */
+  hostnames: boolean
+}
+
+/**
+ * Everything a purge looks for: the identifiers file, the list of always masked values, the
+ * environment variable and the default range. Throws PurgeFileError when a file is damaged,
+ * so that nothing is counted or deleted by half a list.
+ */
+export async function loadPurgeList(purgeFile: string | undefined, env: Env = process.env): Promise<PurgeList> {
+  const exists = (file: string) => fs.access(file).then(() => true, () => false)
+  const own = purgeFile && (await exists(purgeFile)) ? (await loadIdentifiersFile(purgeFile)).ids : noIdentifiers()
+  const listFile = path.join(/*turbopackIgnore: true*/ dataDir(env), LIST_FILE)
+  let list = noLists()
+  if (await exists(listFile)) {
+    let data: unknown
+    try {
+      data = JSON.parse(await fs.readFile(listFile, "utf8"))
+    } catch (e) {
+      throw new PurgeFileError(e instanceof SyntaxError ? "not_mapping" : "unreadable", LIST_FILE)
+    }
+    list = checkLists(data)
+  }
+  const fromVar = parseListVar(env.DASHBOARD_OWNER_IDENTIFIERS)
+  const defaults = env.DASHBOARD_OWNER_DEFAULTS === "false" ? [] : DEFAULT_IPS
+  const ids: Identifiers = {
+    ips: [...new Set([...defaults, ...fromVar.ips, ...list.ips, ...own.ips])],
+    usernames: [...new Set([...fromVar.usernames, ...list.usernames, ...own.usernames])],
+    userAgents: own.userAgents,
+    strings: own.strings,
+  }
+  if (CATEGORIES.every((c) => !ids[c].length)) throw new PurgeFileError(purgeFile ? "no_identifiers" : "unset")
+  return { ids, hostnames: fromVar.hostnames.length + list.hostnames.length > 0 }
+}
+
+// ---------------------------------------------------------------------------
+// The run file: what was confirmed in the dashboard, for the host to purge
+// ---------------------------------------------------------------------------
+
+/** Next to the identifiers file, mode 0600. It holds the confirmed values, and only until they are purged. */
+export const RUN_FILE = "purge-run.json"
+export const runFileOf = (purgeFile: string) => path.join(/*turbopackIgnore: true*/ path.dirname(purgeFile), RUN_FILE)
+/** A confirmation that the host has not carried out by then is no longer one. */
+export const RUN_TTL_MS = 60 * 60_000
+/** How far apart the clocks of the dashboard and the host can be. */
+const CLOCK_SKEW_MS = 5 * 60_000
+
+export type Run =
+  /** No file, or a purge that was finished long ago. */
+  | { state: "missing" }
+  | { state: "confirmed"; ids: Identifiers; at: number; text: string }
+  /** Confirmed too long ago. */
+  | { state: "stale" }
+  /** Purged just now. A second start by the same trigger must not take this for "missing". */
+  | { state: "done" }
+
+/** Throws PurgeFileError when the file is damaged. */
+export async function readRun(purgeFile: string, now = Date.now()): Promise<Run> {
+  let text: string
+  try {
+    text = await fs.readFile(runFileOf(purgeFile), "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" }
+    throw new PurgeFileError("unreadable", RUN_FILE)
+  }
+  let data: { at?: unknown; done?: unknown; identifiers?: unknown } | null
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new PurgeFileError("not_mapping", RUN_FILE)
+  }
+  const at = typeof data?.at === "string" ? Date.parse(data.at) : NaN
+  if (!data || Number.isNaN(at) || at > now + CLOCK_SKEW_MS) throw new PurgeFileError("not_mapping", RUN_FILE)
+  const old = now - at > RUN_TTL_MS
+  if (data.done === true) return { state: old ? "missing" : "done" }
+  const ids = validateIdentifiers(data.identifiers)
+  return old ? { state: "stale" } : { state: "confirmed", ids, at, text }
+}
+
+async function writeRun(purgeFile: string, content: object) {
+  const file = runFileOf(purgeFile)
+  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`
+  try {
+    const h = await fs.open(tmp, "wx", 0o600)
+    try {
+      await h.writeFile(JSON.stringify(content))
+      await h.sync()
+    } finally {
+      await h.close()
+    }
+    await fs.rename(tmp, file)
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {})
+    throw e
+  }
+}
+
+/** Confirms these, with those confirmed before that the host has not purged yet. */
+export async function confirmRun(purgeFile: string, ids: Identifiers, now = Date.now()): Promise<void> {
+  // One that is damaged or stale is not purged, so it is not carried over either.
+  const before = await readRun(purgeFile, now).catch((): Run => ({ state: "missing" }))
+  const all = noIdentifiers()
+  for (const c of CATEGORIES) all[c] = [...new Set([...(before.state === "confirmed" ? before.ids[c] : []), ...ids[c]])]
+  await writeRun(purgeFile, { at: new Date(now).toISOString(), identifiers: validateIdentifiers(all) })
+}
+
+/** After a purge: takes the values out of the file. One that was confirmed meanwhile stays. */
+async function finishRun(purgeFile: string, text: string) {
+  const now = await readRun(purgeFile).catch(() => null)
+  if (now?.state === "confirmed" && now.text !== text) return
+  await writeRun(purgeFile, { at: new Date().toISOString(), done: true })
+}
+
+// ---------------------------------------------------------------------------
 // Matcher
 // ---------------------------------------------------------------------------
+
+/** One thing that was found: an address, also when a range is listed, or the listed text. */
+export interface Ident {
+  type: Category
+  value: string
+}
+
+/** The spelling that all others of an address have in common. */
+const canonicalIp = ({ addr, family }: { addr: string; family: 4 | 6 }) =>
+  family === 4 ? addr : new net.SocketAddress({ address: addr, family: "ipv6" }).address
+
+/** Tells a listed address, and gives its common spelling. */
+function ipFinder(ips: string[]): (raw: string) => string | null {
+  const blocks = new net.BlockList()
+  for (const entry of ips) {
+    const [addr, prefix] = entry.split("/")
+    const ip = normalizeIp(addr)!
+    const family = ip.family === 4 ? "ipv4" : "ipv6"
+    if (prefix === undefined) blocks.addAddress(ip.addr, family)
+    else blocks.addSubnet(ip.addr, Number(prefix), family)
+  }
+  return (raw) => {
+    const ip = ips.length ? normalizeIp(raw) : null
+    return ip && blocks.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6") ? canonicalIp(ip) : null
+  }
+}
+
+export interface AddressSpan {
+  from: number
+  to: number
+  ip: string
+}
+const V4 = /(?<!\d)\d{1,3}(?:(?:\\{0,2}\.|\[\.\]|-)\d{1,3}){3}(?!\d)/g
+const V6 = /[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%\w{1,16})?/g
+
+/** Listed IPv4 addresses in a text, also as 192-0-2-1 or 192[.]0[.]2[.]1. */
+export function findV4(text: string, isListed: (ip: string) => boolean): AddressSpan[] {
+  const out: AddressSpan[] = []
+  V4.lastIndex = 0
+  for (let m = V4.exec(text); m; m = V4.exec(text)) {
+    const ip = m[0].split(/\D+/).map(Number).join(".")
+    if (isListed(ip)) out.push({ from: m.index, to: m.index + m[0].length, ip })
+    // The address can start at a later number: "1.2.100.64.0.1".
+    else V4.lastIndex = m.index + /^\d+/.exec(m[0])![0].length
+  }
+  return out
+}
+
+/** Listed IPv6 addresses: each in a run of hex digits and colons, which can have a word before it or a port after it. */
+export function findV6(text: string, isListed: (ip: string) => boolean): AddressSpan[] {
+  const out: AddressSpan[] = []
+  for (const { 0: run, index } of text.matchAll(V6)) {
+    const end = run.length - /[:.]*$/.exec(run)![0].length
+    const ends = [run.length, end, run.slice(0, end).lastIndexOf(":")]
+    search: for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
+      for (const to of ends) {
+        const ip = run.slice(from, to)
+        if (!net.isIPv6(ip) || !isListed(ip)) continue
+        out.push({ from: index + from, to: index + to, ip })
+        break search
+      }
+    }
+  }
+  return out
+}
+
+/** What takes the place of a match in a text that is kept. */
+export const PURGED = "[purged]"
+
+/** The same identifiers in free text, such as a note. */
+export interface OwnText {
+  match(text: string): boolean
+  /** `text` with each match swapped for PURGED. */
+  replace(text: string): string
+  identify(text: string): Ident[]
+}
+
+const LETTER = /[\p{L}\p{N}]/u
+
+export function buildTextMatcher(ids: Identifiers): OwnText {
+  const ipOf = ipFinder(ids.ips)
+  const spans = (text: string) => {
+    const out: { from: number; to: number; ident: Ident }[] = []
+    if (ids.ips.length) {
+      for (const find of [findV4, findV6]) {
+        for (const { from, to, ip } of find(text, (v) => ipOf(v) !== null)) out.push({ from, to, ident: { type: "ips", value: ipOf(ip)! } })
+      }
+    }
+    const search = (type: Category, value: string, fits: (from: number, to: number) => boolean = () => true) => {
+      for (let from = text.indexOf(value); from !== -1; from = text.indexOf(value, from + 1)) {
+        if (fits(from, from + value.length)) out.push({ from, to: from + value.length, ident: { type, value } })
+      }
+    }
+    for (const u of ids.usernames) {
+      // One or two letters are in too many words, so those only count as the whole text.
+      if ([...u].length < 3) {
+        if (text === u) search("usernames", u)
+      } else search("usernames", u, (from, to) => !LETTER.test(text[from - 1] ?? "") && !LETTER.test(text[to] ?? ""))
+    }
+    for (const c of ["userAgents", "strings"] as const) for (const s of ids[c]) search(c, s)
+    return out.sort((a, b) => a.from - b.from || b.to - a.to)
+  }
+  return {
+    match: (text) => spans(text).length > 0,
+    identify: (text) => distinct(spans(text).map((s) => s.ident)),
+    replace: (text) => {
+      let out = ""
+      let done = 0
+      for (const { from, to } of spans(text)) {
+        if (from >= done) out += text.slice(done, from) + PURGED
+        done = Math.max(done, to)
+      }
+      return out + text.slice(done)
+    },
+  }
+}
+
+export const identKey = (i: Ident) => `${i.type}\0${i.value}`
+export const distinct = (list: Ident[]): Ident[] => (list.length < 2 ? list : [...new Map(list.map((i) => [identKey(i), i])).values()])
 
 /** Event fields searched for `strings` entries (literal, case-sensitive). */
 export const STRING_FIELDS = [
@@ -285,39 +569,31 @@ function headerValues(ev: EventLike, name: string): string[] {
 export interface Matcher {
   /** Categories this event matches (empty when it should be kept). */
   match(ev: EventLike): Category[]
+  /** What it matches. */
+  identify(ev: EventLike): Ident[]
 }
 
 export function buildMatcher(ids: Identifiers): Matcher {
-  const blocks = new net.BlockList()
-  for (const entry of ids.ips) {
-    const slash = entry.indexOf("/")
-    if (slash === -1) {
-      const ip = normalizeIp(entry)!
-      blocks.addAddress(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
-    } else {
-      const ip = normalizeIp(entry.slice(0, slash))!
-      blocks.addSubnet(ip.addr, Number(entry.slice(slash + 1)), ip.family === 4 ? "ipv4" : "ipv6")
-    }
-  }
+  const ipOf = ipFinder(ids.ips)
   const usernames = new Set(ids.usernames)
-  const has = (hay: string, needles: string[]) => hay !== "" && needles.some((n) => hay.includes(n))
-  const ipMatches = (raw: string) => {
-    if (!raw) return false
-    const ip = normalizeIp(hostOf(raw))
-    return !!ip && blocks.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
-  }
 
-  return {
-    match(ev) {
-      const hits: Category[] = []
-      if (ids.ips.length && (ipMatches(str(ev.SourceIp)) || ipMatches(str(ev.RemoteAddr)))) hits.push("ips")
-      if (usernames.size && usernames.has(str(ev.User))) hits.push("usernames")
-      if (ids.userAgents.length) {
-        const uas = [str(ev.UserAgent), ...headerValues(ev, "user-agent")]
-        if (uas.some((ua) => has(ua, ids.userAgents))) hits.push("userAgents")
+  const matcher: Matcher = {
+    match: (ev) => [...new Set(matcher.identify(ev).map((i) => i.type))],
+    identify(ev) {
+      const hits: Ident[] = []
+      const search = (type: Category, texts: string[]) => {
+        for (const value of ids[type]) if (texts.some((t) => t.includes(value))) hits.push({ type, value })
       }
+      if (ids.ips.length) {
+        for (const raw of [str(ev.SourceIp), str(ev.RemoteAddr)]) {
+          const value = raw && ipOf(hostOf(raw))
+          if (value) hits.push({ type: "ips", value })
+        }
+      }
+      if (usernames.has(str(ev.User))) hits.push({ type: "usernames", value: str(ev.User) })
+      if (ids.userAgents.length) search("userAgents", [str(ev.UserAgent), ...headerValues(ev, "user-agent")])
       if (ids.strings.length) {
-        const texts = [
+        search("strings", [
           ...STRING_FIELDS.map((f) => str(ev[f])),
           ...stringValues(ev.HeadersMap),
           ...stringValues(ev.Metadata),
@@ -327,12 +603,12 @@ export function buildMatcher(ids: Identifiers): Matcher {
           ...deepStrings(ev.Enrichment),
           ...deepStrings(ev.Detonation),
           ...deepStrings(ev.Alerts),
-        ]
-        if (texts.some((t) => has(t, ids.strings))) hits.push("strings")
+        ])
       }
-      return hits
+      return distinct(hits)
     },
   }
+  return matcher
 }
 
 // ---------------------------------------------------------------------------
@@ -367,22 +643,26 @@ export function sumCounts(list: Counts[]): Counts {
 // ---------------------------------------------------------------------------
 
 /**
- * Categories a log line matches. Only JSON lines carrying an `event` object are
- * candidates (gideon's "New Event" lines and their debug duplicates); anything
- * else is kept as-is.
+ * The event of a log line. Only JSON lines carrying an `event` object are candidates for a
+ * purge (gideon's "New Event" lines and their debug duplicates); anything else is kept as-is.
  */
-export function lineHits(line: string, matcher: Matcher): Category[] {
+export function lineEvent(line: string): EventLike | null {
   const s = line.trimStart()
-  if (!s.startsWith("{")) return []
+  if (!s.startsWith("{")) return null
   let entry: unknown
   try {
     entry = JSON.parse(s)
   } catch {
-    return []
+    return null
   }
   const ev = (entry as { event?: unknown } | null)?.event
-  if (!ev || typeof ev !== "object" || Array.isArray(ev)) return []
-  return matcher.match(ev as EventLike)
+  return ev && typeof ev === "object" && !Array.isArray(ev) ? (ev as EventLike) : null
+}
+
+/** Categories a log line matches. */
+export function lineHits(line: string, matcher: Matcher): Category[] {
+  const ev = lineEvent(line)
+  return ev ? matcher.match(ev) : []
 }
 
 export interface LogFile {
@@ -423,7 +703,7 @@ export async function listLogFiles(logFile: string): Promise<LogFile[]> {
   return out.sort((a, b) => Number(b.current) - Number(a.current))
 }
 
-function lineReader(file: string, gzip: boolean) {
+export function lineReader(file: string, gzip: boolean) {
   const raw = createReadStream(file)
   let input: Readable = raw
   if (gzip) {
@@ -543,36 +823,47 @@ export async function processLogs(
 export interface HistoryLike {
   groupBy?: string | null
   groups: { key: string; count: number }[]
+  ruleName?: string
+  deliveries?: { error?: string }[]
 }
 
 /**
- * Drops alert groups whose key (a value of the rule's group-by field) matches,
- * and entries left with no groups. Ungrouped entries carry no identifying data
- * and are kept.
+ * Drops alert groups whose key (a value of the rule's group-by field) matches, and entries
+ * left with no groups. In the messages of the others (the rule's name and delivery errors)
+ * `text` replaces matches. `hit` is told of each group and message, with what it matched.
  */
 export function filterHistory<T extends HistoryLike>(
   entries: T[],
   matcher: Matcher,
-): { kept: T[]; removedEntries: number; removedGroups: Counts } {
+  text?: OwnText,
+  hit: (idents: Ident[]) => void = () => {},
+): { kept: T[]; removedEntries: number; removedGroups: Counts; texts: number } {
   const removedGroups = emptyCounts()
   let removedEntries = 0
+  let texts = 0
+  const scrub = (s: string) => {
+    const idents = text?.identify(s) ?? []
+    if (!idents.length) return s
+    texts++
+    hit(idents)
+    return text!.replace(s)
+  }
   const kept: T[] = []
   for (const e of entries) {
-    if (!e.groupBy || !Array.isArray(e.groups)) {
-      kept.push(e)
-      continue
-    }
     const field = e.groupBy
-    const groups = e.groups.filter((g) => {
-      const hits = matcher.match({ [field]: g.key })
-      addHits(removedGroups, hits)
-      return hits.length === 0
+    const groups = !field || !Array.isArray(e.groups) ? e.groups : e.groups.filter((g) => {
+      const idents = matcher.identify({ [field]: g.key })
+      if (idents.length) hit(idents)
+      addHits(removedGroups, [...new Set(idents.map((i) => i.type))])
+      return idents.length === 0
     })
-    if (groups.length === e.groups.length) kept.push(e)
-    else if (groups.length === 0) removedEntries++
-    else kept.push({ ...e, groups })
+    const out = { ...e, groups }
+    if (typeof e.ruleName === "string") out.ruleName = scrub(e.ruleName)
+    if (Array.isArray(e.deliveries)) out.deliveries = e.deliveries.map((d) => (typeof d?.error === "string" ? { ...d, error: scrub(d.error) } : d))
+    if (groups !== e.groups && !groups.length && e.groups.length) removedEntries++
+    else kept.push(out)
   }
-  return { kept, removedEntries, removedGroups }
+  return { kept, removedEntries, removedGroups, texts }
 }
 
 // ---------------------------------------------------------------------------
@@ -600,7 +891,8 @@ export interface AuditRecord {
   identifiers?: Record<Category, number>
   rawLog?: Counts
   rotatedLogs?: Counts
-  alertHistory?: { entries: number; groups: Counts }
+  /** Records changed or removed, per store. */
+  stores?: Record<string, number>
   rawLogRequested?: boolean
 }
 
@@ -637,15 +929,23 @@ export async function resolveLogFileFromEnv(env: Env = process.env): Promise<str
 export const CLI_USAGE = `Usage: node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs [options]
 
 Removes your own test traffic from gideon's JSON event log and its rotated files.
-Identifiers are read from GIDEON_PURGE_FILE (or --file).
+Identifiers are read from GIDEON_PURGE_FILE (or --file), the dashboard's list of always
+masked values in DASHBOARD_DATA_DIR and DASHBOARD_OWNER_IDENTIFIERS. 100.64.0.0/10 is
+included unless DASHBOARD_OWNER_DEFAULTS=false. Host names select nothing.
 
-  --dry-run          Count matches only (default).
-  --apply            Rewrite the log files. Requires --writer-stopped.
+  --dry-run          Count matches of every identifier only (default).
+  --apply            Rewrite the log files. Requires --writer-stopped. When a purge was
+                     confirmed in the dashboard (purge-run.json next to the identifiers
+                     file), only what was confirmed is purged, and nothing when that
+                     file is damaged or more than an hour old. Without it: every identifier.
+  --all              With --apply: every identifier, whatever was confirmed.
   --writer-stopped   Assert that gideon is stopped, so nothing appends meanwhile.
   --file <path>      Identifiers file (default: $GIDEON_PURGE_FILE).
   --log <path>       Live log file (default: $GIDEON_LOG_FILE or logsPath from gideon.yaml).
   -h, --help         Show this help.
 `
+
+const ALL_HINT = "Use --all to purge every identifier on the list.\n"
 
 export interface CliIo {
   out: (s: string) => void
@@ -661,6 +961,7 @@ function formatCounts(label: string, c: Counts) {
 /** Runs the CLI and returns its exit code. */
 export async function runCli(argv: string[], env: Env, io: CliIo): Promise<number> {
   let apply = false
+  let all = false
   let writerStopped = false
   let file = env.GIDEON_PURGE_FILE
   let log: string | undefined
@@ -668,6 +969,7 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
     const a = argv[i]
     if (a === "--apply") apply = true
     else if (a === "--dry-run") apply = false
+    else if (a === "--all") all = true
     else if (a === "--writer-stopped") writerStopped = true
     else if (a === "--file" || a === "--log") {
       const v = argv[++i]
@@ -693,17 +995,32 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
     return 2
   }
 
-  let loaded: LoadedIdentifiers
+  let ids: Identifiers
+  let run: Run = { state: "missing" }
   try {
-    loaded = await loadIdentifiersFile(file)
+    if (apply && !all && file) run = await readRun(file)
+    if (run.state === "done") {
+      io.out(`Nothing to do: what was confirmed in the dashboard is purged already. ${ALL_HINT}`)
+      return 0
+    }
+    if (run.state === "stale") {
+      io.err(`Nothing deleted: ${RUN_FILE} was confirmed more than an hour ago. Confirm again in the dashboard. ${ALL_HINT}`)
+      return 1
+    }
+    if (run.state === "confirmed") ids = run.ids
+    else {
+      if (file) await loadIdentifiersFile(file) // here, one that is set must be there
+      ids = (await loadPurgeList(file, env)).ids
+    }
   } catch (e) {
-    io.err(`${(e as Error).message}\n`)
+    io.err(`${apply ? "Nothing deleted: " : ""}${(e as Error).message}\n`)
     return 1
   }
   const logFile = log ?? (await resolveLogFileFromEnv(env))
-  const matcher = buildMatcher(loaded.ids)
+  const matcher = buildMatcher(ids)
   try {
     const report = await processLogs(logFile, matcher, apply ? "apply" : "scan", io.deps)
+    if (run.state === "confirmed") await finishRun(file!, run.text)
     io.out(apply ? "Applied.\n" : "Dry run (nothing changed). Use --apply --writer-stopped to delete.\n")
     io.out(formatCounts("live log", report.current))
     io.out(formatCounts("rotated logs", report.rotated))

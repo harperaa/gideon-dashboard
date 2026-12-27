@@ -6,6 +6,8 @@
 # The CLI runs inside the dashboard container. That needs gideon's logs/ mounted
 # writable and GIDEON_PURGE_FILE set, which deploy/docker-compose.yml doesn't do by
 # default: see (4), (5) and (6) there. Or change ExecStart to run the CLI on the host.
+# It purges only what was confirmed in the dashboard (purge-run.json next to
+# GIDEON_PURGE_FILE), so both must see the same directory.
 # It rewrites each log file through a temp file + fsync + rename and appends one
 # line to the purge audit log.
 [Unit]

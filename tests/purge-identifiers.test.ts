@@ -172,9 +172,9 @@ describe("/api/purge/identifiers", () => {
   it("invalidates an outstanding preview token", async () => {
     const { route, purge } = await setup({ initial: "ips: [198.51.100.7]\n" })
     const p = await (await purge.POST(post({ action: "preview" }))).json()
-    expect(p.logs.current.total).toBe(1)
+    expect(p.groups).toEqual([{ of: [0], n: { events: 1, sessions: 1 } }])
     expect((await route.PUT(put(LISTS))).status).toBe(200)
-    const res = await purge.POST(post({ action: "confirm", previewToken: p.token }))
+    const res = await purge.POST(post({ action: "confirm", previewToken: p.token, selected: [0] }))
     expect(res.status).toBe(409)
     expect((await res.json()).error).toMatch(/changed/)
   })

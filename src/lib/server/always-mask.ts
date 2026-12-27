@@ -14,59 +14,19 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { aroundRefs, linkForm, mapStrings, replaceRefs, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { dataDir, normalizeIp, parseIdentifiers, PurgeFileError, validateIdentifiers } from "@/lib/purge/core"
+import {
+  checkLists, dataDir, DEFAULT_IPS, findV4, findV6, HOSTNAME, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, normalizeIp, parseIdentifiers, parseListVar, PurgeFileError,
+  type AddressSpan, type MaskLists,
+} from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
 import { gideonEnv } from "./paths"
 
-export const LIST_FILE = "owner-identifiers.json"
 const KEY_FILE = "mask.key"
-const DEFAULT_IPS = ["100.64.0.0/10"]
 const MAX_LIST_BYTES = 256 * 1024
-
-export const LISTS = ["ips", "hostnames", "usernames"] as const
-export type MaskLists = Record<(typeof LISTS)[number], string[]>
-const noLists = (): MaskLists => ({ ips: [], hostnames: [], usernames: [] })
 
 const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
 
 // ---- The list ----
-
-const HOSTNAME = /^(?=.{1,253}$)[\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?$/u
-
-/** Checks lists from the file or a form, by the same rules as the purge file. Throws PurgeFileError. */
-export function checkLists(input: unknown): MaskLists {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new PurgeFileError("not_mapping")
-  const { ips = [], hostnames = [], usernames = [], ...rest } = input as Record<string, unknown>
-  const [unknown] = Object.keys(rest).filter((k) => k !== "version")
-  if (unknown !== undefined) throw new PurgeFileError("unknown_key", unknown.slice(0, 40))
-  const checked = (key: "ips" | "usernames", list: unknown) => (Array.isArray(list) && !list.length ? [] : validateIdentifiers({ [key]: list })[key])
-  // As usernames, for the rules that hold for any text; the position is named after the real list.
-  let hosts: string[]
-  try {
-    hosts = checked("usernames", hostnames).map((h) => h.trim().replace(/\.$/, ""))
-  } catch (e) {
-    throw e instanceof PurgeFileError ? new PurgeFileError(e.code, e.where.replace("usernames", "hostnames")) : e
-  }
-  const bad = hosts.findIndex((h) => !HOSTNAME.test(h))
-  if (bad >= 0) throw new PurgeFileError("bad_hostname", `hostnames[${bad}]`)
-  return { ips: checked("ips", ips), hostnames: hosts, usernames: checked("usernames", usernames) }
-}
-
-const isIpOrRange = (v: string) => normalizeIp(v.split("/")[0]) !== null
-
-/** The environment variable: what each entry is, is told by its form. Bad entries are skipped. */
-function fromEnv(raw: string | undefined): MaskLists & { bad: number } {
-  const out = { ...noLists(), bad: 0 }
-  for (const entry of (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
-    const key = isIpOrRange(entry) ? "ips" : entry.includes(".") && HOSTNAME.test(entry) ? "hostnames" : "usernames"
-    try {
-      out[key].push(...checkLists({ [key]: [entry] })[key])
-    } catch {
-      out.bad++
-    }
-  }
-  return out
-}
 
 interface Compiled {
   isListed: (ip: string) => boolean
@@ -154,10 +114,10 @@ function sources(): Sources {
     }
   }
   const file = read("file", listFile, (text) => checkLists(JSON.parse(text)), lastGood.file, noLists())
-  const own = read("purge", purgeFile, parseIdentifiers, lastGood.purge, { ips: [], usernames: [], userAgents: [], strings: [] })
+  const own = read("purge", purgeFile, parseIdentifiers, lastGood.purge, noIdentifiers())
   lastGood = { file, purge: own }
 
-  const fromVar = fromEnv(env)
+  const fromVar = parseListVar(env)
   if (fromVar.bad) console.warn(`DASHBOARD_OWNER_IDENTIFIERS: ${fromVar.bad} entries are not valid and are ignored`)
   // A purge string can be anything; an address or host name among them is masked as one.
   const strings = own.strings.map((s) => s.trim())
@@ -259,39 +219,15 @@ function valueOf(id: Uint8Array): string | null {
 
 // ---- Masking ----
 
-const V4 = /(?<!\d)\d{1,3}(?:(?:\\{0,2}\.|\[\.\]|-)\d{1,3}){3}(?!\d)/g
-const V6 = /[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(?:%\w{1,16})?/g
-
-function maskV4(text: string, { isListed }: Compiled): string {
+/** The text with a reference in place of each address that was found. */
+function maskSpans(text: string, spans: AddressSpan[], mask: (ip: string) => string): string {
   let out = ""
   let done = 0
-  V4.lastIndex = 0
-  for (let m = V4.exec(text); m; m = V4.exec(text)) {
-    const ip = m[0].split(/\D+/).map(Number).join(".")
-    if (isListed(ip)) {
-      out += text.slice(done, m.index) + reference(m[0], v4Mask(ip))
-      done = m.index + m[0].length
-    } else {
-      // The address can start at a later number: "1.2.100.64.0.1".
-      V4.lastIndex = m.index + /^\d+/.exec(m[0])![0].length
-    }
+  for (const { from, to, ip } of spans) {
+    out += text.slice(done, from) + reference(text.slice(from, to), mask(ip))
+    done = to
   }
   return done ? out + text.slice(done) : text
-}
-
-/** An address in a run of hex digits and colons, which can have a word before it or a port after it. */
-function maskV6(text: string, { isListed }: Compiled): string {
-  return text.replace(V6, (run) => {
-    const end = run.length - /[:.]*$/.exec(run)![0].length
-    const ends = [run.length, end, run.slice(0, end).lastIndexOf(":")]
-    for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
-      for (const to of ends) {
-        const ip = run.slice(from, to)
-        if (net.isIPv6(ip) && isListed(ip)) return run.slice(0, from) + reference(ip, v6Mask(ip)) + run.slice(to)
-      }
-    }
-    return run
-  })
 }
 
 function maskWords(text: string, { words }: Compiled): string {
@@ -311,8 +247,8 @@ const HASH = /^[0-9a-f]{32,128}$/i
 /** `words`: also the names, not only the addresses. */
 function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
-  let out = aroundRefs(text, (part) => maskV6(part, list))
-  out = aroundRefs(out, (part) => maskV4(part, list))
+  let out = aroundRefs(text, (part) => maskSpans(part, findV6(part, list.isListed), v6Mask))
+  out = aroundRefs(out, (part) => maskSpans(part, findV4(part, list.isListed), v4Mask))
   return words ? maskWords(out, list) : out
 }
 

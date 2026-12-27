@@ -219,9 +219,9 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   },
   {
     id: "purge", group: "dashboard", term: ["清除自己的测试数据（purge）", "Purge own test data"], places: ["purge", "core"],
-    labels: ["清除自己的测试数据", "类别", "当前日志", "轮转日志", "文本子串", "合计（去重）", "精确匹配"],
-    def: ["删除与你列出的 IP、用户名、User-Agent 或文本匹配的事件，包括较旧的（轮转）日志文件。", "Deletes the events that match the IPs, usernames, User-Agents or texts you listed, in older (rotated) log files too."],
-    why: ["你自己的测试会使统计失真。但删除无法恢复，所以先查看预览中的数量：过大说明模式太宽。", "Your own tests distort the numbers. Deleting is final, so check the counts first: a large one means a pattern is too broad."],
+    labels: ["清除自己的测试数据", "类别", "标识符", "文本子串", "合计（去重）", "精确匹配", "全选", "全不选"],
+    def: ["从日志（包括较旧的轮转文件）、告警历史和事件响应笔记中删除与你列出的 IP、用户名、User-Agent 或文本匹配的记录。按钮上的数字是当前能找到的记录数。", "Deletes the records that match the IPs, usernames, User-Agents or texts you listed from the log (older, rotated files too), the alert history and the IR Notebook. The number on the button is how many there are now."],
+    why: ["你自己的测试会使统计失真。但删除无法恢复，所以先查看每个标识符的数量：过大说明模式太宽，可以取消勾选。没有确认就不会删除任何内容。", "Your own tests distort the numbers. Deleting is final, so check the count of each identifier first: a large one means a pattern is too broad, and you can uncheck it. Nothing is deleted until you confirm."],
     also: "delete remove identifiers own traffic",
   },
 ]

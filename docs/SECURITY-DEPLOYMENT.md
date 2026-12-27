@@ -186,6 +186,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | Custom bait templates | File names only |
 | `GIDEON_ENV_FILE` | Read. Written when an LLM API key is saved or removed |
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
+| `purge-run.json` next to it | Written when a purge of the log is confirmed, with the confirmed identifiers, mode `0600`. The purge command removes them from it when it is done |
 | `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge |
 | `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log |
 
@@ -324,12 +325,13 @@ Limits per minute:
 | Canaries: read | 20 | 30 |
 | LLM settings | — | 30 |
 | LLM connection test | — | 10 |
+| Purge: number on the button | 30 | 90 |
 | Purge: preview or confirm | — | 5 |
 | Purge: save identifiers | — | 10 |
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
 - Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
-- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes.
+- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes. It deletes only the rows that were confirmed, and nothing is ever purged without a confirmation. The purge command follows the same selection and refuses one that is damaged or more than an hour old. If `purge-run.json` is missing, it purges the whole list, so the dashboard always writes that file before the trigger.
 - **The Documentation page's chat** uses the same analyst API, token and rate limit. It sends the question with matching parts of the documentation, and no session or file data.
 - **Re-running an analysis** asks gideon to analyse a stored file again, after the operator confirms it in a dialog. It uses the analyst API and its token, and can cost a request to the model. gideon only queues the file, and its model gets the static report, not the file. It needs a gideon version with this endpoint and a running `gideon analyze`; otherwise the dashboard says so.
 - **The dashboard can't start a detonation.** It edits gideon's detonation settings and shows results found in the log.

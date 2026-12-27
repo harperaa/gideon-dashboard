@@ -56,3 +56,4 @@ next-env.d.ts
 # purge identifiers (your own IPs/usernames); only purge.example.yaml is committed
 purge.yaml
 *.purge.yaml
+purge-run.json

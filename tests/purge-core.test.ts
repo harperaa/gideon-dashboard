@@ -6,11 +6,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   auditLine,
   buildMatcher,
+  confirmRun,
   filterHistory,
+  LIST_FILE,
   listLogFiles,
   parseIdentifiers,
   processLogs,
   PurgeFileError,
+  RUN_FILE,
+  RUN_TTL_MS,
   runCli,
   type Identifiers,
 } from "@/lib/purge/core"
@@ -215,9 +219,9 @@ describe("CLI", () => {
     const d = await fs.mkdtemp(path.join(dir, "cli-"))
     const log = path.join(d, "gideon.log")
     const idsFile = path.join(d, "ids.purge.yaml")
-    await fs.writeFile(log, [line(ev({ SourceIp: "198.51.100.7" })), line(ev({}))].join("\n") + "\n")
+    await fs.writeFile(log, [line(ev({ SourceIp: "198.51.100.7", RemoteAddr: "198.51.100.7:1" })), line(ev({}))].join("\n") + "\n")
     await fs.writeFile(idsFile, "ips: [198.51.100.7]\n")
-    const env = { GIDEON_PURGE_FILE: idsFile, GIDEON_LOG_FILE: log, GIDEON_PURGE_AUDIT: path.join(d, "audit.log") }
+    const env = { GIDEON_PURGE_FILE: idsFile, GIDEON_LOG_FILE: log, GIDEON_PURGE_AUDIT: path.join(d, "audit.log"), DASHBOARD_DATA_DIR: d }
     return { d, log, env }
   }
   const io = () => {
@@ -261,6 +265,109 @@ describe("CLI", () => {
     expect(rec).toMatchObject({ source: "cli", action: "apply", rawLog: { total: 1 } })
     expect(audit.join("\n")).not.toContain("198.51.100.7")
     expect(audit.join("\n")).not.toContain(path.basename(log))
+  })
+
+  describe("with a run file from the dashboard", () => {
+    const APPLY = ["--apply", "--writer-stopped"]
+    const OTHER = "192.0.2.50" // of the event that the identifiers file does not list
+    /** Runs the CLI, and tells which of the two addresses are left in the log. */
+    async function apply(s: Awaited<ReturnType<typeof setup>>, args = APPLY) {
+      const c = io()
+      const code = await runCli(args, s.env, c.io)
+      const text = await fs.readFile(s.log, "utf8")
+      return { code, said: [...c.out, ...c.err].join(""), left: ["198.51.100.7", OTHER].filter((ip) => text.includes(ip)) }
+    }
+    const run = (s: { d: string }) => path.join(s.d, RUN_FILE)
+    const ALL = ["198.51.100.7", OTHER]
+
+    it("purges what was confirmed and nothing else on the list", async () => {
+      const s = await setup()
+      await fs.writeFile(s.env.GIDEON_PURGE_FILE, `ips: [198.51.100.7, ${OTHER}]\n`)
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))
+      expect((await fs.stat(run(s))).mode & 0o777).toBe(0o600)
+      expect(await apply(s)).toMatchObject({ code: 0, left: ["198.51.100.7"] })
+      // The values are gone from it, and a second start by the same trigger deletes nothing.
+      expect(await fs.readFile(run(s), "utf8")).not.toContain(OTHER)
+      const again = await apply(s)
+      expect(again).toMatchObject({ code: 0, left: ["198.51.100.7"] })
+      expect(again.said).toMatch(/Nothing to do/)
+      expect((await fs.readdir(s.d)).filter((n) => n.endsWith(".tmp"))).toEqual([])
+    })
+
+    it("adds a second confirmation to one that is still waiting, but not to a stale one", async () => {
+      const s = await setup()
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: ["198.51.100.7"] }))
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))
+      expect(await apply(s)).toMatchObject({ code: 0, left: [] })
+
+      const t = await setup()
+      await confirmRun(t.env.GIDEON_PURGE_FILE, ids({ ips: ["198.51.100.7"] }), Date.now() - RUN_TTL_MS - 1000)
+      await confirmRun(t.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))
+      expect(await apply(t)).toMatchObject({ code: 0, left: ["198.51.100.7"] })
+    })
+
+    it("deletes nothing when it is stale, unless all is asked for", async () => {
+      const s = await setup()
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }), Date.now() - RUN_TTL_MS - 1000)
+      const r = await apply(s)
+      expect(r).toMatchObject({ code: 1, left: ALL })
+      expect(r.said).toMatch(/Nothing deleted/)
+      expect(await apply(s, [...APPLY, "--all"])).toMatchObject({ code: 0, left: [OTHER] })
+    })
+
+    it("deletes nothing when it is damaged", async () => {
+      const at = new Date().toISOString()
+      const identifiers = { ips: ["198.51.100.7"] }
+      for (const text of [
+        "", "{", "null", "[]", "{}",
+        JSON.stringify({ identifiers }),
+        JSON.stringify({ at: "yesterday", identifiers }),
+        JSON.stringify({ at: new Date(Date.now() + 86_400_000).toISOString(), identifiers }),
+        JSON.stringify({ at }),
+        JSON.stringify({ at, identifiers: {} }),
+        JSON.stringify({ at, identifiers: { ips: ["0.0.0.0/0"] } }),
+        JSON.stringify({ at, identifiers: { ...identifiers, more: ["x"] } }),
+      ]) {
+        const s = await setup()
+        await fs.writeFile(run(s), text)
+        const r = await apply(s)
+        expect(r, text).toMatchObject({ code: 1, left: ALL })
+        expect(r.said).toMatch(/Nothing deleted/)
+        expect(r.said).not.toContain("198.51.100.7")
+      }
+    })
+
+    it("purges the whole list when there is none, also long after a finished run", async () => {
+      expect(await apply(await setup())).toMatchObject({ code: 0, left: [OTHER] })
+      const s = await setup()
+      await fs.writeFile(run(s), JSON.stringify({ at: new Date(Date.now() - RUN_TTL_MS - 1000).toISOString(), done: true }))
+      expect(await apply(s)).toMatchObject({ code: 0, left: [OTHER] })
+    })
+
+    it("keeps the confirmation when the purge fails", async () => {
+      const s = await setup()
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: ["198.51.100.7"] }))
+      const before = await fs.readFile(run(s), "utf8")
+      await fs.chmod(s.d, 0o500)
+      try {
+        expect(await apply(s)).toMatchObject({ code: 1, left: ALL })
+      } finally {
+        await fs.chmod(s.d, 0o700)
+      }
+      expect(await fs.readFile(run(s), "utf8")).toBe(before)
+    })
+  })
+
+  it("also looks for what is always masked, but never for host names", async () => {
+    const { d, log, env } = await setup()
+    const mine = line(ev({ SourceIp: "100.64.3.4", RemoteAddr: "100.64.3.4:1" }))
+    const listed = line(ev({ User: "example-user" }))
+    const scanner = line(ev({ HostHTTPRequest: "trap.example.org", HeadersMap: { Host: ["trap.example.org"] } }))
+    await fs.appendFile(log, [mine, listed, scanner].join("\n") + "\n")
+    await fs.writeFile(path.join(d, LIST_FILE), JSON.stringify({ version: 1, ips: [], hostnames: ["example.org"], usernames: ["example-user"] }))
+    const c = io()
+    expect(await runCli(["--apply", "--writer-stopped"], { ...env, DASHBOARD_OWNER_IDENTIFIERS: "trap.example.org" }, c.io)).toBe(0)
+    expect((await fs.readFile(log, "utf8")).trim().split("\n")).toEqual([line(ev({})), scanner])
   })
 
   it("runs as a plain Node script (type stripping, no extra packages)", async () => {
@@ -313,11 +420,11 @@ describe("alert history", () => {
 describe("audit line", () => {
   it("holds time, source and counts only", () => {
     const l = auditLine(
-      { source: "ui", action: "confirm", alertHistory: { entries: 1, groups: { total: 1, byCategory: { ips: 1, usernames: 0, userAgents: 0, strings: 0 } } }, rawLogRequested: true },
+      { source: "ui", action: "confirm", stores: { events: 2, alerts: 1 }, rawLogRequested: true },
       new Date("2026-01-01T00:00:00Z"),
     )
     expect(l.endsWith("\n")).toBe(true)
-    expect(Object.keys(JSON.parse(l))).toEqual(["at", "source", "action", "alertHistory", "rawLogRequested"])
+    expect(Object.keys(JSON.parse(l))).toEqual(["at", "source", "action", "stores", "rawLogRequested"])
     expect(JSON.parse(l).at).toBe("2026-01-01T00:00:00.000Z")
   })
 })

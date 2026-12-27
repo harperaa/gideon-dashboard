@@ -6,7 +6,8 @@ import { st } from "@/lib/server/lang"
 
 const DIR = process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const CONFIG_FILE = path.join(/*turbopackIgnore: true*/ DIR, "alerts.json")
-const HISTORY_FILE = path.join(/*turbopackIgnore: true*/ DIR, "alert-history.json")
+export const HISTORY_FILE_NAME = "alert-history.json"
+const HISTORY_FILE = path.join(/*turbopackIgnore: true*/ DIR, HISTORY_FILE_NAME)
 const HISTORY_MAX = 500
 
 async function readJson<T>(file: string, fallback: T): Promise<T> {

@@ -1,0 +1,200 @@
+// Every place that keeps what the operator's own tests left behind. The count on the button,
+// the preview and the purge all go through STORES, and a store counts and deletes with the
+// same matcher, so they can't differ. A new store of data is registered here.
+import { createHash } from "node:crypto"
+import fs from "node:fs/promises"
+import path from "node:path"
+import {
+  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, identKey, listLogFiles, loadPurgeList, TRIGGER_TOKEN,
+  type Ident, type Identifiers, type Matcher, type OwnText,
+} from "@/lib/purge/core"
+import { totalOf, type Kind, type KindCounts, type PurgePreview, type PurgeResult } from "@/lib/purge/kinds"
+import { HISTORY_FILE_NAME, readHistory, rewriteHistory } from "./alerts/store"
+import { invalidateEventsCache, resolveLogFile } from "./events"
+import { countNotebook, purgeNotebook } from "./notebook/purge"
+import { damagedFiles, NOTEBOOK_FILE } from "./notebook/store"
+import { gideonEnv } from "./paths"
+import { scanLogs } from "./purge-log"
+import { invalidateStatsCache } from "./stats-cache"
+
+/** What to look for, in events and in text. */
+export interface Own {
+  ids: Identifiers
+  events: Matcher
+  text: OwnText
+}
+export const ownOf = (ids: Identifiers): Own => ({ ids, events: buildMatcher(ids), text: buildTextMatcher(ids) })
+
+/** `n` records of a kind that all match the same `idents`. */
+type Hit = (kind: Kind, idents: Ident[], n?: number) => void
+
+export interface LogState {
+  read: number
+  skipped: number
+  /** The log could not be read. */
+  failed: boolean
+}
+
+interface Store {
+  name: string
+  /** Files whose change can change the count. */
+  files: () => Promise<string[]>
+  count: (own: Own, hit: Hit, log: LogState) => Promise<void>
+  purge: (own: Own, handOver: PurgeResult["log"]) => Promise<void>
+}
+
+const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
+const purgeTrigger = () => gideonEnv("PURGE_TRIGGER")
+
+// In the order of a purge. gideon's log comes last: it is handed over to the host, which
+// should not start while something here can still fail.
+const STORES: Store[] = [
+  {
+    // Items, bookmarks, notes, comments, and the answers of the analyst that were saved.
+    name: "notebook",
+    files: async () => [inDataDir(NOTEBOOK_FILE), ...(await damagedFiles()).map(inDataDir)],
+    count: async (own, hit) => void (await countNotebook(own.text, (texts) => hit("notebook", distinct(texts.flatMap(own.text.identify))))),
+    purge: async (own) => void (await purgeNotebook(own.text)),
+  },
+  {
+    name: "alerts",
+    files: async () => [inDataDir(HISTORY_FILE_NAME)],
+    count: async (own, hit) => void filterHistory(await readHistory(), own.events, own.text, (idents) => hit("alerts", idents)),
+    purge: (own) =>
+      rewriteHistory((list) => {
+        const r = filterHistory(list, own.events, own.text)
+        return { list: r.removedGroups.total || r.texts ? r.kept : null, result: undefined }
+      }),
+  },
+  {
+    name: "log",
+    files: async () => (await listLogFiles(await resolveLogFile())).map((f) => f.path),
+    count: async (own, hit, log) => {
+      try {
+        const found = await scanLogs(await resolveLogFile(), own.events)
+        for (const { idents, n } of found.events) hit("events", idents, n)
+        for (const idents of found.sessions) hit("sessions", idents)
+        for (const idents of found.files) hit("files", idents)
+        Object.assign(log, { read: found.read, skipped: found.skipped })
+      } catch (e) {
+        console.error("purge: reading the log:", (e as NodeJS.ErrnoException).code ?? "error")
+        log.failed = true
+      }
+    },
+    // The log is gideon's to write. The host stops gideon and runs the command line tool, which
+    // purges what is in the run file and nothing else. Without that file it would purge the
+    // whole list, so purgeAll writes it before anything else, and this only asks for the start.
+    purge: async (_own, handOver) => {
+      if (handOver === "requested") await fs.writeFile(purgeTrigger()!, TRIGGER_TOKEN)
+    },
+  },
+  {
+    // Made from the log: top attackers, the map, counts and session lists.
+    name: "caches",
+    files: async () => [],
+    count: async () => {},
+    purge: async () => {
+      invalidateEventsCache()
+      invalidateStatsCache()
+    },
+  },
+]
+
+// ---- Counting ----
+
+export interface Tally {
+  /** Everything that was found, most records first. */
+  idents: Ident[]
+  /** Records by which of `idents` (positions) they match: any one of them is enough to delete a record. */
+  groups: PurgePreview["groups"]
+  log: LogState
+}
+
+async function tally(own: Own): Promise<Tally> {
+  const groups = new Map<string, { idents: Ident[]; n: Partial<KindCounts> }>()
+  const log: LogState = { read: 0, skipped: 0, failed: false }
+  const hit: Hit = (kind, idents, n = 1) => {
+    if (!idents.length) return
+    const key = idents.map(identKey).sort().join("\u0001")
+    const group = groups.get(key) ?? { idents, n: {} }
+    group.n[kind] = (group.n[kind] ?? 0) + n
+    groups.set(key, group)
+  }
+  for (const store of STORES) await store.count(own, hit, log)
+
+  const weight = new Map<string, { ident: Ident; n: number }>()
+  for (const { idents, n } of groups.values()) {
+    for (const ident of idents) {
+      const w = weight.get(identKey(ident)) ?? { ident, n: 0 }
+      w.n += totalOf(n)
+      weight.set(identKey(ident), w)
+    }
+  }
+  const idents = [...weight.values()].sort((a, b) => b.n - a.n || (identKey(a.ident) < identKey(b.ident) ? -1 : 1)).map((w) => w.ident)
+  const at = new Map(idents.map((i, n) => [identKey(i), n]))
+  return { idents, groups: [...groups.values()].map((g) => ({ of: g.idents.map((i) => at.get(identKey(i))!), n: g.n })), log }
+}
+
+export const hashOf = (ids: Identifiers) => createHash("sha256").update(JSON.stringify(ids)).digest("hex")
+
+const stampOf = async (file: string) => {
+  const s = await fs.stat(file).catch(() => null)
+  return s ? `${file}\0${s.ino}\0${s.mtimeMs}\0${s.size}` : file
+}
+
+let own: { hash: string; own: Own } | null = null
+let last: { key: string; tally: Tally } | null = null
+let queue: Promise<unknown> = Promise.resolve()
+
+export interface Counted {
+  tally: Tally
+  /** Of the list that was looked for. */
+  hash: string
+  hostnames: boolean
+}
+
+/**
+ * What a purge of the whole list would delete now. It is counted again only when the list or
+ * a file changed, and by one request at a time. Throws PurgeFileError when the list can't be used.
+ */
+export function countAll(): Promise<Counted> {
+  const run = queue.then(async (): Promise<Counted> => {
+    const { ids, hostnames } = await loadPurgeList(gideonEnv("PURGE_FILE"))
+    const hash = hashOf(ids)
+    if (own?.hash !== hash) own = { hash, own: ownOf(ids) }
+    const files = (await Promise.all(STORES.map((s) => s.files().catch(() => [])))).flat()
+    const key = [hash, ...(await Promise.all(files.map(stampOf)))].join("\n")
+    if (last?.key !== key) last = { key, tally: await tally(own.own) }
+    const { tally: result } = last
+    if (result.log.failed) last = null
+    return { tally: result, hash, hostnames }
+  })
+  queue = run.catch(() => {})
+  return run
+}
+
+// ---- Purging ----
+
+/** The run file could not be written, so nothing was deleted. */
+export class HandOverError extends Error {}
+
+/** How the log is purged on this installation. */
+export const logPurge = (): Exclude<PurgeResult["log"], "none"> => (!gideonEnv("PURGE_FILE") ? "unset" : purgeTrigger() ? "requested" : "manual")
+
+/**
+ * Deletes what these identifiers match, in every store. Only a confirmed purge calls this.
+ * `inLog`: the log has some of it, or could not be read.
+ */
+export async function purgeAll(ids: Identifiers, inLog: boolean): Promise<PurgeResult["log"]> {
+  const selected = ownOf(ids)
+  const handOver = inLog ? logPurge() : "none"
+  // First, so that nothing is deleted when it can't be written.
+  if (handOver === "requested" || handOver === "manual") {
+    await confirmRun(gideonEnv("PURGE_FILE")!, ids).catch((e) => {
+      console.error("purge: writing the run file:", (e as NodeJS.ErrnoException).code ?? "error")
+      throw new HandOverError()
+    })
+  }
+  for (const store of STORES) await store.purge(selected, handOver)
+  return handOver
+}

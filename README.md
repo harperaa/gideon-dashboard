@@ -401,7 +401,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - Everyone who logs in shares one notebook.
   - Limits: 4 MB in total, 200 investigations, 300 items in each, 500 bookmarks and 10 KB per note.
   - Two events of one session within the same second count as one item, because the log gives them the same ID and time.
-  - "Purge own test data" doesn't change the notebook.
+  - "Purge own test data" covers the notebook: it removes your own items and bookmarks, and replaces your identifiers in all other text with `[purged]`.
 
 </details>
 
@@ -629,9 +629,11 @@ Change the paths in both units to match your deployment.
 ## Purging your own test data
 
 <details>
-<summary>Remove your own traffic from the logs and alert history</summary>
+<summary>Remove your own traffic from the logs, alert history and IR Notebook</summary>
 
-Testing the honeypot yourself leaves your own traffic in the data. **Purge own test data** (sidebar footer) and the CLI `scripts/purge-own-data.mjs` remove it. Both use the same code (`src/lib/purge/core.ts`) and the same identifiers file.
+Testing the honeypot yourself leaves your own traffic in the data. **Purge own test data** (sidebar footer) and the CLI `scripts/purge-own-data.mjs` remove it. Both use the same code (`src/lib/purge/core.ts`) and the same list. Nothing is ever purged automatically: every purge needs a confirmation in the dashboard or a run of the CLI.
+
+**What is looked for.** The identifiers file, together with the addresses and usernames that are always masked: the list on the Core config page, `DASHBOARD_OWNER_IDENTIFIERS` and 100.64.0.0/10. Listed **host names select nothing**, because attackers send them too, for example in a Host header.
 
 **Identifiers file.** Copy [`purge.example.yaml`](purge.example.yaml), list your identifiers and set `GIDEON_PURGE_FILE` to its path. Keep the real file out of the repository (`purge.yaml` and `*.purge.yaml` are git-ignored). All keys are optional:
 
@@ -642,7 +644,7 @@ Testing the honeypot yourself leaves your own traffic in the data. **Purge own t
 | `userAgents` | Literal substrings of the User-Agent |
 | `strings` | Literal substrings of the command, path/URI, body, headers, cookies and other text fields |
 
-The file is validated strictly: unknown keys, non-string values, bad addresses and substrings shorter than 3 characters are rejected. Matching is literal and case-sensitive, with no wildcards or regular expressions. Matching events are **deleted entirely**, not scrubbed.
+The file is validated strictly: unknown keys, non-string values, bad addresses and substrings shorter than 3 characters are rejected. Matching is literal and case-sensitive, with no wildcards or regular expressions. Matching events are **deleted entirely**, not scrubbed. In the text of notes and alerts, a username counts as a whole word, and one of 1 or 2 characters only as the whole text.
 
 **What is covered:**
 
@@ -650,14 +652,23 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | --- | --- |
 | Raw event log (gideon's JSON-lines file) | By the CLI on the host, with gideon stopped |
 | Rotated logs (`<log>.1`, `<log>.2.gz`, `<log>-<date>.gz`, …) | Same as the raw log; `.gz` files are decompressed, filtered and recompressed. Other compression formats and symlinks are skipped and counted |
-| Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted |
+| Sessions, captured files, attackers, map and counts | Made from the log, so they go with its events |
+| Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
-| IR Notebook | **Not purged.** Remove your own test items on the notebook page |
+| IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks that match, by their value or by what was saved about them, are removed. In titles, notes, comments and answers, matches become `[purged]`. Your comments and emptied investigations stay. Damaged copies of the file are scrubbed too |
+| gideon's own files (quarantine, reports) and its analyses that name no address of yours | **Not purged** |
+| Alert rules | **Not purged.** They are configuration |
 | Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
 
 **Editing the identifiers.** The **Core config** page has a section with one list per category (one entry per line). It is closed whenever the page loads and then shows only how many entries each list has; the lists are fetched when you open it. It has its own Save button and needs no restart. Saves are validated with the same rules as the file and rejected as a whole if any entry is invalid; the error names the entry by position. The file is written atomically to `GIDEON_PURGE_FILE` with mode `0600` (comments are not kept), and each save appends a counts-only audit line. For saving to work, the file (or its directory, if it does not exist yet) must be writable by the dashboard. The values are masked on this page until you reveal them, which only the dashboard's auth protects. A save that changes the file invalidates any open purge preview.
 
-**From the dashboard.** The dialog first shows a preview: match counts per category for the live log, rotated logs and alert history (counts only, never values). The browser never sends identifiers; the server reads them from the file. Confirming deletes the alert-history matches, clears the caches and, if `GIDEON_PURGE_TRIGGER` is set, writes a fixed token to that trigger file so the host can purge the raw log. The confirm request must carry the token issued by the preview; it expires after 5 minutes, works once and is bound to the file's hash, so editing the file needs a new preview. The endpoint (`POST /api/purge`) sits behind Basic auth, refuses cross-site requests and allows 5 previews/confirms per minute. If `GIDEON_PURGE_FILE` is unset or invalid, the button is disabled and shows why.
+**From the dashboard.**
+
+- **The number on the button** is how many records there are to purge: events, alert records and notebook records. The tooltip breaks it down. It updates every minute and a few seconds after live events, and is hidden at 0. It is counted by the same code that purges.
+- **The popup** has one row for each identifier that was found, with its masked value (a link to its events), its type and its counts. All rows are checked at first. The total follows what you check, and counts a record that matches several rows once. A record goes when any of its rows is checked. At most 500 rows are shown at a time.
+- **Confirming** purges exactly what is checked. The browser sends only the row numbers, never a value. The confirmation needs the token of the preview, which works once, expires after 5 minutes and is void when a list changes.
+- **The raw log** is handed to the host. The dashboard first writes what you confirmed to `purge-run.json` next to `GIDEON_PURGE_FILE` (mode `0600`), and then a fixed token to `GIDEON_PURGE_TRIGGER`, if that is set. If the file can't be written, nothing is deleted at all. Without `GIDEON_PURGE_FILE`, the log can't be purged from the dashboard.
+- The endpoint (`POST /api/purge`) sits behind Basic auth, refuses cross-site requests and allows 5 previews/confirms per minute. If a list is damaged, or there is nothing on any of them, the button is disabled and shows why.
 
 **Raw log (host).** gideon appends to its log continuously, so the dashboard never rewrites it. The CLI does, and only while gideon is stopped:
 
@@ -666,9 +677,20 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs        
 node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
 ```
 
+What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
+
+| `purge-run.json` | `--apply` purges |
+| --- | --- |
+| Confirmed within the last hour | Only what was confirmed in the dashboard. The values are then removed from the file |
+| Damaged, or confirmed more than an hour ago | Nothing, and it fails |
+| Finished within the last hour | Nothing, as it is done already |
+| Missing | Everything on the list, for use without the dashboard |
+
+`--all` purges everything on the list in each of these cases.
+
 `--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that changes during the rewrite is left alone and the run fails. `--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
+[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
 
 **Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
@@ -715,7 +737,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `DASHBOARD_OWNER_IDENTIFIERS` | Your own IPs, CIDR ranges, host names and usernames, separated by commas; masked in every view (see "Always masked") | — |
 | `DASHBOARD_OWNER_DEFAULTS` | `false` stops masking the shared address space 100.64.0.0/10 | `true` |
-| `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)); the button is disabled when unset | — |
+| `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)). Its directory must be writable: confirmed purges of the raw log are handed over in `purge-run.json` there | — |
 | `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log | — |
 | `GIDEON_PURGE_AUDIT` | Purge audit log (time, source, counts) | `<DASHBOARD_DATA_DIR>/purge-audit.log` |
 
@@ -764,7 +786,8 @@ If the channel has a secret, each request carries an `X-Gideon-Signature: sha256
 - **The attack map is empty**: set `DASHBOARD_GEO_FILE`.
 - **The log says `static report: cannot be read`**: run the dashboard as gideon's user and make the report directory available to it.
 - **A question box, upload button or Canaries tab is missing**: set both the URL and the token of that gideon API.
-- **"Purge own test data" is disabled**: `GIDEON_PURGE_FILE` is unset or invalid; the button shows which.
+- **"Purge own test data" is disabled**: a list is damaged or there is nothing on any of them; the button shows which.
+- **The number on "Purge own test data" stays after a purge**: the raw log still has the events. The host purges it (see [`deploy/examples`](deploy/examples)), or you run the CLI.
 
 </details>
 

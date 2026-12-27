@@ -1,6 +1,6 @@
 import type { Stats } from "@/lib/types"
 import { normalizeQuery, searchMatcher } from "@/lib/search"
-import { loadEvents } from "./events"
+import { loadEvents, whenLogReplaced } from "./events"
 import { loadGeo } from "./geo"
 import { LOKI_URL, lokiStats } from "./loki"
 import { searchGeoIps } from "./query"
@@ -87,6 +87,10 @@ export function invalidateStatsCache() {
   }
   searchCache.clear()
 }
+
+// The host purges the log some time after a purge was confirmed, and up to then the old
+// numbers are computed again.
+whenLogReplaced("stats", invalidateStatsCache)
 
 /** Stats for a range, filtered by the global search query when one is given. */
 export async function getStats(range: RangeKey, rawQ = ""): Promise<Stats> {

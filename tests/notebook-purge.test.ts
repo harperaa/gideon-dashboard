@@ -58,6 +58,7 @@ const seed = (): Notebook => ({
     { ...item("session", guessed, {}, ["mine"]), tags: [] },
     { ...item("session", "s-2", { ip: OWNER_IP, protocol: "SSH" }, ["from casey-laptop"]), tags: ["casey-laptop", "todo"] },
     { ...item("session", "s-3", { ip: OTHER_IP }), tags: ["todo"] },
+    { ...item("session", "s-4", { ip: OTHER_IP }, ["from casey-laptop"]), tags: ["casey-laptop", "todo"] },
   ],
 })
 
@@ -95,16 +96,16 @@ describe("notebook purge", () => {
     await purgeNotebook(owner)
     const [mixed] = (await readNotebook()).investigations
     expect(mixed).toMatchObject({ title: `Login from ${PURGED}`, summary: `Was ${PURGED} me?` })
-    expect(mixed.items.map((i) => i.key)).toEqual([`ip:${OTHER_IP}`, "session:s-1"])
+    // The session goes for the address in what was known about it.
+    expect(mixed.items.map((i) => i.key)).toEqual([`ip:${OTHER_IP}`])
     expect(mixed.items[0].comments.map((c) => c.body)).toEqual(["Not mine", `Seen next to ${PURGED}`])
-    expect(mixed.items[1].snapshot).toEqual({ title: `SSH ${PURGED}`, protocol: "SSH" })
     expect(mixed.entries).toEqual([
       { id: "c-ip-0", at: AT, body: `${PURGED} is my own address`, refs: [] },
       { id: "note", at: LATER, body: `Compare ${PURGED} with ${OTHER_IP}`, refs: [`ip:${OTHER_IP}`] },
       {
-        id: "ask", at: LATER, body: `Is ${PURGED} mine?`, refs: ["session:s-1"],
+        id: "ask", at: LATER, body: `Is ${PURGED} mine?`, refs: [],
         answers: [
-          { key: "session:s-1", answer: `The client at ${PURGED} logged in.`, provider: "mock", model: "mock" },
+          { key: PURGED, answer: `The client at ${PURGED} logged in.`, provider: "mock", model: "mock" },
           { key: PURGED, error: "inferred" },
           { key: PURGED, error: "type" },
         ],
@@ -124,10 +125,9 @@ describe("notebook purge", () => {
     write(seed())
     await purgeNotebook(owner)
     const { bookmarks } = await readNotebook()
-    expect(bookmarks.map((b) => b.key)).toEqual(["session:s-2", "session:s-3"])
-    expect(bookmarks[0]).toMatchObject({ snapshot: { protocol: "SSH" }, tags: ["todo"], comments: [{ body: `from ${PURGED}` }] })
-    expect(bookmarks[0].snapshot.ip).toBeUndefined()
-    expect(bookmarks[1]).toEqual(seed().bookmarks[2])
+    expect(bookmarks.map((b) => b.key)).toEqual(["session:s-3", "session:s-4"])
+    expect(bookmarks[0]).toEqual(seed().bookmarks[2])
+    expect(bookmarks[1]).toMatchObject({ snapshot: { ip: OTHER_IP }, tags: ["todo"], comments: [{ body: `from ${PURGED}` }] })
   })
 
   it("counts what a purge then changes, without changing it or returning any text", async () => {
@@ -136,9 +136,9 @@ describe("notebook purge", () => {
     const counts = await countNotebook(owner)
     expect(fs.readFileSync(file(), "utf8")).toBe(before)
     expect(counts).toEqual({
-      // Title, summary, 2 comments, 2 snapshot fields, 2 bodies, 2 references, 1 answer and 2 of its keys.
-      investigations: [{ id: "mixed", items: 3, texts: 13 }, { id: "shell", items: 1, texts: 0 }],
-      bookmarks: { items: 1, texts: 3 },
+      // Title, summary, 2 comments, 2 bodies and 1 answer. What names a removed item goes with it.
+      investigations: [{ id: "mixed", items: 4, texts: 7 }, { id: "shell", items: 1, texts: 0 }],
+      bookmarks: { items: 2, texts: 2 },
       damagedFiles: 0,
     })
     expect(await purgeNotebook(owner)).toEqual(counts)

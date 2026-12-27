@@ -61,7 +61,7 @@ interface Tail {
 // On globalThis: route handlers and background jobs can be bundled separately, and must
 // not each keep a copy of the log.
 const g = globalThis as unknown as {
-  __eventsCache?: { tail: Tail | null; epoch: number; inflight: { epoch: number; result: Promise<LogEvents> } | null; derived?: Map<string, unknown> }
+  __eventsCache?: { tail: Tail | null; epoch: number; inflight: { epoch: number; result: Promise<LogEvents> } | null; derived?: Map<string, unknown>; onReplaced?: Map<string, () => void> }
 }
 const cache = (g.__eventsCache ??= { tail: null, epoch: 0, inflight: null })
 
@@ -72,8 +72,16 @@ const cache = (g.__eventsCache ??= { tail: null, epoch: 0, inflight: null })
  */
 export const derivedFromEvents = (cache.derived ??= new Map<string, unknown>())
 
+/** By name, so that a reload of a module in development replaces its own. */
+const onReplaced = (cache.onReplaced ??= new Map<string, () => void>())
+/** Calls `fn` when the log is not the one read before: rotated, or rewritten by a purge on the host. */
+export const whenLogReplaced = (name: string, fn: () => void) => void onReplaced.set(name, fn)
+
 function dropTail() {
-  if (cache.tail) derivedFromEvents.clear()
+  if (cache.tail) {
+    derivedFromEvents.clear()
+    for (const fn of onReplaced.values()) fn()
+  }
   cache.tail = null
 }
 const demoKinds: { kindSig?: string; events?: GideonEvent[] } = {}
