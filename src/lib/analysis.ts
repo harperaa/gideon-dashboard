@@ -18,7 +18,11 @@ export const ENRICHMENT_MSG = "IP enrichment"
 export const DETONATION_MSG = "Detonation"
 /** A step of a reasoning gate. It has the ID of the web request it belongs to, which is logged by itself. */
 export const GATE_MSG = "Reasoning gate"
-export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG, GATE_MSG] as const
+/** A step of the trail of planted credentials. It has the ID of the request, login or command it belongs to. */
+export const TRAIL_MSG = "Credential trail"
+/** A step of the tools of an MCP decoy that ask for an answer. It has the ID of its tool call, which can have two. */
+export const TOOL_CHAIN_MSG = "MCP tool chain"
+export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG, GATE_MSG, TRAIL_MSG, TOOL_CHAIN_MSG] as const
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
 /**

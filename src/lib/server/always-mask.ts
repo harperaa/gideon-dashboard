@@ -44,9 +44,8 @@ interface Compiled {
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
-  /** All of these in a text without references, and those that find addresses only. */
+  /** All of these, for a text without references. */
   all: Finder[]
-  onlyAddresses: Finder[]
 }
 
 interface Sources {
@@ -99,8 +98,8 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     const all = masked(find, mask)
     return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
   })
-  const onlyAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
-  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...onlyAddresses, ...inWords(others)], onlyAddresses }
+  const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
+  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...inAddresses, ...inWords(others)] }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -272,10 +271,10 @@ function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), itself)) : text
-  const finders = words ? list.all : list.onlyAddresses
-  const holds = (decoded: string) => finders.some((find) => find(decoded).length > 0) || findCoded(decoded, finders).length > 0
+  // With the names in any case: what is encoded is no word of the dashboard.
+  const holds = (decoded: string) => list.all.some((find) => find(decoded).length > 0) || findCoded(decoded, list.all).length > 0
   out = aroundRefs(out, (part) => maskSpans(part, findBase64(part, holds, BASE64_MASK), itself))
-  out = aroundRefs(out, (part) => maskSpans(part, findCoded(part, finders), itself))
+  out = aroundRefs(out, (part) => maskSpans(part, findCoded(part, list.all), itself))
   if (words) out = maskWords(out, list.first)
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))

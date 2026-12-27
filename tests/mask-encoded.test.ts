@@ -61,6 +61,17 @@ it("in an escaped form within base64", () => {
   for (const v of ESCAPED_IN_BASE64) expect(shown(`a=${v}&b=1`), Buffer.from(v, "base64").toString()).toBe("a=***&b=1")
 })
 
+it("base64 of only letters and digits, as the name of a field", () => {
+  for (const v of Object.values(PLAIN)) {
+    // Padded with letters until it needs no "=".
+    const key = Buffer.from(`${v}:${"x".repeat(3 - ((v.length + 1) % 3))}`).toString("base64")
+    expect(key).not.toContain("=")
+    const [shownKey] = Object.keys(lib.maskOut({ [key]: "1" }))
+    expect(plainMasks(shownKey), v).toBe("***")
+  }
+  expect(lib.maskOut({ [USER]: "1", SessionIdentifier: "2" })).toEqual({ [USER]: "1", SessionIdentifier: "2" })
+})
+
 it("a username directly after an escape", () => {
   for (const before of ["%2F", "%3D", "%20", "%252F", "\\n", "\\x0a", "%5Cn", "&#47;"]) expect(shown(`a=${before}${USER}&b=1`), before).toBe(`a=${before}…yops&b=1`)
   for (const text of [`2F${USER}`, `not${USER}`, `${USER}2`, `%2Fx${USER}`]) expect(shown(text), text).toBe(text)
