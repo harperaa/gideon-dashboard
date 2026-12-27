@@ -8,6 +8,7 @@ import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { AttackChips } from "@/components/attack"
 import { DriverBadge } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
+import { GateBadge } from "@/components/gate-event"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -74,8 +75,9 @@ export function Steps({ filter }: { filter: ThreadFilter }) {
                 <TableCell className="max-w-0 min-w-48">
                   <span className="flex items-center gap-2">
                     <button type="button" className="block min-w-0 flex-1 truncate text-left font-mono text-xs hover:underline" onClick={(ev) => { ev.stopPropagation(); drill.openEvent(e) }}>
-                      <Printable text={eventSummary(e)} />
+                      <Printable text={eventSummary(e, t)} />
                     </button>
+                    <GateBadge event={e} compact />
                     <ItemActions item={eventItem(e)} />
                   </span>
                 </TableCell>

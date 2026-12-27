@@ -113,6 +113,13 @@ export function AutomationView({ filter }: { filter: ThreadFilter }) {
             {t("{total} 个会话中有 {n} 个显示出迹象：高 {high}，中 {medium}，低 {low}。", { total: n(data.sessions), n: n(data.total), high: n(data.levels.high), medium: n(data.levels.medium), low: n(data.levels.low) })}{" "}
             {data.reported > 0 ? t("gideon 自己判断了 {n} 个会话的操作者，这些会话采用它的判断。", { n: n(data.reported) }) : t("此版本的 gideon 没有自己的判断，全部迹象由仪表盘计算。")}
           </p>
+          {data.gate > 0 && (
+            <p className="text-sm">
+              <Link href={`/sessions?${threadParams({ ...filter, gate: true })}&view=sessions`} className="font-medium underline underline-offset-2">
+                {t("{n} 个会话通过了推理关卡（强）", { n: n(data.gate) })}
+              </Link>
+            </p>
+          )}
           {data.items.length === 0 && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">{t("所选时间内没有会话显示出足够的迹象")}</p>}
           {data.items.map((s) => <SessionCard key={`${s.ip} ${s.id}`} session={s} />)}
           {data.total > data.items.length && <p className="text-xs text-muted-foreground">{t("仅显示前 {n} 个，请缩短时间范围", { n: n(data.items.length) })}</p>}

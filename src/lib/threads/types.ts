@@ -27,6 +27,8 @@ export interface AttackerRow extends Totals {
   sophistication: SessionSkill
   /** Technique IDs from the analyses of these sessions, in most sessions first (see MAX_ROW_TECHNIQUES). */
   techniques: string[]
+  /** One of these sessions passed the reasoning gate strongly (see isStrong in lib/gate). */
+  gate?: boolean
 }
 
 export interface SessionRow extends Totals {
@@ -41,6 +43,8 @@ export interface SessionRow extends Totals {
   driver: SessionDriver
   sophistication: SessionSkill
   techniques: string[]
+  /** It passed the reasoning gate strongly. */
+  gate?: boolean
 }
 /** What a badge needs to know about a session. */
 export type Estimates = Pick<SessionRow, "driver" | "sophistication">
@@ -91,6 +95,8 @@ export interface AutomatedSessions {
   levels: Record<Level, number>
   /** gideon itself names the driver of this many. */
   reported: number
+  /** This many passed the reasoning gate strongly, listed here or not. */
+  gate: number
   /** Highest confidence first, at most MAX_AUTOMATED. */
   items: AutomatedSession[]
 }
@@ -228,6 +234,8 @@ export interface ThreadFilter {
   stage?: Stage
   upload: boolean
   canary: boolean
+  /** Sessions with a strong pass of the reasoning gate. */
+  gate?: boolean
   /** Sessions whose analysis names a technique of any of these tactics (IDs). */
   tactics?: string[]
   /** … and any of these techniques, or a sub-technique of one. */
@@ -267,6 +275,7 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
     stage: isStage(stage) && ATTACK_STAGES.includes(stage) ? stage : undefined,
     upload: sp.get("upload") === "1",
     canary: sp.get("canary") === "1",
+    gate: sp.get("gate") === "1" || undefined,
     tactics: parseIds(sp.get("tactic"), isTacticId),
     techniques: parseIds(sp.get("technique"), isTechniqueId),
     drivers: parseDrivers(sp.get("driver")),
@@ -281,6 +290,7 @@ export function threadParams(f: ThreadFilter): URLSearchParams {
   for (const k of ["from", "to", "ip", "protocol", "service", "stage", "confidence", "q"] as const) if (f[k]) sp.set(k, linkForm(String(f[k])))
   if (f.upload) sp.set("upload", "1")
   if (f.canary) sp.set("canary", "1")
+  if (f.gate) sp.set("gate", "1")
   if (f.tactics?.length) sp.set("tactic", f.tactics.join(","))
   if (f.techniques?.length) sp.set("technique", f.techniques.join(","))
   if (f.drivers?.length) sp.set("driver", f.drivers.join(","))

@@ -2,7 +2,7 @@
 
 import { Suspense, useMemo } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { ArrowLeftIcon, FileUpIcon, KeyRoundIcon, XIcon } from "lucide-react"
+import { ArrowLeftIcon, BrainIcon, FileUpIcon, KeyRoundIcon, XIcon } from "lucide-react"
 import { NOT_EVIDENCE } from "@/components/automation-report"
 import { DrillProvider } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
@@ -90,9 +90,9 @@ function SessionsView() {
   const options = (all: string, values: Option[], active?: string, label = active) =>
     [{ value: "", label: t(all) }, ...(active && !values.some((v) => v.value === active) ? [{ value: active, label: label! }] : []), ...values]
 
-  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.drivers || filter.confidence || filter.tactics || filter.techniques)))
-  const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
-    <Button size="sm" variant={filter[key] ? "secondary" : "outline"} aria-pressed={filter[key]} onClick={() => set({ [key]: filter[key] ? null : "1" })}>
+  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.gate || filter.from || filter.to || filter.drivers || filter.confidence || filter.tactics || filter.techniques)))
+  const toggle = (key: "upload" | "canary" | "gate", label: string, Icon: typeof XIcon) => (
+    <Button size="sm" variant={filter[key] ? "secondary" : "outline"} aria-pressed={!!filter[key]} onClick={() => set({ [key]: filter[key] ? null : "1" })}>
       <Icon /> {t(label)}
     </Button>
   )
@@ -121,10 +121,11 @@ function SessionsView() {
               />
               {toggle("upload", "有上传", FileUpIcon)}
               {toggle("canary", "用过诱饵令牌", KeyRoundIcon)}
+              {toggle("gate", "通过推理关卡（强）", BrainIcon)}
             </>
           )}
           {filtered && (
-            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, driver: null, confidence: null, upload: null, canary: null, tactic: null, technique: null, ...(ip ? {} : { from: null, to: null }) })}>
+            <Button variant="ghost" size="sm" onClick={() => set({ protocol: null, service: null, stage: null, driver: null, confidence: null, upload: null, canary: null, gate: null, tactic: null, technique: null, ...(ip ? {} : { from: null, to: null }) })}>
               <XIcon /> {t("清除全部筛选")}
             </Button>
           )}
@@ -134,7 +135,7 @@ function SessionsView() {
         {ip ? (
           <ThreadView
             key={ip}
-            filter={{ ...filter, ip, stage: undefined, drivers: undefined, confidence: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
+            filter={{ ...filter, ip, stage: undefined, drivers: undefined, confidence: undefined, upload: false, canary: false, gate: undefined, tactics: undefined, techniques: undefined }}
             onZoom={(z) => set({ from: z && String(z.from), to: z && String(z.to) })}
             off={<LokiOff />}
           />
@@ -144,7 +145,7 @@ function SessionsView() {
             filter={filter}
             sort={sort}
             onSort={(s) => set({ sort: s.key, dir: s.dir })}
-            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, driver: null, confidence: null, upload: null, canary: null, tactic: null, technique: null })}
+            hrefFor={(other) => href({ ip: other, view: null, sort: null, dir: null, from: null, to: null, stage: null, driver: null, confidence: null, upload: null, canary: null, gate: null, tactic: null, technique: null })}
             summary={(page, off) =>
               off ? <LokiOff /> : (
                 <div className="flex min-h-8 flex-wrap items-center gap-2 text-sm text-muted-foreground">

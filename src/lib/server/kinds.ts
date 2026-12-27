@@ -1,5 +1,5 @@
 import type { GideonEvent } from "@/lib/types"
-import { LLM_PLUGIN, LLM_SUFFIX, serviceUsesLlm } from "@/lib/protocols"
+import { kindOf, LLM_PLUGIN, LLM_SUFFIX, serviceUsesLlm } from "@/lib/protocols"
 import { listServices } from "./config"
 
 /**
@@ -31,7 +31,7 @@ export function annotateKinds(events: GideonEvent[], configured: Set<string>): S
   const llm = new Set(configured)
   for (const e of events) if (e.Handler === LLM_PLUGIN && e.Description) llm.add(e.Description)
   for (const e of events) {
-    const base = (e.Protocol || "").toUpperCase()
+    const base = kindOf({ Protocol: e.Protocol })
     e.Kind = base && llm.has(e.Description) ? base + LLM_SUFFIX : base
   }
   return llm

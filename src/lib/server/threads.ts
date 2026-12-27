@@ -16,13 +16,14 @@
 //
 // Updates are synchronous, so concurrent requests can't run two of them: the first one
 // after a change brings the index up to date and the others find it done.
-import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
+import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, GATE_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
 import { artifactOf, readArtifact } from "@/lib/artifacts"
 import { findTactic, findTechnique, tacticOrder } from "@/lib/attack/catalogue"
 import { withParent } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
+import { gateOf, isStrongEvent, withGates } from "@/lib/gate"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
@@ -135,6 +136,10 @@ interface Session extends Tally {
   log: GideonEvent[]
   /** Analyses of the session or its requests. */
   verdicts: GideonEvent[] | null
+  /** Steps of the reasoning gate, oldest first. Never in `log`: they are only shown, not counted. */
+  gates: GideonEvent[] | null
+  /** One of them is a strong pass. */
+  strong: boolean
   /** It, or a file captured in it, was analysed. */
   judged: boolean
   /** Valid technique IDs those analyses name. */
@@ -159,6 +164,8 @@ interface Attacker {
   /** Sessions inferred by time per service, in time order. */
   lanes: Map<string, Session[]>
   totals: Totals
+  /** Steps of the reasoning gate whose session is not in the log. */
+  strays: GideonEvent[]
 }
 
 export interface ThreadIndex {
@@ -171,6 +178,8 @@ export interface ThreadIndex {
   /** Analyses of captured files, by SHA256. */
   files: Map<string, GideonEvent[]>
   enrichment: Map<string, GideonEvent>
+  /** Steps of the reasoning gate by IP, oldest first. */
+  gates: Map<string, GideonEvent[]>
   /** Filtered and sorted lists, until the next change. */
   views: Map<string, { at: number; value: unknown }>
   rebuilds: number
@@ -178,7 +187,7 @@ export interface ThreadIndex {
 }
 
 const newIndex = (): ThreadIndex => ({
-  events: [], attackers: new Map(), byId: new Map(), attached: new Map(), files: new Map(), enrichment: new Map(), views: new Map(), rebuilds: 0, updates: 0,
+  events: [], attackers: new Map(), byId: new Map(), attached: new Map(), files: new Map(), enrichment: new Map(), gates: new Map(), views: new Map(), rebuilds: 0, updates: 0,
 })
 
 /** What changed between two snapshots, both newest first with unchanged events the same objects. */
@@ -220,6 +229,8 @@ class Update {
   private requestIds = new Map<Attacker, Map<string, Session>>()
   /** Hashes whose analyses changed. */
   private files = new Set<string>()
+  /** IPs whose gate steps changed. */
+  private gateIps = new Set<string>()
 
   constructor(private idx: ThreadIndex) {}
 
@@ -239,6 +250,10 @@ class Update {
       s.driver = undefined
       s.skill = undefined
     }
+    for (const ip of this.gateIps) {
+      const a = this.idx.attackers.get(ip)
+      if (a) this.attackers.add(a)
+    }
     for (const a of this.attackers) this.finish(a)
   }
 
@@ -249,6 +264,12 @@ class Update {
   }
 
   private add(e: GideonEvent) {
+    if (e.Msg === GATE_MSG) {
+      if (!e.SourceIp || !gateOf(e)) return
+      this.idx.gates.set(e.SourceIp, insertByTime(this.idx.gates.get(e.SourceIp) ?? [], e))
+      this.gateIps.add(e.SourceIp)
+      return
+    }
     if (isAnnotation(e) && !canaryOf(e)) {
       if (e.Msg === ENRICHMENT_MSG) {
         if (e.SourceIp && enrichmentOf(e)) this.idx.enrichment.set(e.SourceIp, e)
@@ -266,7 +287,7 @@ class Update {
     if (!e.SourceIp) return // e.g. an operator's upload
     let a = this.idx.attackers.get(e.SourceIp)
     if (!a) {
-      a = { ip: e.SourceIp, sessions: [], groups: new Map(), lanes: new Map(), totals: sum([]) }
+      a = { ip: e.SourceIp, sessions: [], groups: new Map(), lanes: new Map(), totals: sum([]), strays: [] }
       this.idx.attackers.set(e.SourceIp, a)
     }
     const id = groupId(e)
@@ -276,7 +297,7 @@ class Update {
 
   private open(a: Attacker, e: GideonEvent, id: string): Session {
     const s: Session = {
-      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, judged: false, techniques: null, scans: 0, mask: 0, marks: null, dead: false,
+      ...newTally(), attacker: a, id, service: e.Description ?? "", protocol: baseProtocol(e), log: [], verdicts: null, gates: null, strong: false, judged: false, techniques: null, scans: 0, mask: 0, marks: null, dead: false,
     }
     a.sessions.push(s)
     if (id) {
@@ -360,6 +381,14 @@ class Update {
     const { idx } = this
     const hit = new Set<Session>()
     for (const e of removed) {
+      if (e.Msg === GATE_MSG) {
+        const left = idx.gates.get(e.SourceIp)?.filter((g) => g !== e)
+        if (!left) continue
+        if (left.length) idx.gates.set(e.SourceIp, left)
+        else idx.gates.delete(e.SourceIp)
+        this.gateIps.add(e.SourceIp)
+        continue
+      }
       if (isAnnotation(e) && !canaryOf(e)) {
         if (idx.enrichment.get(e.SourceIp) === e) idx.enrichment.delete(e.SourceIp)
         for (const s of idx.attached.get(e) ?? []) {
@@ -448,6 +477,35 @@ class Update {
     if (a.sessions.some((s, i) => i > 0 && s.start < a.sessions[i - 1].start)) a.sessions.sort((x, y) => x.start - y.start)
     markScans(a.sessions)
     a.totals = sum(a.sessions)
+    this.joinGates(a)
+  }
+
+  /** Joins the steps of the reasoning gate to the sessions they belong to; again as a whole, so the order of the log doesn't matter. */
+  private joinGates(a: Attacker) {
+    for (const s of a.sessions) {
+      s.gates = null
+      s.strong = false
+    }
+    a.strays = []
+    for (const e of this.idx.gates.get(a.ip) ?? []) {
+      const s = this.sessionOfGate(a, e)
+      if (!s) {
+        a.strays.push(e)
+        continue
+      }
+      ;(s.gates ??= []).push(e)
+      s.strong ||= isStrongEvent(e)
+    }
+  }
+
+  /** By the ID of its request; when that is not in the log, as a request of its own would be. */
+  private sessionOfGate(a: Attacker, e: GideonEvent): Session | undefined {
+    const byRequest = e.ID ? (this.requests(a).get(e.ID) ?? findById(this.idx, a.ip, e.ID)[0]) : undefined
+    if (byRequest) return byRequest
+    const id = groupId(e)
+    if (id) return a.groups.get(laneKey(e))?.get(id)
+    const at = timeOf(e)
+    return a.lanes.get(laneKey(e))?.findLast((s) => at >= s.start && at <= s.end + GAP_MS)
   }
 }
 
@@ -590,6 +648,7 @@ function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | n
   if (since > 0 || until < Infinity) checks.push((s) => s.end >= since && s.start < until)
   if (f.protocol) checks.push((s) => kindOfSession(s) === f.protocol)
   if (f.service) checks.push((s) => s.service === f.service)
+  if (f.gate) checks.push((s) => s.strong)
   const { tactics, techniques } = f
   if (tactics?.length) checks.push((s) => !!s.techniques && !tacticsIn(s).isDisjointFrom(new Set(tactics)))
   if (techniques?.length) checks.push((s) => !!s.techniques && !techniquesIn(s).isDisjointFrom(new Set(techniques)))
@@ -597,7 +656,7 @@ function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | n
   const { drivers, confidence } = f
   if (drivers?.length) checks.push((s) => drivers.includes(driverIn(s).id))
   if (confidence) checks.push((s) => Math.round(driverWeight(driverIn(s)) * 100) >= confidence)
-  if (search) checks.push((s) => s.log.some(search) || !!s.verdicts?.some(search))
+  if (search) checks.push((s) => s.log.some(search) || !!s.verdicts?.some(search) || !!s.gates?.some(search))
   const one = f.ip ? idx.attackers.get(f.ip) : undefined
   const out: Match[] = []
   for (const a of f.ip ? (one ? [one] : []) : idx.attackers.values()) {
@@ -693,7 +752,7 @@ export async function listAttackers(f: ThreadFilter, o: PageOptions): Promise<Th
       const { attacker: { ip }, sessions, totals } = m
       return {
         ...totals, ip, geo: geo?.get(ip) ?? null, score: interest(totals), serviceList: serviceList(sessions, 6), ...topOf(m),
-        techniques: ranked(tally(sessions, (s) => s.techniques ?? [])).slice(0, MAX_ROW_TECHNIQUES),
+        techniques: ranked(tally(sessions, (s) => s.techniques ?? [])).slice(0, MAX_ROW_TECHNIQUES), ...(sessions.some((s) => s.strong) && { gate: true }),
       }
     }),
   }
@@ -806,7 +865,7 @@ export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessi
     }
     found.sort((a, b) => Number(tookPromptBait(b.automation)) - Number(tookPromptBait(a.automation)) || LEVELS[b.automation.confidence] - LEVELS[a.automation.confidence] || strength(b.automation) - strength(a.automation) || b.s.end - a.s.end)
     return {
-      source, sessions: all.length, total: found.length, levels, reported,
+      source, sessions: all.length, total: found.length, levels, reported, gate: all.filter((s) => s.strong).length,
       items: found.slice(0, MAX_AUTOMATED).map(({ s, automation }) => ({
         id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), start: s.start, end: s.end, commands: s.commands, automation, ...estimatesIn(s),
       })),
@@ -831,7 +890,7 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
     source, gapMinutes: GAP_MINUTES,
     ...pageOf(rows, o, (s): SessionRow => {
       const t = sessionTotals(s)
-      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t), ...estimatesIn(s), techniques: (s.techniques ?? []).slice(0, MAX_ROW_TECHNIQUES) }
+      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t), ...estimatesIn(s), techniques: (s.techniques ?? []).slice(0, MAX_ROW_TECHNIQUES), ...(s.strong && { gate: true }) }
     }),
   }
 }
@@ -847,13 +906,14 @@ function sessionById(idx: ThreadIndex, ip: string, id: string): Session | undefi
 }
 
 /**
- * The events of a session with an inferred ID, oldest first, its analyses and its SessionID
- * ("" when put together by time); null when it is not in the log (any more).
+ * The events of a session with an inferred ID, oldest first, its analyses, the steps of the
+ * reasoning gate and its SessionID ("" when put together by time); null when it is not in the
+ * log (any more).
  */
-export async function inferredSession(id: string): Promise<{ events: readonly GideonEvent[]; analyses: readonly GideonEvent[]; sessionId: string } | null> {
+export async function inferredSession(id: string): Promise<{ events: readonly GideonEvent[]; analyses: readonly GideonEvent[]; gates: readonly GideonEvent[]; sessionId: string } | null> {
   const { idx } = await loadThreads()
   const s = sessionById(idx, "", id)
-  return s ? { events: s.log, analyses: s.verdicts ?? [], sessionId: s.id } : null
+  return s ? { events: s.log, analyses: s.verdicts ?? [], gates: s.gates ?? [], sessionId: s.id } : null
 }
 
 // ---- One attacker ----
@@ -1039,7 +1099,7 @@ export async function threadSteps(
     const from = f.from ?? 0
     const to = f.to ?? Infinity
     const wanted = only.session ? sessionById(idx, f.ip, only.session) : null
-    const out: { e: GideonEvent; s: Session; rules: Rule[] }[] = []
+    const out: { e: GideonEvent; s: Session | null; rules: Rule[] }[] = []
     const [m] = select(idx, f, qIps)
     for (const s of m?.sessions ?? []) {
       if (only.session && s !== wanted) continue
@@ -1049,9 +1109,11 @@ export async function threadSteps(
         if (list) list.push(r)
         else rules.set(e, [r])
       })
-      for (const e of s.log) out.push({ e, s, rules: rules.get(e) ?? [] })
+      for (const e of withGates(s.log, s.gates ?? [])) out.push({ e, s, rules: rules.get(e) ?? [] })
       for (const e of new Set([...(s.verdicts ?? []), ...fileVerdicts(idx, s)])) out.push({ e, s, rules: eventRules(e) })
     }
+    // What no session has is shown unless a filter left some of them out.
+    if (m && !only.session && m.sessions.length === m.attacker.sessions.length) for (const e of m.attacker.strays) out.push({ e, s: null, rules: [] })
     return out
       .filter(({ e, rules }) => {
         const at = timeOf(e)
@@ -1063,7 +1125,7 @@ export async function threadSteps(
   return {
     source, gapMinutes: GAP_MINUTES,
     ...pageOf(steps, o, ({ e, s, rules }): Step => ({
-      event: e, session: idOf(s), stages: stagesIn(rules.reduce((mask, r) => mask | stageBit(r.stage), 0)), rules: rules.map((r) => r.id),
+      event: e, session: s ? idOf(s) : "", stages: stagesIn(rules.reduce((mask, r) => mask | stageBit(r.stage), 0)), rules: rules.map((r) => r.id),
     })),
   }
 }

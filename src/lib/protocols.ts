@@ -43,7 +43,8 @@ export const isLlmKind = (kind: string) => String(kind ?? "").toUpperCase().ends
 
 /** Protocol kind of an event: the server sets `Kind` (e.g. SSH-LLM); raw events fall back to Protocol. */
 export function kindOf(e: Pick<GideonEvent, "Protocol" | "Kind">) {
-  return (e.Kind || e.Protocol || "").toUpperCase()
+  const kind: unknown = e.Kind || e.Protocol
+  return typeof kind === "string" ? kind.toUpperCase() : ""
 }
 
 /** True when a service answers (some) input through the LLM plugin. */

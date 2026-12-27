@@ -7,6 +7,7 @@ import config from "./config"
 import decoys from "./decoys"
 import docs from "./docs"
 import exposure from "./exposure"
+import gate from "./gate"
 import infra from "./infra"
 import insights from "./insights"
 import monitor from "./monitor"
@@ -16,5 +17,5 @@ import purge from "./purge"
 import rules from "./rules"
 import sessions from "./sessions"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...infra, ...sessions, ...attack, ...notebook, ...docs }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...gate, ...infra, ...sessions, ...attack, ...notebook, ...docs }
 export default en

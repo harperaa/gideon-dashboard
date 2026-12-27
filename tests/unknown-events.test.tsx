@@ -61,7 +61,7 @@ const odd = [
 ]
 
 const GATES: [string, unknown][] = [
-  ["all fields", { Step: "correct", Action: "echo", Family: "count", CorrectInRow: 2, FamiliesInRow: 1, ResponseMs: 900, Fast: true, Proof: "strong" }],
+  ["all fields", { Step: "correct", Action: "script_console", Family: "count", CorrectInRow: 2, FamiliesInRow: 1, ResponseMs: 900, Fast: true, Proof: "strong" }],
   ["only a step", { Step: "shown" }],
   ["unknown values", { Step: "__proto__", Proof: "constructor", Family: SCRIPT, ResponseMs: "soon", From: `${HOST} ${V4}` }],
   ["no object", null],
@@ -184,8 +184,9 @@ describe("a reasoning gate", () => {
       const { items } = await own.get<{ items: GideonEvent[] }>(`/api/events?range=all&q=${encodeURIComponent(q)}`)
       expect(items.filter((e) => e.Msg === "Reasoning gate")).toHaveLength(gates.length)
     }
+    // What can't be read is only named.
+    expect(gates.map((g) => eventSummary(g))).toEqual(["correct · script_console · count · strong", "shown", `__proto__ · ${SCRIPT}`, "Reasoning gate"])
     for (const g of gates) {
-      expect(eventSummary(g)).toBe("Reasoning gate")
       const live = toLiveEvent(JSON.parse(JSON.stringify({ msg: "New Event", event: g })))!
       expect(live.event.Msg).toBe("Reasoning gate")
       expect(addLiveTotals({ events: 3 }, live.event)).toEqual({ events: 3 })
@@ -270,7 +271,7 @@ describe("pages", () => {
     for (const text of ["Reasoning gate", "GET /llms.txt", "$ cat README.md", "aws backup"]) await waitFor(() => expect(body()).toContain(text), SLOW)
     await expectWell()
   })
-  it.each([["unknown fields", odd[1], ["NewText", "NewObject", "from ***.***.***.10", SCRIPT]], ["unknown codes", odd[3], ["__proto__", "Canary"]], ["a gate", gates[2], ["Reasoning gate", "Gate"]], ["an MCP client", mcp[0], ["New MCP client", "ClientName", SCRIPT]], ["listed MCP tools", mcp[1], ["MCP tools listed", "ToolsListed", SCRIPT]],["a secret from a bait file", planted, ["Secret in a bait file"]]] as const)("the details of an event with %s", async (_, event, texts) => {
+  it.each([["unknown fields", odd[1], ["NewText", "NewObject", "from ***.***.***.10", SCRIPT]], ["unknown codes", odd[3], ["__proto__", "Canary"]], ["a gate", gates[2], ["Reasoning gate", "Step__proto__", `Kind of puzzle${SCRIPT}`]], ["a gate that can't be read", gates[3], ["Reasoning gate"]], ["an MCP client", mcp[0], ["New MCP client", "ClientName", SCRIPT]], ["listed MCP tools", mcp[1], ["MCP tools listed", "ToolsListed", SCRIPT]],["a secret from a bait file", planted, ["Secret in a bait file"]]] as const)("the details of an event with %s", async (_, event, texts) => {
     const { EventPanel } = await import("@/components/drill/event-panel")
     const { maskOut } = await import("@/lib/server/always-mask")
     const shown = maskOut(event) as GideonEvent

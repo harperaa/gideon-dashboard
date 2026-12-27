@@ -81,7 +81,7 @@ export const CONCEPTS: readonly Concept[] = [
       ["30 分起会话进入列表。仅凭节奏不够：它只能说明是自动化。日志只精确到秒，因此无法衡量更短的间隔。", "From 30 points a session is listed. Rhythm alone isn't enough: it only shows automation. The log has whole seconds, so shorter gaps can't be told apart."],
       ["这是启发式判断。写得好的脚本可能得分，而由人监督或放慢速度的代理可能不会被发现。如果 gideon 在分析中注明了操作者，则采用它的判断。只有一个例外：执行了植入指令的会话始终列出，并排在最前。诱饵中的令牌仅仅再次出现只是线索，因为爬虫、扫描器和复制的文字也会这样。", "This is a heuristic. A well-made script can score, and an agent that is supervised or slowed down can be missed. When gideon names the driver in its analysis, its view counts instead. There is one exception: a session that followed planted instructions is always listed, and comes first. A bait token that only came back is a lead, because crawlers, scanners and copied text do that too."],
     ],
-    terms: ["llm-driven", "llm-confidence", "prompt-bait", "llm-timing", "llm-text", "llm-bait", "llm-reason-timing", "llm-reason-text", "llm-atlas"],
+    terms: ["llm-driven", "llm-confidence", "prompt-bait", "llm-timing", "llm-text", "llm-bait", "llm-reason-timing", "llm-reason-text", "llm-reason-gate", "llm-atlas"],
   },
 ]
 

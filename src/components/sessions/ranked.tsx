@@ -7,6 +7,7 @@ import { AttackChips } from "@/components/attack"
 import { DriverBadge, SkillBadge } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { CountryTag } from "@/components/drill/parts"
+import { StrongBadge } from "@/components/gate-event"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -182,6 +183,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                       </button>
                       <ItemActions item={sessionItem({ ...r, protocol: r.service.kind, service: r.service.name })} />
                     </span>
+                    {r.gate && <span className="mt-1 block"><StrongBadge /></span>}
                   </TableCell>
                 )}
                 {hrefFor && (
@@ -191,6 +193,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                     </Link>
                     <AddToInvestigation item={valueItem("ip", r.ip, { time: new Date(r.end).toISOString() })} className="ml-1" />
                     {!isSession(r) && r.geo && <> <CountryTag code={r.geo.country} title={r.geo.countryName} /></>}
+                    {!isSession(r) && r.gate && <span className="mt-1 block"><StrongBadge /></span>}
                   </TableCell>
                 )}
                 <TableCell><ScoreBar score={r.score} /></TableCell>

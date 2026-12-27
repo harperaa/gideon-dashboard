@@ -6,6 +6,7 @@ import { ArrowUpIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon, XIcon } 
 import { EnrichmentLine } from "@/components/analysis"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge } from "@/components/canary-event"
+import { GateBadge } from "@/components/gate-event"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { enrichmentOf, enrichmentSummary } from "@/lib/analysis"
 import { useLive, useLiveEvents } from "@/components/live"
@@ -369,11 +370,12 @@ function EventsView() {
                       )}
                     </TableCell>
                     <BytesCell bytes={data.bytes?.[i]} session={inSession && !!e.ID} />
-                    <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e))}>
+                    <TableCell className="max-w-0 truncate font-mono text-xs" title={printable(summary(e, t))}>
                       <span className="flex items-center gap-2">
-                        <span className="truncate"><Printable text={summary(e)} /></span>
+                        <span className="truncate"><Printable text={summary(e, t)} /></span>
                         <BaitBadge event={e} />
                         <CanaryBadge event={e} />
+                        <GateBadge event={e} compact />
                         <ItemActions item={eventItem(e)} className="ml-auto" />
                       </span>
                     </TableCell>

@@ -5,12 +5,14 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { CanaryBadge } from "@/components/canary-event"
 import { useDrill } from "@/components/drill/drill"
+import { GateBadge } from "@/components/gate-event"
 import { useLive, useLiveEvents } from "@/components/live"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
+import { withText } from "@/lib/event-text"
 import { Printable } from "@/components/printable"
 import { printable } from "@/lib/printable"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -45,13 +47,13 @@ export function LiveFeed({ className }: { className?: string }) {
   useLiveEvents((e) => setPushed((p) => (p.q === q ? { ...p, items: [e.event, ...p.items].slice(0, SIZE) } : p)))
   const items = useMemo(() => {
     const seen = new Set<string>()
-    return [...pushed.items, ...(data?.items ?? [])].filter((e) => !seen.has(key(e)) && !!seen.add(key(e))).slice(0, SIZE)
+    return [...pushed.items, ...(data?.items ?? [])].map(withText).filter((e) => !seen.has(key(e)) && !!seen.add(key(e))).slice(0, SIZE)
   }, [pushed.items, data])
   // Keys of the previous response (state adjusted during render when new data arrives).
   const [snap, setSnap] = useState<{ data: unknown; prev: Set<string> | null; cur: Set<string> | null }>({ data: null, prev: null, cur: null })
-  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(data.items.map(key)) })
+  if (data && snap.data !== data) setSnap({ data, prev: snap.cur, cur: new Set(data.items.map((e) => key(withText(e)))) })
   const fresh = new Set(snap.prev ? items.map(key).filter((k) => !snap.prev!.has(k)) : [])
-  for (const e of pushed.items) fresh.add(key(e))
+  for (const e of pushed.items) fresh.add(key(withText(e)))
 
   return (
     <Card size="sm" className={cn("min-w-0", className)}>
@@ -86,8 +88,8 @@ export function LiveFeed({ className }: { className?: string }) {
               >
                 <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e))}>
-                    <Printable text={eventSummary(e)} />
+                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e, t))}>
+                    <Printable text={eventSummary(e, t)} />
                   </button>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {e.SourceIp && (
@@ -103,6 +105,7 @@ export function LiveFeed({ className }: { className?: string }) {
                   </div>
                 </div>
                 <CanaryBadge event={e} />
+                <span className="relative z-10 empty:hidden"><GateBadge event={e} compact /></span>
                 <ItemActions item={eventItem(e)} className="relative z-10" />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>

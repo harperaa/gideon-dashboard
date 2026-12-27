@@ -1,6 +1,7 @@
 import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
+import { gateOf } from "@/lib/gate"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { isInferredId } from "@/lib/threads/types"
@@ -115,6 +116,7 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     start: ordered[0].DateTime,
     end: ordered[ordered.length - 1].DateTime,
     events: ordered,
+    ...(found.gates.length > 0 && { gates: found.gates }),
     ...(await estimatesFor(first.SourceIp, [id])).get(id),
     ...(found.analyses && { inferred: true, sessionId: found.sessionId || undefined, analyses: found.analyses }),
   }
@@ -122,17 +124,27 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
 
 /** Events shown of one session (its newest). */
 const MAX_SESSION_EVENTS = 2000
-type Found = { events: GideonEvent[]; analyses?: GideonEvent[]; sessionId?: string }
+/** `gates`: steps of the reasoning gate, oldest first; they are no events of the session. */
+type Found = { events: GideonEvent[]; gates: GideonEvent[]; analyses?: GideonEvent[]; sessionId?: string }
 
 async function loggedEvents(id: string, q?: string): Promise<Found> {
   const { events } = await collectEvents({ fields: { session: id }, q: q || undefined }, "all", MAX_SESSION_EVENTS)
-  return { events: events.reverse() }
+  events.reverse()
+  return { events, gates: events.filter((e) => gateOf(e)) }
 }
 
 /** HTTP and MCP requests put together by SessionID or time (see ./threads). With Loki there are none. */
 async function inferredEvents(id: string, q?: string): Promise<Found> {
   const [s, ips] = await Promise.all([LOKI_URL ? null : inferredSession(id), searchGeoIps(q)])
-  if (!s) return { events: [] }
-  const events = q ? s.events.filter(searchMatcher(q, ips)) : s.events
-  return { events: events.slice(-MAX_SESSION_EVENTS), analyses: [...s.analyses], sessionId: s.sessionId }
+  if (!s) return { events: [], gates: [] }
+  let { events, gates } = s
+  if (q) {
+    const match = searchMatcher(q, ips)
+    gates = gates.filter(match)
+    // With a step comes its request, or else all of them: a step alone is no session.
+    const asked = new Set(gates.map((e) => e.ID).filter(Boolean))
+    const found = events.filter((e) => match(e) || asked.has(e.ID))
+    if (found.length || !gates.length) events = found
+  }
+  return { events: events.slice(-MAX_SESSION_EVENTS), gates: gates.slice(-MAX_SESSION_EVENTS), analyses: [...s.analyses], sessionId: s.sessionId }
 }
