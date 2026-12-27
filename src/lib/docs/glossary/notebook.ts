@@ -18,7 +18,7 @@ export const NOTEBOOK: readonly GlossaryEntry[] = [
   },
   {
     id: "investigation-item", group: "notebook", term: ["调查中的项目（+）", "Item of an investigation (+)"], places: ["notebook", "events", "event", "replay", "profile", "sessions", "thread", "artifacts"],
-    labels: ["加入调查", "已加入", "调查项目", "添加时间", "文件（SHA256）", "文件（SHA1）", "文件（MD5）", "客户端标识", "攻击技术"],
+    labels: ["加入调查", "已加入", "调查项目", "添加时间", "文件（SHA256）", "文件（SHA1）", "文件（MD5）", "客户端标识", "攻击技术", "自动化判断理由"],
     def: ["用 + 加入的 IP、会话、事件、文件、命令、网址等。旁边的数字是它所在的调查数量。添加时会保存时间、来源 IP 和标题的副本。", "An IP, session, event, file, command, URL and so on, added with the +. The number beside it says how many investigations it is in. A copy of its time, source IP and title is kept."],
     why: ["同一项可以在多个调查中。+ 旁有数字的 IP 说明你以前见过它。", "One item can be in several investigations. A number beside an IP means that you have met it before."],
     also: "plus add indicator evidence",

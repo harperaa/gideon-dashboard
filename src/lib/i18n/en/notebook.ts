@@ -24,6 +24,7 @@ const en: Record<string, string> = {
   "文件（MD5）": "File (MD5)",
   客户端标识: "Client",
   攻击技术: "Technique",
+  自动化判断理由: "Automation reason",
 
   // Comments and notes
   "内容过长（最多 10 KB）": "Too long (10 KB at most)",

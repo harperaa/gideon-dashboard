@@ -255,7 +255,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
 ### IR Notebook
 
-- **What it is**: a notebook of named investigations. The **+** beside an IP, session, event, file, hash, URL, command, credential, canary or ATT&CK technique adds it to one, and the star on a session or event bookmarks it for later.
+- **What it is**: a notebook of named investigations. The **+** beside an IP, session, event, file, hash, URL, command, credential, canary or ATT&CK or ATLAS technique adds it to one, and the star on a session or event bookmarks it for later.
 - **Why it matters**: the evidence, your notes, a timeline and the analyst's answers for one incident stay together after the log has rotated, and the indicators are ready to hand over.
 
 <!-- Screenshot to come: docs/images/dashboard-notebook.png -->

@@ -73,6 +73,7 @@ export function itemHref({ type, value }: Pick<Item, "type" | "value">): string 
       return eventsHref({ q: value, range: "all" })
     case "technique":
       return `/sessions?${new URLSearchParams({ range: "all", technique: value })}`
+    case "automation_reason": // no page lists sessions by it
     case "session":
       return null
   }

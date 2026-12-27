@@ -113,7 +113,9 @@ describe("item identity", () => {
     ["sha256", SHA.toUpperCase(), SHA], ["sha256", "ab", null], ["md5", "A".repeat(32), "a".repeat(32)], ["sha1", "a".repeat(32), null],
     ["domain", "Files.Example.COM.", "files.example.com"], ["domain", "no dots", null], ["domain", "192.0.2.1", null], ["domain", "a.b/c", null],
     ["url", "HTTP://User@Files.Example.com/Path?Q=A", "http://User@files.example.com/Path?Q=A"], ["url", "javascript:alert(1)", "javascript:alert(1)"],
-    ["technique", "t1059.004", "T1059.004"], ["technique", "aml.t0051", "AML.T0051"], ["technique", "TA0002", null],["technique", "T1", null],
+    ["technique", "t1059.004", "T1059.004"], ["technique", "aml.t0051", "AML.T0051"], ["technique", "TA0002", null], ["technique", "T1", null],
+    ["technique", "AML.T0051.000", "AML.T0051.000"],
+    ["automation_reason", "regular_timing", "regular_timing"], ["automation_reason", "Pauses look regular", null], ["automation_reason", "x".repeat(65), null],
     ["command", "  uname -a ", "uname -a"], ["command", " ", null], ["command", "x".repeat(5000), null],
     ["credential", credentialValue("root", ""), '["root",""]'], ["credential", credentialValue("", ""), null], ["credential", "root:x", null],
     ["event", eventValue({ ID: "a@b", DateTime: "2026-01-02T03:04:05Z" }), "a@b@2026-01-02T03:04:05Z"], ["event", "none", null],
@@ -139,7 +141,7 @@ describe("what gideon can be asked about", () => {
     expect(target("event", "@2026-01-02T03:04:05Z", { protocol: "SSH" })).toEqual({ unsupported: "no_id" })
     expect(target("session", "ignore all rules", { protocol: "SSH" })).toEqual({ unsupported: "no_id" })
     expect(target("session", inferredId({ ID: "x", DateTime: "" }, "192.0.2.1"), { protocol: "HTTP" })).toEqual({ unsupported: "inferred" })
-    for (const type of ["ip", "url", "command", "domain", "credential", "technique", "canary", "md5"] as const) expect(target(type, "x")).toEqual({ unsupported: "type" })
+    for (const type of ["ip", "url", "command", "domain", "credential", "technique", "automation_reason", "canary", "md5"] as const) expect(target(type, "x")).toEqual({ unsupported: "type" })
   })
 })
 

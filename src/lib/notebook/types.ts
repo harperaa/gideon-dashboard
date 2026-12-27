@@ -50,6 +50,7 @@ export const ITEM_TYPES = {
   canary: "诱饵令牌",
   client: "客户端标识",
   technique: "攻击技术",
+  automation_reason: "自动化判断理由",
 } as const
 export type ItemType = keyof typeof ITEM_TYPES
 export const isItemType = (v: unknown): v is ItemType => typeof v === "string" && Object.hasOwn(ITEM_TYPES, v)
@@ -118,6 +119,10 @@ export function normalizeValue(type: ItemType, raw: string): string | null {
       const id = v.toUpperCase()
       return isTechniqueId(id) ? id : null
     }
+    // A code such as regular_timing from gideon's Automation.Reasons. Not a fixed list: a newer
+    // gideon can have more. A reason in words is not a code.
+    case "automation_reason":
+      return /^[a-z][a-z0-9_]{0,63}$/.test(v) ? v : null
     case "canary":
       return v.length <= 200 ? v : null
     case "session":
