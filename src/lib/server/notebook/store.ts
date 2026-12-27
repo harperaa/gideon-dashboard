@@ -1,4 +1,6 @@
 // The notebook file: DASHBOARD_DATA_DIR/ir-notebook.json, mode 0600, read and written only here.
+// What is always masked (../always-mask) is masked in the file too. The masks are resolved when
+// it is read, so everything else, and a purge, works with the real values.
 import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -6,6 +8,7 @@ import {
   canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
+import { maskOut, resolveText, resolveTree } from "../always-mask"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
 const DAMAGED = /^ir-notebook\.damaged-[\w-]+\.json$/
@@ -78,7 +81,7 @@ async function load(): Promise<Notebook> {
   }
   let v: unknown
   try {
-    v = JSON.parse(text)
+    v = resolveTree(JSON.parse(text))
   } catch {}
   if (isObj(v) && typeof v.version === "number" && v.version > 1) throw new Error(`${NOTEBOOK_FILE} was written by a newer dashboard`)
   if (isObj(v) && Array.isArray(v.investigations) && Array.isArray(v.bookmarks)) {
@@ -97,13 +100,13 @@ export async function damagedFiles(): Promise<string[]> {
   return names.filter((n) => DAMAGED.test(n)).sort()
 }
 /** `name` is one that damagedFiles returned. */
-export const readDamaged = (name: string) => fs.readFile(inDir(name), "utf8")
-export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
+export const readDamaged = async (name: string) => resolveText(await fs.readFile(inDir(name), "utf8"))
+export const writeDamaged = (name: string, text: string) => replaceFile(name, maskOut(text))
 
 // ---- Writing ----
 
 async function save(nb: Notebook) {
-  const text = JSON.stringify(nb)
+  const text = JSON.stringify(maskOut(nb))
   if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new NotebookError("too_large")
   await replaceFile(NOTEBOOK_FILE, text)
 }

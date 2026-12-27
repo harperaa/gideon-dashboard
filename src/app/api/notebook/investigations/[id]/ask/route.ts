@@ -1,12 +1,13 @@
-import { NextResponse } from "next/server"
 import { byteLength, MAX_QUESTION_BYTES } from "@/lib/analyst"
 import { clipAnswer } from "@/lib/docs/ask"
 import { askTarget, MAX_ASK_ITEMS, MAX_ENTRIES, type Answer } from "@/lib/notebook/types"
+import { resolveTree } from "@/lib/server/always-mask"
 import { askAnalyst, parseObject } from "@/lib/server/analyst"
 import { admitAsk, askFailure, countAsk } from "@/lib/server/ask-gate"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
 import { openInvestigation, saveAnswers } from "@/lib/server/notebook/ops"
 import { NotebookError, readNotebook } from "@/lib/server/notebook/store"
+import { NextResponse } from "@/lib/server/response"
 
 /** Characters kept of each answer. */
 const MAX_SAVED_ANSWER = 8000
@@ -22,7 +23,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const text = await admitAsk(req)
   if (typeof text !== "string") return text
   const { id } = await params
-  const { question: q, items: keys } = parseObject(text) ?? {}
+  const { question: q, items: keys } = resolveTree(parseObject(text)) ?? {}
   if (typeof q !== "string" || !q.trim()) return askFailure("invalid")
   const question = q.trim()
   if (byteLength(question) > MAX_QUESTION_BYTES) return askFailure("too_large")

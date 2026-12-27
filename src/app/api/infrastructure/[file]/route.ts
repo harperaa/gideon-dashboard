@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse } from "@/lib/server/response"
 import { InvalidSpec, NoSpec, openSpec } from "@/lib/server/infra"
 import { errorText, maskIssues, maskTree, settingKind } from "@/lib/server/mask"
 

@@ -1,4 +1,4 @@
-import { connection, NextResponse } from "next/server"
+import { connection, NextResponse } from "@/lib/server/response"
 import { countIdentifiers, PurgeFileError } from "@/lib/purge/core"
 import { st } from "@/lib/server/lang"
 import { maskTree, StaleMask, unmaskTree } from "@/lib/server/mask"

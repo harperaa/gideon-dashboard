@@ -1,4 +1,5 @@
-import { NextRequest } from "next/server"
+import { queryOf } from "@/lib/server/always-mask"
+import type { NextRequest } from "@/lib/server/response"
 import { techniqueFacets } from "@/lib/server/threads"
 import { threadAnswer, threadFilter } from "@/lib/server/threads-api"
 import { parseThreadView } from "@/lib/threads/types"
@@ -8,6 +9,6 @@ import { parseThreadView } from "@/lib/threads/types"
  * selects, with a count each. Takes the filters and `view` of /api/threads.
  */
 export function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams
+  const sp = queryOf(req)
   return threadAnswer(async () => techniqueFacets(await threadFilter(sp), parseThreadView(sp)))
 }

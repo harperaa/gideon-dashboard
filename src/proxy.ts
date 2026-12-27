@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { buildCsp, SECURITY_HEADERS } from "@/lib/security-headers"
+import { safeQuery } from "@/lib/server/always-mask"
 import { checkLogin, loginRefusal } from "@/lib/server/login"
 
 // Paths that skip the login (static build output). They still get the security headers.
@@ -28,6 +29,17 @@ export function proxy(req: NextRequest) {
   if (access !== "allowed") {
     const { body, ...init } = loginRefusal(access)
     return withSecurityHeaders(new NextResponse(body, init), csp)
+  }
+
+  // A page keeps what is in its URL on the screen. One with a value that is always masked,
+  // from an old bookmark or typed by hand, goes to the same page with a reference to it.
+  if ((req.method === "GET" || req.method === "HEAD") && !/^\/(?:api|_next)\//.test(req.nextUrl.pathname)) {
+    const query = safeQuery(req.nextUrl.searchParams)
+    if (query) {
+      const url = req.nextUrl.clone()
+      url.search = query.toString()
+      return withSecurityHeaders(NextResponse.redirect(url, { status: 307, headers: { "Cache-Control": "no-store" } }), csp)
+    }
   }
 
   const requestHeaders = new Headers(req.headers)

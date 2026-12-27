@@ -1,4 +1,5 @@
-import { NextRequest } from "next/server"
+import { queryOf } from "@/lib/server/always-mask"
+import type { NextRequest } from "@/lib/server/response"
 import { listAttackers, listSessions } from "@/lib/server/threads"
 import { pageParams, threadAnswer, threadFilter } from "@/lib/server/threads-api"
 import { parseThreadSort, parseThreadView } from "@/lib/threads/types"
@@ -12,7 +13,7 @@ import { parseThreadSort, parseThreadView } from "@/lib/threads/types"
  * `sort=<column>&dir=asc|desc`: ATTACKER_SORT_TYPES / SESSION_SORT_TYPES.
  */
 export function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams
+  const sp = queryOf(req)
   const view = parseThreadView(sp)
   const options = { ...pageParams(sp), sort: parseThreadSort(sp, view) }
   return threadAnswer(async () => (view === "sessions" ? listSessions : listAttackers)(await threadFilter(sp), options))

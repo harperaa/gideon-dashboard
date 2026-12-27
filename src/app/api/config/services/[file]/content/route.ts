@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { NoService, saveContent, StaleContent } from "@/lib/server/decoy-content"
 import { guardOrigin } from "@/lib/server/guard"
 import { errorText, unmaskTree } from "@/lib/server/mask"

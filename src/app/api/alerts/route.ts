@@ -1,4 +1,4 @@
-import { connection, NextRequest, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "@/lib/server/response"
 import type { AlertsConfig } from "@/lib/alerts/types"
 import { validateRule } from "@/lib/server/alerts/evaluate"
 import { readAlertsConfig, writeAlertsConfig } from "@/lib/server/alerts/store"

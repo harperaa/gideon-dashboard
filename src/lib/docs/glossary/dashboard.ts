@@ -27,8 +27,15 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
     id: "masked-values", group: "config", term: ["被遮盖的值（直播时）", "Masked values (for live streams)"], places: ["core", "services", "editor", "llm", "exposure", "infra"],
     labels: ["•••• 已设置", "Key：•••• 已设置", "显示实际值", "隐藏实际值", "清空此字段", "无法显示实际值"],
     def: ["配置页面只显示 IP、主机名、URL、邮箱、用户名和路径的一小部分，例如 ***.***.***.42。不透露任何信息的地址会完整显示，例如 127.0.0.1 和文档专用地址 203.0.113.7。", "Config pages show only a small part of IPs, hosts, URLs, emails, usernames and paths, such as ***.***.***.42. Addresses that reveal nothing are shown in full: 127.0.0.1, or documentation ones like 203.0.113.7."],
-    why: ["你可以在直播中打开这些页面。眼睛图标会显示一个实际值，离开该字段后再次隐藏；密钥永远不会显示。事件、会话和告警历史不会被遮盖。", "You can open these pages on a live stream. The eye shows one real value until you leave the field; secrets are never shown. Events, sessions and alert history aren't masked."],
+    why: ["你可以在直播中打开这些页面。眼睛图标会显示一个实际值，离开该字段后再次隐藏；密钥永远不会显示。", "You can open these pages on a live stream. The eye shows one real value until you leave the field; secrets are never shown."],
     also: "mask hide reveal eye stream privacy dox",
+  },
+  {
+    id: "always-masked", group: "config", term: ["始终遮盖的值", "Always masked values"], places: ["core"],
+    labels: ["始终遮盖的值"],
+    def: ["你列出的 IP、网段、主机名和用户名，在所有页面、回答、导出和通知中都会被遮盖，例如 ***.***.***.42。清除标识符和私有网络常用的共享地址也包括在内。", "IPs, ranges, host names and usernames you list, masked on every page and in answers, exports and notifications, such as ***.***.***.42. Purge identifiers and the shared addresses private networks use are included."],
+    why: ["你自己的测试流量也会出现在事件和会话中。筛选和链接仍然可用；搜索实际值也能找到它。", "Your own test traffic is in events and sessions too. Filters and links still work, and searching for the real value still finds it."],
+    also: "mask hide own ip hostname username stream privacy",
   },
   {
     id: "queue-size", group: "config", term: ["处理队列长度", "Queue size"], places: ["core"],

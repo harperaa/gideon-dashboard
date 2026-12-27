@@ -6,6 +6,7 @@
 import { isInferredId, sessionIdOf } from "@/lib/threads/types"
 import { isSha256 } from "@/lib/analyst"
 import { isTechniqueId } from "@/lib/attack/ids"
+import { refShape } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 
 // ---- Limits ----
@@ -101,6 +102,9 @@ const DOMAIN = /^(?=.{1,253}$)(?:[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}
 export function normalizeValue(type: ItemType, raw: string): string | null {
   const v = raw.trim()
   if (!v || bytes(v) > MAX_VALUE_BYTES) return null
+  // A mask, as the browser has it, stands for a value that the server checks.
+  const masked = refShape(v)
+  if (masked && (type === "ip" || type === "domain")) return masked === (type === "ip" ? "ip" : "host") ? v : null
   switch (type) {
     case "ip":
       return normalIp(v)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { currentT } from "@/components/i18n"
+import { linkUrl } from "@/lib/mask-ref"
 
 /** How long a request may take, answer included, unless the caller allows more. */
 export const TIMEOUT_MS = 20_000
@@ -26,7 +27,7 @@ export class TimeoutError extends Error {
 export async function request(url: string, { timeoutMs = TIMEOUT_MS, signal, ...init }: RequestOptions = {}): Promise<{ res: Response; body: unknown }> {
   const timeout = AbortSignal.timeout(timeoutMs)
   try {
-    const res = await fetch(url, { ...init, cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    const res = await fetch(linkUrl(url), { ...init, cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
     const body: unknown = await res.json().catch((e) => {
       if ((e as Error).name === "SyntaxError") return null
       throw e // the connection broke, or the time was up, while reading

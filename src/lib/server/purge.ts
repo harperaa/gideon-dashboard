@@ -43,6 +43,7 @@ const FILE_ERRORS: Record<PurgeErrorCode, string> = {
   control_char: "标识符含控制字符",
   bad_ip: "无效的 IP 地址",
   bad_cidr: "无效的 CIDR",
+  bad_hostname: "无效的主机名",
   too_broad: "CIDR 范围过大",
   too_short: "子串过短（至少 3 个字符）",
   no_identifiers: "标识符文件中没有任何标识符",

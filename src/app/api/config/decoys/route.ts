@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { decoyList } from "@/lib/decoys"
 import { addDecoys, UnconfirmedOverwrite } from "@/lib/server/decoys"
 import { guardOrigin } from "@/lib/server/guard"

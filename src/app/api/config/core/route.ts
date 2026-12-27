@@ -1,4 +1,4 @@
-import { connection, NextRequest, NextResponse } from "next/server"
+import { connection, NextRequest, NextResponse } from "@/lib/server/response"
 import { readCoreRedacted, writeCore } from "@/lib/server/config"
 import { guardOrigin } from "@/lib/server/guard"
 import { errorText, maskTree, maskValue, maskYaml, settingKind, unmaskTree, unmaskYaml } from "@/lib/server/mask"

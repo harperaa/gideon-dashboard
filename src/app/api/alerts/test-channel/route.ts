@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import type { Channel } from "@/lib/alerts/types"
 import { send } from "@/lib/server/alerts/notify"
 import { readAlertsConfig } from "@/lib/server/alerts/store"

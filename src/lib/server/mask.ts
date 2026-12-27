@@ -2,8 +2,9 @@ import { createHmac, randomBytes } from "node:crypto"
 import net from "node:net"
 import YAML, { isMap, isScalar, isSeq } from "yaml"
 import type { SpecIssue } from "@/lib/infra/schema"
-import { canReveal, isMasked, LOCKED, shown } from "@/lib/mask"
+import { canReveal, isMasked, LOCKED, shown, tail, v4Mask, v6Mask } from "@/lib/mask"
 import { isSecretStatus, REDACTED } from "@/lib/secrets"
+import { resolveText } from "./always-mask"
 import { st } from "./lang"
 
 // Masks what could identify the operator in everything the configuration pages get, so
@@ -82,8 +83,6 @@ function hostMask(raw: string): string | null {
   return last ? `****.${last[1]}` : "****"
 }
 
-const v4Mask = (ip: string) => `***.***.***.${ip.split(".").at(-1)}`
-const v6Mask = (ip: string) => `****:…:${ip.replace(/%.*$/, "").split(/[:.]/).at(-1) || "0"}`
 
 function urlMask(url: string): string | null {
   const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([\s\S]*)$/i.exec(url)
@@ -195,11 +194,6 @@ function maskText(text: string, strict = true): string {
   })
 }
 
-function tail(text: string): string {
-  const chars = [...text]
-  return `…${chars.slice(chars.length - Math.min(4, Math.floor(chars.length / 2))).join("")}`
-}
-
 /** Masks one value. */
 export function maskValue(text: string, kind: Kind): string {
   if (kind === "plain" || text.trim() === "" || text === REDACTED || ENV_REF.test(text.trim())) return text
@@ -260,7 +254,8 @@ export function maskYaml(raw: string, kindOf: KindOf): string {
 const ID = /‹(0[0-9a-z]{9})›/g
 
 /** The text with the real values. Throws StaleMask when a mask was changed, or has lost its ID. */
-export function unmaskText(text: string, used?: Map<string, string>): string {
+export function unmaskText(input: string, used?: Map<string, string>): string {
+  const text = resolveText(input)
   if (BARE_VALUE.test(text)) throw new StaleMask()
   let out = ""
   let done = 0
@@ -296,7 +291,8 @@ export function unmaskTree<T>(value: T, used?: Map<string, string>): T {
 }
 
 /** YAML text with the real values. */
-export function unmaskYaml(raw: string, used?: Map<string, string>): string {
+export function unmaskYaml(input: string, used?: Map<string, string>): string {
+  const raw = resolveText(input)
   const quoted: { from: number; to: number; text: string }[] = []
   YAML.visit(YAML.parseDocument(raw), {
     Scalar: (_, node) => {

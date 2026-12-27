@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from "next/server"
 import { analysisMsgs, parseAnalysisSort } from "@/lib/analysis-list"
 import { parseFilter } from "@/lib/filters"
+import { queryOf } from "@/lib/server/always-mask"
 import { findEvents } from "@/lib/server/query"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { RANGES, type RangeKey } from "@/lib/server/stats"
 
 /**
@@ -10,7 +11,7 @@ import { RANGES, type RangeKey } from "@/lib/server/stats"
  * kind; `sort=<column>&dir=asc|desc`: the columns in ANALYSIS_SORT_TYPES.
  */
 export async function GET(req: NextRequest) {
-  const sp = req.nextUrl.searchParams
+  const sp = queryOf(req)
   const r = sp.get("range") ?? "7d"
   const range = (Object.hasOwn(RANGES, r) ? r : "all") as RangeKey | "all"
   const cursor = sp.get("cursor") || undefined

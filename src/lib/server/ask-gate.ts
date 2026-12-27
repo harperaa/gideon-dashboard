@@ -1,10 +1,10 @@
 // What every route that asks gideon's analyst a question shares: the checks before it, one
 // rate limit for all of them, and the answers for failures.
-import { NextResponse } from "next/server"
 import { ASK_ERRORS, type AskErrorCode, type AskFailure } from "@/lib/analyst"
 import { analystConfig, clientLimiter, clientOf, readBounded } from "./analyst"
 import { guardOrigin } from "./guard"
 import { st } from "./lang"
+import { NextResponse } from "./response"
 
 /** As gideon's own limit. */
 const MAX_BODY_BYTES = 16 * 1024

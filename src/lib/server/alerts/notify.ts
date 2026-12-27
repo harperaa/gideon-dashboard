@@ -10,7 +10,9 @@ import {
   type Delivery,
   type GroupCount,
 } from "@/lib/alerts/types"
+import { linkForm, mapStrings, plainMasks } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
+import { maskOut } from "@/lib/server/always-mask"
 import { st as t } from "@/lib/server/lang"
 
 const PUBLIC_URL = process.env.DASHBOARD_PUBLIC_URL?.replace(/\/$/, "")
@@ -67,8 +69,16 @@ export const ESCAPERS: Record<Channel["type"], Escape> = {
   discord: (s) => s.replace(/[\\*_~\x60|<>[\]()#]/g, "\\$&"), // \x60 = backtick
 }
 
+/** The notification with what is always masked masked, and the search that its link opens. */
+function masked(n: Notification): Notification & { q?: string } {
+  const { rule, firing, samples } = n
+  const out = maskOut({ rule, firing, samples })
+  const key = rule.groupBy && out.firing[0]?.key
+  return { ...n, ...mapStrings(out, plainMasks), ...(key ? { q: linkForm(key) } : {}) }
+}
+
 /** Platform-neutral rendering: a title and lines; untrusted values go through `esc`. */
-function render(n: Notification, esc: Escape = plain) {
+function render(n: Notification & { q?: string }, esc: Escape = plain) {
   const u = (s: unknown, max: number) => esc(clip(oneLine(s), max))
   const { rule } = n
   const sevLabel = SEVERITIES.find((s) => s.value === rule.severity)?.label
@@ -104,7 +114,7 @@ function render(n: Notification, esc: Escape = plain) {
 
   let link: string | undefined
   if (PUBLIC_URL) {
-    const q = rule.groupBy && n.firing[0]?.key ? `?q=${encodeURIComponent(n.firing[0].key)}&range=24h` : "?range=24h"
+    const q = n.q ? `?q=${encodeURIComponent(n.q)}&range=24h` : "?range=24h"
     link = `${PUBLIC_URL}/events${q}`
     lines.push("", t("查看：{link}", { link }))
   }
@@ -115,8 +125,9 @@ function render(n: Notification, esc: Escape = plain) {
 const hmacB64 = (key: string, msg: string) => crypto.createHmac("sha256", key).update(msg).digest("base64")
 
 /** Builds the request for one channel. Returns url/body/headers plus a response checker. */
-export function buildRequest(ch: Channel, n: Notification) {
-  const r = render(n, ESCAPERS[ch.type] ?? plain)
+export function buildRequest(ch: Channel, notification: Notification) {
+  const n = masked(notification)
+  const r =render(n, ESCAPERS[ch.type] ?? plain)
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   let url = ch.url
   let body: unknown

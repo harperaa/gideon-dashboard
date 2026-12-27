@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse } from "@/lib/server/response"
 import { clientLimiter, readBytes } from "@/lib/server/analyst"
 import { readCore } from "@/lib/server/config"
 import { guardOrigin } from "@/lib/server/guard"

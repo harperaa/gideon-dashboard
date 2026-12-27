@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server"
+import { queryOf } from "@/lib/server/always-mask"
 import { listServices } from "@/lib/server/config"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { getStats } from "@/lib/server/stats-cache"
 import type { ServiceActivity } from "@/lib/types"
 
@@ -9,7 +10,7 @@ import type { ServiceActivity } from "@/lib/types"
  */
 export async function GET(req: NextRequest) {
   try {
-    const [stats, services] = await Promise.all([getStats("24h", req.nextUrl.searchParams.get("q") ?? ""), listServices()])
+    const [stats, services] = await Promise.all([getStats("24h", queryOf(req).get("q") ?? ""), listServices()])
     const byName = new Map((stats.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
     const out: Record<string, ServiceActivity> = {}
     for (const { file, config } of services) {

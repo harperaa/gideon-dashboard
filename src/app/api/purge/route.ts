@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server"
+import { NextResponse } from "@/lib/server/response"
 import { PurgeFileError } from "@/lib/purge/core"
 import { st } from "@/lib/server/lang"
 import {

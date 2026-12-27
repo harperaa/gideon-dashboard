@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server"
 import { st } from "./lang"
+import { NextResponse } from "./response"
 import { isJson, isSameOrigin } from "./same-origin"
 
 const NO_STORE = { "Cache-Control": "no-store" }

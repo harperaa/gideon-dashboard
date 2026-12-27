@@ -81,7 +81,10 @@ describe("pages without real values", () => {
     await found(/\*{3}\.\*{3}\.\*{3}\.42:2113/)
     await found(/….log/)
     expectMasked("[****:…:1a2b]:2112", "https://****.net", "****.net")
-    fireEvent.click(await screen.findByRole("button", { name: "Show identifiers" }, SLOW))
+    // The values that are always masked, and those of the purge.
+    const buttons = await screen.findAllByRole("button", { name: "Show identifiers" }, SLOW)
+    expect(buttons).toHaveLength(2)
+    for (const b of buttons) fireEvent.click(b)
     await found(/…yops/)
     expectMasked()
   })

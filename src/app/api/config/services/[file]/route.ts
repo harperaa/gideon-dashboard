@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { st } from "@/lib/server/lang"
 import { guardOrigin } from "@/lib/server/guard"
 import { deleteService, setServiceEnabled, writeService } from "@/lib/server/config"

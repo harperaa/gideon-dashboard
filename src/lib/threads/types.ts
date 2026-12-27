@@ -1,5 +1,6 @@
 // Answers of /api/threads/*, and the query parameters they share with the Sessions page.
 import { isTacticId, isTechniqueId, parseIds } from "@/lib/attack/ids"
+import { linkForm } from "@/lib/mask-ref"
 import { normalizeQuery } from "@/lib/search"
 import { parseSort, type Sort, type SortType } from "@/lib/sort"
 import type { GeoInfo, GideonEvent } from "@/lib/types"
@@ -277,7 +278,7 @@ export function parseThreadFilter(sp: URLSearchParams): ThreadFilter {
 /** The parameters parseThreadFilter reads `f` back from. */
 export function threadParams(f: ThreadFilter): URLSearchParams {
   const sp = new URLSearchParams({ range: f.range })
-  for (const k of ["from", "to", "ip", "protocol", "service", "stage", "confidence", "q"] as const) if (f[k]) sp.set(k, String(f[k]))
+  for (const k of ["from", "to", "ip", "protocol", "service", "stage", "confidence", "q"] as const) if (f[k]) sp.set(k, linkForm(String(f[k])))
   if (f.upload) sp.set("upload", "1")
   if (f.canary) sp.set("canary", "1")
   if (f.tactics?.length) sp.set("tactic", f.tactics.join(","))
@@ -291,10 +292,10 @@ export const parseThreadView =(sp: URLSearchParams): ThreadView => (sp.get("view
 export const parseThreadSort = (sp: URLSearchParams, view: ThreadView): Sort =>
   parseSort(view === "sessions" ? SESSION_SORT_TYPES : ATTACKER_SORT_TYPES, sp.get("sort"), sp.get("dir")) ?? THREAD_DEFAULT_SORT
 
-/** A link to one attacker's thread, over all time (values are encoded, never interpreted). */
-export const threadHref = (ip: string) => `/sessions?${new URLSearchParams({ ip, range: "all" })}`
+/** A link to one attacker's thread, over all time (values are encoded, never interpreted; masks as in lib/mask-ref). */
+export const threadHref = (ip: string) => `/sessions?${new URLSearchParams({ ip: linkForm(ip), range: "all" })}`
 /** The attackers whose thread has this value, e.g. a file hash. */
-export const threadSearchHref = (q: string) => `/sessions?${new URLSearchParams({ range: "all", q })}`
+export const threadSearchHref = (q: string) => `/sessions?${new URLSearchParams({ range: "all", q: linkForm(q) })}`
 
 // ---- Session IDs ----
 

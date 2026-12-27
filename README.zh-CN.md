@@ -418,7 +418,11 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 以下内容不透露任何信息，因此完整显示：端口、回环和未指定地址（127.0.0.0/8、::1、0.0.0.0、::）、文档专用地址 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24 和 2001:db8::/32、`localhost`，以及 `example.com` 等保留的示例域名。服务和环境配置的文件名也会显示。
   - 眼睛图标会显示一个字段的实际值，离开该字段后再次隐藏。未改动的字段在保存时保留原值，输入则替换它。
   - 仪表盘重启后，请先重新加载已打开的表单再保存。
-  - 不遮盖：事件日志、攻击会话、捕获文件、告警历史和诱饵令牌。你自己的测试流量会出现在那里，见[清除自己的测试数据](#清除自己的测试数据)。
+  - 其他页面完整显示攻击者的行为，始终遮盖的值除外。
+- **始终遮盖的值**：属于你自己的 IP 地址和网段、主机名和用户名在所有视图中都以相同的形式遮盖，且没有眼睛图标：总览、事件日志、攻击会话与回放、实时事件、捕获文件、ATT&CK、事件响应笔记、诱饵令牌、告警及其通知、分析员的回答、导出、链接和页面地址。
+  - **列表**由以下来源合并而成：核心配置页面上的「始终遮盖的值」（保存到 `DASHBOARD_DATA_DIR` 中的 `owner-identifiers.json`，权限 `0600`）、`DASHBOARD_OWNER_IDENTIFIERS`，以及 `GIDEON_PURGE_FILE` 中的标识符。机器之间的私有网络常用的共享地址 100.64.0.0/10 默认也在其中，设置 `DASHBOARD_OWNER_DEFAULTS=false` 可关闭。列表中的地址即使是私有地址或文档专用地址也会被遮盖。主机名包括其下的所有名称。更改立即生效。
+  - **工作方式**：服务端在同一处替换其发送的全部内容中的这些值，因此新的视图也会被覆盖。每个遮盖值都带有一个只有服务端能读取的加密引用，在链接中形如 `m:Zk3…`。因此筛选、链接和书签仍然可用，你也仍可搜索实际值：搜索框先把它发送到服务端，再把引用写入页面地址。密钥是 `DASHBOARD_DATA_DIR` 中的 `mask.key`；没有该文件就无法解析旧链接和笔记中被遮盖的条目，请与笔记一同备份。
+  - **不包括**：列表中公网地址的国家和网络信息、在浏览器地址栏中输入而页面尚未加载时的值，以及服务器上的文件，例如 gideon 的日志和告警历史。笔记文件中保存的是遮盖后的值。遮盖不会删除任何数据；如需删除，见[清除自己的测试数据](#清除自己的测试数据)。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
 </details>
@@ -622,6 +626,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_ENV_FILE` | gideon 的 `.env`；设置后 LLM API Key 写入其中：默认配置为 `OPEN_AI_SECRET_KEY`，其他配置为 `LLM_PROFILE_<ID>_API_KEY` | — |
 | `GIDEON_BAIT_TEMPLATES_DIRECTORY` | 自己的诱饵模板（`<name>.tmpl`）所在目录，以仪表盘能访问的路径为准；只读取名称 | `core.bait.templatesDirectory` |
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
+| `DASHBOARD_OWNER_IDENTIFIERS` | 你自己的 IP、CIDR、主机名和用户名，以逗号分隔；在所有视图中遮盖（见「始终遮盖的值」） | — |
+| `DASHBOARD_OWNER_DEFAULTS` | 设为 `false` 时不再遮盖共享地址 100.64.0.0/10 | `true` |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）；未设置时按钮不可用 | — |
 | `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志 | — |
 | `GIDEON_PURGE_AUDIT` | 清除审计日志（时间、来源、数量） | `<DASHBOARD_DATA_DIR>/purge-audit.log` |

@@ -37,6 +37,8 @@ const CASES: Case[] = [
   { route: "config/core", method: "PUT", json: true },
   { route: "config/decoys", method: "POST", json: true },
   { route: "config/persona", method: "PUT", json: true },
+  { route: "mask", method: "POST", json: true },
+  { route: "config/masking", method: "PUT", json: true, limit: { n: 10, body: {} } },
   { route: "config/reveal", method: "POST", json: true, limit: { n: 30, body: {} } },
   { route: "config/services", method: "POST", json: true },
   { route: "config/services/[file]", method: "PUT", json: true },

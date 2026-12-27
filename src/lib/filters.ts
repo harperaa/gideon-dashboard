@@ -4,6 +4,7 @@ import type { GideonEvent } from "@/lib/types"
 import { analysisOf } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { BAIT_FIELD, baitTemplateOf } from "@/lib/bait/types"
+import { linkForm } from "@/lib/mask-ref"
 import { kindOf } from "@/lib/protocols"
 import { normalizeQuery, searchMatcher } from "@/lib/search"
 
@@ -79,10 +80,10 @@ export function parseFilter(sp: URLSearchParams): EventFilter {
   }
 }
 
-/** Builds an events-page URL for the given filter params (values are encoded, never interpreted). */
+/** Builds an events-page URL for the given filter params (values are encoded, never interpreted; masks as in lib/mask-ref). */
 export function eventsHref(params: Record<string, string | number | undefined | null>): string {
   const sp = new URLSearchParams()
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") sp.set(k, String(v))
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") sp.set(k, linkForm(String(v)))
   const s = sp.toString()
   return s ? `/events?${s}` : "/events"
 }
@@ -93,12 +94,14 @@ export function eventsHref(params: Record<string, string | number | undefined | 
  */
 export function eventMatcher(f: EventFilter, ipsInGeo?: Set<string> | null, qGeoIps?: ReadonlySet<string> | null): (e: GideonEvent) => boolean {
   const search = f.q ? searchMatcher(f.q, qGeoIps) : null
-  const fieldChecks = Object.entries(f.fields).map(([k, v]) => {
+  const fieldChecks = Object.entries(f.fields).map(([k, raw]) => {
     const field = FIELD_FILTERS[k as FieldFilterKey].field
-    if (field === BAIT_FIELD) return (e: GideonEvent) => baitTemplateOf(e) === v
+    if (field === BAIT_FIELD) return (e: GideonEvent) => baitTemplateOf(e) === raw
+    // In the browser both can have masks: the filter as in a URL, the event as it was sent.
+    const v = linkForm(raw)
     return k === "command"
-      ? (e: GideonEvent) => String(e[field] ?? "").trim() === v.trim()
-      : (e: GideonEvent) => String(e[field] ?? "") === v
+      ? (e: GideonEvent) => linkForm(String(e[field] ?? "")).trim() === v.trim()
+      : (e: GideonEvent) => linkForm(String(e[field] ?? "")) === v
   })
   return (e) => {
     if (f.artifacts && !artifactOf(e)) return false

@@ -1,5 +1,6 @@
-import { NextRequest, NextResponse } from "next/server"
+import { queryOf } from "@/lib/server/always-mask"
 import { ipProfile } from "@/lib/server/insights"
+import { NextRequest, NextResponse } from "@/lib/server/response"
 import { normalizeQuery } from "@/lib/search"
 
 /**
@@ -7,10 +8,11 @@ import { normalizeQuery } from "@/lib/search"
  * sessions (only events matching `q`, if given).
  */
 export async function GET(req: NextRequest) {
-  const ip = req.nextUrl.searchParams.get("ip")?.trim()
+  const sp = queryOf(req)
+  const ip = sp.get("ip")?.trim()
   if (!ip || ip.length > 64) return NextResponse.json({ error: "ip required" }, { status: 400 })
   try {
-    return NextResponse.json(await ipProfile(ip, normalizeQuery(req.nextUrl.searchParams.get("q"))))
+    return NextResponse.json(await ipProfile(ip, normalizeQuery(sp.get("q"))))
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 })
   }

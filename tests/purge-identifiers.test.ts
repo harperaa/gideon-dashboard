@@ -3,6 +3,7 @@ import path from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { proxy } from "@/proxy"
+import { plainMasks } from "@/lib/mask-ref"
 import { parseIdentifiers } from "@/lib/purge/core"
 
 // connection() needs a Next.js request scope; outside one it only has to resolve.
@@ -64,10 +65,11 @@ describe("/api/purge/identifiers", () => {
     const { route } = await setup({ initial: "ips: [198.51.100.7]\nusernames: [example-user]\n" })
     const res = await route.GET(get())
     expect(res.headers.get("cache-control")).toBe("no-store")
-    expect(await res.json()).toEqual({
+    // What is purged is always masked, a documentation address too.
+    expect(JSON.parse(plainMasks(await res.text()))).toEqual({
       configured: true,
       reason: null,
-      lists: { ips: ["198.51.100.7"], usernames: [expect.stringMatching(/^‹0\w{9}›…user$/)], userAgents: [], strings: [] },
+      lists: { ips: ["***.***.***.7"], usernames: [expect.stringMatching(/^‹0\w{9}›…user$/)], userAgents: [], strings: [] },
     })
   })
 

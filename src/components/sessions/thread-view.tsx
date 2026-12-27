@@ -55,7 +55,7 @@ export function ThreadView({ filter, onZoom, off }: {
   if (!totals)
     return (
       <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-        <span className="font-mono"><Printable text={filter.ip} /></span> · {t("所选范围和筛选条件下没有事件")}
+        <span className="font-mono"><Printable text={data.ip} /></span> ·{t("所选范围和筛选条件下没有事件")}
       </p>
     )
 
