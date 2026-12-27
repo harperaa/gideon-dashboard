@@ -256,8 +256,8 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
 - **What it is**: a canary is a fake secret you plant in bait. When someone uses it, Events shows a red "Canary used" badge, and the event says which canary it was, where you placed it, where it was used and how often.
 - **Why it matters**: nobody has a legitimate reason to use one, so it links whoever read the bait to a later login or request.
-- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two.
-- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page.
+- **Severity in Events** is set by gideon: `high` while all uses come from one session and one address, `critical` once the canary is used from another session or address. An SSH or Telnet login attempt and the session it opens count as two. Prompt bait, a planted instruction for language models, is always `high`.
+- **Severity in Alerts** is set by your rule. The built-in "Canary used" preset is critical from the first use; add it on the Alerts page. Prompt bait has its own preset, a warning. A critical rule about used canaries also only warns when prompt bait alone makes it fire, unless the rule has a condition on the canary type.
 
 ### Documentation and its chat
 
@@ -313,7 +313,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
     | Sign | Points |
     | --- | --- |
-    | A canary meant only for language models was used | 60 |
+    | Followed planted instructions (a hit on a `prompt_bait` canary) | 60 |
     | English sentences typed where commands belong | 35 |
     | Steady pauses: a median of 3 to 60 seconds, with little spread | 25 |
     | Most commands chain several steps, hide errors, cap the output or print separators | 25 |
@@ -324,7 +324,8 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
   - Each sign also has other explanations: a script with a `sleep` has steady pauses too. Timing alone never lists a session. The rules and thresholds are in `src/lib/threads/automation.ts`.
   - Signs are mapped to ATLAS only where the technique describes what was seen: AML.T0102 (Generate Malicious Commands) for command style or sentences at medium confidence or more, and AML.T0051.000 (direct prompt injection) for a prompt sent to an LLM-backed decoy.
-  - When a session analysis from gideon has an `automation` object (`driver`, `confidence`, `reasons`) or a `timing` object (`gaps`, `medianMs`, `iqrMs`), the page uses those and says so.
+  - When a session analysis from gideon has `Automation` (`Driver`, `Confidence`, `Reasons`), that view counts instead of the points: the page shows the confidence as a level and a percentage, and the reasons in plain words. When it has `Timing`, its numbers replace the times in the log.
+  - A session that followed planted instructions is the strongest evidence. It is always listed, before all others, with what the client did and which text it was.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.
   - Hashes have a copy button. Download URLs found in commands are shown as plain text and are never clickable.

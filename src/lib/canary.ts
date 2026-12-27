@@ -12,6 +12,17 @@ export const CANARY_MSG = "Canary triggered"
 export const CANARY_TYPES = { credential: "用户名和密码", api_key: "API 密钥", url: "URL 路径" } as const
 export type CanaryType = keyof typeof CANARY_TYPES
 
+/**
+ * Planted text that tells a language model to do something. gideon makes these itself, so
+ * they can't be created here, and always gives a hit the severity "high", however often.
+ */
+export const PROMPT_BAIT = "prompt_bait"
+/** Every type an event or list can have. */
+export const CANARY_TYPE_LABELS: Record<string, string> = { ...CANARY_TYPES, [PROMPT_BAIT]: "提示词诱饵" }
+
+/** What a client did with prompt bait. */
+export const CANARY_ACTIONS: Record<string, string> = { echo: "复述了植入的文字", fetch: "访问了植入的地址" }
+
 /** Where a client used it. */
 export const CANARY_WHERE: Record<string, string> = {
   ssh_login: "SSH 登录",
@@ -160,6 +171,8 @@ export interface CanaryUse {
   label: string
   placements: Placement[]
   where: string
+  /** Of prompt bait only, see CANARY_ACTIONS. */
+  action: string
   first: boolean
   hitCount: number
   revoked: boolean
@@ -175,6 +188,7 @@ export function canaryOf(e: Pick<GideonEvent, "Msg" | "Canary">): CanaryUse | nu
     label: str(c.Label),
     placements: (Array.isArray(c.PlacedIn) ? c.PlacedIn : []).filter(isObj).slice(0, MAX_PLACEMENTS).map((p) => ({ service: str(p.Service), location: str(p.Location) })),
     where: str(c.Where),
+    action: str(c.Action),
     first: c.FirstHit === true,
     hitCount: count(c.HitCount),
     revoked: c.Revoked === true,

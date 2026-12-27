@@ -32,7 +32,7 @@ export const DECOYS: readonly GlossaryEntry[] = [
   },
   {
     id: "canary-type", group: "bait", term: ["诱饵令牌的类型", "Canary type"], places: ["canaries"],
-    labels: ["用户名和密码", "API 密钥", "URL 路径"],
+    labels: ["用户名和密码", "API 密钥", "URL 路径", "诱饵令牌的类型"],
     def: ["虚假密钥的形式：用户名和密码、API 密钥或 URL 路径。", "The form of the fake secret: a username and password, an API key, or a URL path."],
     why: ["选择适合诱饵的类型：.env 文件中放 API 密钥，文档中放 URL。", "Match it to the bait: an API key in a .env file, a URL in a document."],
     also: "credential api key url",

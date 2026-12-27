@@ -7,7 +7,7 @@ import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { AutomatedSessions, SessionRow } from "@/lib/threads/types"
 import { SCRIPT, assertNoLiveMarkup } from "./payloads"
-import { A, analysis, B, C, ev, iso, MIN, newestFirst } from "./thread-events"
+import { A, analysis, B, C, canary, ev, iso, MIN, newestFirst } from "./thread-events"
 
 // The ATT&CK page, on the real API routes over events given here.
 const log = vi.hoisted(() => ({ events: [] as unknown[], derived: new Map<string, unknown>(), loki: "" }))
@@ -138,6 +138,36 @@ describe("AI-driven attackers", () => {
     const card = await screen.findByRole("article")
     expect(card.textContent).toContain("Low confidence")
     expect(card.textContent).toContain(`Driver according to gideon: llm${SCRIPT}`)
+    assertNoLiveMarkup(document.body)
+  })
+  it("shows gideon's timing, reasons in words and confidence in percent", async () => {
+    const Analysis = {
+      Status: "ok",
+      Automation: { Driver: "llm_agent", Confidence: 0.824, Reasons: ["regular_timing", "adaptive_commands", `new_${SCRIPT}`, "constructor"] },
+      Timing: { Commands: 8, GapMedianMs: 6000, GapP90Ms: 7500, GapStdDevMs: 800, GapMinMs: 5000, GapMaxMs: 9000, Backspaces: 3, Corrections: 2 },
+    }
+    log.events = newestFirst([...AGENT, analysis({ ID: "agent", SourceIp: C, DateTime: at(1), Analysis })])
+    await open("range=all&tab=ai")
+    const card = await screen.findByRole("article")
+    for (const text of ["High confidence · 82%", "Regular pauses", "Commands adapted to the output", `new_${SCRIPT}`, "constructor", "median 6 s, 7 gap(s) · standard deviation 0.8 s · 90% within 7.5 s · 3 backspace(s) · 2 correction(s) (measured by gideon)"]) expect(card.textContent).toContain(text)
+    expect(card.textContent).not.toContain("regular_timing")
+    assertNoLiveMarkup(document.body)
+  })
+  it("puts a session that took prompt bait first, with what it did", async () => {
+    log.events = newestFirst([
+      ...AGENT,
+      ev({ ID: "bait", SourceIp: B, DateTime: at(30), Command: "cat README" }),
+      canary({ ID: "bait", SourceIp: B, DateTime: at(29), Severity: "high", Canary: { CanaryID: "note", Type: "prompt_bait", Label: `Note ${SCRIPT}`, Where: "command", Action: "echo" } }),
+    ])
+    await open("range=all&tab=ai")
+    const cards = await waitFor(() => {
+      const found = screen.getAllByRole("article")
+      expect(found).toHaveLength(2)
+      return found
+    })
+    expect(cards[0].textContent).toContain("Medium confidence")
+    expect(cards[1].textContent).toContain("High confidence")
+    for (const text of [B, "Followed planted instructions (prompt bait)", "The strongest evidence", `Repeated the planted text · In a command · Note ${SCRIPT}`]) expect(cards[0].textContent).toContain(text)
     assertNoLiveMarkup(document.body)
   })
   it("follows the filters", async () => {

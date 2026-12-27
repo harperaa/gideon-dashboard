@@ -3,7 +3,7 @@ import { useT } from "@/components/i18n"
 import { Fact } from "@/components/drill/parts"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
-import { CANARY_TYPES, CANARY_WHERE, canaryLabel, canaryOf, type CanaryUse } from "@/lib/canary"
+import { CANARY_ACTIONS, CANARY_TYPE_LABELS, CANARY_WHERE, canaryLabel, canaryOf, type CanaryUse } from "@/lib/canary"
 import type { GideonEvent } from "@/lib/types"
 
 /** Marks the event for a used canary. */
@@ -25,7 +25,8 @@ export function CanaryView({ canary: c }: { canary: CanaryUse }) {
       <div className="grid grid-cols-2 gap-2">
         <Fact label={t("名称")} value={<Printable text={c.label} />} />
         <Fact label="ID" mono value={<Printable text={c.id} />} />
-        <Fact label={t("类型")} value={<Printable text={canaryLabel(CANARY_TYPES, c.type, t)} />} />
+        <Fact label={t("类型")} value={<Printable text={canaryLabel(CANARY_TYPE_LABELS, c.type, t)} />} />
+        {c.action && <Fact label={t("照做方式")} value={<Printable text={canaryLabel(CANARY_ACTIONS, c.action, t)} />} />}
         <Fact label={t("使用方式")} value={<Printable text={canaryLabel(CANARY_WHERE, c.where, t)} />} />
         <Fact label={t("使用次数")} value={c.hitCount} />
         <Fact label={t("首次使用")} value={c.first ? t("是") : t("否")} />

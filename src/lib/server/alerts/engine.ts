@@ -1,5 +1,5 @@
-import { newId, type AlertRule, type HistoryEntry } from "@/lib/alerts/types"
-import { evaluateRule, sampleEvents } from "./evaluate"
+import { newId, type AlertRule, type Channel, type HistoryEntry } from "@/lib/alerts/types"
+import { byLevel, evaluateRule, sampleEvents, type Part } from "./evaluate"
 import { notifyAll } from "./notify"
 import { appendHistory, readAlertsConfig, readHistory } from "./store"
 
@@ -30,28 +30,34 @@ const state = (g.__alertEngine ??= {
   status: new Map(),
 })
 
-const cooldownKey = (ruleId: string, group: string) => `${ruleId}\0${group}`
+/** Prompt bait has its own, so that its warning doesn't hold back a critical alert. */
+const cooldownKey = (ruleId: string, group: string, promptBait = false) => `${ruleId}\0${group}${promptBait ? "\0bait" : ""}`
 
 export function ruleStatuses(): Record<string, RuleStatus> {
   return Object.fromEntries(state.status)
 }
 
-async function runRule(rule: AlertRule, channels: Awaited<ReturnType<typeof readAlertsConfig>>["channels"]) {
+/** Exported for the tests. */
+export async function runRule(rule: AlertRule, channels: Channel[]) {
   const now = Date.now()
   const ev = await evaluateRule(rule)
   const status: RuleStatus = { ...state.status.get(rule.id), lastEvalAt: new Date(now).toISOString(), lastError: ev.error, firing: ev.firing.length }
   state.status.set(rule.id, status)
   if (ev.error || !ev.firing.length) return
 
+  for (const part of await byLevel(rule, ev.firing)) await fire(part, status, channels, now)
+}
+
+async function fire({ rule, firing, promptBait }: Part, status: RuleStatus, channels: Channel[], now: number) {
   const cooldown = rule.cooldownMinutes * 60_000
-  const fresh = ev.firing.filter((f) => now - (state.lastFired.get(cooldownKey(rule.id, f.key)) ?? 0) >= cooldown)
+  const fresh = firing.filter((f) => now - (state.lastFired.get(cooldownKey(rule.id, f.key, promptBait)) ?? 0) >= cooldown)
   if (!fresh.length) return
 
   const targets = channels.filter((c) => c.enabled && rule.channels.includes(c.id))
   const samples = await sampleEvents(rule, fresh)
   const at = new Date()
   const deliveries = await notifyAll(targets, { rule, firing: fresh, samples, at })
-  for (const f of fresh) state.lastFired.set(cooldownKey(rule.id, f.key), now)
+  for (const f of fresh) state.lastFired.set(cooldownKey(rule.id, f.key, promptBait), now)
   status.lastFiredAt = at.toISOString()
 
   const entry: HistoryEntry = {
@@ -60,6 +66,7 @@ async function runRule(rule: AlertRule, channels: Awaited<ReturnType<typeof read
     ruleId: rule.id,
     ruleName: rule.name,
     severity: rule.severity,
+    ...(promptBait && { promptBait }),
     window: rule.window,
     thresholdOp: rule.thresholdOp,
     threshold: rule.threshold,
@@ -104,7 +111,7 @@ export async function startAlertEngine() {
       const t = Date.parse(h.at)
       if (t < since) break
       for (const grp of h.groups) {
-        const k = cooldownKey(h.ruleId, grp.key)
+        const k = cooldownKey(h.ruleId, grp.key, h.promptBait)
         if (!state.lastFired.has(k)) state.lastFired.set(k, t)
       }
       const s = state.status.get(h.ruleId) ?? {}

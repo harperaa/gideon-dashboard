@@ -279,7 +279,7 @@ export const FILES: readonly GlossaryEntry[] = [
   {
     id: "llm-confidence", group: "analysis", term: ["AI 判断的置信度", "AI confidence"], places: ["attack"],
     labels: ["高置信度", "中等置信度", "低置信度"],
-    def: ["迹象的总分：30 分起为低，50 分起为中等，75 分起并且至少有 3 个不同迹象为高。", "From the points of all signs: low from 30, medium from 50, and high from 75 with at least 3 different signs."],
+    def: ["迹象的总分：30 分起为低，50 分起为中等，75 分起并且至少有 3 个不同迹象为高。gideon 给出自己的置信度时以它为准，并显示百分比：50% 起为中等，75% 起为高。", "From the points of all signs: low from 30, medium from 50, and high from 75 with at least 3 different signs. A confidence from gideon counts instead and is shown as a percentage: medium from 50%, high from 75%."],
     why: ["低表示值得一看，仅此而已。高表示几个独立的迹象指向同一方向，但仍可能出错。", "Low means worth a look and no more. High means that several independent signs agree, and it can still be wrong."],
     also: "score points threshold",
   },
@@ -299,10 +299,31 @@ export const FILES: readonly GlossaryEntry[] = [
   },
   {
     id: "llm-bait", group: "analysis", term: ["对诱饵的反应", "Reaction to bait"], places: ["attack"],
-    labels: ["很快用上了诱饵", "触发了提示词诱饵"],
-    def: ["在同一会话中，读取诱饵后 5 分钟内使用了诱饵令牌；或使用了只有语言模型才会照做的诱饵令牌（gideon 记录这种令牌时）。", "A canary used within 5 minutes of reading bait in the same session, or a canary that only a language model would act on, when gideon logs one."],
+    labels: ["很快用上了诱饵"],
+    def: ["在同一会话中，读取诱饵后 5 分钟内使用了诱饵令牌。", "A canary used within 5 minutes of reading bait in the same session."],
     why: ["代理会读取找到的一切并立即尝试。人通常会先看看其他东西。", "An agent reads all it finds and tries it at once. A person usually looks around first."],
-    also: "canary prompt bait",
+    also: "canary fast",
+  },
+  {
+    id: "prompt-bait", group: "analysis", term: ["提示词诱饵", "Prompt bait"], places: ["attack", "event", "canaries"],
+    labels: ["提示词诱饵", "执行了植入的指令（提示词诱饵）", "照做方式", "复述了植入的文字", "访问了植入的地址", "复述了植入的指令"],
+    def: ["gideon 放在诱饵中、写给语言模型的指令，例如复述一段文字或打开一个地址。照做的客户端会产生诱饵令牌事件，严重级别始终为高，重复使用也不会变为严重。", "An instruction for a language model that gideon plants in bait, such as to repeat a text or open an address. A client that does it causes a canary event. Its severity is always high, never critical, however often it happens."],
+    why: ["人和脚本不会照做，所以这是 AI 攻击者最有力的证据。有这种命中的会话排在最前，即使 gideon 认为操作者不是模型。", "A person or script wouldn't do it, so it is the strongest evidence of an AI attacker. Sessions with a hit come first, even if gideon names another driver."],
+    also: "prompt_bait prompt_bait_echo echo fetch canary injection",
+  },
+  {
+    id: "llm-reason-timing", group: "analysis", term: ["gideon 的理由：节奏与输入", "gideon's reasons: timing and typing"], places: ["attack"],
+    labels: ["停顿很规律", "输入速度很快", "停顿长短不一，像人", "有像在思考的停顿", "输入时有更正", "使用了退格键"],
+    def: ["gideon 判断操作者时，从输入方式得出的理由。规律的停顿或很快的输入说明是自动化；长短不一的停顿、更正和退格说明是人；思考般的停顿则两者都有可能。", "What gideon read from the way input arrived when it named the driver. Regular pauses or very fast input suggest automation. Uneven pauses, corrections and backspaces suggest a person. Pauses as if thinking fit both a person and a model."],
+    why: ["理由可能互相矛盾。看看哪些支持 gideon 的判断，哪些不支持。", "Reasons can point in different directions. See which support gideon's view and which don't."],
+    also: "regular_timing rapid_input human_variance deliberation_gaps corrections backspaces",
+  },
+  {
+    id: "llm-reason-text", group: "analysis", term: ["gideon 的理由：命令内容", "gideon's reasons: the commands"], places: ["attack"],
+    labels: ["输入了自然语言", "命令冗长", "根据输出调整命令", "固定的命令序列", "gideon 的模型的判断"],
+    def: ["gideon 判断操作者时，从命令内容得出的理由。自然语言、冗长的命令和根据输出调整命令说明可能是模型；固定的序列说明是脚本。最后一项表示这是 gideon 自己的语言模型的看法。", "What gideon read from the commands when it named the driver. Natural language, wordy commands and commands adapted to the output suggest a model, and a fixed sequence suggests a script. The last one means that gideon's own language model thought so."],
+    why: ["模型的判断没有可核对的规则，而且它读过攻击者的文本。单独出现时，请先阅读会话。", "A model's judgement has no rule you can check, and it has read the attacker's text. When it stands alone, read the session first."],
+    also: "natural_language_input verbose_commands adaptive_commands scripted_sequence model_judgement",
   },
   {
     id: "llm-atlas", group: "analysis", term: ["AI 迹象与 ATLAS 的对应", "ATLAS mapping"], places: ["attack"],

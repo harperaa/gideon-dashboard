@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { findTechnique } from "@/lib/attack/catalogue"
+import { GLOSSARY } from "@/lib/docs/glossary"
 import { CONCEPTS } from "@/lib/docs/guide"
 import {
-  automationOf, isComposed, LEVELS, MAX_INPUTS, MIN_COMMANDS, MIN_GAPS, PAUSE_MS, POINTS, promptIn, proseIn, readReport, readTiming, timingOf, type SignalId,
+  automationOf, isComposed, LEVELS, MAX_INPUTS, MIN_COMMANDS, MIN_GAPS, PAUSE_MS, POINTS, promptIn, proseIn, readReport, readTiming, REASONS, STEADY_SPREAD, timingOf, tookPromptBait, type SignalId,
 } from "@/lib/threads/automation"
 import type { GideonEvent } from "@/lib/types"
 import { JS_URL, SCRIPT } from "./payloads"
@@ -38,8 +39,8 @@ it("has the points the documentation gives", () => {
 
 describe("timing", () => {
   it("measures the median and the middle half", () => {
-    expect(timingOf(times(6, 6, 7, 6, 5))).toEqual({ gaps: 5, medianMs: 6000, iqrMs: 0, reported: false })
-    expect(timingOf(times(2, 4, 6, 8, 10))).toMatchObject({ medianMs: 6000, iqrMs: 4000 })
+    expect(timingOf(times(6, 6, 7, 6, 5))).toEqual({ gaps: 5, medianMs: 6000, spread: { kind: "iqr", ms: 0 }, reported: false })
+    expect(timingOf(times(2, 4, 6, 8, 10))).toMatchObject({ medianMs: 6000, spread: { ms: 4000 } })
   })
   it("leaves out breaks, and needs enough gaps", () => {
     expect(timingOf(times(6, 6, 6, 6))).toBeNull()
@@ -137,12 +138,35 @@ describe("what gideon says itself", () => {
     for (const c of [undefined, "certain", "constructor", -1, 2, NaN, null]) expect(readReport({ automation: { driver: "ai", confidence: c } })?.confidence, String(c)).toBeNull()
     expect(["LLM", "ai-agent", "agentic", "human", "script", "mail", "said"].map((driver) => readReport({ automation: { driver } })!.llm)).toEqual([true, true, true, false, false, false, false])
     const long = readReport({ automation: { driver: "x".repeat(999), reasons: Array(99).fill("y".repeat(999)) } })!
-    expect([long.driver.length, long.reasons.length, long.reasons[0].length]).toEqual([60, 10, 300])
+    expect([long.driver.length, long.reasons.length, long.reasons[0].length]).toEqual([60, 20, 300])
+    expect([0.824, 0, 1, "high"].map((confidence) => readReport({ automation: { driver: "llm", confidence } })!.percent)).toEqual([82, 0, 100, null])
   })
+  // gideon's exact shape.
+  const TIMING = { Commands: 13, GapMedianMs: 5400, GapP90Ms: 6800, GapStdDevMs: 900, GapMinMs: 4100, GapMaxMs: 9000, Backspaces: 2, Corrections: 1, InputTraces: [{ any: "thing" }] }
   it("may include timing, which then replaces the log's", () => {
-    const a = judge(shell(["id"], () => 1), { analyses: [said({ timing: { gaps: 12, medianMs: 5400, iqrMs: 900 } })] })!
-    expect(a.timing).toEqual({ gaps: 12, medianMs: 5400, iqrMs: 900, reported: true })
+    const a = judge(shell(["id"], () => 1), { analyses: [said({ Timing: TIMING })] })!
+    expect(a.timing).toEqual({ gaps: 12, medianMs: 5400, spread: { kind: "stdDev", ms: 900 }, reported: true, p90Ms: 6800, backspaces: 2, corrections: 1 })
     expect(signs(a)).toEqual(["steady"])
-    for (const t of [null, {}, { gaps: 5 }, { gaps: "5", medianMs: 1, iqrMs: 1 }, { gaps: 5, medianMs: -1, iqrMs: 1 }]) expect(readTiming({ timing: t })).toBeNull()
+    const signsOf = (t: object) => signs(judge(shell(["id"], () => 1), { analyses: [said({ Timing: { ...TIMING, ...t } })] }))
+    expect(signsOf({ GapStdDevMs: 5400 * STEADY_SPREAD.stdDev + 1 })).toEqual([])
+    expect(signsOf({ GapStdDevMs: undefined })).toEqual(["steady"]) // 90th percentile minus median
+    expect(signsOf({ GapStdDevMs: undefined, GapP90Ms: 5400 * (1 + STEADY_SPREAD.p90) + 1 })).toEqual([])
+    expect(signsOf({ GapStdDevMs: undefined, GapP90Ms: undefined })).toEqual([])
+    expect(signsOf({ GapMedianMs: 300 })).toEqual(["fast"])
+    expect(signsOf({ Commands: MIN_GAPS })).toEqual([])
+    for (const t of [null, {}, { Commands: 5 }, { ...TIMING, Commands: "5" }, { ...TIMING, GapMedianMs: -1 }, { gaps: 12, medianMs: 5400, iqrMs: 900 }]) expect(readTiming({ Timing: t })).toBeNull()
+    expect(readTiming({ Timing: { Commands: 0, GapMedianMs: 0 } })).toEqual({ gaps: 0, medianMs: 0, spread: null, reported: true })
+  })
+  it("doesn't hide a session that took prompt bait", () => {
+    const hit = canary({ Severity: "high", Canary: { CanaryID: "note", Type: "prompt_bait", Label: SCRIPT, Where: "command", Action: "echo" } })
+    const a = judge([hit], { analyses: [said({ Automation: { Driver: "script", Confidence: 0.9 } })] })!
+    expect(a).toMatchObject({ confidence: "medium", report: { llm: false } })
+    expect(a.signals).toEqual([{ id: "promptBait", points: POINTS.promptBait, values: { n: 1 }, hits: [{ action: "echo", where: "command", label: SCRIPT }] }])
+    expect(tookPromptBait(a)).toBe(true)
+  })
+  it("has a label and a glossary entry for each of its reason codes", () => {
+    const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement"]
+    expect(Object.keys(REASONS).sort()).toEqual([...codes].sort())
+    for (const code of codes) expect(GLOSSARY.some((g) => g.labels?.includes(REASONS[code]) && g.also?.split(" ").includes(code)), code).toBe(true)
   })
 })

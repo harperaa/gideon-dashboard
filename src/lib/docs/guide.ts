@@ -68,9 +68,9 @@ export const CONCEPTS: readonly Concept[] = [
     body: [
       ["越来越多的攻击者让语言模型选择下一条命令。日志中没有字段说明这一点，因此仪表盘寻找迹象并给出分数：节奏均匀 25，机器速度 5，命令写法统一 25，句子 35，提示词 20，很快用上诱饵 10，提示词诱饵 60，ATLAS 技术 20。", "More and more attackers let a language model choose the next command. No field in the log says so. The dashboard looks for signs and gives points: steady rhythm 25, machine speed 5, uniform command style 25, sentences 35, prompts 20, quick use of bait 10, prompt bait 60, an ATLAS technique 20."],
       ["30 分起会话进入列表。仅凭节奏不够：它只能说明是自动化。日志只精确到秒，因此无法衡量更短的间隔。", "From 30 points a session is listed. Rhythm alone isn't enough: it only shows automation. The log has whole seconds, so shorter gaps can't be told apart."],
-      ["这是启发式判断。写得好的脚本可能得分，而由人监督或放慢速度的代理可能不会被发现。如果 gideon 在分析中注明了操作者，则采用它的判断。", "This is a heuristic. A well-made script can score, and an agent that is supervised or slowed down can be missed. When gideon names the driver in its analysis, its view counts instead."],
+      ["这是启发式判断。写得好的脚本可能得分，而由人监督或放慢速度的代理可能不会被发现。如果 gideon 在分析中注明了操作者，则采用它的判断。只有一个例外：执行了植入指令的会话始终列出，并排在最前。", "This is a heuristic. A well-made script can score, and an agent that is supervised or slowed down can be missed. When gideon names the driver in its analysis, its view counts instead. There is one exception: a session that followed planted instructions is always listed, and comes first."],
     ],
-    terms: ["llm-driven", "llm-confidence", "llm-timing", "llm-text", "llm-bait", "llm-atlas"],
+    terms: ["llm-driven", "llm-confidence", "prompt-bait", "llm-timing", "llm-text", "llm-bait", "llm-reason-timing", "llm-reason-text", "llm-atlas"],
   },
 ]
 

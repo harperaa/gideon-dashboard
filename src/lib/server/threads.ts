@@ -26,7 +26,7 @@ import { isCommand, isCredential } from "@/lib/event-facts"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
-import { automationOf, LEVELS, type Automation } from "@/lib/threads/automation"
+import { automationOf, LEVELS, tookPromptBait, type Automation } from "@/lib/threads/automation"
 import { interest, type Totals } from "@/lib/threads/score"
 import {
   ATTACKER_RULES, baseProtocol, classifyEvent, ENUM_PATHS, eventRules, isUpload, SCAN_WINDOW, SESSION_RULES, sessionStages, stageBit, stageRank, stagesIn, STAGES,
@@ -703,7 +703,7 @@ function automationIn(s: Session): Automation | null {
   return s.automation
 }
 
-/** The sessions `f` selects that a language model may have driven, the most likely first. */
+/** The sessions `f` selects that a language model may have driven: those that took prompt bait, then the most likely. */
 export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessions> {
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
   return view(idx, `l\0${JSON.stringify(f)}`, () => {
@@ -719,7 +719,7 @@ export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessi
       levels[a.confidence]++
       found.push({ s, automation: { ...a, confidence: a.confidence } })
     }
-    found.sort((a, b) => LEVELS[b.automation.confidence] - LEVELS[a.automation.confidence] || b.automation.score - a.automation.score || b.s.end - a.s.end)
+    found.sort((a, b) => Number(tookPromptBait(b.automation)) - Number(tookPromptBait(a.automation)) || LEVELS[b.automation.confidence] - LEVELS[a.automation.confidence] || b.automation.score - a.automation.score || b.s.end - a.s.end)
     return {
       source, sessions: all.length, total: found.length, levels, reported,
       items: found.slice(0, MAX_AUTOMATED).map(({ s, automation }) => ({
