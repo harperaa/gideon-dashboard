@@ -1,0 +1,80 @@
+// Finds a listed host name in a text for ./always-mask, with the names below it. Like
+// ./mask-addresses, this is for masking only: a purge selects nothing by host name.
+//
+// A letter or digit directly beside it makes it another, longer name, unless that character
+// belongs to an escape: %2Fexample.com, but not 2Fexample.com. "_" is in no registered name.
+// "-" is: my-example.com belongs to somebody else. Below a name of three or more labels it is
+// most likely the same owner's, so my-host.example.com is masked for host.example.com.
+//
+// Each place where the name itself stands is looked at once, and what is around it only up
+// to a fixed length, so the time grows with the length of the text and no faster.
+import type { AddressSpan } from "@/lib/purge/core"
+import { DOT, ESCAPE, MAX_ESCAPE, OCTAL } from "./mask-addresses"
+
+const MAX_LABELS = 8
+const MAX_LABEL = 63
+const DOT_BEFORE = new RegExp(`${DOT}$`)
+const MAX_DOT = 10
+/** A colour or another terminal sequence ends in a letter: ESC[31m. */
+const TERMINAL = /(?:\x1b|\\x1b|\\e|\\0?33|\\u001b)\[[\d;]{0,12}[a-z]$/i
+const MAX_TERMINAL = 24
+const LETTER_BEFORE = /[\p{L}\p{N}]$/u
+const LABEL_BEFORE = new RegExp(`[\\p{L}\\p{N}_-]{1,${MAX_LABEL + 1}}$`, "u")
+/** An escape that a label starts with, without its first character. A letter such as in \n could as well be the label's. */
+const ESCAPE_HEAD = /^(?:%(?:25){0,3}[0-9a-f]{2}|\\x[0-9a-f]{2}|\\u[0-9a-f]{4})/i
+
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+
+/** A function that finds `name` in a text, in order. `ip` of a span is the text found. */
+export function nameFinder(name: string): (text: string) => AddressSpan[] {
+  const labels = name.split(".")
+  const source = labels.map(literal).join(DOT)
+
+  /** Whether the name that starts at `from` is not the end of a longer one. */
+  const startsAt = (text: string, from: number): boolean => {
+    const before = (at: number, length: number) => text.slice(Math.max(0, at - length), at)
+    const glued = (at: number) => LETTER_BEFORE.test(before(at, 2)) && !ESCAPE.test(before(at, MAX_ESCAPE)) && !OCTAL.test(before(at, MAX_ESCAPE)) && !TERMINAL.test(before(at, MAX_TERMINAL))
+    if (text[from - 1] !== "-") return !glued(from)
+    if (labels.length > 2) return true
+    let at = from
+    while (text[at - 1] === "-") at--
+    return !glued(at)
+  }
+
+  /** Where the names below the one at `from` start. */
+  const withLabels = (text: string, from: number): number => {
+    for (let n = 0; n < MAX_LABELS; n++) {
+      const dot = DOT_BEFORE.exec(text.slice(Math.max(0, from - MAX_DOT), from))
+      if (!dot) break
+      const end = from - dot[0].length
+      const label = LABEL_BEFORE.exec(text.slice(Math.max(0, end - 2 * (MAX_LABEL + 1)), end))
+      if (!label || [...label[0]].length > MAX_LABEL) break
+      const start = end - label[0].length
+      const escape = start > 0 ? ESCAPE_HEAD.exec(text.slice(start - 1, end)) : null
+      const own = escape ? start - 1 + escape[0].length : start
+      if (own >= end) break
+      from = own
+      // The dot of an encoded one ends in letters, which belong to no label.
+      if (escape && !/2e$/i.test(escape[0])) break
+    }
+    return from
+  }
+
+  return (text) => {
+    const out: AddressSpan[] = []
+    const re = new RegExp(`${source}(?![\\p{L}\\p{N}])`, "giu")
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      if (!startsAt(text, m.index)) {
+        re.lastIndex = m.index + 1
+        continue
+      }
+      const to = m.index + m[0].length
+      let from = withLabels(text, m.index)
+      // A name found before can be a part of the names below this one.
+      while (out.length && out[out.length - 1].from >= from) out.pop()
+      if (out.length) from = Math.max(from, out[out.length - 1].to)
+      out.push({ from, to, ip: text.slice(from, to) })
+    }
+    return out
+  }
+}

@@ -106,7 +106,8 @@ describe("/docs", () => {
     fireEvent.click(screen.getByText("Ask"))
     await waitFor(() => expect(container.querySelector("[data-slot=answer]")).not.toBeNull())
     const answer = container.querySelector<HTMLElement>("[data-slot=answer]")!
-    expect(calls.filter((c) => c.body)).toEqual([{ url: "/api/docs/ask", body: { question: "What is entropy?" } }])
+    // The second one is for showing the question itself with its masks.
+    expect(calls.filter((c) => c.body)).toEqual([{ url: "/api/docs/ask", body: { question: "What is entropy?" } }, { url: "/api/mask", body: { text: "What is entropy?" } }])
     expect(answer.textContent).toContain(SCRIPT)
     assertNoLiveMarkup(answer)
     expect(within(answer).getByText(/Only its beginning is shown/)).toBeTruthy()

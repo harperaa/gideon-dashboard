@@ -9,10 +9,12 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { ASK_ERRORS, byteLength, MAX_DOCS_QUESTION_BYTES, MAX_QUESTION_BYTES, type AskAnswer, type AskFailure, type AskRequest } from "@/lib/analyst"
 import { request, TimeoutError, useApi } from "@/lib/fetcher"
+import { maskedText } from "@/lib/shown"
 import { Section } from "./parts"
 
 interface Turn {
-  question: string
+  /** As the server shows it, with everything masked that always is. Null when it could not say. */
+  question: string | null
   answer?: AskAnswer
   error?: string
 }
@@ -56,7 +58,7 @@ function Chat({ about, ready, docs }: { about: Omit<AskRequest, "question">; rea
     const ac = new AbortController()
     pending.current = ac
     setBusy(true)
-    let turn: Turn
+    let turn: Omit<Turn, "question">
     try {
       const { res, body } = await request(docs ? "/api/docs/ask" : "/api/analyst/ask", {
         method: "POST",
@@ -65,12 +67,13 @@ function Chat({ about, ready, docs }: { about: Omit<AskRequest, "question">; rea
         body: JSON.stringify({ question: text, ...about }),
         timeoutMs: 90_000, // the server waits up to 30 s for the model
       })
-      turn = res.ok ? { question: text, answer: body as AskAnswer } : { question: text, error: failureText(body as Partial<AskFailure> | null) }
+      turn = res.ok ? { answer: body as AskAnswer } : { error: failureText(body as Partial<AskFailure> | null) }
     } catch (e) {
-      turn = { question: text, error: e instanceof TimeoutError ? e.message : t(ASK_ERRORS.unreachable) }
+      turn = { error: e instanceof TimeoutError ? e.message : t(ASK_ERRORS.unreachable) }
     }
+    const shown = ac.signal.aborted ? null : await maskedText(text).catch(() => null)
     if (ac.signal.aborted) return // the drawer was closed
-    setTurns((prev) => [...prev, turn])
+    setTurns((prev) => [...prev, { question: shown, ...turn }])
     if (turn.answer) setQuestion("")
     setBusy(false)
   }
@@ -93,7 +96,7 @@ function Chat({ about, ready, docs }: { about: Omit<AskRequest, "question">; rea
         <ol className="space-y-3" aria-live="polite">
           {turns.map((x, i) => (
             <li key={i} className="space-y-1.5">
-              <p className="ml-8 rounded-lg bg-muted px-3 py-2 text-sm break-words whitespace-pre-wrap">{x.question}</p>
+              {x.question && <p className="ml-8 rounded-lg bg-muted px-3 py-2 text-sm break-words whitespace-pre-wrap">{x.question}</p>}
               {x.answer ? (
                 <div data-slot="answer" className="mr-8 space-y-1 rounded-lg border px-3 py-2">
                   <p className="text-sm break-words whitespace-pre-wrap">

@@ -54,17 +54,21 @@ export function replaceRefs(text: string, find: (id: Uint8Array) => string | nul
   return out
 }
 
-/** Applies `fn` to the text around the masks. */
-export function aroundRefs(text: string, fn: (part: string) => string): string {
-  if (!hasRef(text)) return fn(text)
-  let out = ""
+/** The text in parts: the masks, each with its reference, and what is around them. */
+export function refParts(text: string): { text: string; id?: Uint8Array }[] {
+  if (!hasRef(text)) return [{ text }]
+  const out: { text: string; id?: Uint8Array }[] = []
   let done = 0
   for (const m of text.matchAll(REF)) {
-    out += fn(text.slice(done, m.index)) + m[0]
+    out.push({ text: text.slice(done, m.index) }, { text: m[0], id: bytesOf(m[2]) })
     done = m.index + m[0].length
   }
-  return out + fn(text.slice(done))
+  return [...out, { text: text.slice(done) }]
 }
+
+/** Applies `fn` to the text around the masks. */
+export const aroundRefs = (text: string, fn: (part: string) => string): string =>
+  refParts(text).map((p) => (p.id ? p.text : fn(p.text))).join("")
 
 /** What a text that is one mask and nothing else stands for, by the look of the mask. */
 export function refShape(text: string): "ip" | "host" | "text" | null {

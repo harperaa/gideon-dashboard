@@ -66,7 +66,10 @@ const d: Record<string, string> = {
   "始终遮盖的值": "Always masked values",
   "这些值在所有页面、回答、导出和通知中都会被遮盖，无法在那里显示。每行一个；立即生效，无需重启。":
     "Masked on every page and in answers, exports and notifications, with no way to show them there. One per line; takes effect at once, no restart needed.",
-  "主机名或域名，包括其下的所有名称": "Host names or domains, with every name below them",
+  "仅遮盖的 IP 地址": "Mask-only IP addresses",
+  "IP 或 CIDR，会被遮盖，但不用于选择要清除的记录": "IPs or CIDR ranges that are masked, but never select records for a purge",
+  "主机名或域名，包括其下的所有名称。此处的 IP 地址仅遮盖，不会清除":
+    "Host names or domains, with every name below them. An IP address here is masked, never purged",
   "不区分大小写，匹配完整的词": "Whole words, in upper or lower case",
   "已在所有视图中生效": "Now in effect in every view",
   "搜索失败": "Search failed",

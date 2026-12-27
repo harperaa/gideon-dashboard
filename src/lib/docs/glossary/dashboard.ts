@@ -32,8 +32,8 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   },
   {
     id: "always-masked", group: "config", term: ["始终遮盖的值", "Always masked values"], places: ["core"],
-    labels: ["始终遮盖的值"],
-    def: ["你列出的 IP、网段、主机名和用户名，在所有页面、回答、导出和通知中都会被遮盖，例如 ***.***.***.42。清除标识符和私有网络常用的共享地址也包括在内。", "IPs, ranges, host names and usernames you list, masked on every page and in answers, exports and notifications, such as ***.***.***.42. Purge identifiers and the shared addresses private networks use are included."],
+    labels: ["始终遮盖的值", "仅遮盖的 IP 地址"],
+    def: ["你列出的 IP、网段、主机名和用户名，在所有页面、回答、导出和通知中都会被遮盖，例如 ***.***.***.42。清除标识符和私有网络常用的共享地址也包括在内。清除时从不查找仅遮盖的 IP 地址。", "IPs, ranges, host names and usernames you list, masked on every page and in answers, exports and notifications, such as ***.***.***.42. Purge identifiers and the shared addresses private networks use are included. A purge never looks for mask-only IP addresses."],
     why: ["你自己的测试流量也会出现在事件和会话中。筛选和链接仍然可用；搜索实际值也能找到它。", "Your own test traffic is in events and sessions too. Filters and links still work, and searching for the real value still finds it."],
     also: "mask hide own ip hostname username stream privacy",
   },

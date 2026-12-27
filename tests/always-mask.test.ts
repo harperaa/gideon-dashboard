@@ -19,6 +19,8 @@ afterEach(() => {
 })
 const seen = (text: string) => plainMasks(lib.maskOut(text))
 const list = (lists: object) => fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify(lists))
+const saved = () => JSON.parse(fs.readFileSync(path.join(own.dir, "owner-identifiers.json"), "utf8"))
+const REVERSED = IP.split(".").reverse().join(".")
 
 describe("the masks", () => {
   it.each([
@@ -39,6 +41,11 @@ describe("the masks", () => {
     [IP.replaceAll(".", "\\."), "***.***.***.91"],
     [IP.replaceAll(".", "[.]"), "***.***.***.91"],
     [`ip-${IP.replaceAll(".", "-")}`, "ip-***.***.***.91"],
+    [`${IP}1`, "***.***.***.911"], // no address as it stands, so it is taken for this one
+    [`\\x31${IP}`, "\\x31***.***.***.91"],
+    [`word_${IP}_8080`, "word_***.***.***.91_8080"],
+    [`${REVERSED}.in-addr.arpa`, "***.***.***.91.in-addr.arpa"],
+    [`host-${REVERSED.replaceAll(".", "-")}.example.net`, "host-***.***.***.91.example.net"],
   ])("%s", (value, mask) => {
     expect(seen(value)).toBe(mask)
     expect(seen(`before ${value}, after`)).toBe(`before ${mask}, after`)
@@ -46,7 +53,7 @@ describe("the masks", () => {
   })
 
   it.each([
-    "203.0.113.10", "10.77.3.9", "10.77.3.911", "100.63.255.255", "100.128.0.1", "172.21.0.1", "2001:db8::9c3e", `x${DOMAIN}`, `${DOMAIN}x`, "caseyopsy", "12:30:45",
+    "203.0.113.10", "10.77.3.9", "10.77.3.191", "110.77.3.91", "100.63.255.255", "100.128.0.1", "172.21.0.1", "2001:db8::9c3e", `x${DOMAIN}`, `${DOMAIN}x`, "caseyopsy", "12:30:45",
     "2026-01-02T03:04:05.123Z", "a".repeat(64), "", "x",
   ])("leaves %s as it is", (text) => expect(lib.maskOut(text)).toBe(text))
 
@@ -84,6 +91,93 @@ describe("the masks", () => {
     list({ usernames: ["al"] })
     expect(seen("al")).toBe("…l")
     expect(seen("al fresco")).toBe("al fresco")
+  })
+})
+
+describe("addresses that are only masked", () => {
+  const V4 = "192.0.2.10"
+  const V6 = "2001:db8::10"
+
+  it.each([
+    ["among the host names", { hostnames: [V4, V6, "example.org"] }],
+    ["on their own list", { maskOnlyIps: [V4, `${V6}/128`], hostnames: ["example.org"] }],
+  ])("%s", (_, lists) => {
+    list({ version: 1, ...lists })
+    expect(lib.readLists().problem).toBeNull()
+    for (const [before, after] of [["", ""], ["\\x0a", ":80"], ["\n", " x"], ["a", "b"], ["word_", "_8080"], ["\\x31", "."], ["1", " "]]) {
+      const text = `${before}${V4}${after}`
+      expect(seen(text)).toBe(`${before}***.***.***.10${after}`)
+      expect(lib.resolveText(lib.maskOut(text))).toBe(text)
+      expect(lib.resolveText(linkForm(lib.maskOut(text)))).toBe(text)
+    }
+    for (const form of ["192-0-2-10", "10.2.0.192", "10-2-0-192"]) expect(seen(form)).toBe("***.***.***.10")
+    expect(seen(`\\x0a${V6}`)).toBe("\\x0a****:…:10")
+    expect(seen("www.example.org")).toBe("****.org")
+    for (const other of ["192.0.2.100", "192.0.2.1", "2001:db8::100"]) expect(seen(other)).toBe(other)
+  })
+
+  it("keeps every entry on the list it is on when it is saved", () => {
+    const lists = { ips: [IP], maskOnlyIps: [V4, "198.51.100.0/24"], hostnames: [V4, V6, HOST], usernames: [USER] }
+    expect(lib.saveLists(lists).lists).toEqual(lists)
+    expect(saved()).toEqual({ version: 1, ...lists })
+    expect(lib.saveLists(lib.readLists().lists).lists).toEqual(lists)
+  })
+
+  it("reads a file without the new key, and doesn't add the key to it without a need", () => {
+    list({ version: 1, ips: [IP], hostnames: [V4], usernames: [] })
+    expect(lib.readLists().lists).toEqual({ ips: [IP], maskOnlyIps: [], hostnames: [V4], usernames: [] })
+    lib.saveLists(lib.readLists().lists)
+    // A release from before the key refuses a file with it.
+    expect(saved()).toEqual({ version: 1, ips: [IP], hostnames: [V4], usernames: [] })
+  })
+
+  it("names a bad entry after its list", () => {
+    for (const [bad, where] of [[["nope"], "maskOnlyIps[0]"], [[V4, "0.0.0.0/0"], "maskOnlyIps[1]"], ["x", "maskOnlyIps"]] as const) {
+      expect(() => lib.saveLists({ maskOnlyIps: bad })).toThrow(expect.objectContaining({ where }))
+    }
+  })
+
+  it("masks a listed name as a whole when it has a listed address in it", () => {
+    list({ maskOnlyIps: [V4], hostnames: ["10-2-0-192.dyn.example.org"] })
+    expect(seen("from 10-2-0-192.dyn.example.org to 10-2-0-192.example.com")).toBe("from ****.org to ***.***.***.10.example.com")
+  })
+})
+
+describe("values beside an escape or a separator", () => {
+  it("are masked, and only they", () => {
+    list({ maskOnlyIps: ["192.0.2.10", "2001:db8::10"], hostnames: ["example.com", "host.example.org"] })
+    for (const [text, mask] of [
+      ["u=%2F192.0.2.10%20x", "u=%2F***.***.***.10%20x"],
+      ["%20192.0.2.10", "%20***.***.***.10"],
+      ["%252F192%2E0%2E2%2E10", "%252F***.***.***.10"],
+      ["%5B2001%3Adb8%3A%3A10%5D", "%5B****:…:10%5D"],
+      ["u=http%3A%2F%2Fexample.com%2Fa", "u=http%3A%2F%2F****.com%2Fa"],
+      ["\\nwww%2Eexample%2Ecom", "\\****.com"], // the letter could be the name's
+      ["my-host.example.org_1 --example.com-443", "my-****.org_1 --****.com-443"],
+    ]) {
+      expect(seen(text), text).toBe(mask)
+      expect(lib.resolveText(linkForm(lib.maskOut(text))), text).toBe(text)
+    }
+    for (const text of ["notexample.com", "my-example.com", "example.community", "2Fexample.com", "%2F192.0.2.100"]) expect(lib.maskOut(text)).toBe(text)
+    expect(seen("example.com.other.test")).toBe("****.com.other.test")
+  })
+})
+
+describe("cutting a text that is masked later", () => {
+  it("never cuts a listed value in two", () => {
+    for (const value of [IP, IP6, HOST, USER, `x_${IP}`, REVERSED]) {
+      const text = `see ${value} and more`
+      for (let max = 0; max < text.length; max++) {
+        const cut = lib.cutText(text, max)!
+        expect(text.startsWith(cut)).toBe(true)
+        expect(cut.length).toBeLessThanOrEqual(max)
+        // Either all of it is there, and masked, or nothing.
+        const at = text.indexOf(value.replace("x_", ""))
+        expect(cut.length <= at || cut.length >= at + value.replace("x_", "").length, `${value} ${max}`).toBe(true)
+      }
+      expect(lib.cutText(text, text.length)).toBeNull()
+    }
+    expect(lib.cutText("🙂🙂🙂", 2)).toBe("🙂🙂")
   })
 })
 

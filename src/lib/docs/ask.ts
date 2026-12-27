@@ -17,17 +17,6 @@ const INSTRUCTIONS =
 const NO_MATCH = "\n(none of the documentation matches this question)"
 const MAX_EXCERPTS = 8
 
-/**
- * gideon has no per-request limit for the length of an answer, only its configured
- * maxResponseTokens. This is about 600 tokens of English.
- */
-export const MAX_ANSWER_CHARS = 2400
-
-export function clipAnswer(answer: string, max = MAX_ANSWER_CHARS): { answer: string; clipped?: true } {
-  const chars = [...answer]
-  return chars.length > max ? { answer: `${chars.slice(0, max).join("").trimEnd()}…`, clipped: true } : { answer }
-}
-
 interface Excerpt {
   /** What it is called, in lower case and both languages: a match here counts most. */
   names: string[]

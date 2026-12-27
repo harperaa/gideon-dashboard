@@ -231,6 +231,62 @@ describe("count and purge", () => {
   })
 })
 
+describe("addresses that are only masked", () => {
+  const V4 = "192.0.2.10"
+  /** Records of it in every store. */
+  function seed(lists: object, purgeFile = `ips:\n  - ${LISTED}\n`) {
+    fs.writeFileSync(file("owner-identifiers.json"), JSON.stringify({ version: 1, ...lists }))
+    fs.writeFileSync(file("own.purge.yaml"), purgeFile)
+    fs.writeFileSync(file("events.log"), [ATTACKER, ev({ DateTime: iso(T0), ID: "s-masked", SourceIp: V4, RemoteAddr: `${V4}:1`, Command: `\\x0a${V4} word_${V4}_80 10.2.0.192.in-addr.arpa` })].map(line).join(""))
+    fs.writeFileSync(file("ir-notebook.json"), JSON.stringify({ ...NOTEBOOK, investigations: [], bookmarks: [{ ...item("session", "s-masked", { ip: V4 }), tags: [] }] }))
+    fs.writeFileSync(file("alert-history.json"), JSON.stringify([alert("m1", "SourceIp", [{ key: V4, count: 1 }], { ruleName: `Traffic of ${V4}` })]))
+  }
+
+  it.each([
+    ["on their own list", { maskOnlyIps: [V4, "192.0.2.0/24"] }],
+    ["among the host names", { hostnames: [V4] }],
+  ])("%s are never counted, shown or purged", async (_, lists) => {
+    seed(lists)
+    // LISTED and SHARED have records in the rotated logs.
+    expect(await count()).toEqual({ ...NONE, total: 2, events: 2, sessions: 2 })
+    const p = await preview()
+    expect(p.rows).toHaveLength(2)
+    expect(JSON.stringify(p)).not.toContain("***.***.***.10\"")
+    expect(p.hostnames).toBe(false)
+    const { said } = await host([])
+    expect([...said.matchAll(/: (\d+) matching/g)].map((m) => Number(m[1]))).toEqual([0, 2])
+    await confirm(p, [...p.rows.keys()])
+    await host()
+    await host(["--apply", "--all", "--writer-stopped"])
+    expect(await count()).toEqual(NONE)
+    expect(own.read("events.log")).toContain(V4)
+    expect(own.read("ir-notebook.json")).toContain(V4)
+    expect(own.read("alert-history.json")).toContain(`Traffic of ${V4}`)
+  })
+
+  it("alone make no purge available", async () => {
+    vi.stubEnv("DASHBOARD_OWNER_DEFAULTS", "false")
+    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", "")
+    seed({ maskOnlyIps: [V4], hostnames: [V4] })
+    fs.rmSync(file("own.purge.yaml"))
+    expect(await count()).toEqual(NONE)
+    expect((await own.post<{ available: boolean }>("/api/purge", { action: "status" })).body.available).toBe(false)
+  })
+
+  it.each([
+    ["the addresses", { ips: [V4], maskOnlyIps: [V4], hostnames: [V4] }, undefined],
+    ["the purge file", { maskOnlyIps: [V4], hostnames: [V4] }, `ips:\n  - ${V4}\n`],
+  ])("are still purged when they are on %s too", async (_, lists, purgeFile) => {
+    seed(lists, purgeFile)
+    // Its event, the alert group with the rule's name, and the bookmark.
+    expect((await count())).toMatchObject({ alerts: 2, notebook: 1 })
+    const p = await preview()
+    await confirm(p, [...p.rows.keys()])
+    await host()
+    for (const f of ["events.log", "ir-notebook.json", "alert-history.json"]) expect(own.read(f)).not.toContain(V4)
+  })
+})
+
 describe("the data directory", () => {
   // A new file in it can hold the operator's own data, so it has to be registered: with a store
   // that purges it, or with the reason why it stays.

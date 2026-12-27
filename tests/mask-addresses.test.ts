@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest"
+import { buildMatcher, buildTextMatcher, findV4, findV6, type Identifiers } from "@/lib/purge/core"
+import { addressList, findMaskedV4, findMaskedV6 } from "@/lib/server/mask-addresses"
+
+// The forms in which a listed address is found for masking, and that a purge knows none of the
+// new ones.
+
+const IP = "192.0.2.10"
+const IP6 = "2001:db8::10"
+const list = addressList([IP, IP6, "198.51.100.0/24", "2001:db8:5::/48"])
+/** The text with [the address meant] in place of each that was found. */
+function seen(text: string, of = list) {
+  let out = text
+  for (const find of [findMaskedV6, findMaskedV4]) {
+    for (const { from, to, ip } of find(out, of).reverse()) out = `${out.slice(0, from)}[${ip.replaceAll(".", "_").replaceAll(":", "~")}]${out.slice(to)}`
+  }
+  return out.replace(/\[[\w~]+\]/g, (m) => m.replaceAll("_", ".").replaceAll("~", ":"))
+}
+
+const DASHED = "192-0-2-10"
+const REVERSED = "10.2.0.192"
+const REVERSED_DASHED = "10-2-0-192"
+
+describe("an IPv4 address on the list", () => {
+  const FORMS = [IP, DASHED, REVERSED, REVERSED_DASHED, "192\\.0\\.2\\.10", "192[.]0[.]2[.]10"]
+
+  it.each(FORMS)("%s, whatever is directly around it", (form) => {
+    const X = `[${IP}]`
+    // Real control characters, the escapes of them as text, letters, digits and underscores.
+    for (const before of ["", " ", "\n", "\x00", "\x1b[31m", "\\x0a", "\\x00", "\\x31", "\\\\x0a", "\\n", "\\u0031", "\\u000a", "\\012", "%20", "%0A", "a", "Z", "_", "word_", "é", "1.", "v=", "http://", "ip-", "x1-"]) {
+      for (const after of ["", " ", "\n", "\\x31", "\\n", "%20", "a", "_", "_8080", ":8080", "/a", ".", ".5", "."]) {
+        expect(seen(`${before}${form}${after}`), JSON.stringify(before + form + after)).toBe(`${before}${X}${after}`)
+      }
+    }
+  })
+
+  it.each([
+    [`1${IP}`, `1[${IP}]`],
+    [`77${IP}`, `77[${IP}]`],
+    [`${IP}80`, `[${IP}]80`],
+    [`${IP}443`, `[${IP}]443`],
+    [`1${DASHED}`, `1[${IP}]`],
+    [`\\x311${IP}`, `\\x311[${IP}]`],
+    [`\\0${IP}`, `\\0[${IP}]`],
+    [`\\0${REVERSED}`, `\\[${IP}]`], // "010" is a way to write 10
+    [`${IP}${IP}`, `[${IP}][${IP}]`],
+    [`198.51.100.7${IP}`, `198.51.100.7[${IP}]`],
+    [`word_${IP}_8080 word_${DASHED}_22`, `word_[${IP}]_8080 word_[${IP}]_22`],
+    [`${REVERSED}.in-addr.arpa`, `[${IP}].in-addr.arpa`],
+    [`host-${REVERSED_DASHED}.example.net`, `host-[${IP}].example.net`],
+  ])("glued to digits, or twice: %s", (text, out) => {
+    expect(seen(text, addressList([IP]))).toBe(out)
+  })
+
+  it.each([
+    "192.0.2.100", "192.0.2.101", "192.0.2.1", "192.0.2.11", "192-0-2-100", "100.2.0.192", "1.2.0.192", "10.2.0.19", "10.0.2.192", "2.10.192.0", "192.0.210", "19.2.0.2.10",
+    "192.0.20.10", "\\x0a192.0.2.100", "word_192.0.2.100_80", "110.2.0.192", "192 0 2 10",
+  ])("leaves %s, which is another one", (text) => expect(seen(text)).toBe(text))
+
+  it("is not taken for the end of another one, also behind an escape", () => {
+    const short = addressList(["92.0.2.10", "2.0.2.10"])
+    for (const text of [IP, `\\x31${IP}`, `%20${IP}`, `\\u0031${IP}`, `a${IP}`, `\\\\${IP}\\share`]) expect(seen(text, short), text).toBe(text)
+    // Here the escape takes the digit: what follows is the listed one.
+    expect(seen("\\xa192.0.2.10", addressList(["92.0.2.10"]))).toBe("\\xa1[92.0.2.10]")
+  })
+})
+
+describe("a range on the list", () => {
+  it.each([
+    ["198.51.100.7", "[198.51.100.7]"],
+    ["\\x31198.51.100.7", "\\x31[198.51.100.7]"],
+    ["word_198-51-100-7_80", "word_[198.51.100.7]_80"],
+    ["7.100.51.198.in-addr.arpa", "[198.51.100.7].in-addr.arpa"],
+    ["\\x0a7.100.51.198.IN-ADDR.ARPA.", "\\x0a[198.51.100.7].IN-ADDR.ARPA."],
+    ["7-100-51-198.in-addr.arpa", "[198.51.100.7].in-addr.arpa"],
+    ["7\\.100\\.51\\.198\\.in-addr\\.arpa", "[198.51.100.7]\\.in-addr\\.arpa"],
+  ])("%s", (text, out) => expect(seen(text)).toBe(out))
+
+  it.each(["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet", "7.101.51.198.in-addr.arpa"])("leaves %s: reversed counts only before in-addr.arpa", (text) => {
+    expect(seen(text)).toBe(text)
+  })
+
+  it("of one address counts as that address", () => {
+    expect(seen(REVERSED, addressList([`${IP}/32`]))).toBe(`[${IP}]`)
+  })
+})
+
+describe("an IPv6 address on the list", () => {
+  it.each([
+    [IP6, `[${IP6}]`],
+    [`\\x0a${IP6}`, `\\x0a[${IP6}]`],
+    [`\\x31${IP6}`, `\\x31[${IP6}]`],
+    [`\n${IP6}`, `\n[${IP6}]`],
+    [`word${IP6}`, `word[${IP6}]`],
+    [`word_${IP6}_8080`, `word_[${IP6}]_8080`],
+    [`1${IP6}`, `1[${IP6}]`],
+    [`[${IP6}]:8080`, `[[${IP6}]]:8080`],
+    [`${IP6}:8080`, `[${IP6}]:8080`],
+    [`${IP6}.443 >`, `[${IP6}].443 >`],
+    [`${IP6}\\x31`, `[${IP6}]\\x31`],
+    ["2001:db8::10abcd", `[${IP6}]abcd`],
+    ["dead2001:db8:5::7", "dead[2001:db8:5::7]"],
+  ])("%s", (text, out) => expect(seen(text)).toBe(out))
+
+  it.each(["2001:db8::100", "2001:db8::1", "2001:db8::10a", "2001:db9::10", "12:30:45", "aa:bb:cc:dd:ee:ff", "std::vector", "::", ":::"])("leaves %s", (text) => {
+    expect(seen(text)).toBe(text)
+  })
+})
+
+it("takes no longer for a long text without an address", () => {
+  const started = performance.now()
+  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "\\x31"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x")
+  expect(performance.now() - started).toBeLessThan(5_000)
+})
+
+describe("a purge", () => {
+  const ids: Identifiers = { ips: [IP, IP6, "198.51.100.0/24"], usernames: [], userAgents: [], strings: [] }
+  const text = buildTextMatcher(ids)
+  const events = buildMatcher(ids)
+
+  it("finds the forms it always did", () => {
+    for (const t of [IP, DASHED, "192\\.0\\.2\\.10", "192[.]0[.]2[.]10", `a${IP}_80`, "\\x0a192.0.2.10", IP6, `[${IP6}]:80`, "198-51-100-7"]) expect(text.match(t), t).toBe(true)
+    expect(findV4(`x ${IP} y ${DASHED}`, (ip) => ip === IP)).toEqual([{ from: 2, to: 12, ip: IP }, { from: 15, to: 25, ip: IP }])
+    expect(findV6(`x [${IP6}]:80`, (ip) => ip === IP6)).toEqual([{ from: 3, to: 15, ip: IP6 }])
+  })
+
+  it("selects nothing by the forms that are only masked", () => {
+    for (const t of [REVERSED, REVERSED_DASHED, `${REVERSED}.in-addr.arpa`, "7.100.51.198.in-addr.arpa", `1${IP}`, `\\x31${IP}`, `${IP}80`, `\\x0a${IP6}`, "2001:db8::10abcd"]) {
+      expect(seen(t), t).not.toBe(t)
+      expect(text.match(t), t).toBe(false)
+      expect(text.replace(t), t).toBe(t)
+      expect(events.match({ SourceIp: "203.0.113.5", RemoteAddr: t, Command: t }), t).toEqual([])
+    }
+  })
+})

@@ -221,31 +221,39 @@ export const LIST_FILE = "owner-identifiers.json"
 /** Shared address space (RFC 6598), which private networks between one's own machines use. */
 export const DEFAULT_IPS = ["100.64.0.0/10"]
 
-export const LISTS = ["ips", "hostnames", "usernames"] as const
+/** `maskOnlyIps` are masked like `ips`, but a purge never looks for them. Files from before it have no such key. */
+export const LISTS = ["ips", "maskOnlyIps", "hostnames", "usernames"] as const
 export type MaskLists = Record<(typeof LISTS)[number], string[]>
-export const noLists = (): MaskLists => ({ ips: [], hostnames: [], usernames: [] })
+export const noLists = (): MaskLists => ({ ips: [], maskOnlyIps: [], hostnames: [], usernames: [] })
 export const noIdentifiers = (): Identifiers => ({ ips: [], usernames: [], userAgents: [], strings: [] })
 
 export const HOSTNAME = /^(?=.{1,253}$)[\p{L}\p{N}_](?:[\p{L}\p{N}_.-]*[\p{L}\p{N}_])?$/u
-export const isIpOrRange = (v: string) => normalizeIp(v.split("/")[0]) !== null
+export const isIp = (v: string) => normalizeIp(v) !== null
+export const isIpOrRange = (v: string) => isIp(v.split("/")[0])
 
-/** Checks lists from the file or a form, by the same rules as the purge file. Throws PurgeFileError. */
+/**
+ * Checks lists from the file or a form, by the same rules as the purge file. Throws
+ * PurgeFileError. An address among the host names stays there: it is masked and never purged.
+ */
 export function checkLists(input: unknown): MaskLists {
   if (typeof input !== "object" || input === null || Array.isArray(input)) throw new PurgeFileError("not_mapping")
-  const { ips = [], hostnames = [], usernames = [], ...rest } = input as Record<string, unknown>
+  const { ips = [], maskOnlyIps = [], hostnames = [], usernames = [], ...rest } = input as Record<string, unknown>
   const [unknown] = Object.keys(rest).filter((k) => k !== "version")
   if (unknown !== undefined) throw new PurgeFileError("unknown_key", unknown.slice(0, 40))
-  const checked = (key: "ips" | "usernames", list: unknown) => (Array.isArray(list) && !list.length ? [] : validateIdentifiers({ [key]: list })[key])
-  // As usernames, for the rules that hold for any text; the position is named after the real list.
-  let hosts: string[]
-  try {
-    hosts = checked("usernames", hostnames).map((h) => h.trim().replace(/\.$/, ""))
-  } catch (e) {
-    throw e instanceof PurgeFileError ? new PurgeFileError(e.code, e.where.replace("usernames", "hostnames")) : e
+  /** `list` by the rules of `like`. A problem is named after the list it is in. */
+  const checked = (name: (typeof LISTS)[number], like: "ips" | "usernames", list: unknown) => {
+    if (Array.isArray(list) && !list.length) return []
+    try {
+      return validateIdentifiers({ [like]: list })[like]
+    } catch (e) {
+      throw e instanceof PurgeFileError ? new PurgeFileError(e.code, e.where.replace(like, name)) : e
+    }
   }
-  const bad = hosts.findIndex((h) => !HOSTNAME.test(h))
+  // As usernames, for the rules that hold for any text.
+  const hosts = checked("hostnames", "usernames", hostnames).map((h) => h.trim().replace(/\.$/, ""))
+  const bad = hosts.findIndex((h) => !HOSTNAME.test(h) && !isIp(h))
   if (bad >= 0) throw new PurgeFileError("bad_hostname", `hostnames[${bad}]`)
-  return { ips: checked("ips", ips), hostnames: hosts, usernames: checked("usernames", usernames) }
+  return { ips: checked("ips", "ips", ips), maskOnlyIps: checked("maskOnlyIps", "ips", maskOnlyIps), hostnames: hosts, usernames: checked("usernames", "usernames", usernames) }
 }
 
 /** DASHBOARD_OWNER_IDENTIFIERS: what each entry is, is told by its form. Bad entries are skipped. */
@@ -271,7 +279,8 @@ export interface PurgeList {
 /**
  * Everything a purge looks for: the identifiers file, the list of always masked values, the
  * environment variable and the default range. Throws PurgeFileError when a file is damaged,
- * so that nothing is counted or deleted by half a list.
+ * so that nothing is counted or deleted by half a list. `maskOnlyIps` and addresses among the
+ * host names are left out here, and so from every count, preview and purge.
  */
 export async function loadPurgeList(purgeFile: string | undefined, env: Env = process.env): Promise<PurgeList> {
   const exists = (file: string) => fs.access(file).then(() => true, () => false)
@@ -296,7 +305,7 @@ export async function loadPurgeList(purgeFile: string | undefined, env: Env = pr
     strings: own.strings,
   }
   if (CATEGORIES.every((c) => !ids[c].length)) throw new PurgeFileError(purgeFile ? "no_identifiers" : "unset")
-  return { ids, hostnames: fromVar.hostnames.length + list.hostnames.length > 0 }
+  return { ids, hostnames: [...fromVar.hostnames, ...list.hostnames].some((h) => !isIp(h)) }
 }
 
 // ---------------------------------------------------------------------------
@@ -945,7 +954,8 @@ export const CLI_USAGE = `Usage: node --no-warnings --experimental-strip-types s
 Removes your own test traffic from gideon's JSON event log and its rotated files.
 Identifiers are read from GIDEON_PURGE_FILE (or --file), the dashboard's list of always
 masked values in DASHBOARD_DATA_DIR and DASHBOARD_OWNER_IDENTIFIERS. 100.64.0.0/10 is
-included unless DASHBOARD_OWNER_DEFAULTS=false. Host names select nothing.
+included unless DASHBOARD_OWNER_DEFAULTS=false. Host names and mask-only addresses select
+nothing.
 
   --dry-run          Count matches of every identifier only (default).
   --apply            Rewrite the log files. Requires --writer-stopped. When a purge was
