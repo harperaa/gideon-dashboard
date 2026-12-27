@@ -444,15 +444,15 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
 ## 截图
 
 <details>
-<summary>事件日志、蜜罐服务、服务编辑器、告警、LLM 模型和核心配置</summary>
+<summary>事件日志、蜜罐服务、服务编辑器、告警和核心配置</summary>
 
 | 事件日志 | 蜜罐服务 |
 | --- | --- |
 | ![事件日志](docs/screenshots/zh/events.png) | ![蜜罐服务](docs/screenshots/zh/services.png) |
 | **服务编辑器** | **告警** |
 | ![服务编辑器](docs/screenshots/zh/service-editor.png) | ![告警](docs/screenshots/zh/alerts.png) |
-| **LLM 模型** | **核心配置** |
-| ![LLM 模型](docs/screenshots/zh/llm.png) | ![核心配置](docs/screenshots/zh/settings.png) |
+| **核心配置** | |
+| ![核心配置](docs/screenshots/zh/settings.png) | |
 
 > 截图使用内置演示数据。
 
