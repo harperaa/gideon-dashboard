@@ -1,6 +1,6 @@
 // Takes someone's own data out of the notebook, for ../purge-stores. Stored values are the
 // real ones, never masked, so they can always be matched.
-import { isItemType, parseCredential, type Bookmark, type Investigation, type Item, type Notebook } from "@/lib/notebook/types"
+import { isItemType, parseCredential, type Bookmark, type Investigation, type Item, type Notebook, type Snapshot } from "@/lib/notebook/types"
 import { PURGED, type OwnText } from "@/lib/purge/core"
 import { changeNotebook, damagedFiles, readDamaged, readNotebook, writeDamaged } from "./store"
 
@@ -57,8 +57,24 @@ export function purgeFrom(nb: Notebook, m: TextMatcher, seen: Seen = () => {}): 
   }
   const scrub = (s: string) => (foundText([s]) ? scrubText(s, m) : s)
   const scrubBody = <T extends { body: string }>(x: T): T => ({ ...x, body: scrub(x.body) })
-  // By what it is and by what was known about it: a session of one's own address is one's own.
-  const isGone = (i: Item) => found([...textsOf(i.type, i.value), ...Object.values(i.snapshot)])
+  // By what it is and by the address it came from: a session of one's own address is one's own.
+  // What else was known about it, such as a title, can name someone in an attacker's session.
+  const isGone = (i: Item) => {
+    const known = [...textsOf(i.type, i.value), i.snapshot.ip ?? ""]
+    // Reported with all that matches: any of it changes this record, by itself too.
+    return known.some((s) => m.match(s)) && found([...known, ...Object.values(i.snapshot)])
+  }
+  const scrubSnapshot = (s: Snapshot): Snapshot => {
+    if (!foundText(Object.values(s))) return s
+    const out = { ...s }
+    for (const k of Object.keys(s) as (keyof Snapshot)[]) {
+      if (!m.match(s[k]!)) continue
+      if (k === "title" || k === "service" || k === "protocol") out[k] = scrubText(s[k]!, m)
+      else delete out[k] // "[purged]" is no valid time, hash or type
+    }
+    return out
+  }
+  const scrubItem = <T extends Item>(i: T): T => ({ ...i, snapshot: scrubSnapshot(i.snapshot), comments: i.comments.map(scrubBody) })
 
   const investigations: NotebookCounts["investigations"] = []
   const purgeInvestigation = (inv: Investigation): Investigation => {
@@ -78,7 +94,7 @@ export function purgeFrom(nb: Notebook, m: TextMatcher, seen: Seen = () => {}): 
       ...inv,
       title: scrub(inv.title),
       summary: scrub(inv.summary),
-      items: inv.items.filter((i) => !gone.includes(i)).map((i) => ({ ...i, comments: i.comments.map(scrubBody) })),
+      items: inv.items.filter((i) => !gone.includes(i)).map(scrubItem),
       entries: kept.length ? [...entries, ...kept].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : entries,
     }
     if (gone.length || texts) investigations.push({ id: inv.id, items: gone.length, texts })
@@ -89,8 +105,7 @@ export function purgeFrom(nb: Notebook, m: TextMatcher, seen: Seen = () => {}): 
   texts = 0
   const left = nb.bookmarks.filter((b) => !isGone(b))
   const bookmarks = left.map((b): Bookmark => ({
-    ...b,
-    comments: b.comments.map(scrubBody),
+    ...scrubItem(b),
     tags: b.tags.filter((t) => !foundText([t])), // "[purged]" is no valid tag
   }))
   return {
@@ -119,9 +134,9 @@ export async function countNotebook(m: TextMatcher, seen?: Seen): Promise<Notebo
 }
 
 /**
- * Removes the items and bookmarks that match, by their value or by what was known about them,
- * and replaces matches in all other text, in closed investigations too. Investigations stay,
- * even when nothing is left in them.
+ * Removes the items and bookmarks that match by their value or their address, and replaces
+ * matches in all other text, in closed investigations too. Investigations stay, even when
+ * nothing is left in them.
  */
 export async function purgeNotebook(m: TextMatcher): Promise<NotebookCounts> {
   let { counts } = purgeFrom(await readNotebook(), m)

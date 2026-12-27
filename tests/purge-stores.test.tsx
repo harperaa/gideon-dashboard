@@ -76,7 +76,7 @@ const count = () => own.get<PurgeCount>("/api/purge/count")
 const preview = async () => (await own.post<PurgePreview>("/api/purge", { action: "preview" })).body
 const confirm = (p: PurgePreview, selected: unknown) => own.post<PurgeResult>("/api/purge", { action: "confirm", previewToken: p.token, selected })
 /** What the host does when it sees the trigger file. */
-const host = async (args = ["--apply", "--writer-stopped"]) => {
+const host = async (args = ["--apply", "--confirmed", "--writer-stopped"]) => {
   const said: string[] = []
   const code = await runCli(args, process.env, { out: (s) => said.push(s), err: (s) => said.push(s) })
   for (const v of SECRET) expect(said.join("")).not.toContain(v)
@@ -104,6 +104,7 @@ beforeEach(async () => {
   fs.mkdirSync(root, { recursive: true })
   own = await setup({ events: LIVE, root })
   vi.stubEnv("GIDEON_PURGE_TRIGGER", file("trigger"))
+  vi.stubEnv("GIDEON_PURGE_TRIGGER_ENABLED", "true")
   fs.writeFileSync(file("events.log.1"), ROTATED.map(line).join(""))
   fs.writeFileSync(file("events.log.2.gz"), gzipSync(OLDER.map(line).join("")))
   fs.writeFileSync(file("ir-notebook.json"), JSON.stringify(NOTEBOOK))
@@ -230,6 +231,62 @@ describe("count and purge", () => {
   })
 })
 
+describe("the data directory", () => {
+  // A new file in it can hold the operator's own data, so it has to be registered: with a store
+  // that purges it, or with the reason why it stays.
+  const registered = async () => {
+    const { KEPT_FILES, purgedFiles } = await import("@/lib/server/purge-stores")
+    return { kept: Object.keys(KEPT_FILES), purged: (await purgedFiles()).map((f) => path.basename(f)) }
+  }
+
+  it("has no file that the code names and the registry doesn't", async () => {
+    const { kept, purged } = await registered()
+    const users = fs.readdirSync("src", { recursive: true, encoding: "utf8" })
+      .filter((f) => /\.tsx?$/.test(f) && /DASHBOARD_DATA_DIR|\bdataDir\(/.test(fs.readFileSync(path.join("src", f), "utf8")))
+      .sort()
+    // A new module that writes there is looked at by whoever adds it here.
+    expect(users.filter((f) => !/^lib\/(?:docs|i18n)\//.test(f))).toEqual([
+      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/purge-stores.ts",
+    ])
+    const named = users.flatMap((f) => [...fs.readFileSync(path.join("src", f), "utf8").matchAll(/"([\w-][\w.-]*\.(?:json|jsonl|ndjson|log|key|db|sqlite|txt|csv|ya?ml))"/g)].map((m) => m[1]))
+    const config = ["gideon.yaml"] // gideon's, not in this directory
+    expect([...new Set(named)].filter((n) => ![...kept, ...purged, ...config].includes(n))).toEqual([])
+    expect(kept.filter((n) => purged.includes(n))).toEqual([])
+    for (const n of kept) expect(named, n).toContain(n)
+  })
+
+  it("has no other file after everything that writes to it was used", async () => {
+    // A directory of its own, without the log and the configuration.
+    const data = file("data")
+    fs.mkdirSync(data)
+    fs.writeFileSync(path.join(data, "ir-notebook.json"), `{"title":"${IP}`)
+    vi.stubEnv("DASHBOARD_DATA_DIR", data)
+    vi.stubEnv("GIDEON_PURGE_AUDIT", "")
+    fs.writeFileSync(path.join(data, "own.purge.yaml"), `ips:\n  - ${IP}\n`)
+    vi.stubEnv("GIDEON_PURGE_FILE", path.join(data, "own.purge.yaml"))
+    vi.resetModules()
+    const [alerts, llm, masks, notebook] = await Promise.all([import("@/lib/server/alerts/store"), import("@/lib/server/llm"), import("@/lib/server/always-mask"), import("@/lib/server/notebook/store")])
+    await notebook.readNotebook() // sets the damaged one aside
+    await notebook.changeNotebook((nb) => void nb.bookmarks.push({ ...item("session", "s-own", { ip: IP }), tags: [] }))
+    await alerts.writeAlertsConfig({ rules: [], channels: [] })
+    await alerts.appendHistory(HISTORY[0] as never)
+    await llm.saveLlm({ global: {} })
+    masks.saveLists({ ips: [IP6], hostnames: [], usernames: [] })
+    const p = await preview()
+    expect((await confirm(p, [...p.rows.keys()])).status).toBe(200)
+
+    const { kept, purged } = await registered()
+    const there = fs.readdirSync(data)
+    expect(there.filter((n) => ![...kept, ...purged, "own.purge.yaml"].includes(n))).toEqual([])
+    expect(there.filter((n) => kept.includes(n)).sort()).toEqual([...kept].sort())
+    expect(there.some((n) => n.startsWith("ir-notebook.damaged-"))).toBe(true)
+    await host()
+    for (const n of fs.readdirSync(data)) {
+      if (n !== "own.purge.yaml") expect(fs.readFileSync(path.join(data, n), "utf8"), n).not.toContain(IP)
+    }
+  })
+})
+
 describe("the log as it grows", () => {
   const events = async () => (await count()).events
 
@@ -289,7 +346,8 @@ describe("the button", () => {
     fireEvent.focus(button)
     fireEvent.mouseEnter(button)
     fireEvent.mouseMove(button)
-    await waitFor(() => expect(document.body.textContent).toContain("7 event(s) in 6 session(s), with 1 captured file(s)"), SLOW)
+    await waitFor(() => expect(document.body.textContent).toContain("7 event(s) in 6 session(s)"), SLOW)
+    expect(document.body.textContent).toContain("Not deleted: 1 captured file(s), which stay in gideon's quarantine")
     expect(document.body.textContent).toContain("5 alert record(s)")
     expect(document.body.textContent).toContain("7 IR Notebook record(s)")
     expectClean()
@@ -323,7 +381,18 @@ describe("the button", () => {
     expect(boxes.every((b) => b.checked)).toBe(true)
     expect(dialog.textContent).toContain(`${ALL.total} record(s) will be deleted (6 of 6 identifiers selected)`)
     expect(dialog.textContent).toContain("Listed host names are masked but don't select records: attackers send them too.")
-    for (const a of within(dialog).getAllByRole("link")) expect(a.getAttribute("href")).toMatch(/^\/events\?range=all&q=m%3A[\w-]{19,}$/)
+    const links = within(dialog).getAllByRole("link")
+    expect(links).toHaveLength(6)
+    for (const a of links) {
+      const isIp = a.closest("tr")!.textContent!.includes("IP addresses")
+      expect(a.getAttribute("href")).toMatch(isIp ? /^\/sessions\?ip=m%3A[\w-]{19,}&range=all$/ : /^\/events\?range=all&q=m%3A[\w-]{19,}$/)
+      expect(a.getAttribute("target")).toBe("_blank")
+      expect(a.getAttribute("rel")).toContain("noopener")
+    }
+    // The links find what the row is about: the two addresses in the live log. No page reads the rotated ones.
+    const ips = links.map((a) => new URL(a.getAttribute("href")!, "http://localhost").searchParams.get("ip")).filter((ip) => ip !== null)
+    const totals = await Promise.all(ips.map(async (ip) => (await own.get<{ total: number }>(`/api/threads?${new URLSearchParams({ range: "all", ip })}`)).total))
+    expect(totals.sort()).toEqual([0, 0, 0, 1, 1])
     expectClean()
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Select none" }))
@@ -338,6 +407,15 @@ describe("the button", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delete" }))
     await waitFor(() => expect(dialog.textContent).toContain("Raw-log purge requested"), SLOW)
+    expect(dialog.textContent).toContain("Not deleted: 1 captured file(s)")
+
+    // Opened again before the host is done.
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0])
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), SLOW)
+    fireEvent.click(screen.getByRole("button", { name: /^Purge own test data/ }))
+    await waitFor(() => expect(screen.getByRole("dialog").textContent).toContain("still waiting for the host"), SLOW)
+    expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Confirm delete" })).toHaveProperty("disabled", true)
+
     await host()
     expect((await count()).total).toBe(ALL.total - n)
     expect(own.read("events.log")).toContain(USER)

@@ -1,5 +1,5 @@
 import { NextResponse } from "@/lib/server/response"
-import { PurgeFileError } from "@/lib/purge/core"
+import { PurgeFileError, RunWaitingError } from "@/lib/purge/core"
 import { st } from "@/lib/server/lang"
 import {
   describeFileError,
@@ -46,7 +46,8 @@ export async function POST(req: Request) {
     if (action === "preview") return NextResponse.json(await purgePreview())
     return NextResponse.json(await purgeConfirm(body?.previewToken, body?.selected))
   } catch (e) {
-    if (e instanceof HandOverError) return fail(st("未删除任何内容：无法在 GIDEON_PURGE_FILE 所在目录写入 purge-run.json"), 500)
+    if (e instanceof RunWaitingError) return fail(st("未删除任何内容：上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。"), 409)
+    if (e instanceof HandOverError) return fail(st("未删除任何内容：无法在 GIDEON_PURGE_FILE 所在目录读写 purge-run.json"), 500)
     if (e instanceof PurgeSelectionError) return fail(st("请至少选择一项"), 400)
     if (e instanceof PurgeFileError) return fail(describeFileError(e), 400)
     if (e instanceof PurgeTokenError) return fail(st(TOKEN_ERRORS[e.problem]), 409)

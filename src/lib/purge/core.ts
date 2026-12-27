@@ -361,14 +361,28 @@ async function writeRun(purgeFile: string, content: object) {
   }
 }
 
-/** Confirms these, with those confirmed before that the host has not purged yet. */
-export async function confirmRun(purgeFile: string, ids: Identifiers, now = Date.now()): Promise<void> {
-  // One that is damaged or stale is not purged, so it is not carried over either.
-  const before = await readRun(purgeFile, now).catch((): Run => ({ state: "missing" }))
-  const all = noIdentifiers()
-  for (const c of CATEGORIES) all[c] = [...new Set([...(before.state === "confirmed" ? before.ids[c] : []), ...ids[c]])]
-  await writeRun(purgeFile, { at: new Date(now).toISOString(), identifiers: validateIdentifiers(all) })
+/** An earlier confirmation is still waiting for the host. */
+export class RunWaitingError extends Error {}
+
+/** Whether a confirmation waits for the host. A damaged or stale one doesn't: the host refuses it. */
+export async function isRunWaiting(purgeFile: string, now = Date.now()): Promise<boolean> {
+  try {
+    return (await readRun(purgeFile, now)).state === "confirmed"
+  } catch (e) {
+    // What can't be read could be one that waits.
+    if (e instanceof PurgeFileError && e.code !== "unreadable") return false
+    throw e
+  }
 }
+
+/** Confirms these. Throws RunWaitingError, and changes nothing, while the host has yet to purge what was confirmed before. */
+export async function confirmRun(purgeFile: string, ids: Identifiers, now = Date.now()): Promise<void> {
+  if (await isRunWaiting(purgeFile, now)) throw new RunWaitingError()
+  await writeRun(purgeFile, { at: new Date(now).toISOString(), identifiers: validateIdentifiers(ids) })
+}
+
+/** Takes a confirmation back that the host was not asked to carry out. */
+export const withdrawRun = (purgeFile: string) => fs.rm(runFileOf(purgeFile), { force: true })
 
 /** After a purge: takes the values out of the file. One that was confirmed meanwhile stays. */
 async function finishRun(purgeFile: string, text: string) {
@@ -938,6 +952,8 @@ included unless DASHBOARD_OWNER_DEFAULTS=false. Host names select nothing.
                      confirmed in the dashboard (purge-run.json next to the identifiers
                      file), only what was confirmed is purged, and nothing when that
                      file is damaged or more than an hour old. Without it: every identifier.
+  --confirmed        Only what was confirmed in the dashboard, and nothing when there is no
+                     purge-run.json. Always use this when a trigger starts the command.
   --all              With --apply: every identifier, whatever was confirmed.
   --writer-stopped   Assert that gideon is stopped, so nothing appends meanwhile.
   --file <path>      Identifiers file (default: $GIDEON_PURGE_FILE).
@@ -962,6 +978,7 @@ function formatCounts(label: string, c: Counts) {
 export async function runCli(argv: string[], env: Env, io: CliIo): Promise<number> {
   let apply = false
   let all = false
+  let confirmed = false
   let writerStopped = false
   let file = env.GIDEON_PURGE_FILE
   let log: string | undefined
@@ -970,6 +987,7 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
     if (a === "--apply") apply = true
     else if (a === "--dry-run") apply = false
     else if (a === "--all") all = true
+    else if (a === "--confirmed") confirmed = true
     else if (a === "--writer-stopped") writerStopped = true
     else if (a === "--file" || a === "--log") {
       const v = argv[++i]
@@ -987,6 +1005,10 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
       return 2
     }
   }
+  if (confirmed && all) {
+    io.err(`--confirmed and --all exclude each other\n${CLI_USAGE}`)
+    return 2
+  }
   if (apply && !writerStopped) {
     io.err(
       "refusing to --apply without --writer-stopped: gideon appends to the log continuously.\n" +
@@ -998,7 +1020,12 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
   let ids: Identifiers
   let run: Run = { state: "missing" }
   try {
-    if (apply && !all && file) run = await readRun(file)
+    if (confirmed && !file) throw new PurgeFileError("unset")
+    if ((apply || confirmed) && !all && file) run = await readRun(file)
+    if (confirmed && run.state === "missing") {
+      io.err(`Nothing deleted: nothing is confirmed in the dashboard (no ${RUN_FILE}, or one that was finished long ago).\n`)
+      return 1
+    }
     if (run.state === "done") {
       io.out(`Nothing to do: what was confirmed in the dashboard is purged already. ${ALL_HINT}`)
       return 0
@@ -1020,7 +1047,7 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
   const matcher = buildMatcher(ids)
   try {
     const report = await processLogs(logFile, matcher, apply ? "apply" : "scan", io.deps)
-    if (run.state === "confirmed") await finishRun(file!, run.text)
+    if (apply && run.state === "confirmed") await finishRun(file!, run.text)
     io.out(apply ? "Applied.\n" : "Dry run (nothing changed). Use --apply --writer-stopped to delete.\n")
     io.out(formatCounts("live log", report.current))
     io.out(formatCounts("rotated logs", report.rotated))

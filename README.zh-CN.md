@@ -565,11 +565,12 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 | --- | --- |
 | 原始事件日志（gideon 的 JSON 行日志） | 在宿主机上停止 gideon 后由命令行工具清除 |
 | 轮转日志（`<日志>.1`、`<日志>.2.gz`、`<日志>-<日期>.gz` 等） | 同原始日志；`.gz` 文件会解压、过滤后重新压缩。其他压缩格式和符号链接会被跳过并计数 |
-| 会话、捕获的文件、攻击者、地图和统计 | 由日志生成，随其中的事件一起消失 |
+| 会话、攻击者、地图和统计 | 由日志生成，随其中的事件一起消失 |
+| 捕获的文件 | **不清除：**它们保留在 gideon 的隔离区中，按钮和弹窗会显示数量。相关事件清除后，它们不再出现在「捕获文件」页面 |
 | 告警历史 | 由仪表盘直接删除：移除匹配的告警分组，分组全部被移除的记录整条删除。规则名称和发送错误中的匹配替换为 `[purged]` |
 | 事件与统计缓存 | 由仪表盘清空 |
-| 事件响应笔记，包括保存的分析员回答 | 由仪表盘直接处理：移除值或保存的信息匹配的项和书签。标题、笔记、评论和回答中的匹配替换为 `[purged]`。你的评论和清空后的调查会保留。损坏的文件副本也会处理 |
-| gideon 自己的文件（隔离区、报告），以及其中不含你的地址的分析 | **不清除** |
+| 事件响应笔记，包括保存的分析员回答 | 由仪表盘直接处理：移除值或保存的 IP 匹配的项和书签。其他位置（其余保存的信息、标题、笔记、评论和回答）中的匹配替换为 `[purged]`。你的评论和清空后的调查会保留。损坏的文件副本也会处理 |
+| gideon 的报告，以及其中不含你的地址的分析 | **不清除** |
 | 告警规则 | **不清除。** 它们属于配置 |
 | Loki | **不清除。** 需要使用 Loki 的删除 API 并配置保留策略，本功能不处理 |
 
@@ -578,32 +579,33 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 **在仪表盘中。**
 
 - **按钮上的数字**是可清除的记录数：事件、告警记录和笔记记录，工具提示中有明细。它每分钟更新一次，收到实时事件几秒后也会更新，为 0 时不显示。计数与清除使用同一份代码。
-- **弹窗**为找到的每个标识符显示一行：遮盖后的值（链接到它的事件）、类型和各处的数量。开始时全部选中。合计随勾选变化，匹配多行的记录只计一次；只要选中其中一行，该记录就会删除。每次最多显示 500 行。
+- **弹窗**为找到的每个标识符显示一行：遮盖后的值（在新标签页中打开的链接：IP 指向会话，其他指向事件）、类型和各处的数量。开始时全部选中。合计随勾选变化，匹配多行的记录只计一次；只要选中其中一行，该记录就会删除。每次最多显示 500 行。
 - **确认**后只清除选中的内容。浏览器只发送行号，从不发送值。确认需要预览返回的令牌：只能使用一次，5 分钟后过期，列表更改后失效。
-- **原始日志**交给宿主机处理。仪表盘先把确认的内容写入 `GIDEON_PURGE_FILE` 旁边的 `purge-run.json`（权限 `0600`），然后在设置了 `GIDEON_PURGE_TRIGGER` 时向该触发文件写入固定内容。如果无法写入前者，则不会删除任何内容。未设置 `GIDEON_PURGE_FILE` 时，无法从仪表盘清除日志。
+- **原始日志**交给宿主机处理。仪表盘先把确认的内容写入 `GIDEON_PURGE_FILE` 旁边的 `purge-run.json`（权限 `0600`），然后在设置了 `GIDEON_PURGE_TRIGGER` 且 `GIDEON_PURGE_TRIGGER_ENABLED=true` 时向该触发文件写入固定内容；否则显示需要在宿主机上运行的命令。如果无法写入前者，则不会删除任何内容。已确认的清除仍在等待宿主机时，会拒绝再次确认，直到宿主机完成或一小时过去。未设置 `GIDEON_PURGE_FILE` 时，无法从仪表盘清除日志。
 - 接口（`POST /api/purge`）受 Basic 认证保护，拒绝跨站请求，每分钟最多 5 次预览/确认。列表损坏或全部为空时，按钮不可用并显示原因。
 
 **原始日志（宿主机）。** gideon 会持续追加日志，所以仪表盘从不改写它。命令行工具负责改写，而且只在 gideon 停止时进行：
 
 ```bash
 node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs                 # 试运行：只统计（默认）
-node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped   # 已确认的内容
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped               # 手动运行，不经过仪表盘
 ```
 
 `--apply` 删除什么取决于标识符文件旁边的 `purge-run.json`：
 
-| `purge-run.json` | `--apply` 清除的内容 |
-| --- | --- |
-| 一小时内确认 | 只清除在仪表盘中确认的内容，然后从文件中移除这些值 |
-| 已损坏，或确认已超过一小时 | 不清除任何内容，并以失败退出 |
-| 一小时内已完成 | 不清除任何内容，因为已经完成 |
-| 不存在 | 列表中的全部内容，用于不经过仪表盘的情况 |
+| `purge-run.json` | `--apply --confirmed` 清除的内容 | `--apply` 清除的内容 |
+| --- | --- | --- |
+| 一小时内确认 | 只清除在仪表盘中确认的内容，然后从文件中移除这些值 | 相同 |
+| 已损坏，或确认已超过一小时 | 不清除任何内容，并以失败退出 | 相同 |
+| 一小时内已完成 | 不清除任何内容，因为已经完成 | 相同 |
+| 不存在，或完成已超过一小时 | 不清除任何内容，并以失败退出 | **列表中的全部内容** |
 
-`--all` 在以上任何情况下都清除列表中的全部内容。
+`--apply --all` 在以上任何情况下都清除列表中的全部内容。由触发文件启动命令行工具时必须使用 `--confirmed`，这样迟到的触发不会清除整个列表。
 
 没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间文件发生变化时，该文件保持不变并以失败退出。`--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。
+[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。
 
 **审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量，从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
 
@@ -651,7 +653,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_OWNER_IDENTIFIERS` | 你自己的 IP、CIDR、主机名和用户名，以逗号分隔；在所有视图中遮盖（见「始终遮盖的值」） | — |
 | `DASHBOARD_OWNER_DEFAULTS` | 设为 `false` 时不再遮盖共享地址 100.64.0.0/10 | `true` |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）。所在目录必须可写：确认清除的原始日志内容通过其中的 `purge-run.json` 交给宿主机 | — |
-| `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志 | — |
+| `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志；还需要下一项设置 | — |
+| `GIDEON_PURGE_TRIGGER_ENABLED` | 设为 `true` 时允许仪表盘写入清除触发文件。仅在宿主机使用 `--confirmed` 运行命令行工具时设置 | `false` |
 | `GIDEON_PURGE_AUDIT` | 清除审计日志（时间、来源、数量） | `<DASHBOARD_DATA_DIR>/purge-audit.log` |
 
 完整示例见 [`.env.example`](.env.example)。

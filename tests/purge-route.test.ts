@@ -38,7 +38,7 @@ async function setup(opts: { trigger?: boolean; file?: boolean } = {}) {
     GIDEON_PURGE_AUDIT: path.join(d, "audit.log"),
   }
   if (opts.file !== false) env.GIDEON_PURGE_FILE = ids
-  if (opts.trigger) env.GIDEON_PURGE_TRIGGER = path.join(d, "purge-trigger")
+  if (opts.trigger) Object.assign(env, { GIDEON_PURGE_TRIGGER: path.join(d, "purge-trigger"), GIDEON_PURGE_TRIGGER_ENABLED: "true" })
   vi.resetModules()
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   const route = await import("@/app/api/purge/route")
@@ -145,6 +145,58 @@ describe("/api/purge flow", () => {
     const c = await (await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).json()
     expect(c.log).toBe("manual")
     expect(await fs.readFile(path.join(d, "purge-run.json"), "utf8")).toContain(MY_IP)
+  })
+
+  it("does not write the trigger unless that is turned on", async () => {
+    for (const value of ["", "false", "1"]) {
+      const { env, route } = await setup({ trigger: true })
+      vi.stubEnv("GIDEON_PURGE_TRIGGER_ENABLED", value)
+      const p = await (await route.POST(req({ action: "preview" }))).json()
+      expect(p.logPurge, value).toBe("manual")
+      expect((await (await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).json()).log).toBe("manual")
+      await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+    }
+  })
+
+  it("refuses a second confirmation while one is waiting, and deletes nothing by it", async () => {
+    const { d, env, route } = await setup({ trigger: true })
+    const preview = async () => (await route.POST(req({ action: "preview" }))).json()
+    const confirm = (p: { token: string }) => route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
+    const [a, b] = [await preview(), await preview()]
+    expect([a.waiting, b.waiting]).toEqual([false, false])
+    // At the same time: one is carried out.
+    const codes = (await Promise.all([confirm(a), confirm(b)])).map((r) => r.status)
+    expect(codes).toEqual([200, 409])
+
+    const run = await fs.readFile(path.join(d, "purge-run.json"), "utf8")
+    await fs.rm(env.GIDEON_PURGE_TRIGGER)
+    const history = JSON.stringify([{ id: "c", at: "2026-01-01T00:00:00Z", groupBy: "SourceIp", groups: [{ key: MY_IP, count: 1 }], deliveries: [] }])
+    await fs.writeFile(path.join(d, "alert-history.json"), history)
+    expect((await preview()).waiting).toBe(true)
+    vi.resetModules() // also after a restart
+    vi.stubEnv("GIDEON_PURGE_TRIGGER_ENABLED", "")
+    const again = await import("@/app/api/purge/route")
+    const p = await (await again.POST(req({ action: "preview" }))).json()
+    const res = await again.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toMatch(/still waiting/)
+    expect(await fs.readFile(path.join(d, "alert-history.json"), "utf8")).toBe(history)
+    expect(await fs.readFile(path.join(d, "purge-run.json"), "utf8")).toBe(run)
+    await expect(fs.access(env.GIDEON_PURGE_TRIGGER)).rejects.toThrow()
+
+    // The host is done.
+    await fs.writeFile(path.join(d, "purge-run.json"), JSON.stringify({ at: new Date().toISOString(), done: true }))
+    expect((await again.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).status).toBe(200)
+  })
+
+  it("takes the confirmation back when the trigger can't be written", async () => {
+    const { d, route } = await setup({ trigger: true })
+    vi.stubEnv("GIDEON_PURGE_TRIGGER", path.join(d, "missing", "trigger"))
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const p = await (await route.POST(req({ action: "preview" }))).json()
+    expect((await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))).status).toBe(500)
+    error.mockRestore()
+    await expect(fs.access(path.join(d, "purge-run.json"))).rejects.toThrow()
   })
 
   it("deletes nothing and starts nothing when the run file can't be written", async () => {

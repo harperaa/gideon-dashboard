@@ -8,6 +8,7 @@ import {
   loadPurgeList,
   noIdentifiers,
   PurgeFileError,
+  RunWaitingError,
   writeIdentifiersFile,
   type Ident,
   type Identifiers,
@@ -17,7 +18,7 @@ import { sumOf, totalOf, type PurgeCount, type PurgePreview, type PurgeResult, t
 import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
-import { countAll, hashOf, logPurge, purgeAll } from "./purge-stores"
+import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
 
 // Read at call time so tests (and a changed environment) take effect.
 const purgeFile = () => gideonEnv("PURGE_FILE")
@@ -198,6 +199,7 @@ export async function purgePreview(): Promise<PurgePreview> {
     groups,
     more: tally.idents.length - idents.length,
     hostnames,
+    waiting: await purgeWaiting().catch(() => false), // confirming tells what is wrong
     log: { read: tally.log.read, skipped: tally.log.skipped, error: tally.log.failed ? st("无法读取日志文件") : null },
   }
 }
@@ -213,9 +215,21 @@ export class PurgeTokenError extends Error {
   }
 }
 
-/** Deletes what the chosen rows of a preview match, and nothing else. */
-export async function purgeConfirm(token: unknown, selected: unknown): Promise<PurgeResult> {
+let confirming: Promise<unknown> = Promise.resolve()
+
+/**
+ * Deletes what the chosen rows of a preview match, and nothing else. One at a time. Throws
+ * RunWaitingError while the host has yet to carry out an earlier confirmation.
+ */
+export function purgeConfirm(token: unknown, selected: unknown): Promise<PurgeResult> {
+  const run = confirming.then(() => confirmNow(token, selected))
+  confirming = run.catch(() => {})
+  return run
+}
+
+async function confirmNow(token: unknown, selected: unknown): Promise<PurgeResult> {
   if (!Array.isArray(selected) || !selected.length || selected.length > MAX_ROWS) throw new PurgeSelectionError()
+  if (await purgeWaiting()) throw new RunWaitingError()
   const { ids } = await loadPurgeList(purgeFile())
   const problem = verifyToken(token, listMark(hashOf(ids)))
   if (problem) throw new PurgeTokenError(problem)

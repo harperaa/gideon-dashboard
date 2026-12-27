@@ -5,8 +5,8 @@ import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import {
-  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, identKey, listLogFiles, loadPurgeList, TRIGGER_TOKEN,
-  type Ident, type Identifiers, type Matcher, type OwnText,
+  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, identKey, isRunWaiting, LIST_FILE, listLogFiles, loadPurgeList, RUN_FILE, RunWaitingError,
+  TRIGGER_TOKEN, withdrawRun, type Ident, type Identifiers, type Matcher, type OwnText,
 } from "@/lib/purge/core"
 import { totalOf, type Kind, type KindCounts, type PurgePreview, type PurgeResult } from "@/lib/purge/kinds"
 import { HISTORY_FILE_NAME, readHistory, rewriteHistory } from "./alerts/store"
@@ -44,7 +44,11 @@ interface Store {
 }
 
 const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
-const purgeTrigger = () => gideonEnv("PURGE_TRIGGER")
+/**
+ * The trigger file, if the dashboard may write it. That is off by default: on a host that still
+ * runs the tool without --confirmed, a late trigger would purge the whole list.
+ */
+const purgeTrigger = () => (gideonEnv("PURGE_TRIGGER_ENABLED") === "true" ? gideonEnv("PURGE_TRIGGER") : undefined)
 
 // In the order of a purge. gideon's log comes last: it is handed over to the host, which
 // should not start while something here can still fail.
@@ -81,9 +85,9 @@ const STORES: Store[] = [
         log.failed = true
       }
     },
-    // The log is gideon's to write. The host stops gideon and runs the command line tool, which
-    // purges what is in the run file and nothing else. Without that file it would purge the
-    // whole list, so purgeAll writes it before anything else, and this only asks for the start.
+    // The log is gideon's to write. The host stops gideon and runs the command line tool with
+    // --confirmed, which purges what is in the run file and nothing else. purgeAll writes that
+    // file before anything else, and this only asks for the start.
     purge: async (_own, handOver) => {
       if (handOver === "requested") await fs.writeFile(purgeTrigger()!, TRIGGER_TOKEN)
     },
@@ -99,6 +103,18 @@ const STORES: Store[] = [
     },
   },
 ]
+
+/** The other files in the data directory, and why a purge leaves them. A new file goes here or into a store. */
+export const KEPT_FILES: Record<string, string> = {
+  "alerts.json": "alert rules and channels are configuration",
+  "llm.json": "settings",
+  [LIST_FILE]: "the list itself",
+  "mask.key": "random, made from nothing",
+  "purge-audit.log": "holds counts only",
+  [RUN_FILE]: "here if GIDEON_PURGE_FILE is; the command line tool empties it",
+}
+/** The files that the stores purge. */
+export const purgedFiles = async () => (await Promise.all(STORES.map((s) => s.files()))).flat()
 
 // ---- Counting ----
 
@@ -181,20 +197,39 @@ export class HandOverError extends Error {}
 /** How the log is purged on this installation. */
 export const logPurge = (): Exclude<PurgeResult["log"], "none"> => (!gideonEnv("PURGE_FILE") ? "unset" : purgeTrigger() ? "requested" : "manual")
 
+/** `work` on the run file; when that fails, nothing was deleted yet. */
+async function handingOver<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (e) {
+    if (e instanceof RunWaitingError) throw e
+    console.error("purge: the run file:", (e as NodeJS.ErrnoException).code ?? "error")
+    throw new HandOverError()
+  }
+}
+
+/** Whether an earlier confirmation waits for the host. Until it is carried out, or an hour old, there can't be another. */
+export async function purgeWaiting(): Promise<boolean> {
+  const file = gideonEnv("PURGE_FILE")
+  return !!file && handingOver(() => isRunWaiting(file))
+}
+
 /**
- * Deletes what these identifiers match, in every store. Only a confirmed purge calls this.
- * `inLog`: the log has some of it, or could not be read.
+ * Deletes what these identifiers match, in every store. Only a confirmed purge calls this, one
+ * at a time. `inLog`: the log has some of it, or could not be read.
  */
 export async function purgeAll(ids: Identifiers, inLog: boolean): Promise<PurgeResult["log"]> {
   const selected = ownOf(ids)
   const handOver = inLog ? logPurge() : "none"
+  const file = handOver === "requested" || handOver === "manual" ? gideonEnv("PURGE_FILE")! : null
   // First, so that nothing is deleted when it can't be written.
-  if (handOver === "requested" || handOver === "manual") {
-    await confirmRun(gideonEnv("PURGE_FILE")!, ids).catch((e) => {
-      console.error("purge: writing the run file:", (e as NodeJS.ErrnoException).code ?? "error")
-      throw new HandOverError()
-    })
+  if (file) await handingOver(() => confirmRun(file, ids))
+  try {
+    for (const store of STORES) await store.purge(selected, handOver)
+  } catch (e) {
+    // Otherwise it would wait for a host that was never asked, and block another try.
+    if (file) await withdrawRun(file).catch(() => {})
+    throw e
   }
-  for (const store of STORES) await store.purge(selected, handOver)
   return handOver
 }

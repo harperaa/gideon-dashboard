@@ -130,6 +130,36 @@ describe("notebook purge", () => {
     expect(bookmarks[1]).toMatchObject({ snapshot: { ip: OTHER_IP }, tags: ["todo"], comments: [{ body: `from ${PURGED}` }] })
   })
 
+  it("keeps an item that only names a match in what was known about it, and scrubs that", async () => {
+    const sha = "a".repeat(64)
+    const m: TextMatcher = { match: (s) => owner.match(s) || s === sha, replace: owner.replace }
+    const snapshot = { ip: OTHER_IP, title: "ssh casey-laptop", service: "casey-laptop", protocol: "SSH", time: AT, sha256: sha }
+    const nb = seed()
+    nb.investigations = [{ ...nb.investigations[2], items: [item("session", "s-9", snapshot, ["Not mine"])] }]
+    nb.bookmarks = [{ ...item("session", "s-9", snapshot), tags: ["todo"] }]
+    write(nb)
+    const seen: string[][] = []
+    const counts = await countNotebook(m, (texts) => seen.push(texts))
+    expect(counts).toEqual({ investigations: [{ id: "clean", items: 0, texts: 1 }], bookmarks: { items: 0, texts: 1 }, damagedFiles: 0 })
+    expect(seen.map((texts) => texts.sort())).toEqual(Array(2).fill([sha, "casey-laptop", "ssh casey-laptop"]))
+    expect(await purgeNotebook(m)).toEqual(counts)
+    const { investigations: [inv], bookmarks: [mark] } = await readNotebook()
+    const scrubbed = { ip: OTHER_IP, title: `ssh ${PURGED}`, service: PURGED, protocol: "SSH", time: AT }
+    expect(inv.items).toEqual([item("session", "s-9", scrubbed, ["Not mine"])])
+    expect(mark).toEqual({ ...item("session", "s-9", scrubbed), tags: ["todo"] })
+    expect(await countNotebook(m)).toEqual(NONE)
+  })
+
+  it("tells all that matches in an item it removes, as each of it alone would change it", () => {
+    const nb = seed()
+    nb.investigations = [{ ...nb.investigations[2], items: [item("session", "s-9", { ip: OWNER_IP, title: "casey-laptop" })] }]
+    nb.bookmarks = []
+    const seen: string[][] = []
+    purgeFrom(nb, owner, (texts) => seen.push(texts))
+    expect(seen).toHaveLength(1)
+    expect(new Set(seen[0])).toEqual(new Set([OWNER_IP, "casey-laptop"]))
+  })
+
   it("counts what a purge then changes, without changing it or returning any text", async () => {
     write(seed())
     const before = fs.readFileSync(file(), "utf8")

@@ -28,6 +28,8 @@ services:
       # GIDEON_ENV_FILE: /gideon-env/.env         # (3)
       # GIDEON_RESTART_TRIGGER: /trigger/restart  # (4)
       # GIDEON_PURGE_TRIGGER: /trigger/purge      # (4)
+      # Only once the host's purge unit runs the command with --confirmed:
+      # GIDEON_PURGE_TRIGGER_ENABLED: "true"      # (4)
       # GIDEON_PURGE_FILE: /purge/purge.yaml      # (5)
     # Keeps the rest of /gideon read-only, so that saving to a directory that isn't
     # mounted fails with an error instead of being lost with the container.

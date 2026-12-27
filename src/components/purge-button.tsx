@@ -18,11 +18,12 @@ import { useT } from "@/components/i18n"
 import { useLiveEvents } from "@/components/live"
 import { api, useApi } from "@/lib/fetcher"
 import { linkForm } from "@/lib/mask-ref"
+import { threadHref } from "@/lib/threads/types"
 import { sumOf, totalOf, type KindCounts, type PurgeCount, type PurgePreview, type PurgeResult, type PurgeStatus } from "@/lib/purge/kinds"
 
 const TYPES = { ips: "IP 地址", usernames: "用户名", userAgents: "User-Agent", strings: "文本子串" } as const
 
-const CLI = "node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped"
+const CLI = "node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped"
 /** Live events come in bursts; the count follows once in this time. */
 const LIVE_DELAY_MS = 5_000
 /** Reads all log files, rotated ones too, which takes a while. */
@@ -33,9 +34,10 @@ export function PurgeBreakdown({ n }: { n: KindCounts }) {
   const t = useT()
   return (
     <ul className="tabular-nums">
-      <li>{t("{n} 个事件（{sessions} 个会话，{files} 个捕获的文件）", { n: n.events, sessions: n.sessions, files: n.files })}</li>
+      <li>{t("{n} 个事件（{sessions} 个会话）", { n: n.events, sessions: n.sessions })}</li>
       <li>{t("{n} 条告警记录", { n: n.alerts })}</li>
       <li>{t("{n} 处事件响应笔记", { n: n.notebook })}</li>
+      {n.files > 0 && <li>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: n.files })}</li>}
     </ul>
   )
 }
@@ -152,14 +154,14 @@ function PurgePanel({ onClose, onPurged }: { onClose: () => void; onPurged: () =
     <>
       {!preview && !error && <p className="text-muted-foreground">{t("正在统计…")}</p>}
       {error && <p className="text-destructive">{t(error)}</p>}
-      {preview && !result && <PurgeSelection preview={preview} chosen={chosen} onChange={setChosen} onLeave={onClose} />}
+      {preview && !result && <PurgeSelection preview={preview} chosen={chosen} onChange={setChosen} />}
       {result && <PurgeDone result={result} />}
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>
           {t("关闭")}
         </Button>
         {!result && (
-          <Button variant="destructive" disabled={busy || !preview || !chosen.size} onClick={confirm}>
+          <Button variant="destructive" disabled={busy || !preview || preview.waiting || !chosen.size} onClick={confirm}>
             {t("确认删除")}
           </Button>
         )}
@@ -168,7 +170,7 @@ function PurgePanel({ onClose, onPurged }: { onClose: () => void; onPurged: () =
   )
 }
 
-export function PurgeSelection({ preview, chosen, onChange, onLeave }: { preview: PurgePreview; chosen: ReadonlySet<number>; onChange: (next: ReadonlySet<number>) => void; onLeave: () => void }) {
+export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePreview; chosen: ReadonlySet<number>; onChange: (next: ReadonlySet<number>) => void }) {
   const t = useT()
   const { rows, groups, log } = preview
   const sum = sumOf(groups, chosen)
@@ -180,6 +182,7 @@ export function PurgeSelection({ preview, chosen, onChange, onLeave }: { preview
   return (
     <div className="grid gap-3">
       {log.error && <p className="text-destructive">{t(log.error)}</p>}
+      {preview.waiting && <p role="status">{t("上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。")}</p>}
       {rows.length ? (
         <>
           <div className="flex gap-2">
@@ -208,7 +211,12 @@ export function PurgeSelection({ preview, chosen, onChange, onLeave }: { preview
                         <input type="checkbox" className="block size-4 accent-primary" checked={chosen.has(i)} onChange={() => toggle(i)} aria-label={t("选择 {name}", { name: row.value })} />
                       </td>
                       <td className="max-w-56 truncate font-mono text-xs">
-                        <Link href={`/events?${new URLSearchParams({ range: "all", q: linkForm(row.value) })}`} className="underline-offset-2 hover:underline" onClick={onLeave}>
+                        <Link
+                          href={row.type === "ips" ? threadHref(row.value) : `/events?${new URLSearchParams({ range: "all", q: linkForm(row.value) })}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline-offset-2 hover:underline"
+                        >
                           {row.value}
                         </Link>
                       </td>
@@ -236,12 +244,12 @@ export function PurgeSelection({ preview, chosen, onChange, onLeave }: { preview
         {preview.more > 0 && <li>{t("还有 {n} 个标识符未显示；清除这些后再次打开即可看到。", { n: preview.more })}</li>}
         {preview.hostnames && <li>{t("列出的主机名会被遮盖，但不用于选择记录：攻击者也会发送它们。")}</li>}
         {!log.error && <li>{t("已扫描 {files} 个日志文件，跳过 {skipped} 个（符号链接或不支持的压缩格式）。", { files: log.read, skipped: log.skipped })}</li>}
-        <li>{t("笔记中匹配的条目会被移除；在你自己的文字中，标识符替换为 [purged]。")}</li>
+        <li>{t("值或 IP 匹配的笔记条目会被移除；在其他文字中，标识符替换为 [purged]。")}</li>
         <li>
           {preview.logPurge === "requested"
             ? t("原始日志：确认后由宿主机停止 gideon、清除日志并重新启动。")
             : preview.logPurge === "manual"
-              ? t("原始日志：未配置 GIDEON_PURGE_TRIGGER，请在宿主机上停止 gideon 后运行命令行工具。")
+              ? t("原始日志：仪表盘未获准通知宿主机（GIDEON_PURGE_TRIGGER 和 GIDEON_PURGE_TRIGGER_ENABLED），请在宿主机上停止 gideon 后运行命令行工具。")
               : t("原始日志：未配置 GIDEON_PURGE_FILE，因此无法清除；所选内容要通过它旁边的文件交给宿主机。")}
         </li>
         {preview.loki && <li>{t("Loki 中的数据不会被清除，需要使用 Loki 的删除 API 并配置保留策略。")}</li>}
@@ -256,6 +264,7 @@ function PurgeDone({ result }: { result: PurgeResult }) {
   return (
     <div className="grid gap-2">
       <p>{t("已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。", { alerts: purged.alerts, notebook: purged.notebook })}</p>
+      {purged.files > 0 && <p>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: purged.files })}</p>}
       {log === "requested" && <p>{t("已请求清除原始日志；由宿主机完成。")}</p>}
       {log === "manual" && (
         <>

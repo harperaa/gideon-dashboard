@@ -652,11 +652,12 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | --- | --- |
 | Raw event log (gideon's JSON-lines file) | By the CLI on the host, with gideon stopped |
 | Rotated logs (`<log>.1`, `<log>.2.gz`, `<log>-<date>.gz`, …) | Same as the raw log; `.gz` files are decompressed, filtered and recompressed. Other compression formats and symlinks are skipped and counted |
-| Sessions, captured files, attackers, map and counts | Made from the log, so they go with its events |
+| Sessions, attackers, map and counts | Made from the log, so they go with its events |
+| Captured files | **Not purged:** they stay in gideon's quarantine, and the button and popup say how many. They leave the Artifacts page with the events that captured them |
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
-| IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks that match, by their value or by what was saved about them, are removed. In titles, notes, comments and answers, matches become `[purged]`. Your comments and emptied investigations stay. Damaged copies of the file are scrubbed too |
-| gideon's own files (quarantine, reports) and its analyses that name no address of yours | **Not purged** |
+| IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Damaged copies of the file are scrubbed too |
+| gideon's reports, and its analyses that name no address of yours | **Not purged** |
 | Alert rules | **Not purged.** They are configuration |
 | Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
 
@@ -665,32 +666,33 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 **From the dashboard.**
 
 - **The number on the button** is how many records there are to purge: events, alert records and notebook records. The tooltip breaks it down. It updates every minute and a few seconds after live events, and is hidden at 0. It is counted by the same code that purges.
-- **The popup** has one row for each identifier that was found, with its masked value (a link to its events), its type and its counts. All rows are checked at first. The total follows what you check, and counts a record that matches several rows once. A record goes when any of its rows is checked. At most 500 rows are shown at a time.
+- **The popup** has one row for each identifier that was found, with its masked value (a link that opens in a new tab: Sessions for an IP, Events for the rest), its type and its counts. All rows are checked at first. The total follows what you check, and counts a record that matches several rows once. A record goes when any of its rows is checked. At most 500 rows are shown at a time.
 - **Confirming** purges exactly what is checked. The browser sends only the row numbers, never a value. The confirmation needs the token of the preview, which works once, expires after 5 minutes and is void when a list changes.
-- **The raw log** is handed to the host. The dashboard first writes what you confirmed to `purge-run.json` next to `GIDEON_PURGE_FILE` (mode `0600`), and then a fixed token to `GIDEON_PURGE_TRIGGER`, if that is set. If the file can't be written, nothing is deleted at all. Without `GIDEON_PURGE_FILE`, the log can't be purged from the dashboard.
+- **The raw log** is handed to the host. The dashboard first writes what you confirmed to `purge-run.json` next to `GIDEON_PURGE_FILE` (mode `0600`), and then a fixed token to `GIDEON_PURGE_TRIGGER`, if that is set and `GIDEON_PURGE_TRIGGER_ENABLED=true`. Otherwise it shows the command to run on the host. If the file can't be written, nothing is deleted at all. While a confirmed purge is waiting for the host, another confirmation is refused, until the host is done or an hour has passed. Without `GIDEON_PURGE_FILE`, the log can't be purged from the dashboard.
 - The endpoint (`POST /api/purge`) sits behind Basic auth, refuses cross-site requests and allows 5 previews/confirms per minute. If a list is damaged, or there is nothing on any of them, the button is disabled and shows why.
 
 **Raw log (host).** gideon appends to its log continuously, so the dashboard never rewrites it. The CLI does, and only while gideon is stopped:
 
 ```bash
 node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs                 # dry run: counts only (default)
-node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped   # what was confirmed
+node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --writer-stopped               # by hand, without the dashboard
 ```
 
 What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 
-| `purge-run.json` | `--apply` purges |
-| --- | --- |
-| Confirmed within the last hour | Only what was confirmed in the dashboard. The values are then removed from the file |
-| Damaged, or confirmed more than an hour ago | Nothing, and it fails |
-| Finished within the last hour | Nothing, as it is done already |
-| Missing | Everything on the list, for use without the dashboard |
+| `purge-run.json` | `--apply --confirmed` purges | `--apply` purges |
+| --- | --- | --- |
+| Confirmed within the last hour | Only what was confirmed in the dashboard. The values are then removed from the file | The same |
+| Damaged, or confirmed more than an hour ago | Nothing, and it fails | The same |
+| Finished within the last hour | Nothing, as it is done already | The same |
+| Missing, or finished more than an hour ago | Nothing, and it fails | **Everything on the list** |
 
-`--all` purges everything on the list in each of these cases.
+`--apply --all` purges everything on the list in each of these cases. Whatever starts the CLI by a trigger must pass `--confirmed`, so that a late trigger never purges the whole list.
 
 `--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that changes during the rewrite is left alone and the run fails. `--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
+[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. Set `GIDEON_PURGE_TRIGGER_ENABLED=true` last, once the installed unit runs the CLI with `--confirmed`. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
 
 **Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
@@ -738,7 +740,8 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | `DASHBOARD_OWNER_IDENTIFIERS` | Your own IPs, CIDR ranges, host names and usernames, separated by commas; masked in every view (see "Always masked") | — |
 | `DASHBOARD_OWNER_DEFAULTS` | `false` stops masking the shared address space 100.64.0.0/10 | `true` |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)). Its directory must be writable: confirmed purges of the raw log are handed over in `purge-run.json` there | — |
-| `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log | — |
+| `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log; needs the next setting too | — |
+| `GIDEON_PURGE_TRIGGER_ENABLED` | `true` lets the dashboard write the purge trigger. Set it only when the host runs the CLI with `--confirmed` | `false` |
 | `GIDEON_PURGE_AUDIT` | Purge audit log (time, source, counts) | `<DASHBOARD_DATA_DIR>/purge-audit.log` |
 
 See [`.env.example`](.env.example) for a complete example.

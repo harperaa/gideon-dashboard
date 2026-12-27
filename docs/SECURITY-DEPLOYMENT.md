@@ -187,7 +187,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | `GIDEON_ENV_FILE` | Read. Written when an LLM API key is saved or removed |
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
 | `purge-run.json` next to it | Written when a purge of the log is confirmed, with the confirmed identifiers, mode `0600`. The purge command removes them from it when it is done |
-| `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge |
+| `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge (the second only with `GIDEON_PURGE_TRIGGER_ENABLED=true`) |
 | `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log |
 
 **Raw samples:**
@@ -331,7 +331,7 @@ Limits per minute:
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
 - Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
-- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes. It deletes only the rows that were confirmed, and nothing is ever purged without a confirmation. The purge command follows the same selection and refuses one that is damaged or more than an hour old. If `purge-run.json` is missing, it purges the whole list, so the dashboard always writes that file before the trigger.
+- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes. It deletes only the rows that were confirmed, and nothing is ever purged without a confirmation. The purge command follows the same selection and refuses one that is damaged or more than an hour old. With `--confirmed`, it also deletes nothing when `purge-run.json` is missing; without that flag, it then purges the whole list. The dashboard writes the trigger only with `GIDEON_PURGE_TRIGGER_ENABLED=true`, always after that file, and refuses another confirmation while one is waiting.
 - **The Documentation page's chat** uses the same analyst API, token and rate limit. It sends the question with matching parts of the documentation, and no session or file data.
 - **Re-running an analysis** asks gideon to analyse a stored file again, after the operator confirms it in a dialog. It uses the analyst API and its token, and can cost a request to the model. gideon only queues the file, and its model gets the static report, not the file. It needs a gideon version with this endpoint and a running `gideon analyze`; otherwise the dashboard says so.
 - **The dashboard can't start a detonation.** It edits gideon's detonation settings and shows results found in the log.
@@ -352,7 +352,7 @@ Limits per minute:
 - Upload only samples you may store, and handle them as live malware before and after.
 - Treat the receiver of a generic webhook as a consumer of hostile data. Set a signing secret and check `X-Gideon-Signature`.
 - Enter only LLM and webhook addresses you trust: the server connects to whatever an operator types there, including private addresses.
-- Leave `GIDEON_RESTART_TRIGGER` and `GIDEON_PURGE_TRIGGER` unset unless you use them, and mount only the trigger directory for them.
+- Leave `GIDEON_RESTART_TRIGGER` and `GIDEON_PURGE_TRIGGER` unset unless you use them, and mount only the trigger directory for them. Set `GIDEON_PURGE_TRIGGER_ENABLED=true` only when the host runs the purge command with `--confirmed`.
 - For a record of who did what, use logs from your private network or a reverse proxy, and back up `configurations/`.
 
 ## 6. Updates and the pre-exposure checklist

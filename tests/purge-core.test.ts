@@ -16,6 +16,7 @@ import {
   RUN_FILE,
   RUN_TTL_MS,
   runCli,
+  RunWaitingError,
   type Identifiers,
 } from "@/lib/purge/core"
 
@@ -294,9 +295,13 @@ describe("CLI", () => {
       expect((await fs.readdir(s.d)).filter((n) => n.endsWith(".tmp"))).toEqual([])
     })
 
-    it("adds a second confirmation to one that is still waiting, but not to a stale one", async () => {
+    it("refuses a second confirmation while one is waiting, but not after it is done or stale", async () => {
       const s = await setup()
       await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: ["198.51.100.7"] }))
+      const before = await fs.readFile(run(s), "utf8")
+      await expect(confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))).rejects.toThrow(RunWaitingError)
+      expect(await fs.readFile(run(s), "utf8")).toBe(before)
+      expect(await apply(s)).toMatchObject({ code: 0, left: [OTHER] })
       await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))
       expect(await apply(s)).toMatchObject({ code: 0, left: [] })
 
@@ -342,6 +347,32 @@ describe("CLI", () => {
       const s = await setup()
       await fs.writeFile(run(s), JSON.stringify({ at: new Date(Date.now() - RUN_TTL_MS - 1000).toISOString(), done: true }))
       expect(await apply(s)).toMatchObject({ code: 0, left: [OTHER] })
+    })
+
+    it("with --confirmed never purges the whole list, whatever the run file is", async () => {
+      const CONFIRMED = [...APPLY, "--confirmed"]
+      const old = new Date(Date.now() - RUN_TTL_MS - 1000).toISOString()
+      // Missing, finished long ago, damaged: each could be met by a trigger that comes late.
+      for (const text of [null, JSON.stringify({ at: old, done: true }), "{"]) {
+        const s = await setup()
+        if (text !== null) await fs.writeFile(run(s), text)
+        const r = await apply(s, CONFIRMED)
+        expect(r, String(text)).toMatchObject({ code: 1, left: ALL })
+        expect(r.said).toMatch(/Nothing deleted/)
+      }
+      const s = await setup()
+      await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: [OTHER] }))
+      // Without --apply it only counts, and the confirmation stays.
+      expect(await apply(s, ["--confirmed"])).toMatchObject({ code: 0, left: ALL, said: expect.stringMatching(/live log: 1 matching/) })
+      expect(await apply(s, CONFIRMED)).toMatchObject({ code: 0, left: ["198.51.100.7"] })
+      expect(await apply(s, CONFIRMED)).toMatchObject({ code: 0, left: ["198.51.100.7"], said: expect.stringMatching(/Nothing to do/) })
+      expect(await apply(s, [...CONFIRMED, "--all"])).toMatchObject({ code: 2, left: ["198.51.100.7"] })
+      expect(await apply({ ...s, env: { ...s.env, GIDEON_PURGE_FILE: "" } }, CONFIRMED)).toMatchObject({ code: 1, left: ["198.51.100.7"] })
+    })
+
+    it("is started with --confirmed by the example unit", async () => {
+      const unit = await fs.readFile("deploy/examples/gideon-purge.service", "utf8")
+      expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped$/)
     })
 
     it("keeps the confirmation when the purge fails", async () => {

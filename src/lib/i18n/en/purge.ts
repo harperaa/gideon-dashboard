@@ -9,10 +9,15 @@ const d: Record<string, string> = {
   "标识符": "Identifier",
   "全选": "Select all",
   "全不选": "Select none",
-  "未删除任何内容：无法在 GIDEON_PURGE_FILE 所在目录写入 purge-run.json": "Nothing was deleted: purge-run.json can't be written in the directory of GIDEON_PURGE_FILE",
+  "未删除任何内容：无法在 GIDEON_PURGE_FILE 所在目录读写 purge-run.json": "Nothing was deleted: purge-run.json can't be read or written in the directory of GIDEON_PURGE_FILE",
+  "未删除任何内容：上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。":
+    "Nothing was deleted: the last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
+  "上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。":
+    "The last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
   "请至少选择一项": "Select at least one row of the preview",
   "告警历史记录": "Alert history",
-  "{n} 个事件（{sessions} 个会话，{files} 个捕获的文件）": "{n} event(s) in {sessions} session(s), with {files} captured file(s)",
+  "{n} 个事件（{sessions} 个会话）": "{n} event(s) in {sessions} session(s)",
+  "保留：{n} 个捕获的文件，仍在 gideon 的隔离区中": "Not deleted: {n} captured file(s), which stay in gideon's quarantine",
   "{n} 条告警记录": "{n} alert record(s)",
   "{n} 处事件响应笔记": "{n} IR Notebook record(s)",
   "将删除 {n} 条记录（已选 {chosen}/{all} 个标识符）": "{n} record(s) will be deleted ({chosen} of {all} identifiers selected)",
@@ -20,8 +25,8 @@ const d: Record<string, string> = {
     "A record that matches several identifiers counts in each of their rows but once in the total. It is deleted when any of them is selected.",
   "还有 {n} 个标识符未显示；清除这些后再次打开即可看到。": "{n} more identifier(s) are not shown. Purge these, then open this again to see them.",
   "列出的主机名会被遮盖，但不用于选择记录：攻击者也会发送它们。": "Listed host names are masked but don't select records: attackers send them too.",
-  "笔记中匹配的条目会被移除；在你自己的文字中，标识符替换为 [purged]。":
-    "Matching items are removed from the notebook. In your own text, the identifier is replaced with [purged].",
+  "值或 IP 匹配的笔记条目会被移除；在其他文字中，标识符替换为 [purged]。":
+    "Notebook items whose value or IP matches are removed. In all other text, the identifier is replaced with [purged].",
   "原始日志：未配置 GIDEON_PURGE_FILE，因此无法清除；所选内容要通过它旁边的文件交给宿主机。":
     "Raw log: can't be purged because GIDEON_PURGE_FILE is not set. The selection is handed to the host in a file next to it.",
   "已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。":
@@ -35,8 +40,8 @@ const d: Record<string, string> = {
     "Scanned {files} log file(s); skipped {skipped} (symlinks or unsupported compression).",
   "原始日志：确认后由宿主机停止 gideon、清除日志并重新启动。":
     "Raw log: after you confirm, the host stops gideon, purges the log and starts gideon again.",
-  "原始日志：未配置 GIDEON_PURGE_TRIGGER，请在宿主机上停止 gideon 后运行命令行工具。":
-    "Raw log: GIDEON_PURGE_TRIGGER is not set. Stop gideon and run the CLI on the host.",
+  "原始日志：仪表盘未获准通知宿主机（GIDEON_PURGE_TRIGGER 和 GIDEON_PURGE_TRIGGER_ENABLED），请在宿主机上停止 gideon 后运行命令行工具。":
+    "Raw log: the dashboard is not set up to start the purge on the host (GIDEON_PURGE_TRIGGER and GIDEON_PURGE_TRIGGER_ENABLED). Stop gideon and run the CLI there.",
   "Loki 中的数据不会被清除，需要使用 Loki 的删除 API 并配置保留策略。":
     "Data already in Loki is not purged. That needs Loki's delete API and retention settings.",
   "没有匹配的数据。": "Nothing matches.",

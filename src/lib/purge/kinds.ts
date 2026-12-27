@@ -1,7 +1,10 @@
 // What the browser and /api/purge tell each other: numbers, and masked values.
 import type { Category } from "./core.ts"
 
-/** What records are counted as. Sessions and files are those that the events belong to. */
+/**
+ * What records are counted as. Sessions and files are those that the events belong to. The
+ * captured files themselves stay in gideon's quarantine.
+ */
 export const KINDS = ["events", "sessions", "files", "alerts", "notebook"] as const
 export type Kind = (typeof KINDS)[number]
 export type KindCounts = Record<Kind, number>
@@ -31,6 +34,8 @@ export interface PurgePreview extends PurgeStatus {
   more: number
   /** Host names are listed. They select nothing. */
   hostnames: boolean
+  /** An earlier confirmation waits for the host, so this one would be refused. */
+  waiting: boolean
   log: { read: number; skipped: number; error: string | null }
 }
 
