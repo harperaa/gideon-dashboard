@@ -10,7 +10,7 @@ import { searchMatcher } from "@/lib/search"
 import { parseThreadFilter, threadParams } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { gate, strongVisit } from "./gate-events"
-import { A, B, http, iso, MIN, newestFirst } from "./thread-events"
+import { A, B, ev, http, iso, MIN, newestFirst } from "./thread-events"
 
 const log = vi.hoisted(() => ({ events: [] as unknown[], derived: new Map<string, unknown>() }))
 vi.mock("@/lib/server/events", async (original) => ({
@@ -22,6 +22,7 @@ vi.mock("@/lib/server/geo", async (original) => ({ ...(await original<typeof imp
 
 import { ipProfile, sessionDetail } from "@/lib/server/insights"
 import { attackerThread, automatedSessions, driverCounts, inferredSession, listAttackers, listSessions, threadSteps } from "@/lib/server/threads"
+import { sessionTurns } from "@/lib/server/turns"
 
 const NOW = Date.now()
 const START = NOW - 60 * MIN
@@ -193,6 +194,31 @@ describe("sessions", () => {
     const [s] = await sessions()
     expect([s.events, s.gate]).toEqual([1, true])
     expect((await sessionDetail(s.id))!.gates).toHaveLength(3)
+  })
+
+  it("with a logged ID have each step once, and not in their events, times or turns", async () => {
+    const ID = "logged-session"
+    const at = (s: number) => ({ ID, DateTime: iso(START + s * 1000) })
+    const session = [
+      ev({ ...at(0), Status: "Start", User: "root" }), ev({ ...at(5), Command: "id", CommandOutput: "uid=0" }), ev({ ...at(9), Command: "ls", CommandOutput: "a" }), ev({ ...at(12), Status: "End" }),
+    ]
+    // Before the first event, in the second of one, between two and after the last.
+    const passed = [-60, 5, 7, 600].map((s, i) => gate({ ...FULL, CorrectInRow: i + 1 }, at(s)))
+    const views = async () => ({
+      detail: { ...(await sessionDetail(ID))!, gates: undefined }, turns: await sessionTurns([ID]), profile: await ipProfile(A),
+      sessions: (await sessions()).map((s) => ({ ...s, gate: undefined })),
+    })
+    set(...session)
+    const without = await views()
+    expect(without).toMatchObject({ detail: { start: iso(START), end: iso(START + 12_000) }, turns: { [ID]: 4 }, sessions: [{ id: ID, events: 4 }] })
+    log.derived.clear()
+    set(...session, ...passed)
+    expect(await views()).toEqual(without)
+    const detail = (await sessionDetail(ID))!
+    expect(detail.events.filter((e) => gateOf(e))).toEqual([])
+    const replay = withGates(detail.events, detail.gates!)
+    expect(replay).toHaveLength(8)
+    expect(replay.flatMap((e) => gateOf(e)?.correctInRow ?? [])).toEqual([1, 2, 3, 4])
   })
 
   it("show a step without any session in the thread of its IP, and nowhere as a session", async () => {

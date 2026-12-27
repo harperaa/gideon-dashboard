@@ -14,7 +14,7 @@ import { parseThreadFilter } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { gate, strongVisit } from "./gate-events"
 import { assertNoLiveMarkup, ATTR_BREAK, SCRIPT } from "./payloads"
-import { A, B, http, iso, MIN, newestFirst } from "./thread-events"
+import { A, B, ev, http, iso, MIN, newestFirst } from "./thread-events"
 
 const log = vi.hoisted(() => ({ events: [] as unknown[], derived: new Map<string, unknown>() }))
 vi.mock("@/lib/server/events", async (original) => ({
@@ -146,6 +146,20 @@ describe("the Sessions page", () => {
     expect(items[3]).toContain("a person can do this too")
     assertNoLiveMarkup(document.body)
   })
+})
+
+it("the replay of a session with a logged ID shows each step once", async () => {
+  const at = (s: number) => ({ ID: "logged-session", DateTime: iso(START + s * 1000) })
+  set(
+    ev({ ...at(0), Status: "Start" }), ev({ ...at(9), Command: "id" }), ev({ ...at(12), Status: "End" }),
+    gate({ Step: "shown", Family: "patch-order" }, at(3)), gate({ Step: "correct", Family: "zone-signing", Proof: "lead" }, at(600)),
+  )
+  await open("range=all&view=sessions")
+  const dialog = await replay()
+  await waitFor(() => expect(within(dialog).getAllByRole("listitem")).toHaveLength(5))
+  const items = within(dialog).getAllByRole("listitem").map((li) => li.textContent!)
+  for (const x of ["Puzzle shown", "Correct answer"]) expect(items.filter((s) => s.includes(x))).toHaveLength(1)
+  expect(dialog.textContent).toContain("12s")
 })
 
 it("the AI view has the number of strong passes, with a link to them", async () => {
