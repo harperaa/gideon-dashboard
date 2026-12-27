@@ -302,6 +302,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - The query is kept in the URL (`?q=`), so it survives navigation and can be shared.
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
 - **Events**: filter by protocol, status, time range and field values. Sort by any column. A histogram above the table zooms into a time slot. Sessions show their number of turns and bytes, and binary input is shown as escapes. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
+  - **MCP clients and reply source**: an event shows the name and versions an MCP client gave for itself, which are no proof of an AI, and how a decoy with a language model came to its reply.
 - **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
   - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, driver, confidence in the driver, uploads and canary use. Search works here too.
   - **Reasoning gate**: the puzzles a decoy asked are shown in the session they belong to, and “Passed the reasoning gate (strong)” (`?gate=1`) finds the sessions with strong, though not certain, evidence of an AI.

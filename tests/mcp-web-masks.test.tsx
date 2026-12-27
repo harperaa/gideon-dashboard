@@ -248,7 +248,7 @@ describe("on a page", () => {
     }
   })
   it.each([
-    ["/events?range=all", () => import("@/app/events/page"), "/mcp?from="],
+    ["/events?range=all", () => import("@/app/events/page"), "New MCP client: "],
     ["/?range=all", () => import("@/app/page"), B],
     ["/sessions?range=all&view=sessions", () => import("@/app/sessions/page"), B],
     [`/sessions?range=all&ip=${B}`, () => import("@/app/sessions/page"), "Web decoy"],

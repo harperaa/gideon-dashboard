@@ -5,6 +5,7 @@ import { analysisOf, analysisSummary, enrichmentOf, enrichmentSummary, isAnnotat
 import { artifactOf, artifactSummary } from "@/lib/artifacts"
 import { canaryOf, canarySummary } from "@/lib/canary"
 import { gateOf, gateSummary, isStrong, type Translate } from "@/lib/gate"
+import { mcpOf, mcpSummary } from "@/lib/mcp"
 import { isWebRequest, kindOf } from "@/lib/protocols"
 import { parseSort, type Sort, type SortType, type SortValue } from "@/lib/sort"
 
@@ -21,6 +22,8 @@ export function eventSummary(e: GideonEvent, t?: Translate) {
     const enrichment = enrichmentOf(e)
     return (analysis && analysisSummary(analysis)) || (enrichment && enrichmentSummary(enrichment)) || e.Msg
   }
+  const mcp = mcpOf(e)
+  if (mcp) return mcpSummary(mcp, t)
   if (isWebRequest(e)) return `${e.HTTPMethod} ${e.RequestURI}`
   if (e.Command) return `$ ${e.Command}`
   if ((e.User || e.Password) && e.Status !== "End") return `${e.User} / ${e.Password}`

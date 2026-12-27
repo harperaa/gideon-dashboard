@@ -5,7 +5,7 @@
 // The steps are only shown. They are kept out of the sessions' logs (lib/server/threads), so
 // they change no count, time or estimate.
 import { GATE_MSG } from "@/lib/analysis"
-import { refParts } from "@/lib/mask-ref"
+import { clipText } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 
 const CORRECT = "correct"
@@ -61,19 +61,7 @@ const MAX_MS = 24 * 3600_000
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
-/** At most MAX_TEXT characters. A mask counts as a whole, so its reference is never cut in two. */
-function text(v: unknown): string {
-  if (typeof v !== "string") return ""
-  let out = ""
-  let room = MAX_TEXT
-  for (const part of refParts(v)) {
-    if (room <= 0) break
-    const chars = [...part.text.slice(0, 2 * MAX_TEXT)]
-    out += part.id ? part.text : chars.slice(0, room).join("")
-    room -= part.id ? 1 : chars.length
-  }
-  return out
-}
+const text = (v: unknown) => clipText(v, MAX_TEXT)
 const number = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null)
 
 /** `Gate` of an event: known fields only, each checked. Null without a step. */

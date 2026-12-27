@@ -36,6 +36,20 @@ export const EVENTS: readonly GlossaryEntry[] = [
     why: ["协议决定能看到什么：SSH 给出命令，HTTP 给出路径和请求体，单纯的 TCP 往往只有一次握手。", "It decides what you can expect to see: SSH gives commands, HTTP gives paths and bodies, plain TCP often gives a single handshake."],
   },
   {
+    id: "mcp-client", group: "events", term: ["MCP 客户端（自称）", "MCP client (what it calls itself)"], places: ["events", "event", "replay", "thread"],
+    labels: ["MCP 客户端", "新的 MCP 客户端", "已列出 MCP 工具", "客户端名称", "客户端版本", "协议版本", "列出了工具"],
+    def: ["用 MCP 连接诱饵的访客给出的名称和版本，以及它是否列出了工具。在网站诱饵上，它代替该请求的普通事件，并照常计为一个请求。", "The name and versions a visitor gave when it connected to a decoy with MCP, and whether it listed the tools. On a web decoy this stands in for the ordinary event of that request, and counts as one request."],
+    why: ["同一个少见的名称可以把多次访问联系起来，也可以搜索它。但名称可以随意填写，不能证明对方是 AI，也不影响评分、阶段或操作者。", "The same rare name can link visits, and you can search for it. But anyone can send any name: it is no proof of an AI, and changes no score, stage or driver."],
+    also: "model context protocol initialize tools list agent",
+  },
+  {
+    id: "reply-source", group: "events", term: ["诱饵的回复来源", "Reply source"], places: ["event"],
+    labels: ["回复来源", "固定回复", "缓存回复", "模型回复", "备用回复", "模型拒绝回答"],
+    def: ["使用语言模型的 SSH、Telnet 或 TCP 诱饵如何得出回复：固定文本、之前的回答、模型、模型不可用时的备用文本，或模型拒绝后显示的错误。", "How an SSH, Telnet or TCP decoy with a language model came to its reply: fixed text, an earlier answer, the model, a stand-in while the model can't be asked, or an error shown because the model refused."],
+    why: ["备用回复很多，说明模型经常不可用。拒绝很多，说明访客看到了不少错误，可以考虑换一个模型。", "Many fallback replies mean the model is often unavailable. Many refusals mean visitors saw a lot of errors, so consider another model."],
+    also: "static cache model fallback refusal",
+  },
+  {
     id: "llm-service", group: "events", term: ["-LLM 协议（模型应答的服务）", "-LLM protocol (answered by a model)"], places: ["overview", "events", "sessions", "services"],
     labels: ["LLM 驱动的服务", "SSH-LLM", "HTTP-LLM", "TCP-LLM", "MCP-LLM", "TELNET-LLM", "FTP-LLM"],
     def: ["如 SSH-LLM：该服务至少有一部分回答由语言模型生成，而不是固定文本。", "For example SSH-LLM: a language model writes at least some of this service's answers, instead of fixed text."],
