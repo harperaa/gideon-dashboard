@@ -21,7 +21,7 @@ vi.mock("@/lib/server/events", async (original) => ({
 vi.mock("@/lib/server/geo", async (original) => ({ ...(await original<typeof import("@/lib/server/geo")>()), loadGeo: async () => null }))
 
 import { ipProfile, sessionDetail } from "@/lib/server/insights"
-import { attackerThread, automatedSessions, driverCounts, inferredSession, listAttackers, listSessions, threadSteps } from "@/lib/server/threads"
+import { attackerThread, automatedSessions, driverCounts, inferredSession, listAttackers, listSessions, loadThreads, threadSteps } from "@/lib/server/threads"
 import { sessionTurns } from "@/lib/server/turns"
 
 const NOW = Date.now()
@@ -280,6 +280,25 @@ describe("the filter", () => {
 
 describe("purge", () => {
   const ids = { ips: [], usernames: [], userAgents: [], strings: [] }
+  it("leaves no step in the index, also when the index is only updated", async () => {
+    const mine = strongVisit(START)
+    const other = strongVisit(START, { SourceIp: B }, "other")
+    const kept = [...other.requests, ...other.gates]
+    const lost = gate(FULL, { ID: "lost", DateTime: iso(START + 300 * MIN) })
+    // Many more events, so that taking these out isn't a reason to start over.
+    const rest = Array.from({ length: 20 }, (_, i) => http({ SourceIp: B, DateTime: iso(START + i * 1000) }))
+    set(...mine.requests, ...mine.gates, lost, ...kept, ...rest)
+    const before = (await loadThreads()).idx
+    expect([...before.gates.keys()].sort()).toEqual([A, B].sort())
+    const { rebuilds } = before
+    set(...kept, ...rest)
+    const { idx } = await loadThreads()
+    expect(idx.rebuilds).toBe(rebuilds)
+    expect([...idx.gates].map(([ip, steps]) => [ip, steps.length])).toEqual([[B, 3]])
+    expect((await sessions("gate=1")).map((s) => s.ip)).toEqual([B])
+    expect(await steps(A)).toEqual([])
+  })
+
   it("of an address takes the steps by their own address, not by the ID they share", () => {
     const { match } = buildMatcher({ ...ids, ips: [A] })
     const fields = (e: GideonEvent) => ({ ...e }) as unknown as Parameters<typeof match>[0]
