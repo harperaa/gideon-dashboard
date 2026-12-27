@@ -68,7 +68,7 @@ export function refParts(text: string): { text: string; id?: Uint8Array }[] {
 
 /** Applies `fn` to the text around the masks. */
 export const aroundRefs = (text: string, fn: (part: string) => string): string =>
-  refParts(text).map((p) => (p.id ? p.text : fn(p.text))).join("")
+  hasRef(text) ? refParts(text).map((p) => (p.id ? p.text : fn(p.text))).join("") : fn(text)
 
 /** At most `max` characters; "" when it isn't text. A mask counts as one, so its reference is never cut in two. */
 export function clipText(v: unknown, max: number): string {

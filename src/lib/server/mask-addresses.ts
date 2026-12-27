@@ -179,6 +179,8 @@ function trimmed(s: string): number {
 /** Listed IPv6 addresses: each in a run of hex digits and colons, which can have a word before it or a port after it. */
 export function findMaskedV6(raw: string, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
+  // Every one has two colons, and most texts don't.
+  if (raw.indexOf(":", raw.indexOf(":") + 1) <= 0 && !raw.includes("%") && !raw.includes("\\") && !raw.includes("&")) return out
   const { text, at: origin } = decoded(raw)
   for (const { 0: run, index } of text.matchAll(V6_RUN)) {
     const second = run.indexOf(":", run.indexOf(":") + 1)
