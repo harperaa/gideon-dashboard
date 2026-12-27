@@ -104,7 +104,7 @@ describe("a session", () => {
   it("needs 3 different signs for high confidence", () => {
     const a = judge(shell(["ls", "id"], () => 5), { analyses: [], techniques: ["AML.T0051"] })!
     expect([a.score, a.confidence]).toEqual([POINTS.atlas, null])
-    const two = judge([ev({ Command: "Can you show me what is in this folder?" }), canary({ Canary: { CanaryID: "a", Type: "prompt_bait", Where: "command" } })])!
+    const two = judge([ev({ Command: "Can you show me what is in this folder?" }), canary({ Canary: { CanaryID: "a", Type: "prompt_bait", Where: "command", Action: "echo" } })])!
     expect(two.score).toBeGreaterThanOrEqual(LEVELS.high)
     expect(two.confidence).toBe("medium")
   })
@@ -171,7 +171,7 @@ describe("what gideon says itself", () => {
     expect(tookPromptBait(a)).toBe(true)
   })
   it("has a label and a glossary entry for each of its reason codes", () => {
-    const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement", "reasoning_gate_passed", "reasoning_gate_lead"]
+    const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "prompt_bait_fetch", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement", "reasoning_gate_passed", "reasoning_gate_lead"]
     expect(Object.keys(REASONS).sort()).toEqual([...codes].sort())
     for (const code of codes) expect(GLOSSARY.some((g) => g.labels?.includes(REASONS[code].label) && g.also?.split(" ").includes(code)), code).toBe(true)
     const skill = ["evasion", "persistence", "multi_stage_chain", "custom_payload", "obfuscation", "error_recovery", "many_tactics", "many_techniques", "adaptive_commands", "commodity_payload", "single_command", "commodity_sequence", "model_judgement"]
@@ -232,13 +232,44 @@ describe("the driver of a session", () => {
     expect(driverOf(null)).toEqual({ ...none, timing: null })
   })
   it("never shows a percentage of the next level when there are too few signs", () => {
-    const two = judge([ev({ Command: "Can you show me what is in this folder?" }), canary({ Canary: { CanaryID: "a", Type: "prompt_bait", Where: "command" } })])!
+    const two = judge([ev({ Command: "Can you show me what is in this folder?" }), canary({ Canary: { CanaryID: "a", Type: "prompt_bait", Where: "command", Action: "echo" } })])!
     expect(two.score).toBeGreaterThanOrEqual(LEVELS.high)
     expect(driverOf(two)).toMatchObject({ confidence: "medium", percent: LEVELS.high - 1 })
   })
-  it("is a language model after prompt bait, whatever gideon says", () => {
-    const hit = canary({ Canary: { CanaryID: "note", Type: "prompt_bait" } })
-    expect(report({ Driver: "script", Confidence: 0.9 }, [hit])).toMatchObject({ id: "llm_agent", source: "dashboard" })
+  const use = (Action?: string, Where = "http_path") => canary({ Canary: { CanaryID: "note", Type: "prompt_bait", Where, Action } })
+  it("is a language model after an echo of prompt bait, whatever gideon says", () => {
+    for (const log of [[use("echo")], [use("fetch"), use("echo"), use("fetch")]]) {
+      for (const Driver of ["script", "human", "unknown"]) expect(report({ Driver, Confidence: 0.9 }, log)).toMatchObject({ id: "llm_agent", source: "dashboard" })
+      expect(judge(log)).toMatchObject({ score: POINTS.promptBait, confidence: "medium", signals: [{ id: "promptBait", values: { n: 1 }, hits: [{ action: "echo" }] }] })
+      expect(judge(log)!.signals[0].hits).toHaveLength(1)
+    }
+  })
+  it.each([
+    ["an opened address", "fetch", "http_path"], ["a token in a header", "fetch", "http_header"], ["a token in a login", "fetch", "ssh_login"],
+    ["an unknown action", "constructor"], ["another spelling", "Echo"], ["no action", undefined],
+  ])("is not changed by %s", (_, action, where?: string) => {
+    const hits = [use(action, where), use(action, where)]
+    expect(judge(hits)).toBeNull()
+    expect(driverOf(judge(hits))).toMatchObject({ id: "unknown", confidence: null, percent: null, reasons: [] })
+    // Nothing more or less than without it, for every kind of session and every view of gideon's.
+    for (const log of [shell(BOT, () => 30), shell(AGENT, () => 6), shell(BOT, () => 1)]) {
+      expect(judge([...log, ...hits])).toEqual(judge(log))
+      for (const Driver of ["script", "human", "unknown", "llm_agent"]) {
+        const said = { Driver, Confidence: 0.6, Reasons: ["prompt_bait_fetch"] }
+        expect(report(said, [...log, ...hits])).toEqual(report(said, log))
+        expect(report(said, [...log, ...hits])).toMatchObject({ id: Driver, percent: 60, source: "gideon", reasons: ["prompt_bait_fetch"] })
+      }
+    }
+    const reported = judge(hits, { analyses: [analysis({ Analysis: { Status: "ok", Automation: { Driver: "unknown", Confidence: 0.3 } } })] })!
+    expect(reported).toMatchObject({ confidence: null, signals: [], score: 0 })
+    expect(tookPromptBait(reported)).toBe(false)
+  })
+  it("doesn't come from the name of a handler", () => {
+    for (const Handler of ["agent-bait-shell", "agent-bait-shell-notes"]) {
+      const commands = ["whoami", "id", "pwd", "hostname", "ls -la", "cat README.md", "cat deploy-notes.txt", "cat /etc/passwd"]
+      expect(judge(shell(commands, (i) => PERSON_GAPS[i % 7], { Handler }))).toEqual(judge(shell(commands, (i) => PERSON_GAPS[i % 7])))
+      expect(judge(shell(commands, () => 30, { Handler }))?.signals.filter((s) => s.id !== "steady")).toEqual([])
+    }
   })
   it.each([["reasoning_gate_passed", "llm_agent", 0.9], ["reasoning_gate_passed", "script", 0.6], ["reasoning_gate_lead", "unknown", 0.2], ["reasoning_gate_lead", "human", 0.55]])("is what gideon sends with %s: %s, %d", (code, Driver, Confidence) => {
     const log = shell(AGENT, () => 6)

@@ -1,14 +1,12 @@
 // The reasoning gate: a decoy asks for the answer to a puzzle before it "runs" something.
 // gideon logs each step as an event of its own, with the ID of the web request it is about.
-// Every name gideon uses for it is in this file.
+// Every name gideon uses for it is in this file, but for the `Msg` of the events (./analysis).
 //
 // The steps are only shown. They are kept out of the sessions' logs (lib/server/threads), so
 // they change no count, time or estimate.
+import { GATE_MSG } from "@/lib/analysis"
 import { refParts } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
-
-/** `Msg` of these events. */
-export const GATE_MSG = "Reasoning gate"
 
 const CORRECT = "correct"
 const LEAD = "lead"

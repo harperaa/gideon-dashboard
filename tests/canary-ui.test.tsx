@@ -123,7 +123,7 @@ describe("canaries tab", () => {
     render(<Canaries ready />)
     expect(await screen.findByText("Prompt bait")).toBeTruthy()
     click("Use history")
-    await screen.findByText("Opened the planted address")
+    await screen.findByText("Bait token seen again")
     expect(screen.getAllByText("MCP parameters")).toHaveLength(2)
     expect(screen.getByText(SCRIPT)).toBeTruthy()
     assertNoLiveMarkup(document.body)
@@ -172,7 +172,8 @@ describe("canary events", () => {
 
   it("say what was done with prompt bait", () => {
     const show = (Action?: string) => render(<CanaryView canary={canaryOf(event({ CanaryID: "note", Type: "prompt_bait", Where: "command", Action }))!} />).container.textContent
-    expect(show("fetch")).toMatch(/Prompt bait.*What it did.*Opened the planted address/)
+    expect(show("fetch")).toMatch(/Prompt bait.*What it did.*Bait token seen again/)
+    expect(show("echo")).toMatch(/Prompt bait.*What it did.*Did what the planted text asks/)
     expect(show(SCRIPT)).toContain(SCRIPT)
     expect(show()).not.toContain("What it did")
     assertNoLiveMarkup(document.body)

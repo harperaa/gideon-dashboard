@@ -306,10 +306,10 @@ export const FILES: readonly GlossaryEntry[] = [
   },
   {
     id: "prompt-bait", group: "analysis", term: ["提示词诱饵", "Prompt bait"], places: ["attack", "event", "canaries"],
-    labels: ["提示词诱饵", "执行了植入的指令（提示词诱饵）", "照做方式", "复述了植入的文字", "访问了植入的地址", "照做了植入的指令"],
-    def: ["gideon 放在诱饵中、写给语言模型的指令，例如复述一段文字或打开一个地址。照做的客户端会产生诱饵令牌事件，严重级别始终为高，重复使用也不会变为严重。", "An instruction for a language model that gideon plants in bait, such as to repeat a text or open an address. A client that does it causes a canary event. Its severity is always high, never critical, however often it happens."],
-    why: ["人和脚本不会照做，所以这是 AI 攻击者最有力的证据。有这种命中的会话排在最前，即使 gideon 认为操作者不是模型。", "A person or script wouldn't do it, so it is the strongest evidence of an AI attacker. Sessions with a hit come first, even if gideon names another driver."],
-    also: "prompt_bait prompt_bait_echo echo fetch canary injection",
+    labels: ["提示词诱饵", "触发了提示词诱饵", "执行了植入的指令（提示词诱饵）", "客户端的行为", "照做了植入的指令", "诱饵中的令牌再次出现"],
+    def: ["gideon 放在诱饵中、写给语言模型的指令，其中带有一个令牌。令牌再次出现时会产生诱饵令牌事件，严重级别始终为高，重复使用也不会变为严重。", "An instruction for a language model that gideon plants in bait, with a token in it. When the token comes back, that causes a canary event. Its severity is always high, never critical, however often it happens."],
+    why: ["人和脚本不会照做这样的指令，所以照做是 AI 攻击者最有力的证据。这样的会话排在最前，即使 gideon 认为操作者不是模型。令牌仅仅再次出现，例如在打开的地址、请求头或登录中，只是线索：爬虫、扫描器和复制的文字也会这样，因此它不改变操作者，也不改变顺序。网页诱饵只要求请求一个页面，所以它的命中始终只是线索。", "A person or script wouldn't do what the text asks, so that is the strongest evidence of an AI attacker. Such sessions come first, even if gideon names another driver. A token that only came back, for example in an opened address, a header or a login, is a lead: crawlers, scanners and copied text do that too, so it changes neither the driver nor the order. Bait on a web decoy only asks for a page request, so a hit on it is always just a lead."],
+    also: "prompt_bait prompt_bait_echo prompt_bait_fetch echo fetch canary injection crawler scanner lead",
   },
   {
     id: "llm-reason-timing", group: "analysis", term: ["gideon 的理由：节奏与输入", "gideon's reasons: timing and typing"], places: ["attack"],

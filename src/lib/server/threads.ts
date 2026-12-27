@@ -16,14 +16,14 @@
 //
 // Updates are synchronous, so concurrent requests can't run two of them: the first one
 // after a change brings the index up to date and the others find it done.
-import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
+import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, GATE_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
 import { artifactOf, readArtifact } from "@/lib/artifacts"
 import { findTactic, findTechnique, tacticOrder } from "@/lib/attack/catalogue"
 import { withParent } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
-import { GATE_MSG, gateOf, isStrongEvent, withGates } from "@/lib/gate"
+import { gateOf, isStrongEvent, withGates } from "@/lib/gate"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
@@ -847,7 +847,7 @@ export async function sessionEstimates(ip: string, ids: readonly string[]): Prom
 /** Within a level: gideon's percentage, or the dashboard's points. */
 const strength = (a: Automation) => (a.report?.llm ? a.report.percent : null) ?? a.score
 
-/** The sessions `f` selects that a language model may have driven: those that took prompt bait, then the most likely. */
+/** The sessions `f` selects that a language model may have driven: those that echoed prompt bait, then the most likely. */
 export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessions> {
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
   return view(idx, `l\0${JSON.stringify(f)}`, () => {

@@ -97,6 +97,7 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     "/api/docs/ask": () => import("@/app/api/docs/ask/route"),
     "/api/notebook": () => import("@/app/api/notebook/route"),
     "/api/notebook/export": () => import("@/app/api/notebook/export/route"),
+    "/api/canaries": () => import("@/app/api/canaries/route"),
     "/api/live": () => import("@/app/api/live/route"),
     "/api/mask": () => import("@/app/api/mask/route"),
   }
@@ -110,7 +111,12 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     let handler: Handler | undefined
     let params: Record<string, string> = {}
     const [, id, ask] = /^\/api\/notebook\/investigations\/([^/]+)(\/ask)?$/.exec(pathname) ?? []
-    if (id) {
+    const [, canaryId, hits] = /^\/api\/canaries\/([^/]+)(\/hits)?$/.exec(pathname) ?? []
+    if (canaryId) {
+      params = { id: decodeURIComponent(canaryId) }
+      const route = hits ? import("@/app/api/canaries/[id]/hits/route") : import("@/app/api/canaries/[id]/route")
+      handler = ((await route) as unknown as Record<string, Handler>)[method]
+    } else if (id) {
       params = { id }
       const route = ask ? import("@/app/api/notebook/investigations/[id]/ask/route") : import("@/app/api/notebook/investigations/[id]/route")
       handler = ((await route) as unknown as Record<string, Handler>)[method]

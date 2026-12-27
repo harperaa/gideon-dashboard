@@ -124,7 +124,7 @@ export function SnapshotLine({ item: { type, snapshot: s, addedAt } }: { item: P
       {s.ip && type !== "ip" && <span className="font-mono">{s.ip}</span>}
       {s.service && <span className="max-w-56 truncate"><Printable text={s.service} /></span>}
       {s.canaryType && <span><Printable text={canaryLabel(CANARY_TYPE_LABELS, s.canaryType, t)} /></span>}
-      {s.canaryAction && <span>{t("照做方式")}: <Printable text={canaryLabel(CANARY_ACTIONS, s.canaryAction, t)} /></span>}
+      {s.canaryAction && <span>{t("客户端的行为")}: <Printable text={canaryLabel(CANARY_ACTIONS, s.canaryAction, t)} /></span>}
       <span>· {t("添加于 {time}", { time: when(addedAt) })}</span>
     </div>
   )

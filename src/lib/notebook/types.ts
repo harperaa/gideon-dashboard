@@ -6,7 +6,7 @@
 import { isInferredId, sessionIdOf } from "@/lib/threads/types"
 import { isSha256 } from "@/lib/analyst"
 import { isTechniqueId } from "@/lib/attack/ids"
-import { refShape } from "@/lib/mask-ref"
+import { plainMasks, refShape } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 
 // ---- Limits ----
@@ -132,7 +132,7 @@ export function normalizeValue(type: ItemType, raw: string): string | null {
     case "automation_reason":
       return /^[a-z][a-z0-9_]{0,63}$/.test(v) ? v : null
     case "canary":
-      return v.length <= 200 ? v : null
+      return plainMasks(v).length <= 200 ? v : null
     case "session":
       return v.length <= 256 ? v : null
     case "event":
