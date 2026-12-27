@@ -2,12 +2,14 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, PuzzleIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { DriverBadge, ESTIMATE, SkillBadge } from "@/components/automation-report"
+import { GateProof } from "@/components/gate-event"
 import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
+import { gateOf, gateSummary, withGates } from "@/lib/gate"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -121,9 +123,10 @@ export function SessionPanel({ id }: { id: string }) {
 
       <Section title={t("会话时间线")}>
         <ol className="relative space-y-3 border-l pl-5">
-          {data.events.map((e, i) => {
+          {withGates(data.events, data.gates ?? []).map((e, i) => {
             const artifact = artifactOf(e)
-            const Icon = artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
+            const gate = gateOf(e)
+            const Icon = gate ? PuzzleIcon : artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
             return (
               <li key={`${e.DateTime}-${i}`} className="relative">
                 <span className="absolute top-0.5 -left-[27px] flex size-5 items-center justify-center rounded-full border bg-background">
@@ -133,9 +136,10 @@ export function SessionPanel({ id }: { id: string }) {
                   {/* Room for the star and "+", which can't be inside the button. */}
                   <div className="flex min-h-5 items-center gap-2 pr-14 text-[11px] text-muted-foreground tabular-nums">
                     <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
-                    <span>{e.Msg}</span>
+                    <span>{gate ? t("推理关卡") : e.Msg}</span>
                   </div>
-                  {e.RequestURI && (
+                  {gate && <div className="mt-1 text-xs break-words"><Printable text={gateSummary(gate, t)} /></div>}
+                  {!gate && e.RequestURI && (
                     <div className="mt-1 font-mono text-xs break-all">
                       {e.HTTPMethod} <Printable text={e.RequestURI} />
                     </div>
@@ -154,6 +158,7 @@ export function SessionPanel({ id }: { id: string }) {
                     </div>
                   ) : (
                     !artifact &&
+                    !gate &&
                     e.Status !== "End" &&
                     (e.User || e.Password) && (
                       <div className="mt-1 font-mono text-xs">
@@ -163,6 +168,7 @@ export function SessionPanel({ id }: { id: string }) {
                   )}
                 </button>
                 <ItemActions item={eventItem(e)} className="absolute top-0 right-0" />
+                {gate && <div className="mt-1"><GateProof gate={gate} /></div>}
                 {/* Outside the button: these have copy buttons and selectable text of their own. */}
                 {artifact && <ArtifactCard artifact={artifact} event={e} className="mt-1" />}
                 <ArtifactUrlList urls={artifactUrls(e)} event={e} className="mt-1" />

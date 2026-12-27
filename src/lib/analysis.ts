@@ -16,7 +16,7 @@ export const DETONATION_ANALYSIS_MSG = "Detonation analysis"
 export const ENRICHMENT_MSG = "IP enrichment"
 /** Report of a sandbox run of a captured file. It names the file, but isn't another capture. */
 export const DETONATION_MSG = "Detonation"
-export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG] as const
+export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG, "Reasoning gate"] as const
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
 /**

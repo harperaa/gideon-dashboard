@@ -6,6 +6,7 @@ import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon, WaypointsIco
 import { ArtifactUrlList } from "@/components/artifacts"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
+import { GateBadge, GateView } from "@/components/gate-event"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -14,6 +15,7 @@ import { ARTIFACT_ANALYSIS_MSG, alertsOf, analysisOf, enrichmentOf } from "@/lib
 import { isSha256 } from "@/lib/analyst"
 import { artifactUrls, readArtifact } from "@/lib/artifacts"
 import { canaryOf } from "@/lib/canary"
+import { gateOf } from "@/lib/gate"
 import { kindOf } from "@/lib/protocols"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -39,7 +41,7 @@ const GROUPS: { title: string; fields: (keyof GideonEvent)[] }[] = [
   { title: "命令", fields: ["Command", "CommandRaw", "CommandOutput"] },
   { title: "HTTP", fields: ["HTTPMethod", "RequestURI", "HostHTTPRequest", "UserAgent", "Headers", "HeadersMap", "Cookies", "Body"] },
 ]
-const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary"])
+const BLOCK_FIELDS = new Set<string>(["Command", "CommandRaw", "CommandOutput", "Body", "HeadersMap", "Metadata", "Headers", "Artifact", "ArtifactURLs", "Analysis", "Static", "Enrichment", "Detonation", "Alerts", "Canary", "Gate"])
 
 const present = (v: unknown) => v !== "" && v != null && !(typeof v === "object" && Object.keys(v as object).length === 0)
 const show = (v: unknown) => (typeof v === "object" ? JSON.stringify(v, null, 2) : String(v))
@@ -90,6 +92,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const alerts = alertsOf(event)
   const enrichment = enrichmentOf(event)
   const canary = canaryOf(event)
+  const gate = gateOf(event)
   const fileHash = artifact && isSha256(artifact.sha256) ? artifact.sha256 : undefined
   // Only what gideon analyses; the session itself is asked about in its replay.
   const askSession = !artifact && event.ID && (event.Protocol.toUpperCase() === "HTTP" || analysis) ? event.ID : undefined
@@ -103,6 +106,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   if (alerts && alerts.alerts.length === (event.Alerts as unknown[] | undefined)?.length) listed.add("Alerts")
   if (enrichment) listed.add("Enrichment")
   if (canary) listed.add("Canary")
+  if (gate) listed.add("Gate")
   if (Array.isArray(event.ArtifactURLs) && urls.length === event.ArtifactURLs.length) listed.add("ArtifactURLs")
   const groups = [
     ...GROUPS.map((g) => ({ title: g.title, entries: g.fields.filter((f) => present(event[f])).map((f) => [f, event[f]] as const) })),
@@ -128,6 +132,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
           <Badge variant="outline" className="text-[11px]">{event.Status}</Badge>
           <BaitBadge event={event} />
           <CanaryBadge event={event} />
+          <GateBadge event={event} />
           <span className="text-xs tabular-nums text-muted-foreground">{dt.format(new Date(event.DateTime))}</span>
           <ItemActions item={eventItem(annotated)} />
         </div>
@@ -161,6 +166,11 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
       {canary && (
         <Section title={t("诱饵令牌")}>
           <CanaryView canary={canary} seen={seenIn(annotated)} />
+        </Section>
+      )}
+      {gate && (
+        <Section title={t("推理关卡")}>
+          <GateView gate={gate} />
         </Section>
       )}
       {/* First the file itself, above its analysis. */}

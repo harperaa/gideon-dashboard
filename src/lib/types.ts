@@ -193,6 +193,8 @@ export interface GideonEvent {
   Enrichment?: unknown
   /** The canary a client used. Unchecked JSON: read it with canaryOf (lib/canary). */
   Canary?: unknown
+  /** A step of the reasoning gate. Unchecked JSON: read it with gateOf (lib/gate). */
+  Gate?: unknown
   /** Sandbox report about Artifact. Unchecked JSON, shown as it is. */
   Detonation?: unknown
   /** Rules that matched the sandbox run, and the highest severity of them. Unchecked: read both with alertsOf (lib/analysis). */
@@ -328,6 +330,8 @@ export interface SessionDetail extends Partial<Estimates> {
   sessionId?: string
   /** Of an inferred session: a logged one is found by its ID. */
   analyses?: GideonEvent[]
+  /** Steps of the reasoning gate, oldest first; not among `events` (see lib/gate). */
+  gates?: GideonEvent[]
 }
 
 export interface Stats {

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowUpRightIcon } from "lucide-react"
 import { CanaryBadge } from "@/components/canary-event"
 import { useDrill } from "@/components/drill/drill"
+import { GateBadge } from "@/components/gate-event"
 import { useLive, useLiveEvents } from "@/components/live"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -86,8 +87,8 @@ export function LiveFeed({ className }: { className?: string }) {
               >
                 <span className="h-6 w-0.5 shrink-0 rounded-full" style={{ background: protocolColor(kindOf(e)) }} aria-hidden />
                 <div className="min-w-0 flex-1">
-                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e))}>
-                    <Printable text={eventSummary(e)} />
+                  <button type="button" onClick={() => drill.openEvent(e)} className="block w-full truncate text-left font-mono after:absolute after:inset-0" title={printable(eventSummary(e, t))}>
+                    <Printable text={eventSummary(e, t)} />
                   </button>
                   <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                     {e.SourceIp && (
@@ -103,6 +104,7 @@ export function LiveFeed({ className }: { className?: string }) {
                   </div>
                 </div>
                 <CanaryBadge event={e} />
+                <span className="relative z-10 empty:hidden"><GateBadge event={e} /></span>
                 <ItemActions item={eventItem(e)} className="relative z-10" />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>

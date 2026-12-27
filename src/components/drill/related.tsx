@@ -95,7 +95,7 @@ function Origin({ event }: { event: GideonEvent }) {
             >
               <ProtocolBadge protocol={kindOf(e)} />
               <span className="min-w-0 truncate font-mono text-xs">
-                <Printable text={eventSummary(e)} />
+                <Printable text={eventSummary(e, t)} />
               </span>
             </button>
             <ItemActions item={eventItem(e)} />
