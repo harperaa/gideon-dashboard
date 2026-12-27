@@ -9,19 +9,18 @@
 // Each place where the name itself stands is looked at once, and what is around it only up
 // to a fixed length, so the time grows with the length of the text and no faster.
 import type { AddressSpan } from "@/lib/purge/core"
-import { DOT, ESCAPE, MAX_ESCAPE, OCTAL } from "./mask-addresses"
+import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL } from "./mask-addresses"
 
 const MAX_LABELS = 8
 const MAX_LABEL = 63
-const DOT_BEFORE = new RegExp(`${DOT}$`)
-const MAX_DOT = 10
-/** A colour or another terminal sequence ends in a letter: ESC[31m. */
-const TERMINAL = /(?:\x1b|\\x1b|\\e|\\0?33|\\u001b)\[[\d;]{0,12}[a-z]$/i
-const MAX_TERMINAL = 24
+const DOT_BEFORE = new RegExp(`${DOT}$`, "i")
+/** A colour or another terminal sequence ends in a letter: ESC[31m, or %1B%5B31m when it is percent-encoded. */
+const TERMINAL = /(?:\x1b|%(?:25){0,3}1b|(?:\\|%(?:25){0,3}5c)(?:x1b|e|0?33|u001b))(?:\[|%(?:25){0,3}5b)(?:[\d;]|%(?:25){0,3}3b){0,12}[a-z]$/i
+const MAX_TERMINAL = 48
 const LETTER_BEFORE = /[\p{L}\p{N}]$/u
 const LABEL_BEFORE = new RegExp(`[\\p{L}\\p{N}_-]{1,${MAX_LABEL + 1}}$`, "u")
 /** An escape that a label starts with, without its first character. A letter such as in \n could as well be the label's. */
-const ESCAPE_HEAD = /^(?:%(?:25){0,3}[0-9a-f]{2}|\\x[0-9a-f]{2}|\\u[0-9a-f]{4})/i
+const ESCAPE_HEAD = /^(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:25){0,3}[0-9a-f]{2})/i
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
@@ -54,8 +53,7 @@ export function nameFinder(name: string): (text: string) => AddressSpan[] {
       const own = escape ? start - 1 + escape[0].length : start
       if (own >= end) break
       from = own
-      // The dot of an encoded one ends in letters, which belong to no label.
-      if (escape && !/2e$/i.test(escape[0])) break
+      // After an escape, the next turn ends unless that was a dot: %2E, or the end of %5B.%5D.
     }
     return from
   }

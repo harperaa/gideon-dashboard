@@ -7,7 +7,7 @@
 //   a valid address as it stands is only that one: 192.0.2.100 is not 192.0.2.10.
 // - with its octets reversed, as in reverse DNS names: 10.2.0.192 or 10-2-0-192. For a range
 //   that counts only before in-addr.arpa, for any address could be another one reversed.
-// - with escaped separators in it, such as %2E or %3A.
+// - with escaped separators in it, such as %2E or %3A, %5B.%5D or &#46;.
 import net from "node:net"
 import { normalizeIp, type AddressSpan } from "@/lib/purge/core"
 
@@ -37,15 +37,35 @@ export function addressList(entries: string[]): AddressList {
   return { has: check(all), hasExact: check(exact) }
 }
 
-/** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n. */
-export const ESCAPE = /(?:\\x[0-9a-f]{2}|%(?:25){0,3}[0-9a-f]{2}|\\u[0-9a-f]{4}|\\U[0-9a-f]{8}|\\[abefnrtv])$/i
+/** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n, and the same with the backslash as %5C. */
+export const ESCAPE = /(?:%(?:25){0,3}[0-9a-f]{2}|(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}|[abefnrtv]))$/i
 /** \012 and \0. A backslash can also stand before an address for another reason. */
-export const OCTAL = /\\[0-7]{1,3}$/
-export const MAX_ESCAPE = 10
+export const OCTAL = /(?:\\|%(?:25){0,3}5c)[0-7]{1,3}$/i
+/** %2525255CU0000000a */
+export const MAX_ESCAPE = 18
+
+const PERCENT = "%(?:25){0,3}"
 /** What comes before the two hex digits of an escaped separator within a value: %2E, %252E, \x2e, \u002e. */
-const ENCODED = "(?:%(?:25){0,3}|\\\\{1,2}(?:x|u00))"
+const ENCODED = `(?:${PERCENT}|\\\\{1,2}(?:x|u00))`
+const SIMPLE_DOT = `(?:\\\\{0,2}\\.|\\[\\.\\]|${ENCODED}2[Ee])`
+
+// Percent-encoding also escapes the backslash and the brackets of an escaped separator, and
+// what HTML writes one with: "[.]" in a form arrives as %5B.%5D. Only few texts have any of
+// these, and looking for all of them takes longer, so the others are searched as they were.
+const RARE = /%(?:25){0,3}(?:5[bcd]|2[36])|&(?:#|period|colon)|\[[:-]\]|\\[:-]/i
+const BACKSLASH = `(?:\\\\|${PERCENT}5c)`
+/** A separator in all its forms. `html`: what stands between "&" and ";". For regular expressions that ignore case. */
+function separator(plain: string, hex: string, html: string): string {
+  const one = `(?:${plain}|(?:${PERCENT}|${BACKSLASH}{1,2}(?:x|u00))${hex}|(?:&|${PERCENT}26)(?:${html})(?:;|${PERCENT}3b))`
+  return `(?:${BACKSLASH}{0,2}${one}|(?:\\[|${PERCENT}5b)${BACKSLASH}{0,2}${one}(?:\\]|${PERCENT}5d))`
+}
+const htmlCode = (decimal: string, hex: string) => `(?:#|${PERCENT}23)(?:0{0,5}${decimal}|x0{0,4}${hex})`
 /** A dot as it can be written in an address or a name. */
-export const DOT = `(?:\\\\{0,2}\\.|\\[\\.\\]|${ENCODED}2[Ee])`
+export const DOT = separator("\\.", "2e", `${htmlCode("46", "2e")}|period`)
+const COLON = separator(":", "3a", `${htmlCode("58", "3a")}|colon`)
+const DASH = separator("-", "2d", htmlCode("45", "2d"))
+/** The longest of them: brackets and two backslashes, 9 characters each, around an HTML code of 34. */
+export const MAX_DOT = 70
 
 /**
  * Where an address can start in `run`, the digits up to its first separator; `before` is the
@@ -69,16 +89,20 @@ function ends(run: string, isGroup: (s: string) => boolean, max: number): number
 }
 
 const isOctet = (s: string) => Number(s) <= 255
-const SEPARATOR = `(?:${DOT}|-|${ENCODED}2[Dd])`
-const V4 = `(\\d+)${SEPARATOR}(\\d{1,3})${SEPARATOR}(\\d{1,3})${SEPARATOR}(\\d+)`
+/** `anywhere` finds the next one, `here` only one at `lastIndex`. */
+function v4(separator: string, flags = "") {
+  const source = `(\\d+)${separator}(\\d{1,3})${separator}(\\d{1,3})${separator}(\\d+)`
+  return { anywhere: new RegExp(`(?<!\\d)${source}`, `g${flags}`), here: new RegExp(source, `y${flags}`) }
+}
+const V4 = v4(`(?:${SIMPLE_DOT}|-|${ENCODED}2[Dd])`)
+const RARE_V4 = v4(`(?:${DOT}|${DASH})`, "i")
 const ARPA = new RegExp(`^${DOT}in-addr${DOT}arpa(?![\\w-])`, "i")
-const ARPA_LENGTH = 32
+const ARPA_LENGTH = 2 * MAX_DOT + 12
 
 /** Listed IPv4 addresses, in order. `ip` is the address meant, also when it is written in reverse. */
 export function findMaskedV4(text: string, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
-  const anywhere = new RegExp(`(?<!\\d)${V4}`, "g")
-  const here = new RegExp(V4, "y")
+  const { anywhere, here } = RARE.test(text) ? RARE_V4 : V4
   const read = (m: RegExpExecArray): AddressSpan | null => {
     const [all, first, b, c, last] = m
     const before = text.slice(Math.max(0, m.index - MAX_ESCAPE), m.index)
@@ -120,10 +144,11 @@ export function findMaskedV4(text: string, list: AddressList): AddressSpan[] {
 
 /** With a zone, such as %eth0. What reads as an escape (%20) is not one: another address can follow it. */
 const V6_RUN = /(?<![0-9A-Fa-f:.])[0-9A-Fa-f:.]+(?:%(?![0-9A-Fa-f]{2})\w{1,16})?/g
-const V6_ENCODED = new RegExp(`${ENCODED}(3a|2e)`, "gi")
+const V6_ENCODED = new RegExp(`${ENCODED}(?:(3a)|2e)`, "gi")
+const RARE_V6_ENCODED = new RegExp(`(${COLON})|${DOT}`, "gi")
 /** The text with its escaped colons and dots as such, and where each character of it was. */
 function decoded(raw: string): { text: string; at: (i: number) => number } {
-  const found = [...raw.matchAll(V6_ENCODED)]
+  const found = [...raw.matchAll(RARE.test(raw) ? RARE_V6_ENCODED : V6_ENCODED)]
   if (!found.length) return { text: raw, at: (i) => i }
   let text = ""
   let done = 0
@@ -134,7 +159,7 @@ function decoded(raw: string): { text: string; at: (i: number) => number } {
   }
   for (const m of found) {
     keep(m.index)
-    text += m[1].toLowerCase() === "3a" ? ":" : "."
+    text += m[1] ? ":" : "."
     from.push(m.index)
     done = m.index + m[0].length
   }
