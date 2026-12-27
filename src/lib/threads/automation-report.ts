@@ -51,21 +51,25 @@ export const REASONS: Record<string, { label: string; about: string }> = {
   scripted_sequence: { label: "固定的命令序列", about: "命令像是预先写好的，不受输出影响。" },
   model_judgement: { label: "gideon 的模型的判断", about: "gideon 自己的语言模型读过会话后这样认为。" },
 }
-/** Codes of `Sophistication`. */
-export const SKILL_REASONS: Record<string, { label: string; about: string }> = {
-  evasion: { label: "掩盖行踪", about: "删除了日志或历史记录，或关闭了防护。" },
-  persistence: { label: "设法保留访问权限", about: "留下了以后还能进入的途径，例如计划任务或密钥。" },
-  multi_stage_chain: { label: "多个阶段相连", about: "各个步骤前后衔接，后一步利用前一步的结果。" },
-  custom_payload: { label: "自制载荷", about: "载荷不像常见的现成工具。" },
-  obfuscation: { label: "混淆内容", about: "命令或载荷经过编码或伪装。" },
-  error_recovery: { label: "出错后换了办法", about: "命令失败后尝试了别的做法。" },
-  many_tactics: { label: "战术多样", about: "分析中有许多不同的 ATT&CK 战术。" },
-  many_techniques: { label: "技术多样", about: "分析中有许多不同的 ATT&CK 技术。" },
-  adaptive_commands: REASONS.adaptive_commands,
-  commodity_payload: { label: "现成载荷", about: "载荷是广泛流传的常见工具，说明技巧不高。" },
-  single_command: { label: "只有一条命令", about: "会话太短，看不出多少技巧。" },
-  commodity_sequence: { label: "常见的命令组合", about: "许多机器人都会按这个顺序运行这些命令。" },
-  model_judgement: REASONS.model_judgement,
+/**
+ * Codes of `Sophistication`. `points`: gideon's weight for each, of the 100 the score is shown
+ * out of (0.25 is 25 here); its model can judge either way. For explaining only: the score is
+ * always gideon's own number, never added up from these.
+ */
+export const SKILL_REASONS: Record<string, { label: string; about: string; points: readonly number[] }> = {
+  evasion: { label: "掩盖行踪", about: "删除了日志或历史记录，或关闭了防护。", points: [25] },
+  persistence: { label: "设法保留访问权限", about: "留下了以后还能进入的途径，例如计划任务或密钥。", points: [25] },
+  multi_stage_chain: { label: "多个阶段相连", about: "各个步骤前后衔接，后一步利用前一步的结果。", points: [25] },
+  custom_payload: { label: "自制载荷", about: "载荷不像常见的现成工具。", points: [20] },
+  obfuscation: { label: "混淆内容", about: "命令或载荷经过编码或伪装。", points: [15] },
+  error_recovery: { label: "出错后换了办法", about: "命令失败后尝试了别的做法。", points: [15] },
+  many_tactics: { label: "战术多样", about: "分析中有许多不同的 ATT&CK 战术。", points: [10] },
+  many_techniques: { label: "技术多样", about: "分析中有许多不同的 ATT&CK 技术。", points: [5] },
+  adaptive_commands: { ...REASONS.adaptive_commands, points: [5] },
+  commodity_payload: { label: "现成载荷", about: "载荷是广泛流传的常见工具，说明技巧不高。", points: [-10] },
+  single_command: { label: "只有一条命令", about: "会话太短，看不出多少技巧。", points: [-15] },
+  commodity_sequence: { label: "常见的命令组合", about: "许多机器人都会按这个顺序运行这些命令。", points: [-20] },
+  model_judgement: { ...REASONS.model_judgement, points: [10, -15] },
 }
 
 export const DRIVER_IDS = ["llm_agent", "human", "script", "unknown"] as const

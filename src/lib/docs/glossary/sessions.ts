@@ -117,8 +117,8 @@ export const SESSIONS: readonly GlossaryEntry[] = [
   {
     id: "skill-reasons", group: "sessions", term: ["gideon 的理由：熟练程度", "gideon's reasons: sophistication"], places: ["sessions", "thread", "attack", "event", "analyst"],
     labels: ["掩盖行踪", "设法保留访问权限", "多个阶段相连", "自制载荷", "混淆内容", "出错后换了办法", "战术多样", "技术多样", "现成载荷", "只有一条命令", "常见的命令组合"],
-    def: ["gideon 估计熟练程度时看到的内容。现成载荷、只有一条命令和常见的命令组合说明技巧不高，其余说明技巧较高。", "What gideon saw when it estimated the sophistication. A ready-made payload, a single command and a common sequence suggest little skill, the others more."],
-    why: ["理由告诉你该在会话中先看什么，例如保留访问权限的步骤。", "The reasons tell you what to look for in the session first, such as the steps that keep access."],
+    def: ["gideon 估计熟练程度时看到的内容，以及每项对分数（0–100）的影响。加分：掩盖行踪 25，设法保留访问权限 25，多个阶段相连 25，自制载荷 20，混淆内容 15，出错后换了办法 15，战术多样 10，技术多样 5，根据输出调整命令 5。减分：现成载荷 10，只有一条命令 15，常见的命令组合 20。gideon 的模型的判断：加 10 分或减 15 分。", "What gideon saw when it estimated the sophistication, and what each does to the score (0–100). These add points: covered their tracks 25, tried to keep access 25, several stages in a chain 25, custom payload 20, obfuscation 15, recovered from errors 15, many tactics 10, many techniques 5, commands adapted to the output 5. These take points off: ready-made payload 10, a single command 15, a common sequence of commands 20. Judgement of gideon's model: adds 10 or takes off 15."],
+    why: ["理由告诉你该在会话中先看什么，例如保留访问权限的步骤。启发式估计，不是证据。不要用它来封锁或归因。", "The reasons tell you what to look for in the session first, such as the steps that keep access. Heuristic estimate, not evidence. Don't use it to block or attribute."],
     also: "evasion persistence multi_stage_chain custom_payload obfuscation error_recovery many_tactics many_techniques adaptive_commands commodity_payload single_command commodity_sequence model_judgement",
   },
   {

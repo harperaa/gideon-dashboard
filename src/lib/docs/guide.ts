@@ -62,6 +62,17 @@ export const CONCEPTS: readonly Concept[] = [
     terms: ["attack-technique", "attack-tactic", "atlas", "attack-matrix", "attack-filter"],
   },
   {
+    id: "estimates",
+    title: ["操作者和熟练程度的估计", "Estimates of driver and sophistication"],
+    diagrams: [],
+    body: [
+      ["启发式估计，不是证据。不要用它来封锁或归因。", "Heuristic estimate, not evidence. Don't use it to block or attribute."],
+      ["每个会话都有两个标记：谁在操作，以及显示出多少技巧。优先采用 gideon 的估计；没有时由仪表盘根据日志估计。卡片会说明是哪一种。", "Every session has two badges: who was at the keyboard, and how much skill it shows. gideon's estimate comes first. Without one, the dashboard makes its own from the log. The card says which it is."],
+      ["指向熟练程度标记可看到 gideon 的理由，以及每项加多少分或减多少分。例如掩盖行踪加 25 分，只有一条命令减 15 分。", "Point at the sophistication badge for gideon's reasons and how many points each adds or takes off. Covering their tracks adds 25, for example, and a single command takes off 15."],
+    ],
+    terms: ["driver", "driver-confidence", "sophistication", "skill-reasons", "estimate-source"],
+  },
+  {
     id: "llm-attackers",
     title: ["识别由 AI 驱动的攻击者", "Spotting AI-driven attackers"],
     diagrams: [],

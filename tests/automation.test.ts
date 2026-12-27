@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { findTechnique } from "@/lib/attack/catalogue"
 import { GLOSSARY } from "@/lib/docs/glossary"
 import { CONCEPTS } from "@/lib/docs/guide"
+import en from "@/lib/i18n/en/attack"
 import { analysisOf, annotationText } from "@/lib/analysis"
 import {
   automationOf, driverOf, isComposed, LEVELS, MAX_INPUTS, MIN_COMMANDS, MIN_GAPS, PAUSE_MS, POINTS, promptIn, proseIn, STEADY_SPREAD, timingOf, tookPromptBait, type SignalId,
@@ -178,6 +179,21 @@ describe("what gideon says itself", () => {
     const entry = GLOSSARY.find((g) => g.id === "skill-reasons")!
     expect(entry.also!.split(" ").sort()).toEqual([...skill].sort())
     for (const code of skill) expect(GLOSSARY.some((g) => g.labels?.includes(SKILL_REASONS[code].label)), code).toBe(true)
+  })
+  it("documents gideon's weight for each reason of the sophistication", () => {
+    expect(Object.fromEntries(Object.entries(SKILL_REASONS).map(([code, r]) => [code, r.points]))).toEqual({
+      evasion: [25], persistence: [25], multi_stage_chain: [25], custom_payload: [20], obfuscation: [15], error_recovery: [15], many_tactics: [10],
+      many_techniques: [5], adaptive_commands: [5], commodity_payload: [-10], single_command: [-15], commodity_sequence: [-20], model_judgement: [10, -15],
+    })
+    const { def, why } = GLOSSARY.find((g) => g.id === "skill-reasons")!
+    for (const { label, points: [n, less] } of Object.values(SKILL_REASONS)) {
+      expect(def[0]).toContain(less ? `${label}：加 ${n} 分或减 ${-less} 分` : `${label} ${Math.abs(n)}`)
+      const name = en[label].toLowerCase()
+      expect(def[1].toLowerCase()).toContain(less ? `${name}: adds ${n} or takes off ${-less}` : `${name} ${Math.abs(n)}`)
+    }
+    const note = ["启发式估计，不是证据。不要用它来封锁或归因。", "Heuristic estimate, not evidence. Don't use it to block or attribute."]
+    expect(CONCEPTS.find((c) => c.id === "estimates")!.body[0]).toEqual(note)
+    for (const i of [0, 1]) expect(why[i]).toContain(note[i])
   })
   it("replaces every sign of the dashboard's own, but keeps all ATLAS techniques the analyst named", () => {
     const techniques = ["T1059", "AML.T0102", "AML.T0051.000"]

@@ -319,7 +319,9 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
     | Ways of hiding: no history, deleted logs, encoded content, protected or back-dated files | 15 | 2 |
     | A canary used | 5 | 1 |
 
-    Driver and sophistication are heuristics for sorting. **They are not evidence, and not for blocking.**
+    The badge's card shows how many points each of gideon's reasons adds or takes off. The Documentation page lists them all.
+
+    Driver and sophistication are heuristics for sorting. **They are not evidence. Don't use them to block or attribute.**
   - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
   - Stages follow fixed rules, listed on the page and in `src/lib/threads/stages.ts`. The log has no HTTP response codes, so a path scan is recognised by many different paths in a short time.
     When gideon names the stage of an event (`Stage`), that is used instead of the rules for single events.
