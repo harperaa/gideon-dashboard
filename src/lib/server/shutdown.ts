@@ -11,6 +11,8 @@ import type { Socket } from "node:net"
 
 /** For requests that don't write, and for the answer to one that did. */
 const GRACE_MS = 1000
+/** After that, for file reads and name lookups that are still running. */
+const THREADS_MS = 1000
 /** For everything. Docker kills the process after 10 s. */
 const LIMIT_MS = 8000
 const CHECK_MS = 20
@@ -90,8 +92,14 @@ function stop(signal: Signal) {
       console.error(`shutdown: ${state.writes} unfinished write(s) after ${LIMIT_MS / 1000} s; exiting anyway`)
       return exit(1)
     }
-    if (state.writes) lastWrite = now
-    else if (now - lastWrite >= GRACE_MS || (!threadsBusy() && ![...state.open.values()].some((a) => a.size))) exit(0)
+    if (state.writes) {
+      lastWrite = now
+      return
+    }
+    const waited = now - lastWrite
+    const answered = ![...state.open.values()].some((a) => a.size)
+    // A read that is still running gets time to end: only one that is stuck is worth a forced exit.
+    if (threadsBusy() ? waited >= GRACE_MS + THREADS_MS : answered || waited >= GRACE_MS) exit(0)
   }, CHECK_MS)
 }
 

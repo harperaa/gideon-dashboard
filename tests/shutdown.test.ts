@@ -217,6 +217,35 @@ describe.skipIf(!fs.existsSync(path.join(ROOT, ".next/BUILD_ID"))).concurrent("e
     expect(s.leftovers()).toEqual([])
   })
 
+  // Reading a pipe keeps a thread busy until someone writes to it, as a large file on a slow disk would.
+  it("lets a slow read end by itself instead of forcing the exit", async ({ expect }) => {
+    const s = await start({ GIDEON_RESTART_TRIGGER: "DIR/pipe" })
+    await s.ready()
+    const pipe = path.join(s.dir, "pipe")
+    execFileSync("mkfifo", [pipe])
+    fetch(`${s.origin}/api/gideon/restart`, { headers: s.headers }).catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const written = new Promise<void>((resolve, reject) =>
+      setTimeout(() => {
+        try {
+          // Fails, rather than waits, when the server is gone.
+          const fd = fs.openSync(pipe, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)
+          fs.writeSync(fd, "2026-01-01T00:00:00Z\n")
+          fs.closeSync(fd)
+          resolve()
+        } catch (e) {
+          reject(e)
+        }
+      }, 1300),
+    )
+    written.catch(() => {})
+    const end = await s.end("SIGTERM")
+    expect(end).toMatchObject({ code: 0, signal: null })
+    expect(end.ms).toBeGreaterThan(1200)
+    expect(end.ms).toBeLessThan(SOON)
+    await written
+  })
+
   // A pipe that nobody reads blocks a thread of the process, as a dead network drive would, and
   // process.exit() waits for that thread.
   it("ends at the limit when a write is stuck for good", async ({ expect }) => {
