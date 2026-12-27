@@ -33,6 +33,7 @@ export const CANARY_WHERE: Record<string, string> = {
   http_query: "HTTP 查询参数",
   http_body: "HTTP 请求体",
   http_path: "HTTP 路径",
+  mcp_params: "MCP 参数",
   command: "命令中",
 }
 
@@ -73,6 +74,8 @@ export interface CanaryHit {
   port: string
   service: string
   where: string
+  /** Of prompt bait only, see CANARY_ACTIONS. */
+  action: string
   first: boolean
   /** It was revoked before this use. */
   revoked: boolean
@@ -158,6 +161,7 @@ export function readHit(v: unknown): CanaryHit | null {
     port: str(v.SourcePort),
     service: str(v.Description),
     where: str(v.Canary.Where),
+    action: str(v.Canary.Action),
     first: v.Canary.FirstHit === true,
     revoked: v.Canary.Revoked === true,
   }

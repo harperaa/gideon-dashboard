@@ -303,7 +303,23 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - With Loki, the search runs as a LogQL line filter over the raw log line. It also matches JSON key names, and it can't match the derived protocol kind (such as SSH-LLM).
 - **Events**: filter by protocol, status, time range and field values. Sort by any column. A histogram above the table zooms into a time slot. Sessions show their number of turns and bytes, and binary input is shown as escapes. Results are paged with a cursor. Click a row to see every field of the event. Reads of bait files are marked with their template, and uses of canaries with a badge.
 - **Sessions**: every source IP ranked by interest, and what each one did over time: connect, scan, enumeration, credential attempts, execution, file read, file upload, canary use and the analyst's verdict.
-  - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, uploads and canary use. Search works here too.
+  - The interest score (0 to 100) is explained on the page. Sort by any column, or filter by time, protocol, service, stage reached, driver, confidence in the driver, uploads and canary use. Search works here too.
+  - **Driver** says who was probably at the keyboard: Human, Automated (a script), AI agent (a language model) or Unknown. A badge with an icon and the confidence in percent is on every session: in this list, the session replay, the IP panel, the attacker's thread and the ATT&CK page.
+    - Point at a badge or focus it for the reasons in plain words and the input timing. It is a heuristic estimate, and the card says whose: gideon's (`Automation` in the session analysis), or a dashboard estimate where gideon gives none. The dashboard can only recognise an AI agent, and everything else is then Unknown.
+    - The chips above the list filter by driver, with the number of sessions for each, and the slider sets a minimum confidence. Both are in the URL (`?driver=human,llm_agent&confidence=60`).
+    - An attacker's row shows the most notable of their sessions: an AI agent first, then a human, then automation.
+  - **Sophistication** says how much skill or effort a session shows: a level and 0 to 100 (medium from 34, high from 67). gideon's own estimate comes first (`Sophistication` in the session analysis, with its reasons). Where gideon gives none, it is a dashboard estimate. An attacker has the highest score of their sessions. The dashboard's rules are in `src/lib/threads/sophistication.ts`:
+
+    | Part | Most points | Full at |
+    | --- | --- | --- |
+    | Different ATT&CK and ATLAS techniques the analyst named | 25 | 6 |
+    | A driver that adapts (a person or a language model), by its confidence | 20 | 100% |
+    | Different programs run in a shell | 20 | 15 |
+    | Different stages reached | 15 | 6 |
+    | Ways of hiding: no history, deleted logs, encoded content, protected or back-dated files | 15 | 2 |
+    | A canary used | 5 | 1 |
+
+    Driver and sophistication are heuristics for sorting. **They are not evidence, and not for blocking.**
   - An attacker's timeline has one lane per service, a bar per session and a marker where each stage was first reached. Zoom with the buttons or the strip below; click a bar or marker for the session replay or event. Every view has its own URL, and events, IPs, sessions, artifacts and canary hits link to it.
   - Stages follow fixed rules, listed on the page and in `src/lib/threads/stages.ts`. The log has no HTTP response codes, so a path scan is recognised by many different paths in a short time.
     When gideon names the stage of an event (`Stage`), that is used instead of the rules for single events.
@@ -317,7 +333,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - A number that isn't in those versions stays plain text and says so. A model picked it, so it can be wrong, or MITRE may have retired it: the T1562 techniques, for example, were revoked and replaced.
 - **ATT&CK page** (`/attack`): the techniques of all sessions in a time range, and the sessions an AI agent may have driven. Like Sessions, it needs the log-file source.
   - The Enterprise and ATLAS tabs have one column per tactic and one cell per technique seen, coloured by its number of sessions. A cell opens Sessions filtered by that tactic and technique.
-  - The "AI / LLM-driven" tab adds up points for signs in each session. A session is listed from 30 points (low confidence), 50 is medium, and 75 with at least three different signs is high:
+  - The "AI / LLM-driven" tab uses gideon's view of the driver when the session analysis has one. Otherwise it adds up points for signs in the session. Each entry says which of the two it is. By points, a session is listed from 30 points (low confidence), 50 is medium, and 75 with at least three different signs is high:
 
     | Sign | Points |
     | --- | --- |
@@ -332,7 +348,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 
   - Each sign also has other explanations: a script with a `sleep` has steady pauses too. Timing alone never lists a session. The rules and thresholds are in `src/lib/threads/automation.ts`.
   - Signs are mapped to ATLAS only where the technique describes what was seen: AML.T0102 (Generate Malicious Commands) for command style or sentences at medium confidence or more, and AML.T0051.000 (direct prompt injection) for a prompt sent to an LLM-backed decoy.
-  - When a session analysis from gideon has `Automation` (`Driver`, `Confidence`, `Reasons`), that view counts instead of the points: the page shows the confidence as a level and a percentage, and the reasons in plain words. When it has `Timing`, its numbers replace the times in the log.
+  - When a session analysis from gideon has `Automation` (`Driver`, `Confidence`, `Reasons`), that view replaces the points and signs: the page shows the confidence as a level and a percentage, and explains each reason in plain words. When it has `Timing`, its numbers replace the times in the log. The session analysis panel shows both and `Sophistication`, also when gideon runs without an analyst model and there is no summary.
   - A session that followed planted instructions is the strongest evidence. It is always listed, before all others, with what the client did and which text it was.
 - **Artifacts**: files gideon captured from HTTP requests, uploads (SCP, FTP) and inline payloads, with their hashes, size and MIME type. Sort by any column, or search by hash, type or source.
   - Each file is joined to its HTTP request or session by ID, and also shows in the event, session and IP drill-downs.

@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest"
 import { findTechnique } from "@/lib/attack/catalogue"
 import { GLOSSARY } from "@/lib/docs/glossary"
 import { CONCEPTS } from "@/lib/docs/guide"
+import { analysisOf, annotationText } from "@/lib/analysis"
 import {
-  automationOf, isComposed, LEVELS, MAX_INPUTS, MIN_COMMANDS, MIN_GAPS, PAUSE_MS, POINTS, promptIn, proseIn, readReport, readTiming, REASONS, STEADY_SPREAD, timingOf, tookPromptBait, type SignalId,
+  automationOf, driverOf, isComposed, LEVELS, MAX_INPUTS, MIN_COMMANDS, MIN_GAPS, PAUSE_MS, POINTS, promptIn, proseIn, STEADY_SPREAD, timingOf, tookPromptBait, type SignalId,
 } from "@/lib/threads/automation"
+import { DRIVERS, driverRank, readReport, readSophistication, readTiming, REASONS, SKILL_LEVELS, SKILL_REASONS, type SessionDriver } from "@/lib/threads/automation-report"
+import { points } from "@/lib/threads/score"
+import { commandFacts, MAX_COMMANDS, SKILL_PARTS, skillFacts, sophistication, type SkillFacts } from "@/lib/threads/sophistication"
+import { stageBit } from "@/lib/threads/stages"
 import type { GideonEvent } from "@/lib/types"
 import { JS_URL, SCRIPT } from "./payloads"
 import { analysis, canary, ev, http, iso } from "./thread-events"
@@ -142,10 +147,10 @@ describe("what gideon says itself", () => {
     expect([0.824, 0, 1, "high"].map((confidence) => readReport({ automation: { driver: "llm", confidence } })!.percent)).toEqual([82, 0, 100, null])
   })
   // gideon's exact shape.
-  const TIMING = { Commands: 13, GapMedianMs: 5400, GapP90Ms: 6800, GapStdDevMs: 900, GapMinMs: 4100, GapMaxMs: 9000, Backspaces: 2, Corrections: 1, InputTraces: [{ any: "thing" }] }
+  const TIMING = { Commands: 13, GapMedianMs: 5400, GapP90Ms: 6800, GapStdDevMs: 900, GapMinMs: 4100, GapMaxMs: 9000, Backspaces: 2, Corrections: 1, InputTraces: true }
   it("may include timing, which then replaces the log's", () => {
     const a = judge(shell(["id"], () => 1), { analyses: [said({ Timing: TIMING })] })!
-    expect(a.timing).toEqual({ gaps: 12, medianMs: 5400, spread: { kind: "stdDev", ms: 900 }, reported: true, p90Ms: 6800, backspaces: 2, corrections: 1 })
+    expect(a.timing).toEqual({ gaps: 12, medianMs: 5400, spread: { kind: "stdDev", ms: 900 }, reported: true, commands: 13, p90Ms: 6800, minMs: 4100, maxMs: 9000, backspaces: 2, corrections: 1 })
     expect(signs(a)).toEqual(["steady"])
     const signsOf = (t: object) => signs(judge(shell(["id"], () => 1), { analyses: [said({ Timing: { ...TIMING, ...t } })] }))
     expect(signsOf({ GapStdDevMs: 5400 * STEADY_SPREAD.stdDev + 1 })).toEqual([])
@@ -155,7 +160,7 @@ describe("what gideon says itself", () => {
     expect(signsOf({ GapMedianMs: 300 })).toEqual(["fast"])
     expect(signsOf({ Commands: MIN_GAPS })).toEqual([])
     for (const t of [null, {}, { Commands: 5 }, { ...TIMING, Commands: "5" }, { ...TIMING, GapMedianMs: -1 }, { gaps: 12, medianMs: 5400, iqrMs: 900 }]) expect(readTiming({ Timing: t })).toBeNull()
-    expect(readTiming({ Timing: { Commands: 0, GapMedianMs: 0 } })).toEqual({ gaps: 0, medianMs: 0, spread: null, reported: true })
+    expect(readTiming({ Timing: { Commands: 0, GapMedianMs: 0 } })).toEqual({ gaps: 0, medianMs: 0, spread: null, reported: true, commands: 0 })
   })
   it("doesn't hide a session that took prompt bait", () => {
     const hit = canary({ Severity: "high", Canary: { CanaryID: "note", Type: "prompt_bait", Label: SCRIPT, Where: "command", Action: "echo" } })
@@ -167,6 +172,96 @@ describe("what gideon says itself", () => {
   it("has a label and a glossary entry for each of its reason codes", () => {
     const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement"]
     expect(Object.keys(REASONS).sort()).toEqual([...codes].sort())
-    for (const code of codes) expect(GLOSSARY.some((g) => g.labels?.includes(REASONS[code]) && g.also?.split(" ").includes(code)), code).toBe(true)
+    for (const code of codes) expect(GLOSSARY.some((g) => g.labels?.includes(REASONS[code].label) && g.also?.split(" ").includes(code)), code).toBe(true)
+    const skill = ["evasion", "persistence", "multi_stage_chain", "custom_payload", "obfuscation", "error_recovery", "many_tactics", "many_techniques", "adaptive_commands", "commodity_payload", "single_command", "commodity_sequence", "model_judgement"]
+    expect(Object.keys(SKILL_REASONS).sort()).toEqual([...skill].sort())
+    const entry = GLOSSARY.find((g) => g.id === "skill-reasons")!
+    expect(entry.also!.split(" ").sort()).toEqual([...skill].sort())
+    for (const code of skill) expect(GLOSSARY.some((g) => g.labels?.includes(SKILL_REASONS[code].label)), code).toBe(true)
+  })
+  it("replaces every sign of the dashboard's own, but keeps all ATLAS techniques the analyst named", () => {
+    const techniques = ["T1059", "AML.T0102", "AML.T0051.000"]
+    const a = judge(shell(AGENT, () => 6), { techniques, analyses: [said({ Automation: { Driver: "llm_agent", Confidence: 0.4, Heuristic: true } })] })!
+    expect(a).toMatchObject({ signals: [], confidence: "low", techniques: ["AML.T0102", "AML.T0051.000"] })
+    // An older gideon: the signs count, and no technique is listed twice.
+    expect(judge(shell(AGENT, () => 6), { techniques })!.techniques).toEqual(["AML.T0102", "AML.T0051.000"])
+  })
+  it("is read out of the other fields of an analysis, which may have no summary", () => {
+    const Automation = { Driver: "script", Confidence: 0.9, Reasons: ["rapid_input"], Heuristic: true }
+    const rules = { Analysis: { Status: "ok", Provider: "none", Automation, Timing: TIMING } }
+    expect(analysisOf(rules)).toMatchObject({ rulesOnly: true, summary: "", other: [], automation: { driver: "script" }, timing: { gaps: 12 } })
+    expect(analysisOf({ Analysis: { ...rules.Analysis, Provider: "mock", Summary: "s" } })?.rulesOnly).toBe(false)
+    expect(analysisOf({ Analysis: { Status: "unavailable", Provider: "mock", Automation } })?.rulesOnly).toBe(false)
+    expect(analysisOf({ Analysis: { Status: "ok", Automation: "odd", Timing: 5 } })).toMatchObject({ automation: null, timing: null, other: [["Automation", "odd"], ["Timing", "5"]] })
+    expect(annotationText(analysis(rules))).toEqual(expect.arrayContaining(["script", "rapid_input"]))
+    const Sophistication = { Level: "low", Score: 0.1, Reasons: ["single_command"], Heuristic: true }
+    expect(analysisOf({ Analysis: { ...rules.Analysis, Sophistication } })).toMatchObject({ rulesOnly: true, other: [], sophistication: { level: "low", score: 10 } })
+    expect(annotationText(analysis({ Analysis: { Status: "ok", Sophistication } }))).toContain("single_command")
+    expect(analysisOf({ Analysis: { Status: "ok", Sophistication: { Score: 7 } } })).toMatchObject({ sophistication: null, other: [["Sophistication", expect.stringContaining("7")]] })
+  })
+})
+
+describe("the driver of a session", () => {
+  const report = (Automation: object, log = shell(BOT, () => 30)) => driverOf(judge(log, { analyses: [analysis({ Analysis: { Status: "ok", Automation } })] }))
+  it("is gideon's, with its percentage", () => {
+    expect(report({ Driver: "human", Confidence: 0.55, Reasons: ["backspaces"] })).toMatchObject({ id: "human", confidence: "medium", percent: 55, source: "gideon", reasons: ["backspaces"], timing: { medianMs: 30_000 } })
+    expect(report({ Driver: "ai-agent", Confidence: 0.9 })).toMatchObject({ id: "llm_agent", name: "ai-agent" })
+    expect(report({ Driver: SCRIPT, Confidence: 0.9 })).toMatchObject({ id: "unknown", name: SCRIPT })
+    expect(Object.keys(DRIVERS).sort()).toEqual(["human", "llm_agent", "script", "unknown"])
+  })
+  it("is the dashboard's without one, and only ever a language model", () => {
+    expect(driverOf(judge(shell(AGENT, () => 6)))).toMatchObject({ id: "llm_agent", confidence: "high", percent: POINTS.steady + POINTS.composed + POINTS.prose, source: "dashboard", reasons: expect.arrayContaining(["steady", "composed", "prose"]) })
+    const none = { id: "unknown", confidence: null, percent: null, source: "dashboard", reasons: [] }
+    expect(driverOf(judge(shell(BOT, () => 1)))).toMatchObject({ ...none, timing: { medianMs: 1000 } })
+    expect(driverOf(null)).toEqual({ ...none, timing: null })
+  })
+  it("never shows a percentage of the next level when there are too few signs", () => {
+    const two = judge([ev({ Command: "Can you show me what is in this folder?" }), canary({ Canary: { CanaryID: "a", Type: "prompt_bait", Where: "command" } })])!
+    expect(two.score).toBeGreaterThanOrEqual(LEVELS.high)
+    expect(driverOf(two)).toMatchObject({ confidence: "medium", percent: LEVELS.high - 1 })
+  })
+  it("is a language model after prompt bait, whatever gideon says", () => {
+    const hit = canary({ Canary: { CanaryID: "note", Type: "prompt_bait" } })
+    expect(report({ Driver: "script", Confidence: 0.9 }, [hit])).toMatchObject({ id: "llm_agent", source: "dashboard" })
+  })
+  it("sorts by kind, then confidence", () => {
+    const d = (id: SessionDriver["id"], percent: number | null, confidence: SessionDriver["confidence"] = null) => driverRank({ id, percent, confidence, source: "gideon", reasons: [], timing: null })
+    const order = [d("llm_agent", 98), d("llm_agent", null, "high"), d("llm_agent", 10), d("human", 100), d("script", 100), d("script", 0), d("unknown", 100)]
+    expect(order).toEqual([...order].sort((a, b) => b - a))
+  })
+})
+
+describe("sophistication", () => {
+  const none: SkillFacts = { techniques: 0, adaptive: 0, programs: 0, stages: 0, hiding: 0, canaries: 0 }
+  it("has weights that add up to 100, as documented", () => {
+    expect(sophistication(none)).toEqual({ level: "low", score: 0, source: "dashboard", reasons: [] })
+    expect(points(SKILL_PARTS, { techniques: 99, adaptive: 1, programs: 99, stages: 9, hiding: 9, canaries: 9 })).toBe(100)
+    const { def } = GLOSSARY.find((g) => g.id === "sophistication")!
+    for (const text of def) expect(text.match(/\d+/g)!.map(Number).slice(2)).toEqual([SKILL_LEVELS.medium, SKILL_LEVELS.high, ...SKILL_PARTS.map((p) => p.max)])
+  })
+  it("is read from gideon with care", () => {
+    const read = (Sophistication: unknown) => readSophistication({ Sophistication })
+    expect(read({ Level: "medium", Score: 0.704, Reasons: ["evasion", 5, "", SCRIPT], Heuristic: true })).toEqual({ level: "medium", score: 70, source: "gideon", reasons: ["evasion", SCRIPT] })
+    // Without a level it can use, the dashboard's thresholds.
+    expect([0, 0.33, 0.34, 0.66, 0.67, 1].map((Score) => read({ Level: "expert", Score })!.level)).toEqual(["low", "low", "medium", "medium", "high", "high"])
+    for (const Score of [undefined, null, "0.5", -0.1, 1.01, 50, NaN]) expect(read({ Level: "high", Score }), String(Score)).toBeNull()
+    for (const s of [null, "high", 5, [], {}]) expect(read(s)).toBeNull()
+    expect(read({ Score: 0.5, Reasons: "evasion" })!.reasons).toEqual([])
+    const long = read({ Score: 0.5, Reasons: Array(99).fill("y".repeat(999)) })!
+    expect([long.reasons.length, long.reasons[0].length]).toEqual([20, 300])
+  })
+  it("counts different programs and ways of hiding, not repeats", () => {
+    const facts = (...commands: string[]) => commandFacts(commands.map((Command) => ev({ Command })))
+    expect(facts("id", "id; /usr/bin/ID", "sudo cat /etc/passwd | head -5")).toEqual({ programs: 3, hiding: 0 })
+    expect(facts("history -c", "unset HISTFILE", "rm -rf /var/log/auth.log", "echo eA== | base64 -d | sh")).toMatchObject({ hiding: 3 })
+    expect(commandFacts([http({ Command: "id" }), analysis({ Command: "id" })])).toEqual({ programs: 0, hiding: 0 })
+    expect(facts(...Array.from({ length: MAX_COMMANDS + 9 }, () => `rm ${"a".repeat(5000)}`))).toEqual({ programs: 1, hiding: 0 })
+  })
+  it("joins sub-techniques, and leaves out the first stage and the verdict", () => {
+    const mask = stageBit("connect") | stageBit("execute") | stageBit("verdict")
+    const of = (driver: Pick<SessionDriver, "id" | "percent" | "confidence">) => skillFacts({ programs: 0, hiding: 0 }, { techniques: ["T1059", "T1059.004", "AML.T0051.000"], mask, driver, canaries: 0 })
+    expect(of(driverOf(null))).toMatchObject({ techniques: 2, stages: 1, adaptive: 0 })
+    expect(of({ id: "human", percent: 60, confidence: "medium" }).adaptive).toBe(0.6)
+    expect(of({ id: "script", percent: 90, confidence: "high" }).adaptive).toBe(0)
   })
 })

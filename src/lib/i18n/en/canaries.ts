@@ -18,6 +18,7 @@ const d: Record<string, string> = {
   "HTTP 查询参数": "HTTP query",
   "HTTP 请求体": "HTTP body",
   "HTTP 路径": "HTTP path",
+  "MCP 参数": "MCP parameters",
   "命令中": "In a command",
   "未配置诱饵令牌接口": "The canary API is not set up",
   "没有此诱饵令牌": "No such canary",

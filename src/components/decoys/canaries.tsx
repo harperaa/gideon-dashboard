@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
+  CANARY_ACTIONS,
   CANARY_ERRORS,
   CANARY_TYPE_LABELS,
   CANARY_TYPES,
@@ -200,6 +201,7 @@ function Hits({ canary }: { canary: Canary }) {
             <div className="flex flex-wrap items-center gap-2">
               <span className="tabular-nums text-muted-foreground">{when(h.at)}</span>
               <Badge variant="outline"><Printable text={canaryLabel(CANARY_WHERE, h.where, t)} /></Badge>
+              {h.action && <Badge variant="outline"><Printable text={canaryLabel(CANARY_ACTIONS, h.action, t)} /></Badge>}
               {h.first && <Badge variant="destructive">{t("首次使用")}</Badge>}
               {h.revoked && <Badge variant="secondary">{t("已撤销")}</Badge>}
             </div>

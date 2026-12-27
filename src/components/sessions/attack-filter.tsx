@@ -10,9 +10,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { frameworkOf } from "@/lib/attack/ids"
 import { useApi } from "@/lib/fetcher"
 import { isOff, threadParams, type FacetItem, type TechniqueFacets, type ThreadFilter, type ThreadsOff, type ThreadView } from "@/lib/threads/types"
-import { cn } from "cn"
-
-const toggled = (list: readonly string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
+import { FilterChip, toggled } from "./filter-chip"
 
 /**
  * Filters the list by ATT&CK and ATLAS tactic and technique, as the analyses of the sessions
@@ -35,27 +33,14 @@ export function AttackFilter({ filter, view, onChange }: { filter: ThreadFilter;
     <section aria-label={t("ATT&CK 筛选")} data-slot="attack-filter" className="space-y-2 rounded-xl border bg-card px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs font-medium text-muted-foreground">{t("战术")}</span>
-        {data.tactics.map((x) => {
-          const on = tactics.includes(x.id)
-          return (
-            <button
-              key={x.id}
-              type="button"
-              aria-pressed={on}
-              title={x.id}
-              onClick={() => onChange({ tactic: toggled(tactics, x.id).join(",") || null })}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-                on && "border-primary bg-primary text-primary-foreground hover:bg-primary/85",
-              )}
-            >
-              {/* The spaces are for screen readers. */}
-              {frameworkOf(x.id) === "atlas" && <span className="text-[10px] opacity-70">ATLAS</span>}{" "}
-              <span lang="en">{x.name || x.id}</span>{" "}
-              <span className="tabular-nums opacity-70">{n(x.count)}</span>
-            </button>
-          )
-        })}
+        {data.tactics.map((x) => (
+          <FilterChip key={x.id} on={tactics.includes(x.id)} title={x.id} onToggle={() => onChange({ tactic: toggled(tactics, x.id).join(",") || null })}>
+            {/* The spaces are for screen readers. */}
+            {frameworkOf(x.id) === "atlas" && <span className="text-[10px] opacity-70">ATLAS</span>}{" "}
+            <span lang="en">{x.name || x.id}</span>{" "}
+            <span className="tabular-nums opacity-70">{n(x.count)}</span>
+          </FilterChip>
+        ))}
         {data.techniques.length > 0 && <TechniqueMenu items={data.techniques} chosen={techniques} onChange={setTechniques} />}
         {data.techniques.length === 0 && <span className="text-xs text-muted-foreground">{t("所选会话的分析中没有 ATT&CK 技术")}</span>}
       </div>

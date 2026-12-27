@@ -6,6 +6,7 @@ import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react"
 import { RiskBadge } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { AttackChips } from "@/components/attack"
+import { DriverBadge } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
@@ -158,7 +159,7 @@ function Verdict({ event }: { event: GideonEvent }) {
           <RiskBadge risk={a.risk} />
           <Printable text={file ? file.sha256.slice(0, 16) : event.Description} />
         </span>
-        <span className="line-clamp-3 text-sm break-words"><Printable text={a.ok ? a.summary : t("模型分析不可用")} /></span>
+        <span className="line-clamp-3 text-sm break-words"><Printable text={a.rulesOnly ? t("仅按规则分析，未使用语言模型") : a.ok ? a.summary || "–" : t("模型分析不可用")} /></span>
       </button>
       {/* Outside the button: each ID is a button of its own. */}
       {a.techniques.length > 0 && <AttackChips ids={a.techniques} max={8} />}
@@ -189,6 +190,7 @@ export function LoginLinks({ ip, links, more }: { ip: string; links: LoginLink[]
             {open(t("登录"), "credentials", link.login, link)}
             <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
             {open("shell", "execute", link.shell, link)}
+            {link.shell.driver && <DriverBadge driver={link.shell.driver} />}
             <ServiceName service={link.service} />
             {link.user && <span className="font-mono break-all"><Printable text={link.user} /></span>}
           </li>

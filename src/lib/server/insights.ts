@@ -8,7 +8,7 @@ import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
 import { LOKI_URL } from "./loki"
 import { collectEvents, searchGeoIps } from "./query"
-import { inferredSession } from "./threads"
+import { inferredSession, sessionEstimates } from "./threads"
 import { sessionTurns } from "./turns"
 
 const DAY = 86400_000
@@ -16,6 +16,9 @@ const DAY = 86400_000
 const MAX_EVENTS = 20_000
 
 const isSession = (e: GideonEvent) => e.Status === "Start" || e.Status === "Interaction" || e.Status === "End"
+
+/** Who drove these sessions and how skilled they were. With Loki there is no thread index, so nothing. */
+const estimatesFor = (ip: string, ids: string[]) => (LOKI_URL || !ids.length ? new Map<string, never>() : sessionEstimates(ip, ids))
 
 /** `q`: the global search query; when set, only matching events are summarised. */
 export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
@@ -41,7 +44,11 @@ export async function ipProfile(ip: string, q?: string): Promise<IpProfile> {
 
   const shown = [...sessions.values()].sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 50)
   const turns = await sessionTurns(shown.map((s) => s.id)).catch(() => ({}) as Record<string, number>)
-  for (const s of shown) if (turns[s.id]) s.turns = turns[s.id]
+  const estimates = await estimatesFor(ip, shown.map((s) => s.id))
+  for (const s of shown) {
+    if (turns[s.id]) s.turns = turns[s.id]
+    Object.assign(s, estimates.get(s.id))
+  }
 
   const daily: IpProfile["daily"] = []
   if (events.length) {
@@ -108,6 +115,7 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
     start: ordered[0].DateTime,
     end: ordered[ordered.length - 1].DateTime,
     events: ordered,
+    ...(await estimatesFor(first.SourceIp, [id])).get(id),
     ...(found.analyses && { inferred: true, sessionId: found.sessionId || undefined, analyses: found.analyses }),
   }
 }

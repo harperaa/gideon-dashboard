@@ -226,6 +226,11 @@ describe("shared parts", () => {
     await expectOffered("ip: 192.0.2.9", "domain: c2.example.com", "domain: host.example.net", UNIX_SHELL)
     expect(offered()).toHaveLength(4)
   })
+  it("an analysis with gideon's view of the driver: its reason codes", async () => {
+    show(<AnalysisView analysis={analysisOf(analysis({ Analysis: { Status: "ok", Automation: { Driver: "llm_agent", Confidence: 0.8, Reasons: ["regular_timing", "In words"] } } }))!} />)
+    await expectOffered("automation_reason: regular_timing")
+    expect(offered()).toHaveLength(1)
+  })
 
   it("static analysis: addresses, domains and URLs, not keywords", async () => {
     const found = { ...staticOf(ev({ Msg: "Artifact analysis", Artifact: FILE, Analysis: { Status: "ok" }, Static: { RiskScore: 10 } }))! }

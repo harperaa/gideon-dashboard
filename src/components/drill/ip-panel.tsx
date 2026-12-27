@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import Link from "next/link"
 import { ArrowUpRightIcon, WaypointsIcon } from "lucide-react"
 import { ArtifactCard } from "@/components/artifacts"
+import { DriverBadge } from "@/components/automation-report"
 import { RankList } from "@/components/overview/bar-list"
 import { artifactOf } from "@/lib/artifacts"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
@@ -25,6 +26,7 @@ import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components
 import { eventSummary } from "@/lib/event-sort"
 import { kindOf, protocolColor } from "@/lib/protocols"
 import type { Sort, SortColumns } from "@/lib/sort"
+import { driverRank } from "@/lib/threads/automation-report"
 import { threadHref } from "@/lib/threads/types"
 import type { CredentialCount, GideonEvent, IpProfile, IpSession } from "@/lib/types"
 import { AddedContext } from "./context"
@@ -200,6 +202,7 @@ const SESSION_COLUMNS: SortColumns<IpSession> = {
   service: { type: "text", value: (s) => s.service },
   commands: { type: "number", value: (s) => s.commands },
   duration: { type: "number", value: sessionLength },
+  driver: { type: "number", value: (s) => s.driver && driverRank(s.driver) },
 }
 /** The API lists sessions newest first. */
 const SESSIONS_DEFAULT: Sort = { key: "start", dir: "desc" }
@@ -209,6 +212,7 @@ function SessionsTable({ ip, sessions }: { ip: string; sessions: IpSession[] }) 
   const locale = useLocale()
   const drill = useDrill()
   const { rows, sort, onSort } = useSort(sessions, SESSION_COLUMNS, SESSIONS_DEFAULT)
+  const drivers = sessions.some((s) => s.driver)
   const head = (column: string, label: string, align?: "right") => (
     <SortHeader column={column} sort={sort} onSort={onSort} align={align} className={TH}>
       {label}
@@ -225,6 +229,7 @@ function SessionsTable({ ip, sessions }: { ip: string; sessions: IpSession[] }) 
             {head("service", t("服务"))}
             {head("commands", t("命令"), "right")}
             {head("duration", t("时长"), "right")}
+            {drivers && head("driver", t("操作者"))}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -253,6 +258,7 @@ function SessionsTable({ ip, sessions }: { ip: string; sessions: IpSession[] }) 
               <TableCell className={`${TD} max-w-0 truncate text-muted-foreground`} title={s.service}>{s.service}</TableCell>
               <TableCell className={`${TD} text-right tabular-nums`}>{s.commands.toLocaleString(locale)}</TableCell>
               <TableCell className={`${TD} text-right tabular-nums text-muted-foreground`}>{duration(sessionLength(s))}</TableCell>
+              {drivers && <TableCell className={TD}>{s.driver && <DriverBadge driver={s.driver} />}</TableCell>}
             </TableRow>
           ))}
         </TableBody>

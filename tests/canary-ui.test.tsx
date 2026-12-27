@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CanaryBadge, CanaryView } from "@/components/canary-event"
 import { Canaries } from "@/components/decoys/canaries"
-import { canaryOf } from "@/lib/canary"
+import { canaryOf, readHit } from "@/lib/canary"
 import type { GideonEvent } from "@/lib/types"
 import { assertNoLiveMarkup, ATTR_BREAK, BINARY, BINARY_SHOWN, SCRIPT } from "./payloads"
 
@@ -114,6 +114,19 @@ describe("canaries tab", () => {
     expect(writes()).toEqual([])
     fireEvent.click(dialog.getByRole("button", { name: "Revoke" }))
     await waitFor(() => expect(writes()).toEqual([{ url: "/api/canaries/app-database", method: "DELETE" }]))
+  })
+
+  it("says what was done with prompt bait, and where", async () => {
+    canaries = [{ ...CANARY, id: "prompt-bait-mcp-8000-0a1b2c3d4e", type: "prompt_bait", label: "mcp :8000" }]
+    const canary = { DateTime: CANARY.createdAt, SourceIp: "192.0.2.1", Canary: { Where: "mcp_params", FirstHit: false } }
+    hits = ["fetch", SCRIPT].map((Action) => readHit({ ...canary, Canary: { ...canary.Canary, Action } })!)
+    render(<Canaries ready />)
+    expect(await screen.findByText("Prompt bait")).toBeTruthy()
+    click("Use history")
+    await screen.findByText("Opened the planted address")
+    expect(screen.getAllByText("MCP parameters")).toHaveLength(2)
+    expect(screen.getByText(SCRIPT)).toBeTruthy()
+    assertNoLiveMarkup(document.body)
   })
 
   it("shows hostile labels, places and hits as text", async () => {

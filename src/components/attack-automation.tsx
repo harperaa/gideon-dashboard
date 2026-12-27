@@ -3,6 +3,7 @@
 import Link from "next/link"
 import { TriangleAlertIcon } from "lucide-react"
 import { AttackChips } from "@/components/attack"
+import { DriverBadge, LEVEL_LABELS, ReportView, SkillBadge, SOURCE_LABELS, TimingLine } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
@@ -17,29 +18,18 @@ import { useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
 import { canaryItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import type { Snapshot } from "@/lib/notebook/types"
-import { REASONS, type Level, type Signal, type SignalId, type Timing } from "@/lib/threads/automation"
+import type { Signal } from "@/lib/threads/automation"
+import { SIGNALS } from "@/lib/threads/signals"
 import { isOff, threadHref, threadParams, type AutomatedSession, type AutomatedSessions, type ThreadFilter, type ThreadsOff } from "@/lib/threads/types"
+import { cn } from "cn"
 
-const LEVEL_LABELS: Record<Level, string> = { high: "高置信度", medium: "中等置信度", low: "低置信度" }
-
-/** What was seen, and what else it could be. */
-const SIGNALS: Record<SignalId, { label: string; text: string; but: string }> = {
-  steady: { label: "节奏均匀", text: "每次输入之间的停顿几乎相同，像是在等待模型回答。", but: "带固定等待的脚本也会这样。" },
-  fast: { label: "机器速度", text: "大多数输入相隔不超过 1 秒。", but: "任何机器人都会这样。" },
-  composed: { label: "命令写法统一", text: "{total} 条命令中有 {n} 条同时使用了串联、隐藏错误、限制输出或分隔线中的至少两种，这是模型常见的写法。", but: "写得仔细的脚本也会这样。" },
-  prose: { label: "输入中有句子", text: "{n} 条输入在应该是命令的地方包含英文句子。", but: "也可能是有人在与诱饵对话。" },
-  prompt: { label: "类似提示词的文字", text: "{n} 条输入包含给语言模型的指示。", but: "寻找 AI 服务的扫描器也会发送它们。" },
-  bait: { label: "很快用上了诱饵", text: "读取诱饵后 5 分钟内使用了诱饵令牌。", but: "阅读速度快的人也能做到。" },
-  promptBait: { label: "执行了植入的指令（提示词诱饵）", text: "最有力的证据：{n} 次照做了诱饵中写给语言模型的指令。", but: "几乎没有其他解释。" },
-  atlas: { label: "分析员提到 ATLAS", text: "分析员为此会话给出了 {n} 项 ATLAS 技术。", but: "分析员也可能出错。" },
-}
-
-function SignalRow({ signal: s, seen }: { signal: Signal; seen: Snapshot }) {
+/** `points`: they count, because gideon has no view of its own. */
+function SignalRow({ signal: s, points, seen }: { signal: Signal; points: boolean; seen: Snapshot }) {
   const t = useT()
   const { label, text, but } = SIGNALS[s.id]
   return (
-    <li className="grid grid-cols-[2.5rem_minmax(0,1fr)] gap-2 text-sm">
-      <span className="font-mono text-xs leading-5 tabular-nums text-muted-foreground">+{s.points}</span>
+    <li className={cn("grid gap-2 text-sm", points && "grid-cols-[2.5rem_minmax(0,1fr)]")}>
+      {points && <span className="font-mono text-xs leading-5 tabular-nums text-muted-foreground">+{s.points}</span>}
       <div>
         <span className="font-medium">{t(label)}</span>
         <p className="text-xs text-muted-foreground">{t(text, s.values)} {t(but)}</p>
@@ -56,28 +46,6 @@ function SignalRow({ signal: s, seen }: { signal: Signal; seen: Snapshot }) {
         )}
       </div>
     </li>
-  )
-}
-
-function TimingLine({ timing }: { timing: Timing }) {
-  const t = useT()
-  const locale = useLocale()
-  const s = (ms: number) => (ms / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })
-  const n = (x: number) => x.toLocaleString(locale)
-  const { spread, p90Ms, backspaces, corrections } = timing
-  const parts = [
-    t("输入间隔：中位数 {median} 秒，共 {n} 个间隔", { median: s(timing.medianMs), n: n(timing.gaps) }),
-    spread?.kind === "iqr" && t("中间一半相差 {spread} 秒", { spread: s(spread.ms) }),
-    spread?.kind === "stdDev" && t("标准差 {spread} 秒", { spread: s(spread.ms) }),
-    p90Ms !== undefined && t("90% 不超过 {p90} 秒", { p90: s(p90Ms) }),
-    backspaces !== undefined && t("退格 {n} 次", { n: n(backspaces) }),
-    corrections !== undefined && t("更正 {n} 次", { n: n(corrections) }),
-  ]
-  return (
-    <p className="text-xs text-muted-foreground tabular-nums">
-      {parts.filter(Boolean).join(" · ")}
-      {timing.reported && <> ({t("由 gideon 测量")})</>}
-    </p>
   )
 }
 
@@ -98,24 +66,22 @@ function SessionCard({ session: s }: { session: AutomatedSession }) {
         <AddToInvestigation item={valueItem("ip", s.ip, seen)} className="-ml-2" />
         <ServiceName service={s.service} />
         <span className="text-xs text-muted-foreground tabular-nums">{dateTime(locale).format(s.start)} · {duration(s.end - s.start)}</span>
+        <SkillBadge skill={s.sophistication} named />
         <span className="ml-auto flex items-center gap-1">
           <ItemActions item={session} />
           <Button size="sm" variant="outline" onClick={() => drill.openSession(s.id)}>{t("会话回放")}</Button>
         </span>
       </header>
-      {report && (
-        <div className="space-y-1 rounded-lg border px-3 py-2 text-sm">
-          <p>{t("gideon 判断的操作者")}: <span className="font-medium"><Printable text={report.driver} /></span>{!report.llm && percent}</p>
-          {report.reasons.length > 0 && <ul className="list-disc pl-5 text-xs text-muted-foreground">{report.reasons.map((r, i) => <li key={i} className="break-words">{Object.hasOwn(REASONS, r) ? t(REASONS[r]) : <Printable text={r} />} <AddToInvestigation item={valueItem("automation_reason", r, seen)} /></li>)}</ul>}
-          <p className="text-xs text-muted-foreground">{report.llm ? t("置信度取自 gideon。以下是仪表盘自己找到的迹象。") : t("gideon 认为操作者不是语言模型。因为它执行了植入的指令，仍列在这里。")}</p>
+      {report ? <ReportView report={report} timing={timing} seen={seen} /> : <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><DriverBadge driver={s.driver} /> {t(SOURCE_LABELS.dashboard)}</p>}
+      {report && !report.llm && <p className="text-xs text-muted-foreground">{t("gideon 认为操作者不是语言模型。因为它执行了植入的指令，仍列在这里。")}</p>}
+      {signals.length > 0 && <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} points={!report} seen={seen} />)}</ul>}
+      {timing && <TimingLine timing={timing} />}
+      {(!report || techniques.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {!report && <span className="tabular-nums">{t("迹象总分 {n} / 100", { n: score })}</span>}
+          {techniques.length > 0 && <><span>{t("可能对应的 ATLAS 技术")}</span><AttackChips ids={techniques} max={6} /></>}
         </div>
       )}
-      <ul className="space-y-2">{signals.map((x) => <SignalRow key={x.id} signal={x} seen={seen} />)}</ul>
-      {timing && <TimingLine timing={timing} />}
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span className="tabular-nums">{t("迹象总分 {n} / 100", { n: score })}</span>
-        {techniques.length > 0 && <><span>· {t("可能对应的 ATLAS 技术")}</span><AttackChips ids={techniques} max={6} /></>}
-      </div>
     </article>
   )
 }
@@ -134,7 +100,7 @@ export function AutomationView({ filter }: { filter: ThreadFilter }) {
         <div className="space-y-1">
           <p className="font-medium">{t("启发式判断，不是结论")}</p>
           <p className="max-w-prose text-muted-foreground">
-            {t("仪表盘根据节奏、命令写法和文字寻找语言模型操作的迹象。每个迹象都有其他解释，也会漏掉隐藏得好的攻击者。请先阅读会话，再下判断。")}{" "}
+            {t("优先采用 gideon 对操作者的判断。gideon 没有给出时，仪表盘自己根据节奏、命令写法和文字寻找迹象。两者都可能出错，也会漏掉隐藏得好的攻击者。请先阅读会话，再下判断。")}{" "}
             <Link href="/docs#concept-llm-attackers" className="underline underline-offset-2 hover:text-foreground">{t("如何判断")}</Link>
           </p>
         </div>

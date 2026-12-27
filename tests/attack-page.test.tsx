@@ -124,7 +124,7 @@ describe("AI-driven attackers", () => {
       return found[0]
     })
     expect(screen.getByRole("note").textContent).toContain("A heuristic, not a verdict")
-    for (const text of ["High confidence", C, "Sentences in input", "Uniform command style", "Steady rhythm", "Signs add up to 85 of 100", "median 6 s"]) expect(card.textContent).toContain(text)
+    for (const text of ["High confidence", C, "Sentences in input", "Uniform command style", "Steady rhythm", "Signs add up to 85 of 100", "median 6 s", "AI agent85%", "dashboard estimate (gideon gave none)"]) expect(card.textContent).toContain(text)
     await within(card).findByRole("button", { name: "AML.T0102 Generate Malicious Commands" })
     expect(screen.getByText(/1 of 4 session\(s\) show signs: 1 high/)).toBeTruthy()
     assertNoLiveMarkup(document.body)
@@ -137,7 +137,9 @@ describe("AI-driven attackers", () => {
     await open("range=all&tab=ai")
     const card = await screen.findByRole("article")
     expect(card.textContent).toContain("Low confidence")
-    expect(card.textContent).toContain(`Driver according to gideon: llm${SCRIPT}`)
+    for (const text of ["Heuristic estimate · from gideon", "llm", SCRIPT]) expect(card.textContent).toContain(text)
+    // None of the dashboard's own signs or points next to it.
+    for (const text of ["Signs add up", "Steady rhythm", "Sentences in input"]) expect(card.textContent).not.toContain(text)
     assertNoLiveMarkup(document.body)
   })
   it("shows gideon's timing, reasons in words and confidence in percent", async () => {
@@ -149,7 +151,7 @@ describe("AI-driven attackers", () => {
     log.events = newestFirst([...AGENT, analysis({ ID: "agent", SourceIp: C, DateTime: at(1), Analysis })])
     await open("range=all&tab=ai")
     const card = await screen.findByRole("article")
-    for (const text of ["High confidence · 82%", "Regular pauses", "Commands adapted to the output", `new_${SCRIPT}`, "constructor", "median 6 s, 7 gap(s) · standard deviation 0.8 s · 90% within 7.5 s · 3 backspace(s) · 2 correction(s) (measured by gideon)"]) expect(card.textContent).toContain(text)
+    for (const text of ["High confidence · 82%", "AI agent82%", "8 commands · ", "Regular pauses: The time between commands is nearly the same.", "Commands adapted to the output", `new_${SCRIPT}`, "constructor", "median 6 s, 7 gap(s) · standard deviation 0.8 s · 90% within 7.5 s · shortest 5 s, longest 9 s · 3 backspace(s) · 2 correction(s) (measured by gideon)"]) expect(card.textContent).toContain(text)
     expect(card.textContent).not.toContain("regular_timing")
     assertNoLiveMarkup(document.body)
   })

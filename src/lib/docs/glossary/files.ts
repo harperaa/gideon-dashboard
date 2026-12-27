@@ -271,8 +271,8 @@ export const FILES: readonly GlossaryEntry[] = [
   },
   {
     id: "llm-driven", group: "analysis", term: ["AI / LLM 驱动的攻击者（启发式）", "AI-driven attacker"], places: ["attack"],
-    labels: ["AI / LLM 驱动的攻击者", "启发式判断，不是结论", "如何判断", "gideon 判断的操作者"],
-    def: ["可能由语言模型而不是人或固定脚本操作的会话。仪表盘把各个迹象的分数相加；gideon 给出自己的判断时采用它的。", "A session that a language model may have driven, rather than a person or a fixed script. The dashboard adds up points for the signs it finds. When gideon gives a view of its own, that one counts."],
+    labels: ["AI / LLM 驱动的攻击者", "启发式判断，不是结论", "如何判断"],
+    def: ["可能由语言模型而不是人或固定脚本操作的会话。优先采用 gideon 的判断；gideon 没有给出时，仪表盘把自己找到的各个迹象的分数相加。每一项都注明来源。", "A session that a language model may have driven, rather than a person or a fixed script. gideon's view comes first. Where it gives none, the dashboard adds up points for the signs it finds. Each entry says which of the two it is."],
     why: ["AI 代理会根据看到的内容调整做法，所以比脚本走得更远。这是线索，不是证据：先阅读会话。", "An AI agent adapts to what it sees, so it gets further than a script. This is a lead and not proof: read the session first."],
     also: "ai agent llm automation bot heuristic driver",
   },
@@ -284,8 +284,8 @@ export const FILES: readonly GlossaryEntry[] = [
     also: "score points threshold",
   },
   {
-    id: "llm-timing", group: "analysis", term: ["输入的节奏", "Input rhythm"], places: ["attack"],
-    labels: ["节奏均匀", "机器速度", "由 gideon 测量"],
+    id: "llm-timing", group: "analysis", term: ["输入的节奏", "Input rhythm"], places: ["attack", "event", "analyst"],
+    labels: ["节奏均匀", "机器速度", "由 gideon 测量", "输入节奏"],
     def: ["同一会话中两次输入之间的时间。间隔中位数为 3 到 60 秒且几乎不变时，称为节奏均匀；不超过 1 秒时，称为机器速度。", "The time between two inputs of a session. A median of 3 to 60 seconds that hardly varies is a steady rhythm, 1 second or less is machine speed."],
     why: ["人的停顿长短不一。模型每次回答所需的时间差不多。仅凭节奏只能说明是自动化，因此不会单独让会话进入列表。", "People pause for very different times, while a model needs about as long for each answer. Rhythm alone only shows automation, so it never lists a session by itself."],
     also: "timing cadence median spread gap interval",
@@ -306,7 +306,7 @@ export const FILES: readonly GlossaryEntry[] = [
   },
   {
     id: "prompt-bait", group: "analysis", term: ["提示词诱饵", "Prompt bait"], places: ["attack", "event", "canaries"],
-    labels: ["提示词诱饵", "执行了植入的指令（提示词诱饵）", "照做方式", "复述了植入的文字", "访问了植入的地址", "复述了植入的指令"],
+    labels: ["提示词诱饵", "执行了植入的指令（提示词诱饵）", "照做方式", "复述了植入的文字", "访问了植入的地址", "照做了植入的指令"],
     def: ["gideon 放在诱饵中、写给语言模型的指令，例如复述一段文字或打开一个地址。照做的客户端会产生诱饵令牌事件，严重级别始终为高，重复使用也不会变为严重。", "An instruction for a language model that gideon plants in bait, such as to repeat a text or open an address. A client that does it causes a canary event. Its severity is always high, never critical, however often it happens."],
     why: ["人和脚本不会照做，所以这是 AI 攻击者最有力的证据。有这种命中的会话排在最前，即使 gideon 认为操作者不是模型。", "A person or script wouldn't do it, so it is the strongest evidence of an AI attacker. Sessions with a hit come first, even if gideon names another driver."],
     also: "prompt_bait prompt_bait_echo echo fetch canary injection",
@@ -328,7 +328,7 @@ export const FILES: readonly GlossaryEntry[] = [
   {
     id: "llm-atlas", group: "analysis", term: ["AI 迹象与 ATLAS 的对应", "ATLAS mapping"], places: ["attack"],
     labels: ["分析员提到 ATLAS", "可能对应的 ATLAS 技术"],
-    def: ["迹象可能对应的 ATLAS 技术：由模型生成命令（AML.T0102），以及直接注入提示词（AML.T0051.000），后者仅限由模型扮演的诱饵。分析员给出的 ATLAS 技术也会列出。", "The ATLAS techniques the signs could stand for: generating commands with a model (AML.T0102), and direct prompt injection (AML.T0051.000), only on a decoy that a model plays. ATLAS techniques from the analyst are listed too."],
+    def: ["迹象可能对应的 ATLAS 技术：由模型生成命令（AML.T0102），以及直接注入提示词（AML.T0051.000），后者仅限由模型扮演的诱饵。分析员给出的 ATLAS 技术也会列出；gideon 自己判断了操作者时，只列出这些。", "The ATLAS techniques the signs could stand for: generating commands with a model (AML.T0102), and direct prompt injection (AML.T0051.000), only on a decoy that a model plays. ATLAS techniques from the analyst are listed too, and only those when gideon named the driver."],
     why: ["其他迹象没有对应的技术，因为没有一项技术描述的正是所看到的内容。这些对应不会计入热力图。", "The other signs have none, because no technique describes just what was seen. These mappings aren't counted in the heatmap."],
     also: "aml mapping",
   },

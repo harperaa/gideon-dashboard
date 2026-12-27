@@ -154,12 +154,12 @@ function AnalystView() {
                         </span>
                       </TableCell>
                       <TableCell className="hidden text-xs sm:table-cell">{k ? t(ANALYSIS_KINDS[k].label) : "–"}</TableCell>
-                      <TableCell>{a?.risk ? <RiskBadge risk={a.risk} /> : a && !a.ok ? <Badge variant="outline">{t("不可用")}</Badge> : "–"}</TableCell>
+                      <TableCell>{a?.risk ? <RiskBadge risk={a.risk} /> : a && !a.ok && !a.rulesOnly ? <Badge variant="outline">{t("不可用")}</Badge> : "–"}</TableCell>
                       <TableCell className="hidden sm:table-cell">{score !== null ? <StaticScore score={score} /> : "–"}</TableCell>
                       <TableCell className="min-w-48 whitespace-normal">
                         {/* A button, so the row can be opened from the keyboard too. */}
                         <button type="button" className="line-clamp-2 text-left text-sm break-words">
-                          <Printable text={a?.summary || (a && !a.ok ? t("模型分析不可用") : "–")} />
+                          <Printable text={a?.summary || (a?.rulesOnly ? t("仅按规则分析，未使用语言模型") : a && !a.ok ? t("模型分析不可用") : "–")} />
                         </button>
                       </TableCell>
                       <TableCell className="hidden max-w-64 whitespace-normal lg:table-cell">
