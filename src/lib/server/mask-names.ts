@@ -22,6 +22,12 @@ const LABEL_BEFORE = new RegExp(`[\\p{L}\\p{N}_-]{1,${MAX_LABEL + 1}}$`, "u")
 /** An escape that a label starts with, without its first character. A letter such as in \n could as well be the label's. */
 const ESCAPE_HEAD = /^(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:25){0,3}[0-9a-f]{2})/i
 
+/** Whether a letter or digit stands directly before `at`, and isn't the end of an escape. */
+export function isGlued(text: string, at: number): boolean {
+  const before = (length: number) => text.slice(Math.max(0, at - length), at)
+  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL))
+}
+
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
 /** A function that finds `name` in a text, in order. `ip` of a span is the text found. */
@@ -31,13 +37,11 @@ export function nameFinder(name: string): (text: string) => AddressSpan[] {
 
   /** Whether the name that starts at `from` is not the end of a longer one. */
   const startsAt = (text: string, from: number): boolean => {
-    const before = (at: number, length: number) => text.slice(Math.max(0, at - length), at)
-    const glued = (at: number) => LETTER_BEFORE.test(before(at, 2)) && !ESCAPE.test(before(at, MAX_ESCAPE)) && !OCTAL.test(before(at, MAX_ESCAPE)) && !TERMINAL.test(before(at, MAX_TERMINAL))
-    if (text[from - 1] !== "-") return !glued(from)
+    if (text[from - 1] !== "-") return !isGlued(text, from)
     if (labels.length > 2) return true
     let at = from
     while (text[at - 1] === "-") at--
-    return !glued(at)
+    return !isGlued(text, at)
   }
 
   /** Where the names below the one at `from` start. */

@@ -20,7 +20,8 @@ import {
 import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
-import { nameFinder } from "./mask-names"
+import { findBase64, findCoded, type Finder } from "./mask-encoded"
+import { isGlued, nameFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
 const KEY_FILE = "mask.key"
@@ -43,6 +44,9 @@ interface Compiled {
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
+  /** All of these in a text without references, and those that find addresses only. */
+  all: Finder[]
+  onlyAddresses: Finder[]
 }
 
 interface Sources {
@@ -81,13 +85,22 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   // One or two letters are in too many words, so those only count as a whole value.
   for (const u of new Set(lists.usernames)) {
-    words.push({ text: u, needle: u.toLowerCase(), find: finder([...u].length < 3 ? `^${escape(u)}$` : `(?<![\\p{L}\\p{N}])${escape(u)}(?![\\p{L}\\p{N}])`), mask: tail })
+    const find = finder([...u].length < 3 ? `^${escape(u)}$` : `${escape(u)}(?![\\p{L}\\p{N}])`)
+    words.push({ text: u, needle: u.toLowerCase(), find: (text) => find(text).filter((s) => !isGlued(text, s.from)), mask: tail })
   }
   for (const s of texts) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
   const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length)
   const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
-  return { addresses, canaryIds, first: sorted.filter(hasAddress), words: sorted.filter((w) => !hasAddress(w)) }
+  const first = sorted.filter(hasAddress)
+  const others = sorted.filter((w) => !hasAddress(w))
+  const masked = (find: Finder, mask: (value: string) => string): Finder => (text) => find(text).map((s) => ({ ...s, ip: mask(s.ip) }))
+  const inWords = (list: Word[]) => list.map(({ needle, find, mask }) => {
+    const all = masked(find, mask)
+    return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
+  })
+  const onlyAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
+  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...onlyAddresses, ...inWords(others)], onlyAddresses }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -251,11 +264,18 @@ const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
 
 const BAIT = /bait-/i
+/** Of base64 nothing is shown: its last characters are a part of the value. */
+const BASE64_MASK = "***"
+const itself = (mask: string) => mask
 /** `words`: also the names, not only the addresses. */
 function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
-  let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), (mask) => mask)) : text
+  let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), itself)) : text
+  const finders = words ? list.all : list.onlyAddresses
+  const holds = (decoded: string) => finders.some((find) => find(decoded).length > 0) || findCoded(decoded, finders).length > 0
+  out = aroundRefs(out, (part) => maskSpans(part, findBase64(part, holds, BASE64_MASK), itself))
+  out = aroundRefs(out, (part) => maskSpans(part, findCoded(part, finders), itself))
   if (words) out = maskWords(out, list.first)
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))

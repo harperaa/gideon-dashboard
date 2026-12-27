@@ -15,9 +15,10 @@ export const V4 = "192.0.2.10"
 export const V4_IN_RANGE = "198.51.100.77"
 export const V6 = "2001:db8:1234:5678::10"
 export const HOST = "host.example.com"
+export const USER = "caseyops"
 export const LISTS = {
-  ips: { ips: [V4, V6, "198.51.100.64/26"], hostnames: [HOST] },
-  maskOnlyIps: { maskOnlyIps: [V4, V6, "198.51.100.64/26"], hostnames: [HOST] },
+  ips: { ips: [V4, V6, "198.51.100.64/26"], hostnames: [HOST], usernames: [USER] },
+  maskOnlyIps: { maskOnlyIps: [V4, V6, "198.51.100.64/26"], hostnames: [HOST], usernames: [USER] },
 }
 
 const reversed = (ip: string) => ip.split(".").reverse().join(".")
@@ -36,18 +37,29 @@ export const around = (form: string, i: number) => AROUND[i % AROUND.length](for
 export const WAYS_AROUND = AROUND.length
 
 const char = (_: string, hex: string) => String.fromCharCode(parseInt(hex, 16))
-/** All spellings of a separator become the plain one. JSON doubles a backslash, and a page writes "&" as "&amp;". */
+/** Every escaped character becomes the plain one. JSON doubles a backslash, and a page writes "&" as "&amp;". */
 const plain = (text: string) =>
   text.toLowerCase()
-    .replace(/%(?:25)*(2[36de]|3[ab]|5[bcd])/g, char)
-    .replace(/&(?:amp;)*#x0*(2[de]|3a);/g, char).replace(/&(?:amp;)*(?:#0*46|period);/g, ".").replace(/&(?:amp;)*(?:#0*58|colon);/g, ":").replace(/&(?:amp;)*#0*45;/g, "-")
-    .replace(/\\+(?:x|u00)(2[de]|3a)/g, char).replace(/\\+([.:-])/g, "$1").replace(/\[([.:-])\]/g, "$1")
-const NEEDLES = [V4, V4_IN_RANGE].flatMap((ip) => [ip, reversed(ip)]).flatMap((ip) => [ip, ip.replaceAll(".", "-")]).concat("2001:db8:1234", "host.example", "host-example")
+    .replace(/%(?:25)*([2-7][0-9a-f])/g, char)
+    .replace(/&(?:amp;)*#x0*([2-7][0-9a-f]);/g, char).replace(/&(?:amp;)*#0*(\d{2,3});/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&(?:amp;)*period;/g, ".").replace(/&(?:amp;)*colon;/g, ":")
+    .replace(/\\+(?:x|u00)([2-7][0-9a-f])/g, char).replace(/\\+([.:-])/g, "$1").replace(/\[([.:-])\]/g, "$1").toLowerCase()
+/** What all runs of base64 characters say, wherever the first group starts. */
+function fromBase64(text: string): string {
+  const out: string[] = []
+  for (const [run] of text.replace(/%(?:25)*2b/gi, "+").replace(/%(?:25)*2f/gi, "/").matchAll(/[\w+/-]{6,}/g)) {
+    for (const from of [0, 1, 2, 3]) out.push(Buffer.from(run.slice(from), "base64").toString("latin1").replaceAll("\0", ""))
+  }
+  return out.join("\n")
+}
+const NEEDLES = [V4, V4_IN_RANGE].flatMap((ip) => [ip, reversed(ip)]).flatMap((ip) => [ip, ip.replaceAll(".", "-")]).concat("2001:db8:1234", "host.example", "host-example", USER)
 export function expectClean(text: string, where: string) {
-  const s = plain(text)
-  for (const n of NEEDLES) {
-    const i = s.indexOf(n)
-    if (i >= 0) throw new Error(`${where}: ${n} is in …${s.slice(Math.max(0, i - 80), i + 60)}…`)
+  const once = fromBase64(text)
+  for (const s of [text, once, fromBase64(once)].map(plain)) {
+    for (const n of NEEDLES) {
+      const i = s.indexOf(n)
+      if (i >= 0) throw new Error(`${where}: ${n} is in …${s.slice(Math.max(0, i - 80), i + 60)}…`)
+    }
   }
 }
 
