@@ -40,7 +40,10 @@ vi.mock("next/navigation", () => ({
 
 import AnalystPage from "@/app/analyst/page"
 import ArtifactsPage from "@/app/artifacts/page"
+import AttackPage from "@/app/attack/page"
 import EventsPage from "@/app/events/page"
+import { GET as automation } from "@/app/api/threads/automation/route"
+import { GET as techniques } from "@/app/api/threads/techniques/route"
 import SessionsPage from "@/app/sessions/page"
 import { GET as threads } from "@/app/api/threads/route"
 import { GET as attacker } from "@/app/api/threads/attacker/route"
@@ -53,7 +56,8 @@ import { GET as artifacts } from "@/app/api/artifacts/route"
 import { GET as analyses } from "@/app/api/analyses/route"
 
 const ROUTES: Record<string, (req: NextRequest) => Response | Promise<Response>> = {
-  "/api/threads": threads, "/api/threads/attacker": attacker, "/api/threads/events": threadEvents, "/api/threads/related": related,
+  "/api/threads/automation": automation, "/api/threads/techniques": techniques,
+  "/api/threads": threads,"/api/threads/attacker": attacker, "/api/threads/events": threadEvents, "/api/threads/related": related,
   "/api/insights/session": session, "/api/insights/ip": ip, "/api/events": events, "/api/artifacts": artifacts, "/api/analyses": analyses,
   "/api/notebook": () => Response.json({ investigations: [], bookmarks: [], members: {}, damaged: [] }),
 }
@@ -147,6 +151,23 @@ describe("pages", () => {
   it("analyst", async () => {
     show(<AnalystPage />)
     await expectOffered(IP, UNIX_SHELL)
+    expect(stars()).toHaveLength(1)
+  })
+
+  it.each([["attack", UNIX_SHELL], ["atlas", "technique: AML.T0051 LLM Prompt Injection"]])("the heatmap on tab %s", async (tab, name) => {
+    nav.search = `range=all&tab=${tab}`
+    log.events = newestFirst([...ALL, analysis({ ID: "s1", DateTime: at(1), Analysis: { Status: "ok", Techniques: ["T1059.004", "AML.T0051"] } })])
+    show(<AttackPage />)
+    await expectOffered(name)
+  })
+  it("AI-driven attackers: the session, its IP and gideon's reason codes, not a reason in words", async () => {
+    nav.search = "range=all&tab=ai"
+    const Automation = { Driver: "llm_agent", Confidence: 0.8, Reasons: ["regular_timing", "a_new_code", "In words"] }
+    log.events = newestFirst([...ALL, analysis({ ID: "s1", DateTime: at(1), Analysis: { Status: "ok", Automation } })])
+    show(<AttackPage />)
+    await expectOffered(IP, "automation_reason: regular_timing", "automation_reason: a_new_code")
+    expect(offered().filter((x) => x.startsWith("automation_reason"))).toHaveLength(2)
+    expect(offered().some((x) => x.startsWith("session: "))).toBe(true)
     expect(stars()).toHaveLength(1)
   })
 })
