@@ -21,6 +21,9 @@ vi.mock("next/server", async (importOriginal) => ({
   connection: async () => {},
 }))
 
+// The first setup compiles every route.
+vi.setConfig({ hookTimeout: 60_000 })
+
 let base: string
 let m: Masked
 beforeAll(async () => {
@@ -78,6 +81,35 @@ describe("what is sent", () => {
     const checked = found.filter((r) => r !== "/api/alerts/history")
     expect(checked.length).toBe(m.routes.length)
     for (const route of checked) expect(m.routes.some(([p]) => p.test(route.replace(/\[\w+\]/, "x"))), route).toBe(true)
+  })
+})
+
+describe("a service whose description is masked", () => {
+  const get = async (route: Promise<unknown>, url: string) => {
+    const { GET } = (await route) as { GET: (req: NextRequest) => Promise<Response> }
+    return (await GET(new NextRequest(`http://localhost${url}`))).json()
+  }
+
+  it("has its activity by file, without any description", async () => {
+    const { body } = await m.json("/api/config/services/activity")
+    expect(body).toEqual({ "web.yaml": { count: 1, ips: 1, lastSeen: expect.any(String), spark: expect.any(Array) } })
+  })
+
+  it("filters Sessions and Events by file, and still by description", async () => {
+    for (const service of ["web.yaml", `Front of ${HOST}`]) {
+      const query = `range=all&service=${encodeURIComponent(service)}`
+      for (const view of ["attackers", "sessions"]) {
+        const threads = await get(import("@/app/api/threads/route"), `/api/threads?${query}&view=${view}`)
+        expect(threads.items.map((a: { ip: string }) => a.ip)).toEqual(["203.0.113.10"])
+      }
+      const thread = await get(import("@/app/api/threads/attacker/route"), `/api/threads/attacker?${query}&ip=203.0.113.10`)
+      expect(thread.lanes).toHaveLength(1)
+      const events = await get(import("@/app/api/events/route"), `/api/events?${query}`)
+      expect(events.items.map((e: { ID: string }) => e.ID)).toEqual(["req-1"])
+    }
+    for (const service of ["files.yaml", "missing.yaml", "../web.yaml"]) {
+      expect((await get(import("@/app/api/threads/route"), `/api/threads?range=all&service=${service}`)).items).toEqual([])
+    }
   })
 })
 

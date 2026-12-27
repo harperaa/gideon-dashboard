@@ -1,5 +1,5 @@
 import { connection, NextResponse } from "next/server"
-import { PurgeFileError } from "@/lib/purge/core"
+import { countIdentifiers, PurgeFileError } from "@/lib/purge/core"
 import { st } from "@/lib/server/lang"
 import { maskTree, StaleMask, unmaskTree } from "@/lib/server/mask"
 import { describeFileError, readIdentifiersForEdit, saveIdentifiers, saveRateLimit, type IdentifiersView } from "@/lib/server/purge"
@@ -12,11 +12,14 @@ const fail = (error: string, status: number) => NextResponse.json({ error }, { s
  * Purge identifiers (GIDEON_PURGE_FILE), edited on the core config page.
  * Behind the proxy's Basic auth. Responses are never cached.
  *   GET  -> { configured, reason, lists }, with every entry masked
- *   PUT  { ips, usernames, userAgents, strings } -> same shape; validated, written atomically
+ *   GET ?counts=1 -> { configured, reason, counts }: how many entries each list has
+ *   PUT  { ips, usernames, userAgents, strings } -> as GET; validated, written atomically
  */
-export async function GET() {
+export async function GET(req: Request) {
   await connection()
-  return NextResponse.json(masked(await readIdentifiersForEdit()), { headers: NO_STORE })
+  const { lists, ...view } = await readIdentifiersForEdit()
+  if (new URL(req.url).searchParams.get("counts") === "1") return NextResponse.json({ ...view, counts: countIdentifiers(lists) }, { headers: NO_STORE })
+  return NextResponse.json(masked({ ...view, lists }), { headers: NO_STORE })
 }
 
 const masked = (view: IdentifiersView): IdentifiersView => ({

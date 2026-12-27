@@ -185,7 +185,9 @@ export async function setupMasked(base: string) {
   for (const [f, text] of Object.entries(YAML_FILES)) await fs.writeFile(path.join(d, f), text)
   for (const [f, value] of Object.entries(JSON_FILES)) await fs.writeFile(path.join(d, f), JSON.stringify(value))
   await fs.writeFile(path.join(d, ".env"), `LLM_PROFILE_AAAA0001_API_KEY=${SECRET}\nLLM_PROFILE_AAAA0002_API_KEY=${SECRET}\n`, { mode: 0o600 })
-  await fs.writeFile(path.join(d, "events.log"), "")
+  const event = { DateTime: new Date(Date.now() - 60_000).toISOString(), Protocol: "HTTP", Description: `Front of ${HOST}`, SourceIp: "203.0.113.10", ID: "req-1", Status: "Stateless", Msg: "HTTP New request", HTTPMethod: "GET", RequestURI: "/status" }
+  const events = [event, { ...event, ID: "req-2", Description: "Another service", SourceIp: "198.51.100.20" }]
+  await fs.writeFile(path.join(d, "events.log"), events.map((e) => JSON.stringify({ msg: "New Event", event: e }) + "\n").join(""))
   const env = {
     GIDEON_DIR: d,
     GIDEON_SERVICES_DIR: path.join(d, "services"),
@@ -209,6 +211,7 @@ export async function setupMasked(base: string) {
     [/^\/api\/config\/decoys$/, [], await import("@/app/api/config/decoys/route")],
     [/^\/api\/config\/decoys\/([^/]+)$/, ["file"], await import("@/app/api/config/decoys/[file]/route")],
     [/^\/api\/config\/services$/, [], await import("@/app/api/config/services/route")],
+    [/^\/api\/config\/services\/activity$/, [], await import("@/app/api/config/services/activity/route")],
     [/^\/api\/config\/services\/([^/]+)$/, ["file"], await import("@/app/api/config/services/[file]/route")],
     [/^\/api\/config\/services\/([^/]+)\/content$/, ["file"], await import("@/app/api/config/services/[file]/content/route")],
     [/^\/api\/infrastructure$/, [], await import("@/app/api/infrastructure/route")],
@@ -229,7 +232,7 @@ export async function setupMasked(base: string) {
   const sent: string[] = []
   const call = async (url: string, init: RequestInit = {}): Promise<Response> => {
     for (const [pattern, names, module] of routes) {
-      const m = pattern.exec(url)
+      const m = pattern.exec(url.split("?")[0])
       const handler = m && module[init.method ?? "GET"]
       if (!handler) continue
       const headers = { origin: "http://localhost", "sec-fetch-site": "same-origin", "content-type": "application/json" }

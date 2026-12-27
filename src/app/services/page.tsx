@@ -42,10 +42,10 @@ import { api, useApi } from "@/lib/fetcher"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { relTime } from "@/lib/format"
-import { isMasked, shown } from "@/lib/mask"
+import { shown } from "@/lib/mask"
 import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
 import { TEMPLATES } from "@/lib/templates"
-import type { ServiceFile, Stats } from "@/lib/types"
+import type { ServiceActivity, ServiceFile } from "@/lib/types"
 import { cn } from "cn"
 
 interface ListResponse {
@@ -55,10 +55,9 @@ interface ListResponse {
 
 export default function ServicesPage() {
   const { data, error, reload } = useApi<ListResponse>("/api/config/services")
-  // Live traffic per service (matched by description) for the last 24 h.
+  // Live traffic per service file for the last 24 h.
   const q = useSearchQuery()
-  const { data: stats } = useApi<Stats>(withSearch("/api/stats?range=24h", q), 30_000)
-  const activity = new Map((stats?.extra?.serviceActivity ?? []).map((a) => [a.key, a]))
+  const { data: activity } = useApi<Record<string, ServiceActivity>>(withSearch("/api/config/services/activity", q), 30_000)
   const [creating, setCreating] = useState(false)
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -131,7 +130,7 @@ export default function ServicesPage() {
           const rules = s.config?.protocol === "mcp" ? s.config?.tools?.length ?? 0 : s.config?.commands?.length ?? 0
           const llm = serviceUsesLlm(s.config)
           const kind = serviceKind(s.config)
-          const act = s.config?.description ? activity.get(s.config.description) : undefined
+          const act = activity?.[s.file]
           const color = protocolColor(kind)
           return (
             <Card key={s.file} className={cn("relative transition-shadow hover:ring-foreground/20", !s.enabled && "opacity-60")}>
@@ -146,11 +145,10 @@ export default function ServicesPage() {
                   <Switch checked={s.enabled} onCheckedChange={(v) => toggle(s.file, v)} aria-label={t("启用服务")} />
                 </CardAction>
               </CardHeader>
-              {/* Events are found by the description itself, which a mask does not tell. */}
-              {s.config?.description && !isMasked(s.config.description) && (
+              {s.config?.description && (
                 <CardContent>
                   <Link
-                    href={eventsHref({ service: s.config.description, range: "24h" })}
+                    href={eventsHref({ service: s.file, range: "24h" })}
                     className="group block rounded-lg border bg-muted/30 px-3 py-2 transition-colors hover:bg-muted/60"
                   >
                     <div className="flex items-baseline justify-between gap-2 text-xs">

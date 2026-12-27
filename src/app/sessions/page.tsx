@@ -13,11 +13,11 @@ import { LokiOff } from "@/components/sessions/loki-off"
 import { RankedTable } from "@/components/sessions/ranked"
 import { ScoreHelp } from "@/components/sessions/score"
 import { ThreadView } from "@/components/sessions/thread-view"
-import { SimpleSelect } from "@/components/simple-select"
+import { SimpleSelect, type Option } from "@/components/simple-select"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useApi } from "@/lib/fetcher"
-import { isMasked } from "@/lib/mask"
+import { isMasked, shown } from "@/lib/mask"
 import { BASE_PROTOCOLS, PROTOCOL_KINDS, serviceKind } from "@/lib/protocols"
 import { ATTACK_STAGES, STAGE_LABELS } from "@/lib/threads/stages"
 import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threads/types"
@@ -65,18 +65,25 @@ function SessionsView() {
   const { data: svc } = useApi<{ services: ServiceFile[] }>("/api/config/services")
   const { protocols, services } = useMemo(() => {
     const kinds = new Set<string>(BASE_PROTOCOLS)
-    const names = new Set<string>()
-    for (const { config } of svc?.services ?? []) {
+    // By description, which can be masked (lib/mask), so the filter is the name of the file.
+    const files = new Map<string, string>()
+    for (const { file, config } of svc?.services ?? []) {
       if (!config) continue
       kinds.add(serviceKind(config))
-      // A masked description (lib/mask) finds no sessions.
-      if (config.description && !isMasked(config.description)) names.add(config.description)
+      if (config.description && !files.has(config.description)) files.set(config.description, file)
     }
-    return { protocols: PROTOCOL_KINDS.filter((k) => kinds.has(k)), services: [...names].sort() }
+    return {
+      protocols: PROTOCOL_KINDS.filter((k) => kinds.has(k)).map((k) => ({ value: k, label: k })),
+      services: [...files]
+        .map(([name, value]) => ({ value, name, label: isMasked(name) ? `${shown(name)} · ${value}` : name }))
+        .sort((a, b) => (a.label < b.label ? -1 : 1)),
+    }
   }, [svc])
+  // Links and bookmarks can have the description.
+  const service = services.find((s) => s.name === filter.service)?.value ?? filter.service ?? ""
   // A value from a link is offered too, also when no service has it.
-  const options = (all: string, values: string[], active?: string) =>
-    [{ value: "", label: t(all) }, ...(active && !values.includes(active) ? [active, ...values] : values).map((v) => ({ value: v, label: v }))]
+  const options = (all: string, values: Option[], active?: string) =>
+    [{ value: "", label: t(all) }, ...(active && !values.some((v) => v.value === active) ? [{ value: active, label: active }] : []), ...values]
 
   const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.tactics || filter.techniques)))
   const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
@@ -98,7 +105,7 @@ function SessionsView() {
           {!ip && <RangeTabs value={view} onChange={(v) => set({ view: v === "sessions" ? v : null, sort: null, dir: null })} options={VIEWS} />}
           <RangeTabs value={filter.range} onChange={(range) => set({ range, from: null, to: null })} options={RANGES} />
           <SimpleSelect value={filter.protocol ?? ""} onChange={(v) => set({ protocol: v })} options={options("全部协议", protocols, filter.protocol)} className="w-36" />
-          <SimpleSelect value={filter.service ?? ""} onChange={(v) => set({ service: v })} options={options("全部服务", services, filter.service)} className="w-44" />
+          <SimpleSelect value={service} onChange={(v) => set({ service: v })} options={options("全部服务", services, service)} className="w-44" />
           {!ip && (
             <>
               <SimpleSelect

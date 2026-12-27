@@ -19,7 +19,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {}, prefetch: () => {} }),
 }))
 
-vi.setConfig({ testTimeout: 60_000 })
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 const SLOW = { timeout: 15_000 }
 
 let base: string
@@ -79,15 +79,63 @@ describe("pages without real values", () => {
   it("Core config, with the persona and the purge identifiers", async () => {
     await show(page(import("@/app/settings/page")))
     await found(/\*{3}\.\*{3}\.\*{3}\.42:2113/)
-    await found(/…yops/)
     await found(/….log/)
     expectMasked("[****:…:1a2b]:2112", "https://****.net", "****.net")
+    fireEvent.click(await screen.findByRole("button", { name: "Show identifiers" }, SLOW))
+    await found(/…yops/)
+    expectMasked()
   })
 
-  it("Services", async () => {
+  it("the purge identifiers: only counts until they are opened", async () => {
+    const asked: string[] = []
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      asked.push(String(url))
+      return m.call(String(url), init)
+    })
+    const card = async () => {
+      const { PurgeIdentifiersCard } = await import("@/components/purge-identifiers-card")
+      return <PurgeIdentifiersCard />
+    }
+    const closed = async () => {
+      await found("IP addresses: 2 · Username: 1 · User-Agent: 1 · Text substrings: 1")
+      expect(everything()).not.toMatch(/‹|\*{3}|…/)
+      expect(fields()).toEqual([])
+    }
+    await show(card())
+    await closed()
+    expect(asked).toEqual(["/api/purge/identifiers?counts=1"])
+    expect(Object.keys(JSON.parse(m.sent.at(-1)!))).toEqual(["configured", "reason", "counts"])
+
+    fireEvent.click(screen.getByRole("button", { name: "Show identifiers" }))
+    await found(/…yops/)
+    expect(asked.at(-1)).toBe("/api/purge/identifiers")
+    expectMasked("***.***.***.42")
+    fireEvent.click(screen.getByRole("button", { name: "Hide identifiers" }))
+    await closed()
+
+    // A reload starts closed again.
+    fireEvent.click(screen.getByRole("button", { name: "Show identifiers" }))
+    await found(/…yops/)
+    cleanup()
+    await show(card())
+    await closed()
+  })
+
+  it("Services, with the traffic of a masked service", async () => {
     await show(page(import("@/app/services/page")))
     await found(/Front of \*{4}\.net/)
+    const link = () => document.querySelector('a[href="/events?service=web.yaml&range=24h"]')
+    await waitFor(() => expect(link()?.textContent).toMatch(/^1 events · 24 h1 IPs/), SLOW)
     expectMasked("***.***.***.42:8080", "Files at ***.***.***.42")
+  })
+
+  it("the service filter of Sessions", async () => {
+    await show(page(import("@/app/sessions/page")))
+    const box = (await screen.findAllByRole("combobox", {}, SLOW)).find((b) => b.textContent?.includes("All services"))!
+    fireEvent.click(box)
+    await screen.findByRole("option", { name: "Front of ****.net · web.yaml" }, SLOW)
+    expect(screen.getByRole("option", { name: "Tools" })).toBeTruthy()
+    expectMasked()
   })
 
   it.each([
@@ -232,6 +280,8 @@ describe("a masked field", () => {
     fireEvent.change(screen.getByLabelText(/^Description/), { target: { value: "Edited" } })
     save()
     await waitFor(async () => expect(await m.read("services/web.yaml")).toMatchObject({ address: `${V4}:8080`, description: "Edited", plugin: { openAISecretKey: SECRET } }), SLOW)
+    // The answer replaces what is in the form, so wait for it too: nothing is masked in this field then.
+    await waitFor(() => expect(within(screen.getByLabelText(/^Description/).parentElement!).queryByRole("button")).toBeNull(), SLOW)
 
     fireEvent.change(field(), { target: { value: ":8081" } })
     save()
