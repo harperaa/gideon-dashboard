@@ -107,10 +107,11 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     const req = new NextRequest(`http://localhost${url}`, { method, headers: HEADERS, signal: init.signal ?? undefined, ...(init.body != null && { body: String(init.body) }) })
     let handler: Handler | undefined
     let params: Record<string, string> = {}
-    const id = /^\/api\/notebook\/investigations\/([^/]+)$/.exec(pathname)?.[1]
+    const [, id, ask] = /^\/api\/notebook\/investigations\/([^/]+)(\/ask)?$/.exec(pathname) ?? []
     if (id) {
       params = { id }
-      handler = ((await import("@/app/api/notebook/investigations/[id]/route")) as unknown as Record<string, Handler>)[method]
+      const route = ask ? import("@/app/api/notebook/investigations/[id]/ask/route") : import("@/app/api/notebook/investigations/[id]/route")
+      handler = ((await route) as unknown as Record<string, Handler>)[method]
     } else handler = ((await routes[pathname]?.()) as Record<string, Handler> | undefined)?.[method]
     if (!handler) return new Response("{}", { status: 503 })
     const res = await handler(req, { params: Promise.resolve(params) })

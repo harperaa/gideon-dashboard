@@ -1,5 +1,5 @@
 // Takes someone's own data out of the notebook. Nothing calls this yet: it is for the purge to
-// register. ./store resolves the masks in the file, so real values are matched here.
+// register. Stored values are the real ones, never masked, so they can always be matched.
 import { isItemType, parseCredential, type Bookmark, type Investigation, type Item, type Notebook } from "@/lib/notebook/types"
 import { changeNotebook, damagedFiles, readDamaged, readNotebook, writeDamaged } from "./store"
 

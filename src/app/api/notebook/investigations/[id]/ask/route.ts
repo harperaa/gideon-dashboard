@@ -1,5 +1,6 @@
 import { byteLength, MAX_QUESTION_BYTES } from "@/lib/analyst"
 import { clipAnswer } from "@/lib/docs/ask"
+import { hasRef } from "@/lib/mask-ref"
 import { askTarget, MAX_ASK_ITEMS, MAX_ENTRIES, type Answer } from "@/lib/notebook/types"
 import { resolveTree } from "@/lib/server/always-mask"
 import { askAnalyst, parseObject } from "@/lib/server/analyst"
@@ -24,7 +25,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (typeof text !== "string") return text
   const { id } = await params
   const { question: q, items: keys } = resolveTree(parseObject(text)) ?? {}
-  if (typeof q !== "string" || !q.trim()) return askFailure("invalid")
+  // The question is saved: not with a mask from before the key changed.
+  if (typeof q !== "string" || !q.trim() || hasRef(q)) return askFailure("invalid")
   const question = q.trim()
   if (byteLength(question) > MAX_QUESTION_BYTES) return askFailure("too_large")
   if (!Array.isArray(keys) || !keys.length || keys.length > MAX_ASK_ITEMS || new Set(keys).size !== keys.length) return askFailure("invalid")

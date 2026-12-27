@@ -1,6 +1,7 @@
 // The notebook file: DASHBOARD_DATA_DIR/ir-notebook.json, mode 0600, read and written only here.
-// What is always masked (../always-mask) is masked in the file too. The masks are resolved when
-// it is read, so everything else, and a purge, works with the real values.
+// It holds the real values, so it needs no other file to be read and a purge can match them.
+// What is always masked is masked in the answers (../response). References that got into the
+// file are resolved when it is read.
 import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
@@ -8,7 +9,7 @@ import {
   canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
-import { maskOut, resolveText, resolveTree } from "../always-mask"
+import { resolveText, resolveTree } from "../always-mask"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
 const DAMAGED = /^ir-notebook\.damaged-[\w-]+\.json$/
@@ -101,12 +102,12 @@ export async function damagedFiles(): Promise<string[]> {
 }
 /** `name` is one that damagedFiles returned. */
 export const readDamaged = async (name: string) => resolveText(await fs.readFile(inDir(name), "utf8"))
-export const writeDamaged = (name: string, text: string) => replaceFile(name, maskOut(text))
+export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
 
 // ---- Writing ----
 
 async function save(nb: Notebook) {
-  const text = JSON.stringify(maskOut(nb))
+  const text = JSON.stringify(nb)
   if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new NotebookError("too_large")
   await replaceFile(NOTEBOOK_FILE, text)
 }

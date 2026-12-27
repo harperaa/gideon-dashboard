@@ -3,6 +3,7 @@ import net from "node:net"
 import YAML, { isMap, isScalar, isSeq } from "yaml"
 import type { SpecIssue } from "@/lib/infra/schema"
 import { canReveal, isMasked, LOCKED, shown, tail, v4Mask, v6Mask } from "@/lib/mask"
+import { hasRef } from "@/lib/mask-ref"
 import { isSecretStatus, REDACTED } from "@/lib/secrets"
 import { resolveText } from "./always-mask"
 import { st } from "./lang"
@@ -256,7 +257,7 @@ const ID = /‹(0[0-9a-z]{9})›/g
 /** The text with the real values. Throws StaleMask when a mask was changed, or has lost its ID. */
 export function unmaskText(input: string, used?: Map<string, string>): string {
   const text = resolveText(input)
-  if (BARE_VALUE.test(text)) throw new StaleMask()
+  if (hasRef(text) || BARE_VALUE.test(text)) throw new StaleMask()
   let out = ""
   let done = 0
   const keep = (part: string) => {
@@ -293,6 +294,7 @@ export function unmaskTree<T>(value: T, used?: Map<string, string>): T {
 /** YAML text with the real values. */
 export function unmaskYaml(input: string, used?: Map<string, string>): string {
   const raw = resolveText(input)
+  if (hasRef(raw)) throw new StaleMask()
   const quoted: { from: number; to: number; text: string }[] = []
   YAML.visit(YAML.parseDocument(raw), {
     Scalar: (_, node) => {

@@ -63,7 +63,14 @@ describe("the masks", () => {
     list({ usernames: ["script", "human"] })
     const driver = { id: "script", confidence: "low", source: "gideon", reasons: ["script"] }
     expect(lib.maskOut({ driver })).toEqual({ driver })
-    expect(lib.safeQuery(new URLSearchParams({ driver: "script", view: "sessions" }))).toBeNull()
+    list({ usernames: ["all", "sessions", "high", "warning", "script", "human", "attack", "score", "desc", "ssh", "access"] })
+    for (const query of ["range=all&view=sessions&sort=score&dir=desc", "driver=script,human&confidence=75", "tab=attack", "protocol=SSH&status=all", "severity=warning"]) {
+      expect(lib.safeQuery(new URLSearchParams(query)), query).toBeNull()
+    }
+    // Only a value the page offers, and only under that name.
+    for (const query of ["view=high", "range=script", "driver=script,warning", "q=all", `sort=${IP}`]) {
+      expect(lib.safeQuery(new URLSearchParams(query))?.toString(), query).toContain("m%3A")
+    }
     expect(lib.safeQuery(new URLSearchParams({ user: "script" }))!.get("user")).toMatch(/^m:/)
     expect(plainMasks(lib.maskOut({ name: "script" }).name)).toBe("…ipt")
   })

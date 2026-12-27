@@ -104,7 +104,14 @@ describe("answers", () => {
   it("other filters by reference", async () => {
     expect((await own.get<Items>(`/api/events?range=all&user=${await token(USER)}`)).items).toHaveLength(3)
     expect(await own.get(`/api/threads/drivers?range=all&ip=${await token(IP)}`)).toEqual(await own.get(`/api/threads/drivers?range=all&ip=${IP}`))
-    expect(await own.get(`/api/threads/drivers?range=all&ip=${await token(IP)}`)).not.toEqual(await own.get("/api/threads/drivers?range=all"))
+    // And as many as the list has.
+    for (const q of [`ip=${await token(IP)}`, `q=${await token(USER)}`]) {
+      const { counts } = await own.get<{ counts: Record<string, number> }>(`/api/threads/drivers?range=all&view=sessions&${q}`)
+      const { items, total } = await own.get<{ total: number; items: { driver: { id: string } }[] }>(`/api/threads?range=all&view=sessions&${q}`)
+      expect(total).toBeGreaterThan(0)
+      expect(items).toHaveLength(total)
+      for (const [id, n] of Object.entries(counts)) expect(items.filter((s) => s.driver.id === id), id).toHaveLength(n)
+    }
     expect((await own.get<Items>(`/api/events?range=all&service=${encodeURIComponent("Front of ")}${await token(HOST)}`)).items).toHaveLength(1)
     expect(plainMasks(JSON.stringify(await own.get(`/api/alerts/history?q=${await token(IP)}`)))).toContain('"key":"***.***.***.91"')
   })
@@ -177,10 +184,11 @@ describe("the notebook", () => {
     return body.id
   }
 
-  it("keeps and shows only masks, and still knows the values", async () => {
+  it("keeps the real values, and shows only masks", async () => {
     const id = await fill()
     const file = own.read("ir-notebook.json")
-    expectClean(file)
+    for (const v of [IP, IP6, HOST, USER, IN_RANGE]) expect(file).toContain(v)
+    expect(file).not.toMatch(/[\u{e0100}-\u{e01ef}]|m:[\w-]{19}/u)
     const saved = await own.get<Investigation>(`/api/notebook/investigations/${id}`)
     expect(saved.items.map((i) => plainMasks(i.value)).sort()).toEqual(["***.***.***.91", "****.net", "http://****.net/a", "ping ***.***.***.17"].sort())
     expectClean(JSON.stringify(await own.get("/api/notebook")))
@@ -211,9 +219,36 @@ describe("the notebook", () => {
     expect(found.investigations).toMatchObject([{ items: 3 }])
     await purgeNotebook(real)
     expect((await countNotebook(real)).investigations).toEqual([])
-    // What was not asked for is still there, masked.
-    expect(plainMasks(own.read("ir-notebook.json"))).toContain("ping ***.***.***.17")
-    expect(plainMasks(own.read("ir-notebook.json"))).not.toContain("***.***.***.91")
+    // What was not asked for is still there.
+    expect(own.read("ir-notebook.json")).toContain(`ping ${IN_RANGE}`)
+    expect(own.read("ir-notebook.json")).not.toContain(IP)
+  })
+
+  it("loses nothing with the key, and refuses a mask that nobody can resolve any more", async () => {
+    const id = await fill()
+    const { maskOut } = await import("@/lib/server/always-mask")
+    const old = maskOut({ type: "ip", value: SHARED })
+    const oldName = maskOut(USER)
+    const lists = own.read("owner-identifiers.json")
+    fs.rmSync(path.join(own.dir, "mask.key"))
+    delete (globalThis as { __maskKeys?: unknown }).__maskKeys
+    vi.resetModules()
+
+    const saved = await own.get<Investigation>(`/api/notebook/investigations/${id}`)
+    expect(saved.items.map((i) => plainMasks(i.value))).toContain("***.***.***.91")
+    const { countNotebook } = await import("@/lib/server/notebook/purge")
+    expect((await countNotebook({ match: (t) => t.includes(IP), replace: (t) => t.replaceAll(IP, "x") })).investigations).toMatchObject([{ items: 1 }])
+    expect((await own.post("/api/notebook", { op: "addItem", investigation: id, item: old })).status).toBe(400)
+    expect((await own.post("/api/notebook", { op: "addItem", investigation: id, item: { type: "ip", value: SHARED } })).status).toBe(200)
+    expect(own.read("ir-notebook.json")).toContain(SHARED)
+    expect((await own.post(`/api/notebook/investigations/${id}/ask`, { question: `Who is ${oldName}?`, items: [saved.items[0].key] })).status).toBe(400)
+    // Nor is one saved in the configuration.
+    const { StaleMask, unmaskText, unmaskYaml } = await import("@/lib/server/mask")
+    expect(() => unmaskText(oldName)).toThrow(StaleMask)
+    expect(() => unmaskYaml(`user: ${oldName}\n`)).toThrow(StaleMask)
+    expect((await own.post("/api/config/masking", { ips: [], hostnames: [], usernames: [oldName] }, "PUT")).status).not.toBe(200)
+    expect(own.read("owner-identifiers.json")).toBe(lists)
+    own.sent.forEach(expectClean)
   })
 })
 

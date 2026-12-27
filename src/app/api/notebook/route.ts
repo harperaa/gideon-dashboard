@@ -1,3 +1,4 @@
+import { hasRef } from "@/lib/mask-ref"
 import { MAX_REQUEST_BYTES } from "@/lib/notebook/types"
 import { normalizeQuery } from "@/lib/search"
 import { queryOf, resolveTree } from "@/lib/server/always-mask"
@@ -36,7 +37,10 @@ export async function POST(req: Request) {
   try {
     const text = await readBounded(req.body, MAX_REQUEST_BYTES)
     if (text === null) throw new NotebookError("too_large")
-    return NextResponse.json(await changeWith(resolveTree(parseObject(text))), { headers: NO_STORE })
+    const op = resolveTree(parseObject(text))
+    // A mask from before the key changed: nobody could ever tell what it stood for.
+    if (hasRef(JSON.stringify(op))) throw new NotebookError("invalid")
+    return NextResponse.json(await changeWith(op), { headers: NO_STORE })
   } catch (e) {
     return notebookFailure(e)
   }

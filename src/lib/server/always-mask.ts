@@ -13,6 +13,7 @@ import net from "node:net"
 import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { aroundRefs, linkForm, mapStrings, replaceRefs, withRef } from "@/lib/mask-ref"
+import { isPageChoice } from "@/lib/page-choices"
 import { dataDir, normalizeIp, parseIdentifiers, PurgeFileError, validateIdentifiers } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
 import { gideonEnv } from "./paths"
@@ -320,7 +321,7 @@ function maskText(text: string, list: Compiled, words = true): string {
  * can be the same word, and must not change what the page is told. Only a single word is
  * one of those: gideon has fields by these names too, such as the URL in Artifact.Source.
  */
-const OWN_WORDS = new Set("source kind type state status severity op view stage protocol code level field groupby window confidence canarytype canaryaction driver reasons range sort dir lang".split(" "))
+const OWN_WORDS = new Set("source kind type state status severity op view stage protocol code level field groupby window confidence canarytype canaryaction driver reasons".split(" "))
 const isOwnWord = (field: string, v: string) => (OWN_WORDS.has(field.toLowerCase()) && /^[\w-]+$/.test(v)) || (field === "id" && isDriverId(v))
 const FIELD_NAME = /^[\w$]+$/
 
@@ -348,10 +349,13 @@ export function queryOf(req: Pick<Request, "url">): URLSearchParams {
   return new URLSearchParams([...new URL(req.url).searchParams].map(([k, v]) => [k, resolveText(v)]))
 }
 
-/** A query with references instead of the values on the list, or null when it has none of those. */
+/**
+ * The query of a page with references instead of the values on the list, or null when it has
+ * none of those. What the page itself offers to choose from stays as it is.
+ */
 export function safeQuery(sp: URLSearchParams): URLSearchParams | null {
   const before = [...sp]
-  const after = before.map(([k, v]) => [k, linkForm(maskOut({ [k]: v })[k] ?? v)])
+  const after = before.map(([k, v]) => [k, isPageChoice(k, v) ? v : linkForm(maskOut(v))])
   return after.some(([, v], i) => v !== before[i][1]) ? new URLSearchParams(after) : null
 }
 
