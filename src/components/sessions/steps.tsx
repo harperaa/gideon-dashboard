@@ -6,6 +6,7 @@ import { ArrowRightIcon, ArrowUpRightIcon } from "lucide-react"
 import { RiskBadge } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { AttackChips } from "@/components/attack"
+import { DriverBadge } from "@/components/automation-report"
 import { useDrill } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
@@ -189,6 +190,7 @@ export function LoginLinks({ ip, links, more }: { ip: string; links: LoginLink[]
             {open(t("登录"), "credentials", link.login, link)}
             <ArrowRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
             {open("shell", "execute", link.shell, link)}
+            {link.shell.driver && <DriverBadge driver={link.shell.driver} />}
             <ServiceName service={link.service} />
             {link.user && <span className="font-mono break-all"><Printable text={link.user} /></span>}
           </li>

@@ -5,6 +5,7 @@ import Link from "next/link"
 import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
+import { DriverBadge, ESTIMATE, SkillBadge } from "@/components/automation-report"
 import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
@@ -91,6 +92,11 @@ export function SessionPanel({ id }: { id: string }) {
           <p className="text-xs break-all text-muted-foreground">
             {data.sessionId ? <>{t("会话 ID")}: <span className="font-mono"><Printable text={data.sessionId} /></span></> : t("按时间推断：日志中没有会话 ID")}
           </p>
+        )}
+        {data.driver && data.sophistication && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {t("操作者")} <DriverBadge driver={data.driver} /> <SkillBadge skill={data.sophistication} named /> ({t(ESTIMATE)})
+          </div>
         )}
         <GeoLine geo={data.geo} />
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

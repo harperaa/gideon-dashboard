@@ -1,5 +1,6 @@
-// What gideon says about who drove a session: `Automation` and `Timing` of a session analysis.
-// A heuristic too, and gideon marks it as one. Older versions send neither.
+// What gideon says about who drove a session and how skilled they were: `Automation`, `Timing`
+// and `Sophistication` of a session analysis. Heuristics too, and gideon marks them as such.
+// Older versions send none of them.
 //
 // Unchecked JSON, partly from a model that read attacker input: clipped, bounded, text only.
 
@@ -16,6 +17,7 @@ export interface Timing {
   spread: { kind: SpreadKind; ms: number } | null
   /** From gideon, not from the times in the log. The rest only then, and only what it sent. */
   reported: boolean
+  commands?: number
   p90Ms?: number
   minMs?: number
   maxMs?: number
@@ -34,7 +36,7 @@ export interface Report {
 }
 
 // Texts are Chinese i18n keys. Show a code with ReasonLabel (components/automation-report).
-export const DRIVERS: Record<string, string> = { human: "人工操作", script: "固定脚本", llm_agent: "语言模型（AI 代理）", unknown: "无法判断" }
+export const DRIVERS: Record<string, string> = { human: "人工", script: "自动化", llm_agent: "AI 代理", unknown: "未知" }
 export const REASONS: Record<string, { label: string; about: string }> = {
   regular_timing: { label: "停顿很规律", about: "命令之间的时间几乎相同。" },
   rapid_input: { label: "输入速度很快", about: "命令来得比人打字更快。" },
@@ -49,6 +51,22 @@ export const REASONS: Record<string, { label: string; about: string }> = {
   scripted_sequence: { label: "固定的命令序列", about: "命令像是预先写好的，不受输出影响。" },
   model_judgement: { label: "gideon 的模型的判断", about: "gideon 自己的语言模型读过会话后这样认为。" },
 }
+/** Codes of `Sophistication`. */
+export const SKILL_REASONS: Record<string, { label: string; about: string }> = {
+  evasion: { label: "掩盖行踪", about: "删除了日志或历史记录，或关闭了防护。" },
+  persistence: { label: "设法保留访问权限", about: "留下了以后还能进入的途径，例如计划任务或密钥。" },
+  multi_stage_chain: { label: "多个阶段相连", about: "各个步骤前后衔接，后一步利用前一步的结果。" },
+  custom_payload: { label: "自制载荷", about: "载荷不像常见的现成工具。" },
+  obfuscation: { label: "混淆内容", about: "命令或载荷经过编码或伪装。" },
+  error_recovery: { label: "出错后换了办法", about: "命令失败后尝试了别的做法。" },
+  many_tactics: { label: "战术多样", about: "分析中有许多不同的 ATT&CK 战术。" },
+  many_techniques: { label: "技术多样", about: "分析中有许多不同的 ATT&CK 技术。" },
+  adaptive_commands: REASONS.adaptive_commands,
+  commodity_payload: { label: "现成载荷", about: "载荷是广泛流传的常见工具，说明技巧不高。" },
+  single_command: { label: "只有一条命令", about: "会话太短，看不出多少技巧。" },
+  commodity_sequence: { label: "常见的命令组合", about: "许多机器人都会按这个顺序运行这些命令。" },
+  model_judgement: REASONS.model_judgement,
+}
 
 export const DRIVER_IDS = ["llm_agent", "human", "script", "unknown"] as const
 export type DriverId = (typeof DRIVER_IDS)[number]
@@ -60,25 +78,40 @@ export interface SessionDriver {
   /** What gideon called it, when that isn't one of DRIVERS. */
   name?: string
   confidence: Level | null
-  /** Only gideon gives one. */
+  /** 0 to 100; null when gideon gave only a level, or nobody has a view. */
   percent: number | null
-  source: "gideon" | "dashboard"
+  source: Source
+  /** gideon's codes, or the dashboard's own signs (SignalId in ./automation). */
+  reasons: string[]
+  timing: Timing | null
 }
-export const driverOfReport = (r: Report): SessionDriver => ({
+export type Source = "gideon" | "dashboard"
+export const driverOfReport = (r: Report, timing: Timing | null = null): SessionDriver => ({
   id: r.llm ? "llm_agent" : isDriverId(r.driver) ? r.driver : "unknown",
   ...(!isDriverId(r.driver) && { name: r.driver }),
-  confidence: r.confidence, percent: r.percent, source: "gideon",
+  confidence: r.confidence, percent: r.percent, source: "gideon", reasons: r.reasons, timing,
 })
 
-/** The confidence as a share, 0 to 1. The dashboard only has levels: each counts as its lowest value. */
+/** The confidence as a share, 0 to 1. A level without a number counts as its lowest value. */
 export const driverWeight = (d: Pick<SessionDriver, "confidence" | "percent">): number =>
   d.percent !== null ? d.percent / 100 : d.confidence === "high" ? REPORT_LEVELS.high : d.confidence === "medium" ? REPORT_LEVELS.medium : d.confidence === "low" ? 0.25 : 0
 /** For sorting: language models first, then people, scripts and unknown, each by confidence. */
 export const driverRank = (d: SessionDriver): number => (DRIVER_IDS.length - DRIVER_IDS.indexOf(d.id)) * 10 + driverWeight(d)
 
-const RANK: Record<Level, number> = { low: 0, medium: 1, high: 2 }
-export const atLeast = (c: Level | null, min: Level) => c !== null && RANK[c] >= RANK[min]
-export const isLevel = (v: unknown): v is Level => typeof v === "string" && Object.hasOwn(RANK, v)
+const isLevel = (v: unknown): v is Level => v === "low" || v === "medium" || v === "high"
+
+/** How skilled a session looks: gideon's view, or else the dashboard's own (see ./sophistication). */
+export interface SessionSkill {
+  level: Level
+  /** 0 to 100, whole. */
+  score: number
+  source: Source
+  /** gideon's codes, see SKILL_REASONS. */
+  reasons: string[]
+}
+/** Lowest score of each level. */
+export const SKILL_LEVELS = { medium: 34, high: 67 } as const
+export const skillLevel = (score: number): Level => (score >= SKILL_LEVELS.high ? "high" : score >= SKILL_LEVELS.medium ? "medium" : "low")
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -86,6 +119,21 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const field = (o: Obj, name: string) => o[name[0].toUpperCase() + name.slice(1)] ?? o[name]
 
 const MAX_REASONS = 20
+const readReasons = (v: unknown) =>
+  (Array.isArray(v) ? v : []).filter((r): r is string => typeof r === "string" && r !== "").slice(0, MAX_REASONS).map((r) => r.slice(0, 300))
+const readShare = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 1 ? v : null)
+
+/** `Sophistication: {Level, Score, Reasons?, Heuristic}` of an analysis. Null without a score from 0 to 1. */
+export function readSophistication(analysis: unknown): SessionSkill | null {
+  const s = isObj(analysis) ? field(analysis, "sophistication") : null
+  if (!isObj(s)) return null
+  const share = readShare(field(s, "score"))
+  if (share === null) return null
+  const score = Math.round(share * 100)
+  const level = field(s, "level")
+  return { level: isLevel(level) ? level : skillLevel(score), score, source: "gideon", reasons: readReasons(field(s, "reasons")) }
+}
+
 /** `Automation: {Driver, Confidence, Reasons?, Heuristic}` of an analysis. The confidence is a number from 0 to 1, or a level. */
 export function readReport(analysis: unknown): Report | null {
   const a = isObj(analysis) ? field(analysis, "automation") : null
@@ -93,15 +141,14 @@ export function readReport(analysis: unknown): Report | null {
   const driver = field(a, "driver")
   if (typeof driver !== "string" || !driver.trim()) return null
   const c = field(a, "confidence")
-  const share = typeof c === "number" && c >= 0 && c <= 1 ? c : null
+  const share = readShare(c)
   const level = typeof c === "string" ? c.toLowerCase() : share === null ? "" : share >= REPORT_LEVELS.high ? "high" : share >= REPORT_LEVELS.medium ? "medium" : "low"
-  const reasons = field(a, "reasons")
   return {
     driver: driver.trim().slice(0, 60),
     llm: /(?:^|[^a-z])(?:llm|ai|agent|agentic)(?:[^a-z]|$)/i.test(driver),
     confidence: isLevel(level) ? level : null,
     percent: share === null ? null : Math.round(share * 100),
-    reasons: (Array.isArray(reasons) ? reasons : []).filter((r): r is string => typeof r === "string" && r !== "").slice(0, MAX_REASONS).map((r) => r.slice(0, 300)),
+    reasons: readReasons(field(a, "reasons")),
   }
 }
 
@@ -125,6 +172,7 @@ export function readTiming(analysis: unknown): Timing | null {
     medianMs,
     spread: stdDev !== undefined ? { kind: "stdDev", ms: stdDev } : p90Ms !== undefined ? { kind: "p90", ms: Math.max(0, p90Ms - medianMs) } : null,
     reported: true,
+    commands,
     ...(p90Ms !== undefined && { p90Ms }),
     ...(minMs !== undefined && { minMs }),
     ...(maxMs !== undefined && { maxMs }),

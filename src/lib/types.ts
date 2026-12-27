@@ -1,5 +1,6 @@
 // Types mirror gideon's internal/parser/configurations_parser.go and
 // internal/tracer/tracer.go so the YAML we write is read back unchanged.
+import type { Estimates } from "@/lib/threads/types"
 
 export const PROTOCOLS = ["http", "ssh", "tcp", "mcp", "telnet", "ftp"] as const
 export type Protocol = (typeof PROTOCOLS)[number]
@@ -262,7 +263,8 @@ export interface StatsExtra {
   serviceActivity: { key: string; kind: string; count: number; ips: number; lastSeen: string; spark: number[] }[]
 }
 
-export interface IpSession {
+/** `driver` and `sophistication`: absent with Loki. */
+export interface IpSession extends Partial<Estimates> {
   id: string
   protocol: string
   service: string
@@ -299,7 +301,7 @@ export interface IpProfile {
   artifacts?: GideonEvent[]
 }
 
-export interface SessionDetail {
+export interface SessionDetail extends Partial<Estimates> {
   id: string
   ip: string
   geo: GeoInfo | null

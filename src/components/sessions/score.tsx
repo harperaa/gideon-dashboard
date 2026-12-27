@@ -1,10 +1,12 @@
 "use client"
 
 import { HelpCircleIcon } from "lucide-react"
+import { NOT_EVIDENCE } from "@/components/automation-report"
 import { useLocale, useT } from "@/components/i18n"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { partPoints, SCORE_PARTS, type ScorePart, type Totals } from "@/lib/threads/score"
+import { SKILL_LEVELS } from "@/lib/threads/automation-report"
 import { SKILL_PARTS } from "@/lib/threads/sophistication"
 import { StageRules } from "./stages"
 
@@ -58,10 +60,10 @@ export function SophisticationHelp() {
       </PopoverTrigger>
       <PopoverContent align="start" className="max-h-[70dvh] w-96 space-y-3 overflow-y-auto">
         <PopoverTitle>{t("熟练程度")}</PopoverTitle>
-        <PopoverDescription>{t("0 到 100 分，为下列各项之和，表示会话显示出多少技巧或投入。攻击者取其会话中的最高分。")}</PopoverDescription>
+        <PopoverDescription>{t("0 到 100 分，表示会话显示出多少技巧或投入：{medium} 分起为中，{high} 分起为高。gideon 给出估计时采用它的级别、分数和理由，否则为下列各项之和（仪表盘估计）。攻击者取其会话中的最高分。", SKILL_LEVELS)}</PopoverDescription>
         <PartsTable parts={SKILL_PARTS} />
         <p className="text-xs text-muted-foreground">{t("「随机应变」按操作者判断的置信度计分：100% 得满分。脚本和无法判断的操作者为 0。技术来自分析员，没有分析的会话该项为 0。")}</p>
-        <p className="border-t pt-2 text-xs font-medium">{t("操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。")}</p>
+        <p className="border-t pt-2 text-xs font-medium">{t(NOT_EVIDENCE)}</p>
       </PopoverContent>
     </Popover>
   )

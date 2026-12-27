@@ -3,12 +3,14 @@
 import { Suspense, useMemo } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { ArrowLeftIcon, FileUpIcon, KeyRoundIcon, XIcon } from "lucide-react"
+import { NOT_EVIDENCE } from "@/components/automation-report"
 import { DrillProvider } from "@/components/drill/drill"
 import { useLocale, useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
 import { RangeTabs } from "@/components/range-tabs"
 import { useSearchQuery } from "@/components/search"
 import { AttackFilter } from "@/components/sessions/attack-filter"
+import { DriverFilter } from "@/components/sessions/driver-filter"
 import { LokiOff } from "@/components/sessions/loki-off"
 import { RankedTable } from "@/components/sessions/ranked"
 import { ScoreHelp, SophisticationHelp } from "@/components/sessions/score"
@@ -18,7 +20,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useApi } from "@/lib/fetcher"
 import { BASE_PROTOCOLS, PROTOCOL_KINDS, serviceKind } from "@/lib/protocols"
-import { DRIVER_IDS, DRIVERS } from "@/lib/threads/automation-report"
 import { ATTACK_STAGES, STAGE_LABELS } from "@/lib/threads/stages"
 import { parseThreadFilter, parseThreadSort, parseThreadView } from "@/lib/threads/types"
 import type { ServiceFile } from "@/lib/types"
@@ -33,11 +34,6 @@ const RANGES = [
 const VIEWS = [
   { value: "attackers", label: "攻击者" },
   { value: "sessions", label: "会话数" },
-]
-/** The percentages are REPORT_LEVELS, for sessions gideon has a view on. */
-const CONFIDENCES = [
-  { value: "medium", label: "至少中等置信度（50%）" },
-  { value: "high", label: "高置信度（75% 起）" },
 ]
 
 /**
@@ -82,7 +78,7 @@ function SessionsView() {
   const options = (all: string, values: string[], active?: string) =>
     [{ value: "", label: t(all) }, ...(active && !values.includes(active) ? [active, ...values] : values).map((v) => ({ value: v, label: v }))]
 
-  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.driver || filter.confidence || filter.tactics || filter.techniques)))
+  const filtered = !!(filter.protocol || filter.service || filter.stage || filter.upload || filter.canary || (!ip && (filter.from || filter.to || filter.drivers || filter.confidence || filter.tactics || filter.techniques)))
   const toggle = (key: "upload" | "canary", label: string, Icon: typeof XIcon) => (
     <Button size="sm" variant={filter[key] ? "secondary" : "outline"} aria-pressed={filter[key]} onClick={() => set({ [key]: filter[key] ? null : "1" })}>
       <Icon /> {t(label)}
@@ -111,8 +107,6 @@ function SessionsView() {
                 options={[{ value: "", label: t("任意阶段") }, ...ATTACK_STAGES.slice(1).map((s) => ({ value: s, label: t("至少：{stage}", { stage: t(STAGE_LABELS[s]) }) }))]}
                 className="w-48"
               />
-              <SimpleSelect value={filter.driver ?? ""} onChange={(v) => set({ driver: v })} options={[{ value: "", label: t("任意操作者") }, ...DRIVER_IDS.map((d) => ({ value: d, label: t(DRIVERS[d]) }))]} className="w-52" />
-              <SimpleSelect value={filter.confidence ?? ""} onChange={(v) => set({ confidence: v })} options={[{ value: "", label: t("任意置信度") }, ...CONFIDENCES.map(({ value, label }) => ({ value, label: t(label) }))]} className="w-52" />
               {toggle("upload", "有上传", FileUpIcon)}
               {toggle("canary", "用过诱饵令牌", KeyRoundIcon)}
             </>
@@ -123,11 +117,12 @@ function SessionsView() {
             </Button>
           )}
         </div>
+        {!ip && <DriverFilter filter={filter} view={view} onChange={set} />}
         {!ip && <AttackFilter filter={filter} view={view} onChange={set} />}
         {ip ? (
           <ThreadView
             key={ip}
-            filter={{ ...filter, ip, stage: undefined, driver: undefined, confidence: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
+            filter={{ ...filter, ip, stage: undefined, drivers: undefined, confidence: undefined, upload: false, canary: false, tactics: undefined, techniques: undefined }}
             onZoom={(z) => set({ from: z && String(z.from), to: z && String(z.to) })}
             off={<LokiOff />}
           />
@@ -145,7 +140,7 @@ function SessionsView() {
                   {page?.source === "demo" && <Badge variant="secondary">{t("演示数据")}</Badge>}
                   <ScoreHelp />
                   <SophisticationHelp />
-                  <span role="note" className="text-xs">{t("操作者和熟练程度是用于排序的启发式判断：不是证据，也不能用于封锁。")}</span>
+                  <span role="note" className="text-xs">{t(NOT_EVIDENCE)}</span>
                 </div>
               )
             }

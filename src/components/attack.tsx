@@ -1,11 +1,12 @@
 "use client"
 
-import { Fragment, useRef, useState, useSyncExternalStore } from "react"
+import { Fragment, useState, useSyncExternalStore } from "react"
 import { ExternalLinkIcon } from "lucide-react"
+import { HoverCard } from "@/components/hover-card"
 import { useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
-import { Popover, PopoverContent, PopoverDescription, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { PopoverDescription, PopoverTitle } from "@/components/ui/popover"
 import { splitTechniques } from "@/lib/attack/ids"
 import { valueItem } from "@/lib/notebook/items"
 import { cn } from "cn"
@@ -37,9 +38,6 @@ function subscribe(done: () => void) {
 /** The bundled ATT&CK and ATLAS data, or null until it is there. */
 export const useCatalogue = (): Catalogue | null => useSyncExternalStore(subscribe, () => catalogue, () => null)
 
-/** Events in the popup are React children of the label, which may be in a clickable row. */
-const stop = (e: React.SyntheticEvent) => e.stopPropagation()
-
 /**
  * AttackTerm with a "+" that puts the technique in an investigation: beside the ID, or for
  * one within a sentence in its popup.
@@ -63,10 +61,6 @@ export function AttackLabel(props: { id: string; inText?: boolean; className?: s
 function AttackTerm({ id, inText = false, className, extra }: { id: string; inText?: boolean; className?: string; extra?: React.ReactNode }) {
   const t = useT()
   const data = useCatalogue()
-  const [open, setOpen] = useState(false)
-  // Closing with the focus on the link gives it back to the label, which must not open it again.
-  const popup = useRef<HTMLDivElement>(null)
-  const returning = useRef(false)
   const technique = data?.findTechnique(id)
 
   if (!technique) {
@@ -82,33 +76,17 @@ function AttackTerm({ id, inText = false, className, extra }: { id: string; inTe
   }
   const info = data!.infoFor(id)
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        returning.current = !next && !!popup.current?.contains(document.activeElement)
-        setOpen(next)
-      }}
-    >
-      <PopoverTrigger
-        data-slot="attack-label"
-        openOnHover
-        delay={150}
-        closeDelay={150}
-        aria-label={`${technique.id} ${technique.fullName}`}
-        onClick={stop}
-        onFocus={(e) => {
-          if (!returning.current && e.currentTarget.matches(":focus-visible")) setOpen(true)
-          returning.current = false
-        }}
-        className={cn(
-          "cursor-help rounded font-mono text-xs underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 outline-none hover:text-chart-1 focus-visible:ring-2 focus-visible:ring-ring",
-          inText && "text-[length:inherit]",
-          className,
-        )}
-      >
-        {technique.id}
-      </PopoverTrigger>
-      <PopoverContent ref={popup} data-slot="attack-tooltip" side="top" initialFocus={false} onClick={stop} className="w-80 space-y-2 text-left font-sans whitespace-normal">
+    <HoverCard
+      slot="attack-label"
+      cardSlot="attack-tooltip"
+      name={`${technique.id} ${technique.fullName}`}
+      className={cn(
+        "cursor-help rounded font-mono text-xs underline decoration-dotted decoration-muted-foreground/60 underline-offset-2 outline-none hover:text-chart-1 focus-visible:ring-2 focus-visible:ring-ring",
+        inText && "text-[length:inherit]",
+        className,
+      )}
+      cardClassName="w-80 space-y-2 text-left font-sans whitespace-normal"
+      card={<>
         <PopoverTitle className="text-sm">
           <span className="font-mono text-xs text-muted-foreground">{technique.id}</span> <span lang="en">{technique.fullName}</span> {extra}
         </PopoverTitle>
@@ -123,8 +101,10 @@ function AttackTerm({ id, inText = false, className, extra }: { id: string; inTe
         <p lang="en" className="border-t pt-2 text-[10px] leading-snug text-muted-foreground">
           {info.name} v{info.version}. {info.notice}
         </p>
-      </PopoverContent>
-    </Popover>
+      </>}
+    >
+      {technique.id}
+    </HoverCard>
   )
 }
 

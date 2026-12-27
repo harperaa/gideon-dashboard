@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { parseThreadFilter, threadParams, type AttackerRow, type DriverCounts, type SessionRow } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { ATTR_BREAK, BINARY, BINARY_SHOWN, CSV_FORMULA, JS_URL, SCRIPT, assertNoLiveMarkup } from "./payloads"
 import { A, analysis, B, canary, ev, http, iso, MIN, newestFirst, SHA } from "./thread-events"
@@ -30,6 +31,7 @@ vi.mock("next/navigation", () => ({
 
 import { GET as attackers } from "@/app/api/threads/route"
 import { GET as attacker } from "@/app/api/threads/attacker/route"
+import { GET as drivers } from "@/app/api/threads/drivers/route"
 import { GET as events } from "@/app/api/threads/events/route"
 import { GET as related } from "@/app/api/threads/related/route"
 import { GET as session } from "@/app/api/insights/session/route"
@@ -37,6 +39,7 @@ import { GET as session } from "@/app/api/insights/session/route"
 const ROUTES: Record<string, (req: NextRequest) => Response | Promise<Response>> = {
   "/api/threads": attackers,
   "/api/threads/attacker": attacker,
+  "/api/threads/drivers": drivers,
   "/api/threads/events": events,
   "/api/threads/related": related,
   "/api/insights/session": session,
@@ -114,10 +117,12 @@ describe("the list", () => {
   })
 
   describe("by driver", () => {
-    const judged = (ID: string, m: number, Automation?: object, SourceIp = A) => [
+    const judged = (ID: string, m: number, Automation?: object, SourceIp = A, more: object = {}) => [
       ev({ ID, SourceIp, DateTime: at(m), Command: "id" }),
-      analysis({ ID, SourceIp, DateTime: at(m - 1), Analysis: { Status: "ok", Provider: "none", ...(Automation && { Automation }) } }),
+      analysis({ ID, SourceIp, DateTime: at(m - 1), Analysis: { Status: "ok", Provider: "none", ...(Automation && { Automation }), ...more } }),
     ]
+    const counts = async (q: string) => ((await (await get(`/api/threads/drivers?range=all&view=sessions&${q}`)).json()) as DriverCounts).counts
+    const badge = (id: string) => document.querySelector<HTMLElement>(`[data-slot=driver-badge][data-driver=${id}]`)!
     const ids = async (q: string) => ((await (await get(`/api/threads?range=all&view=sessions&${q}`)).json()) as { items: { id: string }[] }).items.map((i) => i.id)
     beforeEach(() => set(
       ...judged("bot", 50, { Driver: "script", Confidence: 0.9 }),
@@ -129,34 +134,121 @@ describe("the list", () => {
 
     it("filters, also by least confidence, and sorts", async () => {
       expect(await ids("driver=llm_agent")).toEqual(["agent"])
-      expect(await ids("driver=unknown")).toEqual(["other"])
-      expect((await ids("confidence=medium")).sort()).toEqual(["agent", "bot", "other"])
-      expect(await ids("driver=script&confidence=high")).toEqual(["bot"])
-      expect(await ids("driver=human&confidence=high")).toEqual([])
-      expect(await ids("driver=nobody&confidence=9")).toHaveLength(5) // not a value: no filter
+      expect((await ids("driver=unknown")).sort()).toEqual(["old", "other"])
+      expect((await ids("driver=script,human")).sort()).toEqual(["bot", "person"])
+      expect((await ids("confidence=60")).sort()).toEqual(["agent", "bot", "other"])
+      expect((await ids("confidence=61")).sort()).toEqual(["bot", "other"])
+      expect(await ids("driver=script&confidence=75")).toEqual(["bot"])
+      expect(await ids("driver=human&confidence=75")).toEqual([])
+      expect(await ids("driver=nobody&confidence=high")).toHaveLength(5) // not a value: no filter
+      expect(await ids("confidence=101")).toHaveLength(5)
       expect(await ids("sort=driver&dir=desc")).toEqual(["agent", "person", "bot", "other", "old"])
-      expect(await ids("sort=driver&dir=asc")).toEqual(["other", "bot", "person", "agent", "old"])
+      expect(await ids("sort=driver&dir=asc")).toEqual(["old", "other", "bot", "person", "agent"])
+      // Without a confidence: last in both directions.
+      expect(await ids("sort=confidence&dir=desc")).toEqual(["bot", "other", "agent", "person", "old"])
+      expect(await ids("sort=confidence&dir=asc")).toEqual(["person", "agent", "other", "bot", "old"])
       expect((await ids("sort=sophistication&dir=desc")).slice(0, 2)).toEqual(["agent", "person"])
+    })
+
+    it("counts what each choice would leave, whichever driver is chosen", async () => {
+      const all = { llm_agent: 1, human: 1, script: 1, unknown: 2 }
+      expect(await counts("")).toEqual(all)
+      expect(await counts("driver=script")).toEqual(all)
+      expect(await counts("confidence=60")).toEqual({ llm_agent: 1, human: 0, script: 1, unknown: 1 })
+      expect(await counts(`ip=${B}`)).toEqual({ llm_agent: 0, human: 1, script: 0, unknown: 2 })
+      for (const d of ["llm_agent", "human", "script", "unknown"] as const) expect(await ids(`driver=${d}`)).toHaveLength(all[d])
+      log.loki = "http://127.0.0.1:1"
+      expect(await (await get("/api/threads/drivers?range=all")).json()).toEqual({ unavailable: "loki" })
+    })
+
+    it("reads its filters back from the URL it writes", () => {
+      const f = parseThreadFilter(new URLSearchParams("range=all&driver=unknown,llm_agent,llm_agent,nobody&confidence=55&tactic=TA0002"))
+      expect([f.drivers, f.confidence]).toEqual([["llm_agent", "unknown"], 55])
+      expect(parseThreadFilter(threadParams(f))).toEqual(f)
+      for (const q of ["driver=&confidence=", "driver=nobody&confidence=0", "confidence=-5", "confidence=1e9"]) expect(parseThreadFilter(new URLSearchParams(q))).toMatchObject({ drivers: undefined, confidence: undefined })
+    })
+
+    it("prefers gideon's sophistication to the dashboard's own, for sorting and the attacker's highest too", async () => {
+      set(
+        ...judged("said", 50, undefined, A, { Sophistication: { Level: "high", Score: 0.804, Reasons: ["evasion", SCRIPT], Heuristic: true } }),
+        ...judged("own", 40, { Driver: "human", Confidence: 0.9 }),
+        ...judged("odd", 30, undefined, B, { Sophistication: { Level: "high", Score: 80, Reasons: ["evasion"] } }),
+      )
+      const rows = async (q: string) => ((await (await get(`/api/threads?range=all&${q}`)).json()) as { items: (SessionRow & AttackerRow)[] }).items
+      const sessions = await rows("view=sessions&sort=sophistication&dir=desc")
+      expect(sessions.map((r) => r.id)).toEqual(["said", "own", "odd"])
+      expect(sessions[0].sophistication).toEqual({ level: "high", score: 80, source: "gideon", reasons: ["evasion", SCRIPT] })
+      for (const r of sessions.slice(1)) {
+        expect(r.sophistication).toMatchObject({ source: "dashboard", reasons: [] })
+        expect(r.sophistication.score).toBeLessThan(80)
+      }
+      const attackers = await rows("sort=sophistication&dir=desc")
+      expect(attackers.map((r) => [r.ip, r.sophistication.source])).toEqual([[A, "gideon"], [B, "dashboard"]])
+
+      await open("range=all&view=sessions&sort=sophistication&dir=desc")
+      const trigger = await screen.findByRole("button", { name: "Sophistication: High 80 / 100 (heuristic estimate)" })
+      await act(async () => void fireEvent.click(trigger))
+      const card = await waitFor(() => document.querySelector<HTMLElement>("[data-slot=skill-card]")!)
+      for (const x of ["Sophistication: High 80 / 100", "from gideon", "Covered their tracks: ", SCRIPT, "not evidence, and not for blocking"]) expect(card.textContent).toContain(x)
+      expect(nav.went).toEqual([]) // the row wasn't clicked
+      expect(document.querySelectorAll("[data-slot=skill-badge][data-source=dashboard]")).toHaveLength(2)
+      assertNoLiveMarkup(document.body)
+    })
+
+    it("filters with chips and a slider that waits until it is let go", async () => {
+      await open("range=all&view=sessions&driver=human&confidence=20&tactic=TA0002")
+      const bar = within(await screen.findByRole("region", { name: "Driver filter" }))
+      await waitFor(() => expect(bar.getAllByRole("button").map((b) => b.textContent!.replace(/\s+/g, " ").trim())).toEqual(["Human 0", "Automated 0", "AI agent 0", "Unknown 0"]))
+      expect(bar.getByRole("button", { name: /^Human/ }).getAttribute("aria-pressed")).toBe("true")
+      fireEvent.click(bar.getByRole("button", { name: /^AI agent/ }))
+      fireEvent.click(bar.getByRole("button", { name: /^Human/ }))
+      const last = (i: number) => new URL(nav.went.at(i)!, "http://localhost").searchParams
+      expect([last(-2).get("driver"), last(-1).get("driver"), last(-1).get("tactic"), last(-1).get("confidence")]).toEqual(["human,llm_agent", null, "TA0002", "20"])
+      const slider = bar.getByRole<HTMLInputElement>("slider", { name: /^Minimum confidence/ })
+      expect(slider.value).toBe("20")
+      const before = nav.went.length
+      fireEvent.change(slider, { target: { value: "60" } })
+      expect(slider.getAttribute("aria-valuetext")).toBe("at least 60%")
+      expect(nav.went).toHaveLength(before)
+      fireEvent.pointerUp(slider)
+      expect(last(-1).get("confidence")).toBe("60")
+      fireEvent.change(slider, { target: { value: "0" } })
+      fireEvent.keyUp(slider)
+      expect(last(-1).get("confidence")).toBeNull()
     })
 
     it("shows the driver, the score and what they are not for", async () => {
       await open("range=all&view=sessions&sort=driver&dir=desc")
       const table = within(await screen.findByRole("table"))
-      await waitFor(() => expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(4))
+      await waitFor(() => expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(5))
       const rows = table.getAllByRole("row").slice(1)
-      expect(rows[0].textContent).toContain("Language model (AI agent)60%")
+      expect(rows[0].textContent).toContain("AI agent60%")
       expect(rows[3].textContent).toContain(`${SCRIPT}80%`)
-      expect(document.querySelector("[data-slot=driver-badge]")!.getAttribute("title")).toBe("Source: gideon (heuristic)")
+      expect(rows[4].textContent).toContain("Unknown")
+      expect(new Set([...document.querySelectorAll("[data-slot=driver-badge] svg")].map((s) => s.getAttribute("data-icon-for")))).toEqual(new Set(["llm_agent", "human", "script", "unknown"]))
+      const openCard = async (id: string) => {
+        await act(async () => void fireEvent.click(badge(id).closest("button")!))
+        return waitFor(() => document.querySelector<HTMLElement>("[data-slot=driver-card]")!)
+      }
+      const card = await openCard("llm_agent")
+      for (const x of ["AI agent 60%", "Heuristic estimate · from gideon", SCRIPT]) expect(card.textContent).toContain(x)
+      expect(badge("llm_agent").closest("button")!.getAttribute("aria-label")).toBe("AI agent 60% (heuristic estimate)")
+      assertNoLiveMarkup(document.body)
+      cleanup()
+      await open("range=all&view=sessions&driver=unknown&sort=driver&dir=asc")
+      await waitFor(() => expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(2))
+      const own = await openCard("unknown")
+      for (const x of ["dashboard estimate (gideon gave none)", "Not enough signs."]) expect(own.textContent).toContain(x)
       expect(screen.getByRole("note").textContent).toBe("Driver and sophistication are heuristics for sorting: not evidence, and not for blocking.")
       fireEvent.click(screen.getByRole("button", { name: "How is sophistication calculated?" }))
       expect((await screen.findByText("Different ATT&CK techniques")).closest("tr")!.textContent).toContain("25")
-      fireEvent.click(table.getByRole("button", { name: /^Sophistication/ }))
+      fireEvent.click(within(document.querySelector<HTMLElement>("thead")!).getByRole("button", { name: /^Sophistication/ }))
       expect(nav.went.at(-1)).toContain("sort=sophistication&dir=desc")
       assertNoLiveMarkup(document.body)
     })
 
     it("gives an attacker the most notable driver, and drops the filters in the thread", async () => {
-      await open("range=all&driver=llm_agent&confidence=medium")
+      await open("range=all&driver=llm_agent&confidence=50")
       await screen.findByText(A)
       expect(document.querySelectorAll("[data-slot=driver-badge]")).toHaveLength(1)
       const link = paths().find((u) => u.searchParams.get("ip") === A)!
@@ -167,7 +259,7 @@ describe("the list", () => {
 
     it("says that an analysis without a summary came from rules alone, and shows its timing", async () => {
       const RULES = "Analysed by rules only, without a language model"
-      const Analysis = { Status: "ok", Provider: "none", Automation: { Driver: "script", Confidence: 0.9, Reasons: ["rapid_input"] }, Timing: { Commands: 3, GapMedianMs: 1000, GapP90Ms: 1200, GapStdDevMs: 100, GapMinMs: 900, GapMaxMs: 1200 } }
+      const Analysis = { Status: "ok", Provider: "none", Automation: { Driver: "script", Confidence: 0.9, Reasons: ["rapid_input"] }, Sophistication: { Level: "low", Score: 0.12, Reasons: ["single_command"] }, Timing: { Commands: 3, GapMedianMs: 1000, GapP90Ms: 1200, GapStdDevMs: 100, GapMinMs: 900, GapMaxMs: 1200 } }
       set(ev({ ID: "bot", DateTime: at(9), Command: "id" }), analysis({ ID: "bot", DateTime: at(8), Analysis }))
       await open(`range=all&ip=${A}`)
       const verdict = await screen.findByText(RULES, {}, { timeout: 5000 })
@@ -175,8 +267,19 @@ describe("the list", () => {
       const dialog = await screen.findByRole("dialog")
       await waitFor(() => expect(dialog.querySelector("[data-slot=analysis]")).toBeTruthy(), { timeout: 5000 })
       const text = dialog.querySelector("[data-slot=analysis]")!.textContent!
-      for (const x of [RULES, "Script90%", "Source: gideon (heuristic)", "Very fast input: Commands arrive faster than a person types.", "shortest 0.9 s, longest 1.2 s"]) expect(text).toContain(x)
+      for (const x of [RULES, "Automated90%", "Heuristic estimate · from gideon", "SophisticationLow 12", "A single command: ", "Very fast input: Commands arrive faster than a person types.", "shortest 0.9 s, longest 1.2 s"]) expect(text).toContain(x)
       for (const x of ["Written by a language model", "unavailable", "GapMedianMs"]) expect(text).not.toContain(x)
+    })
+
+    it("has the badges in the session replay too", async () => {
+      await open("range=all&view=sessions&driver=human")
+      const replay = await screen.findByTitle("Session replay", {}, { timeout: 5000 })
+      await act(async () => void fireEvent.click(replay))
+      const dialog = await screen.findByRole("dialog")
+      await waitFor(() => expect(dialog.querySelector("[data-slot=driver-badge]")).toBeTruthy(), { timeout: 5000 })
+      expect(dialog.querySelector("[data-slot=driver-badge]")!.textContent).toBe("Human40%")
+      expect(dialog.querySelector("[data-slot=skill-badge]")!.getAttribute("data-source")).toBe("dashboard")
+      expect(dialog.textContent).toContain("(heuristic estimate)")
     })
   })
 

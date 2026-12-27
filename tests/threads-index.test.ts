@@ -178,7 +178,7 @@ describe("login → shell", () => {
   it.each(["SSH", "TELNET"])("links a %s login to the shell that follows, and keeps both sessions", async (Protocol) => {
     set(login("l1", 0, { Protocol }), ...shell("s1", 2, { Protocol }))
     const t = await attackerThread(forIp(A))
-    expect(t.links).toEqual([{ service: { name: "SSH decoy", kind: Protocol }, user: "root", login: { id: "l1", at: T }, shell: { id: "s1", at: T + 2 * SEC } }])
+    expect(t.links).toEqual([{ service: { name: "SSH decoy", kind: Protocol }, user: "root", login: { id: "l1", at: T }, shell: { id: "s1", at: T + 2 * SEC, driver: expect.objectContaining({ id: "unknown", source: "dashboard" }) } }])
     expect(t.totals?.sessions).toBe(2)
   })
 

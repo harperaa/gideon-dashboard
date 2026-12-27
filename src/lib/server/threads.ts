@@ -26,8 +26,8 @@ import { isCommand, isCredential } from "@/lib/event-facts"
 import { kindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
-import { automationOf, driverOf, LEVELS, tookPromptBait, type Automation } from "@/lib/threads/automation"
-import { atLeast, driverRank, type SessionDriver } from "@/lib/threads/automation-report"
+import { automationOf, driverOf, LEVELS, newestOf, tookPromptBait, type Automation } from "@/lib/threads/automation"
+import { DRIVER_IDS, driverRank, driverWeight, readSophistication, type DriverId, type SessionDriver, type SessionSkill } from "@/lib/threads/automation-report"
 import { interest, type Totals } from "@/lib/threads/score"
 import { commandFacts, skillFacts, sophistication } from "@/lib/threads/sophistication"
 import {
@@ -35,7 +35,7 @@ import {
   SWEEP_PATHS, SWEEP_WINDOW, type Rule, type SessionFacts, type Stage,
 } from "@/lib/threads/stages"
 import {
-  ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSession, type AutomatedSessions, type LaneItem, type LoginLink, type Mark,
+  ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSession, type AutomatedSessions, type DriverCounts, type Estimates, type LaneItem, type LoginLink, type Mark,
   type ServiceRef, type SessionRow, type SharedValue, type Step, type TechniqueFacets, type Thread, type ThreadFilter, type ThreadPage, type ThreadView,
 } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
@@ -147,8 +147,8 @@ interface Session extends Tally {
   /** Set when first asked for; null: no signs. */
   automation?: Automation | null
   /** Set when first asked for: one IP can have tens of thousands of sessions, and a list row reads them all. */
-  driver?: SessionDriver | null
-  skill?: number
+  driver?: SessionDriver
+  skill?: SessionSkill
   dead: boolean
 }
 interface Attacker {
@@ -571,7 +571,7 @@ const kindOfSession = (s: Session) => kindOf(s.log[0])
 const serviceRef = (s: Session): ServiceRef => ({ name: s.service, kind: kindOfSession(s) })
 
 /** `top`: set when first asked for, and kept as long as the list this is in. */
-type Match = { attacker: Attacker; sessions: Session[]; totals: Totals; top?: Pick<AttackerRow, "driver" | "sophistication"> }
+type Match = { attacker: Attacker; sessions: Session[]; totals: Totals; top?: Estimates }
 
 /** The tactics of a session's techniques. Each technique counts for all of its tactics: an analysis doesn't say which was meant. */
 const tacticsIn = (s: Session) => new Set((s.techniques ?? []).flatMap((id) => findTechnique(id)?.tactics.map((t) => t.id) ?? []))
@@ -592,9 +592,9 @@ function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | n
   if (tactics?.length) checks.push((s) => !!s.techniques && !tacticsIn(s).isDisjointFrom(new Set(tactics)))
   if (techniques?.length) checks.push((s) => !!s.techniques && !techniquesIn(s).isDisjointFrom(new Set(techniques)))
   // These read every command the first time, so they come after the cheap ones.
-  const { driver, confidence } = f
-  if (driver) checks.push((s) => driverIn(s)?.id === driver)
-  if (confidence) checks.push((s) => atLeast(driverIn(s)?.confidence ?? null, confidence))
+  const { drivers, confidence } = f
+  if (drivers?.length) checks.push((s) => drivers.includes(driverIn(s).id))
+  if (confidence) checks.push((s) => Math.round(driverWeight(driverIn(s)) * 100) >= confidence)
   if (search) checks.push((s) => s.log.some(search) || !!s.verdicts?.some(search))
   const one = f.ip ? idx.attackers.get(f.ip) : undefined
   const out: Match[] = []
@@ -622,6 +622,7 @@ function sortValue(key: string, t: Totals, extra: SortValue, ip: string, service
   switch (key) {
     case "score":
     case "driver":
+    case "confidence":
     case "sophistication":
       return extra
     case "stage":
@@ -642,11 +643,22 @@ function sortValue(key: string, t: Totals, extra: SortValue, ip: string, service
 }
 
 /** The value of a column that needs more than totals; null for the others. */
-function sortExtra(key: string, t: Totals, top: () => Pick<AttackerRow, "driver" | "sophistication">): SortValue {
-  if (key === "score") return interest(t)
-  if (key === "sophistication") return top().sophistication
-  const d = key === "driver" ? top().driver : null
-  return d && driverRank(d)
+function sortExtra(key: string, t: Totals, top: () => Estimates): SortValue {
+  switch (key) {
+    case "score":
+      return interest(t)
+    case "driver":
+      return driverRank(top().driver)
+    case "confidence": {
+      // Nobody named a driver: last in both directions.
+      const { driver } = top()
+      return driver.percent === null && driver.confidence === null ? null : driverWeight(driver)
+    }
+    case "sophistication":
+      return top().sophistication.score
+    default:
+      return null
+  }
 }
 
 function serviceList(sessions: readonly Session[], max: number): ServiceRef[] {
@@ -694,6 +706,24 @@ function tally(sessions: readonly Session[], keysOf: (s: Session) => Iterable<st
 /** Its keys, the most frequent first. */
 const ranked = (n: Map<string, number>) => [...n.keys()].sort((a, b) => n.get(b)! - n.get(a)! || (a < b ? -1 : 1))
 
+/** Finds the sessions in a list for `f` with some of its filters changed. */
+function picker(idx: ThreadIndex, f: ThreadFilter, of: ThreadView, qIps: ReadonlySet<string> | null) {
+  const ok = reached(f)
+  return (patch: Partial<ThreadFilter>): Session[] => {
+    const found = select(idx, { ...f, ...patch }, qIps)
+    return of === "sessions" ? found.flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s)) : found.filter((m) => ok(m.totals.mask, m.totals)).flatMap((m) => m.sessions)
+  }
+}
+
+/** Per driver, the sessions `f` selects when only that driver is chosen. */
+export async function driverCounts(f: ThreadFilter, of: ThreadView): Promise<DriverCounts> {
+  const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
+  return view(idx, `d\0${of}${JSON.stringify({ ...f, drivers: undefined })}`, () => {
+    const n = tally(picker(idx, f, of, qIps)({ drivers: undefined }), (s) => [driverIn(s).id])
+    return { source, counts: Object.fromEntries(DRIVER_IDS.map((d) => [d, n.get(d) ?? 0])) as Record<DriverId, number> }
+  })
+}
+
 /**
  * The tactics and techniques in the analyses of the sessions `f` selects, for the filter bar.
  * Each count is what choosing that item would leave, so the choice among the tactics doesn't
@@ -703,11 +733,7 @@ const ranked = (n: Map<string, number>) => [...n.keys()].sort((a, b) => n.get(b)
 export async function techniqueFacets(f: ThreadFilter, of: ThreadView): Promise<TechniqueFacets> {
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
   return view(idx, `f\0${of}${JSON.stringify(f)}`, () => {
-    const ok = reached(f)
-    const pick = (patch: Partial<ThreadFilter>): Session[] => {
-      const found = select(idx, { ...f, ...patch }, qIps)
-      return of === "sessions" ? found.flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s)) : found.filter((m) => ok(m.totals.mask, m.totals)).flatMap((m) => m.sessions)
-    }
+    const pick = picker(idx, f, of, qIps)
     const every = pick({ tactics: undefined, techniques: undefined })
     const forTactics = f.techniques?.length ? pick({ tactics: undefined }) : every
     const forTechniques = f.tactics?.length ? pick({ techniques: undefined }) : every
@@ -731,27 +757,27 @@ function automationIn(s: Session): Automation | null {
   return s.automation
 }
 
-function driverIn(s: Session): SessionDriver | null {
-  if (s.driver === undefined) s.driver = driverOf(automationIn(s))
-  return s.driver
-}
-const skillOf = (s: Session): number =>
-  (s.skill ??= sophistication(skillFacts(commandFacts(s.log), { techniques: s.techniques ?? [], mask: maskOf(s), driver: driverIn(s), canaries: s.canaries })))
+const driverIn = (s: Session): SessionDriver => (s.driver ??= driverOf(automationIn(s)))
+/** gideon's view, or else the dashboard's own. */
+const skillOf = (s: Session): SessionSkill =>
+  (s.skill ??=
+    newestOf(s.verdicts ?? [], readSophistication) ??
+    sophistication(skillFacts(commandFacts(s.log), { techniques: s.techniques ?? [], mask: maskOf(s), driver: driverIn(s), canaries: s.canaries })))
+const estimatesIn = (s: Session): Estimates => ({ driver: driverIn(s), sophistication: skillOf(s) })
 /** The most notable driver and the highest sophistication of a row's sessions. */
-function topOf(m: Match): NonNullable<Match["top"]> {
-  if (m.top) return m.top
-  let driver: SessionDriver | null = null
-  let rank = -1
-  let skill = 0
-  for (const s of m.sessions) {
-    skill = Math.max(skill, skillOf(s))
-    const d = driverIn(s)
-    if (d && driverRank(d) > rank) {
-      driver = d
-      rank = driverRank(d)
-    }
-  }
-  return (m.top = { driver, sophistication: skill })
+const topOf = (m: Match): Estimates =>
+  (m.top ??= m.sessions.map(estimatesIn).reduce((a, b) => ({
+    driver: driverRank(b.driver) > driverRank(a.driver) ? b.driver : a.driver,
+    sophistication: b.sophistication.score > a.sophistication.score ? b.sophistication : a.sophistication,
+  })))
+
+/** The estimates for sessions of one IP, by the IDs the log or a link gives them; those not in the log are left out. */
+export async function sessionEstimates(ip: string, ids: readonly string[]): Promise<Map<string, Estimates>> {
+  const { idx } = await loadThreads()
+  return new Map(ids.flatMap((id) => {
+    const s = sessionById(idx, ip, id)
+    return s ? [[id, estimatesIn(s)] as const] : []
+  }))
 }
 
 /** Within a level: gideon's percentage, or the dashboard's points. */
@@ -777,7 +803,7 @@ export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessi
     return {
       source, sessions: all.length, total: found.length, levels, reported,
       items: found.slice(0, MAX_AUTOMATED).map(({ s, automation }) => ({
-        id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), start: s.start, end: s.end, commands: s.commands, automation,
+        id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), start: s.start, end: s.end, commands: s.commands, automation, ...estimatesIn(s),
       })),
     }
   })
@@ -792,7 +818,7 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
     const { key, dir } = o.sort
     const value = (s: Session) => {
       const t = sessionTotals(s)
-      return sortValue(key, t, sortExtra(key, t, () => ({ driver: driverIn(s), sophistication: skillOf(s) })), s.attacker.ip, s.service)
+      return sortValue(key, t, sortExtra(key, t, () => estimatesIn(s)), s.attacker.ip, s.service)
     }
     return sortRows(all, value, SESSION_SORT_TYPES[key as keyof typeof SESSION_SORT_TYPES], dir)
   })
@@ -800,7 +826,7 @@ export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<Thr
     source, gapMinutes: GAP_MINUTES,
     ...pageOf(rows, o, (s): SessionRow => {
       const t = sessionTotals(s)
-      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t), driver: driverIn(s), sophistication: skillOf(s), techniques: (s.techniques ?? []).slice(0, MAX_ROW_TECHNIQUES) }
+      return { ...t, id: idOf(s), ip: s.attacker.ip, inferred: !s.id, service: serviceRef(s), user: s.log.find((e) => e.User)?.User ?? "", score: interest(t), ...estimatesIn(s), techniques: (s.techniques ?? []).slice(0, MAX_ROW_TECHNIQUES) }
     }),
   }
 }
@@ -991,7 +1017,7 @@ export async function attackerThread(f: ThreadFilter & { ip: string }): Promise<
     return {
       ...base, totals: m.totals, score: interest(m.totals), serviceList: serviceList(m.sessions, MAX_LANES), from, to, lanes,
       links: links.slice(0, MAX_LINKS).map(({ login, shell, user }): LoginLink => ({
-        service: serviceRef(shell), user, login: { id: idOf(login), at: login.end }, shell: { id: idOf(shell), at: shell.start },
+        service: serviceRef(shell), user, login: { id: idOf(login), at: login.end }, shell: { id: idOf(shell), at: shell.start, driver: driverIn(shell) },
       })),
       moreLinks: Math.max(0, links.length - MAX_LINKS),
       moreLanes: Math.max(0, byService.size - MAX_LANES), histogram: histogram(m.sessions, m.totals.start, m.totals.end),

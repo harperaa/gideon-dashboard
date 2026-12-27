@@ -966,6 +966,18 @@ function driverFrom(timing) {
   if (timing.GapStdDevMs > timing.GapMedianMs * 0.5) return say("human", 55, 90, ["human_variance", ...(timing.Backspaces ? ["backspaces", "corrections"] : [])])
   return say("script", 45, 70, ["regular_timing"])
 }
+// How skilled they look, for a mix of levels and reasons.
+function skillFrom(driver, timing) {
+  const say = (low, high, Reasons) => {
+    const Score = int(low, high) / 100
+    return { Level: Score < 0.34 ? "low" : Score < 0.67 ? "medium" : "high", Score, ...(Reasons.length ? { Reasons } : {}), Heuristic: true }
+  }
+  if (driver === "llm_agent") return say(60, 92, ["multi_stage_chain", "adaptive_commands", pick(["many_tactics", "many_techniques", "custom_payload"])])
+  if (!timing) return say(0, 15, [])
+  if (timing.Commands === 1) return say(5, 20, ["single_command"])
+  if (driver === "human") return say(35, 80, [pick(["error_recovery", "persistence", "evasion"]), pick(["many_techniques", "obfuscation", "model_judgement"])])
+  return say(10, 45, ["commodity_sequence", "commodity_payload"])
+}
 function annotate() {
   const commandTimes = new Map()
   for (const e of events) if (e.Command && (e.Protocol === "SSH" || e.Protocol === "TELNET")) commandTimes.set(e.ID, [...(commandTimes.get(e.ID) ?? []), Date.parse(e.DateTime)])
@@ -975,7 +987,9 @@ function annotate() {
     if (!e.SessionID) return {}
     const Timing = timingFrom(commandTimes.get(e.ID))
     if (Timing && Timing.GapStdDevMs > Timing.GapMedianMs * 0.5 && chance(0.5)) Object.assign(Timing, { Backspaces: int(1, 9), Corrections: int(1, 4), InputTraces: true })
-    return { Automation: driverFrom(Timing), ...(Timing ? { Timing } : {}) }
+    const Automation = driverFrom(Timing)
+    // The newest versions also say how skilled it looks.
+    return { Automation, ...(Timing ? { Timing } : {}), ...(chance(0.8) ? { Sophistication: skillFrom(Automation.Driver, Timing) } : {}) }
   }
   const versioned = (a) => (a.Techniques?.some((id) => id.startsWith("AML.")) ? { ...a, AtlasVersion: "2026.12" } : a)
   const analysis = (risk, extra = {}) => versioned({
@@ -1065,7 +1079,8 @@ function annotate() {
     if (agentAnalyses.has(e.ID) && (e.Status === "End" || (e.Protocol === "HTTP" && !e.Canary))) {
       const extra = agentAnalyses.get(e.ID)
       const { Timing } = measured(e)
-      base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis("high", { ...extra, ...(extra.Automation && Timing ? { Timing } : {}) }) })
+      const added = extra.Automation ? { ...(Timing ? { Timing } : {}), Sophistication: skillFrom("llm_agent", Timing) } : {}
+      base(t + 5000, { ...about, Msg: "Session analysis", Analysis: analysis("high", { ...extra, ...added }) })
     } else if (e.Status === "End" && (e.Protocol === "SSH" || e.Protocol === "TELNET")) {
       const added = measured(e)
       const Analysis =

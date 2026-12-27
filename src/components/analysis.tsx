@@ -2,7 +2,7 @@
 
 import { AlertTriangleIcon, InfoIcon, ShieldAlertIcon } from "lucide-react"
 import { AttackChips, AttackText } from "@/components/attack"
-import { ReportView, TimingLine } from "@/components/automation-report"
+import { ReportView, SkillView, TimingLine } from "@/components/automation-report"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
@@ -139,7 +139,12 @@ export function AnalysisView({ analysis: a, className }: { analysis: Analysis; c
         )}
         {a.automation && (
           <Field name={t("操作者")}>
-            <ReportView report={a.automation} />
+            <ReportView report={a.automation} timing={a.timing} />
+          </Field>
+        )}
+        {a.sophistication && (
+          <Field name={t("熟练程度")}>
+            <SkillView skill={a.sophistication} />
           </Field>
         )}
         {a.timing && (

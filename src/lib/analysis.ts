@@ -7,7 +7,7 @@
 import { isTechniqueId } from "@/lib/attack/ids"
 import { CANARY_MSG } from "@/lib/canary"
 import { staticText } from "@/lib/static-analysis"
-import { readReport, readTiming, type Report, type Timing } from "@/lib/threads/automation-report"
+import { readReport, readSophistication, readTiming, type Report, type SessionSkill, type Timing } from "@/lib/threads/automation-report"
 import type { GideonEvent } from "@/lib/types"
 
 export const SESSION_ANALYSIS_MSG = "Session analysis"
@@ -50,6 +50,8 @@ export interface Analysis {
   /** Who gideon thinks drove the session, and how fast the input came. Not in older versions. */
   automation: Report | null
   timing: Timing | null
+  /** How skilled gideon thinks they were. Not in older versions. */
+  sophistication: SessionSkill | null
   /** Made by gideon's rules alone, without a language model: there is no summary, intent or risk. */
   rulesOnly: boolean
   /** Any other fields (how the analysis was triggered, newer ones), as text. */
@@ -95,9 +97,10 @@ export function analysisOf(e: Pick<GideonEvent, "Analysis">): Analysis | null {
   if (!isObject(a)) return null
   const automation = readReport(a)
   const timing = readTiming(a)
+  const sophistication = readSophistication(a)
   const provider = str(a.Provider)
   // What can't be read stays among the other fields.
-  const known = new Set([...ANALYSIS_KNOWN, ...(automation ? ["Automation"] : []), ...(timing ? ["Timing"] : [])])
+  const known = new Set([...ANALYSIS_KNOWN, ...(automation ? ["Automation"] : []), ...(timing ? ["Timing"] : []), ...(sophistication ? ["Sophistication"] : [])])
   return {
     ok: a.Status === "ok",
     summary: str(a.Summary),
@@ -112,7 +115,8 @@ export function analysisOf(e: Pick<GideonEvent, "Analysis">): Analysis | null {
     truncated: a.Truncated === true,
     automation,
     timing,
-    rulesOnly: !!(automation || timing) && (provider === "" || provider === "none") && !a.Summary && !a.Intent && !a.Risk,
+    sophistication,
+    rulesOnly: !!(automation || timing || sophistication) && (provider === "" || provider === "none") && !a.Summary && !a.Intent && !a.Risk,
     other: otherFields(a, known),
   }
 }
@@ -196,7 +200,7 @@ export const enrichmentSummary = (e: Enrichment) =>
 export function annotationText(e: GideonEvent): string[] {
   const out: string[] = []
   const a = analysisOf(e)
-  if (a) out.push(a.summary, a.intent, a.risk, ...a.techniques, ...a.iocs, ...a.payloads.flatMap((p) => [p.excerpt, p.explanation]), ...(a.automation ? [a.automation.driver, ...a.automation.reasons] : []), ...a.other.map(([, v]) => v))
+  if (a) out.push(a.summary, a.intent, a.risk, ...a.techniques, ...a.iocs, ...a.payloads.flatMap((p) => [p.excerpt, p.explanation]), ...(a.automation ? [a.automation.driver, ...a.automation.reasons] : []), ...(a.sophistication?.reasons ?? []), ...a.other.map(([, v]) => v))
   out.push(...staticText(e))
   for (const x of alertsOf(e)?.alerts ?? []) out.push(x.rule, x.title)
   const n = enrichmentOf(e)

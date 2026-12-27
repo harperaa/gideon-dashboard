@@ -25,7 +25,7 @@
 // before all others.
 //
 // Everything here comes from attackers or a model that read them: clipped, bounded, text only.
-import { analysisOf, isAnnotation } from "@/lib/analysis"
+import { isAnnotation } from "@/lib/analysis"
 import { frameworkOf, isTechniqueId } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf, PROMPT_BAIT } from "@/lib/canary"
@@ -151,6 +151,18 @@ const clip = (v: unknown, max = MAX_TEXT) => (typeof v === "string" ? v.slice(0,
 /** Form and URL encoding of spaces. */
 const spaced = (s: string) => s.replace(/\+|%20/g, " ")
 
+/** What the newest analysis that has it says. */
+export function newestOf<T>(analyses: readonly GideonEvent[], read: (analysis: unknown) => T | null): T | null {
+  let found: T | null = null
+  let at = ""
+  for (const e of analyses) {
+    if (found && e.DateTime < at) continue
+    const v = read(e.Analysis)
+    if (v) [found, at] = [v, e.DateTime]
+  }
+  return found
+}
+
 /**
  * What a session shows. `log`: its events, oldest first, without analyses; `analyses`: those
  * about it; `techniques`: the valid IDs they name. Null when there is nothing to say.
@@ -167,17 +179,8 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     void signals.push({ id, points: POINTS[id], values, ...(example ? { example: example.slice(0, MAX_EXAMPLE) } : {}) })
 
   const inputs = log.filter((e) => !isAnnotation(e) && (e.Command || e.RequestURI)).slice(0, MAX_INPUTS)
-  // The newest analysis that says it counts.
-  const newest = [...analyses].filter((e) => analysisOf(e)).sort((a, b) => (a.DateTime < b.DateTime ? 1 : -1))
-  const first = <T>(read: (a: unknown) => T | null): T | null => {
-    for (const e of newest) {
-      const v = read(e.Analysis)
-      if (v) return v
-    }
-    return null
-  }
-  const report = first(readReport)
-  const timing = first(readTiming) ?? timingOf(inputs.map((e) => Date.parse(e.DateTime) || 0))
+  const report = newestOf(analyses, readReport)
+  const timing = newestOf(analyses, readTiming) ??timingOf(inputs.map((e) => Date.parse(e.DateTime) || 0))
 
   if (!report && timing && timing.gaps >= MIN_GAPS) {
     const { medianMs, spread } = timing
@@ -235,9 +238,14 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
 /** The strongest evidence there is: such a session comes before all others. */
 export const tookPromptBait = (a: Automation) => a.signals.some((s) => s.id === "promptBait")
 
-/** Who drove the session, or null when nobody has a view. Prompt bait outweighs another driver gideon names. */
-export function driverOf(a: Automation | null): SessionDriver | null {
-  if (!a) return null
-  if (a.report && (a.report.llm || !tookPromptBait(a))) return driverOfReport(a.report)
-  return a.confidence && { id: "llm_agent", confidence: a.confidence, percent: null, source: "dashboard" }
+/**
+ * Who drove the session. Prompt bait outweighs another driver gideon names. Without gideon's
+ * view this only recognises a language model, and everything else is unknown. The percentage
+ * is then the points, below those of "high" when there are too few different signs for that.
+ */
+export function driverOf(a: Automation | null): SessionDriver {
+  if (a?.report && (a.report.llm || !tookPromptBait(a))) return driverOfReport(a.report, a.timing)
+  const { confidence = null, timing = null } = a ?? {}
+  const own = { confidence, source: "dashboard" as const, timing, reasons: confidence ? a!.signals.map((s) => s.id) : [] }
+  return confidence ? { ...own, id: "llm_agent", percent: confidence === "high" ? a!.score : Math.min(a!.score, LEVELS.high - 1) } : { ...own, id: "unknown", percent: null }
 }

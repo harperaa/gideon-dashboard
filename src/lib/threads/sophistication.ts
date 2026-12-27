@@ -2,11 +2,12 @@
 // to sort by. It is not evidence, and nothing should be blocked because of it: a copied
 // one-liner can score, and a careful attacker who does little scores low.
 //
+// This is only for sessions without gideon's own `Sophistication`, which counts instead.
 // Unlike the interest score (./score), repeating the same thing gives nothing here.
 // The page shows this same table, so what it explains is what is computed.
 import { isAnnotation } from "@/lib/analysis"
 import type { GideonEvent } from "@/lib/types"
-import { driverWeight, type SessionDriver } from "./automation-report"
+import { driverWeight, skillLevel, type SessionDriver, type SessionSkill } from "./automation-report"
 import { points, type ScorePart } from "./score"
 import { stagesIn } from "./stages"
 
@@ -73,13 +74,16 @@ export function commandFacts(log: readonly GideonEvent[]): CommandFacts {
   return { programs: Math.min(MAX_PROGRAMS, programs.size), hiding: hiding.size }
 }
 
-export const skillFacts = (c: CommandFacts, s: { techniques: readonly string[]; mask: number; driver: SessionDriver | null; canaries: number }): SkillFacts => ({
+export const skillFacts = (c: CommandFacts, s: { techniques: readonly string[]; mask: number; driver: Pick<SessionDriver, "id" | "confidence" | "percent">; canaries: number }): SkillFacts => ({
   ...c,
   // The parent of T1059.004 is T1059, that of AML.T0051.000 is AML.T0051.
   techniques: new Set(s.techniques.map((id) => id.replace(/\.\d{3}$/, ""))).size,
   stages: stagesIn(s.mask).filter((x) => x !== "connect" && x !== "verdict").length,
-  adaptive: s.driver && (s.driver.id === "human" || s.driver.id === "llm_agent") ? driverWeight(s.driver) : 0,
+  adaptive: s.driver.id === "human" || s.driver.id === "llm_agent" ? driverWeight(s.driver) : 0,
   canaries: s.canaries,
 })
 
-export const sophistication = (f: SkillFacts): number => points(SKILL_PARTS, f)
+export function sophistication(f: SkillFacts): SessionSkill {
+  const score = Math.round(points(SKILL_PARTS, f))
+  return { level: skillLevel(score), score, source: "dashboard", reasons: [] }
+}
