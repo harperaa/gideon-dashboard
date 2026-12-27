@@ -83,11 +83,21 @@ function fromStix(bundle) {
   if (collection?.x_mitre_version !== ATTACK.version) throw new Error(`ATT&CK is ${collection?.x_mitre_version}, not ${ATTACK.version}`)
   const live = bundle.objects.filter((o) => !o.revoked && !o.x_mitre_deprecated)
   const ref = (o) => o.external_references.find((r) => r.source_name === "mitre-attack")
+  // Each revoked technique and the one that took its place, which can be revoked itself. Without
+  // a current one at the end, the ID is left out: it is unknown then, like a deprecated one.
+  const patterns = new Map(bundle.objects.filter((o) => o.type === "attack-pattern").map((o) => [o.id, o]))
+  const next = new Map(bundle.objects.filter((o) => o.type === "relationship" && o.relationship_type === "revoked-by").map((r) => [r.source_ref, r.target_ref]))
+  const current = (o) => {
+    for (const seen = new Set(); o?.revoked && !seen.has(o); o = patterns.get(next.get(o.id))) seen.add(o)
+    return o && !o.revoked && !o.x_mitre_deprecated ? o : null
+  }
+  const revoked = [...patterns.values()].filter((o) => o.revoked && current(o)).map((o) => ({ id: ref(o).external_id, by: ref(current(o)).external_id }))
   const tacticObjects = new Map(live.filter((o) => o.type === "x-mitre-tactic").map((o) => [o.id, o]))
   const matrix = live.find((o) => o.type === "x-mitre-matrix")
   const order = matrix.tactic_refs.map((id) => tacticObjects.get(id))
   const idOf = new Map(order.map((o) => [o.x_mitre_shortname, ref(o).external_id]))
   return {
+    revoked: revoked.sort(byId),
     tactics: order.map((o) => ({ id: ref(o).external_id, name: o.name, url: ref(o).url })),
     techniques: live
       .filter((o) => o.type === "attack-pattern")
@@ -148,12 +158,12 @@ export function build(stix, atlas) {
   return frameworks
 }
 
-/** JSON with a line per tactic and technique, so that updates can be reviewed. */
+/** JSON with a line per tactic, technique and revoked ID, so that updates can be reviewed. */
 export function print(frameworks) {
   const lines = (list) => `[\n${list.map((x) => `      ${JSON.stringify(x)}`).join(",\n")}\n    ]`
-  const body = Object.entries(frameworks).map(([key, { tactics, techniques, ...about }]) => {
+  const body = Object.entries(frameworks).map(([key, { revoked, tactics, techniques, ...about }]) => {
     const fields = Object.entries(about).map(([k, v]) => `    ${JSON.stringify(k)}: ${JSON.stringify(v)}`)
-    return `  ${JSON.stringify(key)}: {\n${[...fields, `    "tactics": ${lines(tactics)}`, `    "techniques": ${lines(techniques)}`].join(",\n")}\n  }`
+    return `  ${JSON.stringify(key)}: {\n${[...fields, ...(revoked ? [`    "revoked": ${lines(revoked)}`] : []), `    "tactics": ${lines(tactics)}`, `    "techniques": ${lines(techniques)}`].join(",\n")}\n  }`
   })
   return `{\n${body.join(",\n")}\n}\n`
 }
@@ -185,7 +195,7 @@ async function main() {
   const out = path.join(outDir, "attack-data.json")
   fs.writeFileSync(out, print(frameworks))
   Object.keys(LICENCES).forEach((name, i) => fs.writeFileSync(path.join(outDir, name), licences[i]))
-  for (const f of Object.values(frameworks)) console.log(`${f.name} ${f.version}: ${f.tactics.length} tactics, ${f.techniques.length} techniques`)
+  for (const f of Object.values(frameworks)) console.log(`${f.name} ${f.version}: ${f.tactics.length} tactics, ${f.techniques.length} techniques, ${f.revoked?.length ?? 0} revoked IDs`)
   console.log(`${fs.statSync(out).size} bytes -> ${path.relative(root, out)}`)
 }
 

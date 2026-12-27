@@ -83,10 +83,23 @@ describe("the bundled data", () => {
     expect(findTechnique("AML.T0051.000")).toMatchObject({ fullName: "LLM Prompt Injection: Direct", tactics: [{ id: "AML.TA0005", name: "Execution" }] })
     expect(findTactic("TA0002")?.name).toBe("Execution")
   })
-  it("leaves out what is unknown or was revoked", () => {
+  it("leaves out what is unknown or deprecated", () => {
     expect(findTechnique("T9999")).toBeNull()
-    expect(findTechnique("T1562.001")).toBeNull() // revoked before 20.2
+    expect(findTechnique("T1108")).toBeNull() // Redundant Access: deprecated, nothing took its place
     expect(infoFor("AML.T9999").label).toBe("ATLAS")
+  })
+  it("finds the current technique for a revoked ID", () => {
+    expect(findTechnique("T1562.001")).toMatchObject({ id: "T1685", name: "Disable or Modify Tools", url: "https://attack.mitre.org/techniques/T1685" })
+    expect(findTechnique("T1562.002")).toMatchObject({ id: "T1685.001", parent: "T1685" })
+    expect(findTechnique("T1685")?.id).toBe("T1685")
+    const { revoked } = JSON.parse(fs.readFileSync(path.join(DIR, "attack-data.json"), "utf8")).attack as { revoked: { id: string; by: string }[] }
+    const current = new Set(FRAMEWORKS.attack.techniques.map((t) => t.id))
+    expect(revoked.length).toBeGreaterThan(100)
+    expect(new Set(revoked.map((r) => r.id)).size).toBe(revoked.length)
+    for (const { id, by } of revoked) {
+      expect(isTechniqueId(id), id).toBe(true)
+      expect([current.has(id), current.has(by)], id).toEqual([false, true])
+    }
   })
   it("orders tactics as in the matrices, ATT&CK first", () => {
     const ids = ["AML.TA0002", "TA0040", "TA9999", "TA0043", "TA0002"]
@@ -109,7 +122,7 @@ describe("the build script", () => {
 
   const external = (id: string) => [{ source_name: "mitre-attack", external_id: id, url: `https://attack.mitre.org/${id}` }]
   const technique = (id: string, extra = {}) => ({
-    type: "attack-pattern", name: `Name ${id}`, description: "It does something.", external_references: external(id),
+    type: "attack-pattern", id: `ap-${id}`, name: `Name ${id}`, description: "It does something.", external_references: external(id),
     kill_chain_phases: [{ kill_chain_name: "mitre-attack", phase_name: "execution" }], ...extra,
   })
   const stix = (version: string, ...techniques: object[]) => ({
@@ -129,6 +142,20 @@ describe("the build script", () => {
     const data = build(stix("20.2", technique("T1059.004"), technique("T1059"), technique("T1001", { revoked: true }), technique("T1002", { x_mitre_deprecated: true })), atlas)
     expect(data.attack.techniques.map((t: { id: string }) => t.id)).toEqual(["T1059", "T1059.004"])
     expect(data.attack.techniques[1]).toMatchObject({ parent: "T1059", tactics: ["TA0002"] })
+    expect(JSON.parse(print(data))).toEqual(JSON.parse(JSON.stringify(data)))
+  })
+  it("follows MITRE's revoked-by links to a current technique, and drops those that don't reach one", () => {
+    const old = { revoked: true }
+    const by = (from: string, to: string, relationship_type = "revoked-by") => ({ type: "relationship", relationship_type, source_ref: `ap-${from}`, target_ref: `ap-${to}` })
+    const data = build(stix("20.2",
+      technique("T1059"), technique("T1002", { x_mitre_deprecated: true }),
+      technique("T1020", old), by("T1020", "T1021"), technique("T1021", old), by("T1021", "T1059"), // a chain
+      technique("T1010", old), by("T1010", "T1059"),
+      technique("T1030", old), by("T1030", "T1059", "subtechnique-of"), // another kind of link
+      technique("T1031", old), by("T1031", "T1002"), technique("T1032", old), by("T1032", "T9999"),
+      technique("T1033", old), by("T1033", "T1034"), technique("T1034", old), by("T1034", "T1033"), // a loop
+    ), atlas)
+    expect(data.attack.revoked).toEqual([{ id: "T1010", by: "T1059" }, { id: "T1020", by: "T1059" }, { id: "T1021", by: "T1059" }])
     expect(JSON.parse(print(data))).toEqual(JSON.parse(JSON.stringify(data)))
   })
   it("refuses another version than the pinned one, and a sub-technique without its parent", () => {

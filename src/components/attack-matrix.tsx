@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { AttackLabel, useCatalogue } from "@/components/attack"
+import { AttackLabel, RevokedIds, useCatalogue } from "@/components/attack"
 import { useLocale, useT } from "@/components/i18n"
 import { frameworkOf, type Framework } from "@/lib/attack/ids"
 import { threadParams, type FacetItem, type TechniqueFacets, type ThreadFilter } from "@/lib/threads/types"
@@ -48,6 +48,7 @@ export function AttackMatrix({ framework, data, filter }: { framework: Framework
           {x.name}
         </Link>
       )}
+      <RevokedIds ids={x.revoked} />
     </li>
   )
 

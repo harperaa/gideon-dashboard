@@ -53,6 +53,8 @@ export interface FacetItem {
   name: string
   /** The sessions choosing it would leave. */
   count: number
+  /** For a technique: the revoked IDs the analyses gave for it. */
+  revoked?: string[]
 }
 
 /** Answer of /api/threads/techniques: what the ATT&CK filter offers. */

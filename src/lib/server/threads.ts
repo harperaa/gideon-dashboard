@@ -575,8 +575,10 @@ type Match = { attacker: Attacker; sessions: Session[]; totals: Totals; top?: Es
 
 /** The tactics of a session's techniques. Each technique counts for all of its tactics: an analysis doesn't say which was meant. */
 const tacticsIn = (s: Session) => new Set((s.techniques ?? []).flatMap((id) => findTechnique(id)?.tactics.map((t) => t.id) ?? []))
-/** Its techniques and their parents. */
-const techniquesIn = (s: Session) => new Set((s.techniques ?? []).flatMap(withParent))
+/** The current ID of a technique MITRE revoked; any other as it is. */
+const currentId = (id: string) => findTechnique(id)?.id ?? id
+/** Its techniques and their parents, by the IDs in the analyses and by the current ones. */
+const techniquesIn = (s: Session) => new Set((s.techniques ?? []).flatMap((id) => [...withParent(id), ...withParent(currentId(id))]))
 
 /** The sessions `f` selects, per attacker, and totals over just those. */
 function select(idx: ThreadIndex, f: ThreadFilter, qIps: ReadonlySet<string> | null): Match[] {
@@ -741,13 +743,16 @@ export async function techniqueFacets(f: ThreadFilter, of: ThreadView): Promise<
     for (const id of f.tactics ?? []) if (!tactics.has(id)) tactics.set(id, 0)
     // Parents count too, but only those an analysis named (or someone chose) are offered.
     const techniques = tally(forTechniques, techniquesIn)
-    const named = new Set([...(f.techniques ?? []), ...forTechniques.flatMap((s) => s.techniques ?? [])])
+    // A revoked ID is offered as the technique that replaced it.
+    const sent = new Set(forTechniques.flatMap((s) => s.techniques ?? []))
+    const revoked = Map.groupBy([...sent].filter((id) => currentId(id) !== id).sort(), currentId)
+    const named = new Set([...(f.techniques ?? []), ...[...sent].map(currentId)])
     for (const id of named) if (!techniques.has(id)) techniques.set(id, 0)
     for (const id of techniques.keys()) if (!named.has(id)) techniques.delete(id)
     return {
       source, sessions: every.length, analysed: every.filter((s) => s.judged).length,
       tactics: [...tactics].map(([id, count]) => ({ id, name: findTactic(id)?.name ?? "", count })).sort((a, b) => tacticOrder(a.id) - tacticOrder(b.id)),
-      techniques: ranked(techniques).map((id) => ({ id, name: findTechnique(id)?.fullName ?? "", count: techniques.get(id)! })),
+      techniques: ranked(techniques).map((id) => ({ id, name: findTechnique(id)?.fullName ?? "", count: techniques.get(id)!, revoked: revoked.get(id) })),
     }
   })
 }

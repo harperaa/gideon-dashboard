@@ -52,7 +52,7 @@ beforeEach(() => {
   log.loki = ""
   nav.went = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => get(String(input))))
-  log.events = newestFirst([...analysed("s1", ["T1078", "T1105"]), ...analysed("s2", ["T1105", "T1562.001"], B), ...analysed("s3", ["AML.T0051"], B), ...AGENT])
+  log.events = newestFirst([...analysed("s1", ["T1078", "T1105"]), ...analysed("s2", ["T1105", "T1562.001", "T9999"], B), ...analysed("s3", ["AML.T0051"], B), ...AGENT])
 })
 afterEach(() => {
   cleanup()
@@ -86,7 +86,14 @@ describe("the heatmap", () => {
   it("lists IDs that aren't in the bundled version apart", async () => {
     await open("range=all")
     const heading = await screen.findByRole("heading", { name: "IDs not in the bundled version" })
-    expect(heading.parentElement!.textContent).toContain("T1562.001 (not in bundled ATT&CK v20.2)")
+    expect(heading.parentElement!.textContent).toContain("T9999 (not in bundled ATT&CK v20.2)")
+    expect(heading.parentElement!.textContent).not.toContain("T1562")
+  })
+  it("has a revoked ID in the cell of the technique that replaced it", async () => {
+    await open("range=all")
+    const matrix = within(await screen.findByRole("region", { name: "MITRE ATT&CK Enterprise" }))
+    const cell = matrix.getAllByRole("button", { name: "T1685 Disable or Modify Tools" })[0].closest("li")!
+    expect(cell.textContent).toContain("includes the revoked T1562.001")
   })
   it("has ATLAS on its own tab, and keeps the tab and range in the URL", async () => {
     await open("range=24h&tab=atlas")

@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { ChevronDownIcon, XIcon } from "lucide-react"
-import { AttackLabel } from "@/components/attack"
+import { AttackLabel, RevokedIds } from "@/components/attack"
 import { useLocale, useT } from "@/components/i18n"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -73,7 +73,7 @@ function TechniqueMenu({ items, chosen, onChange }: { items: FacetItem[]; chosen
   const locale = useLocale()
   const [search, setSearch] = useState("")
   const q = search.trim().toLowerCase()
-  const found = q ? items.filter((x) => `${x.id} ${x.name}`.toLowerCase().includes(q)) : items
+  const found = q ? items.filter((x) => [x.id, x.name, ...(x.revoked ?? [])].join(" ").toLowerCase().includes(q)) : items
   return (
     <Popover onOpenChange={(open) => open && setSearch("")}>
       <PopoverTrigger render={<Button variant="outline" size="sm" className="h-7 rounded-full" />}>
@@ -90,7 +90,7 @@ function TechniqueMenu({ items, chosen, onChange }: { items: FacetItem[]; chosen
             <li key={x.id} className="flex items-start gap-2 rounded-md px-1 py-1 text-xs hover:bg-muted">
               <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
                 <input type="checkbox" checked={chosen.includes(x.id)} onChange={() => onChange(toggled(chosen, x.id))} aria-label={`${x.id} ${x.name}`.trim()} className="mt-0.5 size-3.5 shrink-0 accent-primary" />
-                <span lang="en" className="min-w-0 flex-1 break-words">{x.name || "–"}</span>
+                <span className="min-w-0 flex-1 break-words"><span lang="en">{x.name || "–"}</span><RevokedIds ids={x.revoked} /></span>
               </label>
               <AttackLabel id={x.id} />
               <span className="w-8 shrink-0 text-right text-muted-foreground tabular-nums">{x.count.toLocaleString(locale)}</span>

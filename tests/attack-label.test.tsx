@@ -77,7 +77,17 @@ describe("AttackLabel", () => {
     expect(onClick).not.toHaveBeenCalled()
   })
 
-  it.each([["T9999", "ATT&CK v20.2"], ["T1562.001", "ATT&CK v20.2"], ["AML.T9999", "ATLAS v2026.12"], ["__proto__", "ATT&CK v20.2"], [SCRIPT, "ATT&CK v20.2"], [ATTR_BREAK, "ATT&CK v20.2"], [JS_URL, "ATT&CK v20.2"]])(
+  it("shows a revoked ID with the current one, and leaves a sentence as it was", async () => {
+    const { container } = render(<><AttackLabel id="T1562.001" /><p><AttackText text="Used T1562.001." /></p></>)
+    const [el] = await screen.findAllByRole("button", { name: "T1562.001 → T1685 Disable or Modify Tools" })
+    expect(el.textContent).toBe("T1562.001 → T1685")
+    expect(container.querySelector("p")!.textContent).toBe("Used T1562.001.")
+    fireEvent.click(el)
+    await waitFor(() => expect(tooltip()?.textContent).toContain("MITRE revoked T1562.001 and replaced it with T1685."))
+    expect(tooltip()!.querySelector("a")!.getAttribute("href")).toBe("https://attack.mitre.org/techniques/T1685")
+  })
+
+  it.each([["T9999", "ATT&CK v20.2"], ["T1108", "ATT&CK v20.2"], ["AML.T9999", "ATLAS v2026.12"], ["__proto__", "ATT&CK v20.2"], [SCRIPT, "ATT&CK v20.2"], [ATTR_BREAK, "ATT&CK v20.2"], [JS_URL, "ATT&CK v20.2"]])(
     "shows the unknown ID %s as plain text", async (id, version) => {
       const { container } = render(<AttackLabel id={id} />)
       await waitFor(() => expect(container.textContent).toBe(`${id} (not in bundled ${version})`))
