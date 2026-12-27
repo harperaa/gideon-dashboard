@@ -14,7 +14,7 @@ const allow = limiter(10)
  * page. Behind the proxy's Basic auth. Responses are never cached.
  *   GET  -> { configured, reason, defaults, others, lists }, with every entry masked
  *   GET ?counts=1 -> the same with { counts } in place of the lists
- *   PUT  { ips, hostnames, usernames } -> as GET; validated, written atomically
+ *   PUT  { ips, maskOnlyIps, hostnames, usernames } -> as GET; all four are required, validated, written atomically
  */
 export async function GET(req: Request) {
   await connection()
@@ -29,7 +29,7 @@ const answer = ({ lists, others, defaults, problem }: ListView) => ({
   reason: problem instanceof PurgeFileError ? describeFileError(problem) : null,
   defaults,
   others,
-  lists: maskTree(lists, ([list]) => (list === "ips" ? "text" : list === "hostnames" ? "address" : "user")),
+  lists: maskTree(lists, ([list]) => (list === "ips" || list === "maskOnlyIps" ? "text" : list === "hostnames" ? "address" : "user")),
 })
 
 export async function PUT(req: Request) {

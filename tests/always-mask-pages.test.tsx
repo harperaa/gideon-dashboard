@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ComponentType } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { linkForm } from "@/lib/mask-ref"
+import { linkForm, plainMasks } from "@/lib/mask-ref"
 import { IP, MARKER, PRIVATE, setup, USER, type Own } from "./always-mask-fixture"
 
 // Pages on top of the real routes: the masks are there, the values are nowhere, and nothing
@@ -99,10 +99,33 @@ describe("pages", () => {
       const { MaskingCard } = await import("@/components/masking-card")
       return { default: MaskingCard }
     })
-    await found("IP addresses: 2 · Hostname: 1 · Username: 1")
+    await found("IP addresses: 2 · Mask-only IP addresses: 0 · Hostname: 1 · Username: 1")
     await found("Also masked: shared addresses 100.64.0.0/10 · 1 purge identifier(s) · 1 from the environment")
     fireEvent.click(screen.getByRole("button", { name: "Show identifiers" }))
     await found("…yops")
+    expectClean()
+  })
+})
+
+describe("the chat with the analyst", () => {
+  it.each([["an answer", 200], ["an error", 502]])("shows the question with its masks, with %s", async (_, status) => {
+    const real = globalThis.fetch
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      // gideon, as the route asks it. No model is asked.
+      if (String(url).startsWith("http://127.0.0.1:2114/")) return Response.json(status === 200 ? { answer: `\\x31${IP} again`, provider: "p", model: "m" } : { error: `no route to ${IP}` }, { status })
+      return real(url, init)
+    })
+    await show("/analyst", () => import("@/app/analyst/page"))
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Question" }, SLOW)
+    fireEvent.change(box, { target: { value: `Who is word_${IP}_80?` } })
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }))
+    const reads = (text: string) => waitFor(() => expect(plainMasks(visible())).toContain(text), { timeout: 5_000 })
+    await reads("Who is word_***.***.***.91_80?")
+    if (status === 200) await reads("\\x31***.***.***.91 again")
+    else {
+      await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy(), SLOW)
+      fireEvent.change(box, { target: { value: "" } }) // what is being typed stays as it is
+    }
     expectClean()
   })
 })

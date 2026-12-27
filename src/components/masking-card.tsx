@@ -5,7 +5,8 @@ import { ListsCard } from "@/components/lists-card"
 
 const CATEGORIES = [
   { key: "ips", label: "IP 地址", hint: "精确 IP 或 CIDR，例如 203.0.113.0/24（最大 IPv4 /8、IPv6 /16）", placeholder: "203.0.113.0/24\n198.51.100.7\n2001:db8::/32" },
-  { key: "hostnames", label: "主机名", hint: "主机名或域名，包括其下的所有名称", placeholder: "host.example.com" },
+  { key: "maskOnlyIps", label: "仅遮盖的 IP 地址", hint: "IP 或 CIDR，会被遮盖，但不用于选择要清除的记录", placeholder: "192.0.2.10\n2001:db8:1::/48" },
+  { key: "hostnames", label: "主机名", hint: "主机名或域名，包括其下的所有名称。此处的 IP 地址仅遮盖，不会清除", placeholder: "host.example.com" },
   { key: "usernames", label: "用户名", hint: "不区分大小写，匹配完整的词", placeholder: "example-user" },
 ] as const
 

@@ -1,8 +1,8 @@
 import { byteLength, MAX_DOCS_QUESTION_BYTES, type AskAnswer, type AskErrorCode } from "@/lib/analyst"
-import { clipAnswer, docsPrompt } from "@/lib/docs/ask"
+import { docsPrompt } from "@/lib/docs/ask"
 import { resolveTree } from "@/lib/server/always-mask"
 import { askAnalyst, parseObject } from "@/lib/server/analyst"
-import { admitAsk, askFailure, NO_STORE } from "@/lib/server/ask-gate"
+import { admitAsk, askFailure, clipAnswer, NO_STORE } from "@/lib/server/ask-gate"
 import { NextResponse } from "@/lib/server/response"
 
 /** The body holds the question and nothing else: a client can't add context, a session or a file. */

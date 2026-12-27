@@ -1,6 +1,7 @@
 // What every route that asks gideon's analyst a question shares: the checks before it, one
 // rate limit for all of them, and the answers for failures.
 import { ASK_ERRORS, type AskErrorCode, type AskFailure } from "@/lib/analyst"
+import { cutText } from "./always-mask"
 import { analystConfig, clientLimiter, clientOf, readBounded } from "./analyst"
 import { guardOrigin } from "./guard"
 import { st } from "./lang"
@@ -24,6 +25,18 @@ const STATUS: Record<AskErrorCode, number> = {
   off: 404, invalid: 400, too_large: 413, rate_limited: 429, busy: 503, unauthorized: 502,
   misconfigured: 502, not_found: 404, model_failed: 502, unreachable: 502, timeout: 504,
   model_unavailable: 502, model_timeout: 504, model_rate_limited: 503, model_bad_reply: 502, analysis_unavailable: 503,
+}
+
+/**
+ * gideon has no per-request limit for the length of an answer, only its configured
+ * maxResponseTokens. This is about 600 tokens of English.
+ */
+export const MAX_ANSWER_CHARS = 2400
+
+/** The beginning of a long answer. It is masked after this, so it never ends within a listed value. */
+export function clipAnswer(answer: string, max = MAX_ANSWER_CHARS): { answer: string; clipped?: true } {
+  const cut = cutText(answer, max)
+  return cut === null ? { answer } : { answer: `${cut.trimEnd()}…`, clipped: true }
 }
 
 export function askFailure(code: AskErrorCode, retryAfterMs?: number | null) {

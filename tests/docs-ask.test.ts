@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { byteLength, MAX_DOCS_QUESTION_BYTES, MAX_QUESTION_BYTES } from "@/lib/analyst"
-import { clipAnswer, docsPrompt, keywords, MAX_ANSWER_CHARS, QUESTION_MARK } from "@/lib/docs/ask"
+import { docsPrompt, keywords, QUESTION_MARK } from "@/lib/docs/ask"
+import { clipAnswer, MAX_ANSWER_CHARS } from "@/lib/server/ask-gate"
 import { CONCEPTS } from "@/lib/docs/guide"
 
 // The docs chat: what the browser may send, what gideon gets, and what comes back.

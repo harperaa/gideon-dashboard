@@ -1,10 +1,9 @@
 import { byteLength, MAX_QUESTION_BYTES } from "@/lib/analyst"
-import { clipAnswer } from "@/lib/docs/ask"
 import { hasRef } from "@/lib/mask-ref"
 import { askTarget, MAX_ASK_ITEMS, MAX_ENTRIES, type Answer } from "@/lib/notebook/types"
-import { resolveTree } from "@/lib/server/always-mask"
+import { cutText, resolveTree } from "@/lib/server/always-mask"
 import { askAnalyst, parseObject } from "@/lib/server/analyst"
-import { admitAsk, askFailure, countAsk } from "@/lib/server/ask-gate"
+import { admitAsk, askFailure, clipAnswer, countAsk } from "@/lib/server/ask-gate"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
 import { openInvestigation, saveAnswers } from "@/lib/server/notebook/ops"
 import { NotebookError, readNotebook } from "@/lib/server/notebook/store"
@@ -58,7 +57,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (!r.ok) answers.push({ key: item.key, error: r.code })
       // An empty one would be stored as a failure anyway.
       else if (!r.answer.answer.trim()) answers.push({ key: item.key, error: "model_bad_reply" })
-      else answers.push({ key: item.key, provider: r.answer.provider.slice(0, 100), model: r.answer.model.slice(0, 200), ...clipAnswer(r.answer.answer, MAX_SAVED_ANSWER) })
+      else answers.push({ key: item.key, provider: cutText(r.answer.provider, 100) ?? r.answer.provider, model: cutText(r.answer.model, 200) ?? r.answer.model, ...clipAnswer(r.answer.answer, MAX_SAVED_ANSWER) })
       if (req.signal.aborted) break // the page was closed; keep what there is
     }
     const saved = answers.some((a) => a.answer)

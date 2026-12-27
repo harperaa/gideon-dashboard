@@ -9,16 +9,17 @@
 // (RFC 6598), which private networks between one's own machines use.
 import { createCipheriv, createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
-import net from "node:net"
 import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
-import { aroundRefs, linkForm, mapStrings, replaceRefs, withRef } from "@/lib/mask-ref"
+import { aroundRefs, linkForm, mapStrings, refParts, replaceRefs, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
 import {
-  checkLists, dataDir, DEFAULT_IPS, findV4, findV6, HOSTNAME, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, normalizeIp, parseIdentifiers, parseListVar, PurgeFileError,
+  checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
+import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
+import { nameFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
 const KEY_FILE = "mask.key"
@@ -28,10 +29,17 @@ const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(
 
 // ---- The list ----
 
+interface Word {
+  /** Lowercase: a text without it is not searched with `find`. */
+  needle: string
+  find: (text: string) => AddressSpan[]
+  mask: (match: string) => string
+}
 interface Compiled {
-  isListed: (ip: string) => boolean
-  /** Lowercase `needle`: a text without it is not searched with `source`. */
-  words: { needle: string; source: string; mask: (match: string) => string }[]
+  addresses: AddressList
+  /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
+  first: Word[]
+  words: Word[]
 }
 
 interface Sources {
@@ -45,43 +53,36 @@ interface Sources {
 }
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-const hostMask = (match: string) => {
-  const last = /[.\]]([^.\]]+)$/.exec(match)
-  return last ? `****.${last[1]}` : "****"
-}
+/** Finds what a regular expression matches. */
+const finder = (source: string) => (text: string): AddressSpan[] =>
+  [...text.matchAll(new RegExp(source, "giu"))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: m[0] }))
 
 function compile(lists: MaskLists, texts: string[]): Compiled {
-  const blocks = new net.BlockList()
-  for (const entry of lists.ips) {
-    const [addr, prefix] = entry.split("/")
-    const ip = normalizeIp(addr)!
-    const family = ip.family === 4 ? "ipv4" : "ipv6"
-    if (prefix === undefined) blocks.addAddress(ip.addr, family)
-    else blocks.addSubnet(ip.addr, Number(prefix), family)
-  }
-  const words: Compiled["words"] = []
+  // An address among the host names is matched as an address. It is on that list so that no
+  // purge selects it (see loadPurgeList), which is what `maskOnlyIps` is for as well.
+  const addresses = addressList([...lists.ips, ...lists.maskOnlyIps, ...lists.hostnames.filter(isIp)])
+  const words: (Word & { text: string; host?: boolean })[] = []
   // With the names below it: they lead to the same owner.
-  for (const h of lists.hostnames) {
+  for (const h of new Set(lists.hostnames.filter((h) => !isIp(h)))) {
+    const labels = h.toLowerCase().split(".")
+    const last = labels[labels.length - 1]
     words.push({
-      needle: h.toLowerCase().split(".").reduce((a, b) => (b.length > a.length ? b : a)),
-      source: `(?<![\\p{L}\\p{N}_-])(?:[\\p{L}\\p{N}_-]{1,63}\\.){0,8}${h.split(".").map(escape).join("(?:\\\\{0,2}\\.|\\[\\.\\])")}(?![\\p{L}\\p{N}_-])`,
-      mask: hostMask,
+      text: h,
+      host: true,
+      needle: labels.reduce((a, b) => (b.length > a.length ? b : a)),
+      find: nameFinder(h),
+      mask: (match) => (match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
     })
   }
   // One or two letters are in too many words, so those only count as a whole value.
-  for (const u of lists.usernames) {
-    words.push({ needle: u.toLowerCase(), source: [...u].length < 3 ? `^${escape(u)}$` : `(?<![\\p{L}\\p{N}])${escape(u)}(?![\\p{L}\\p{N}])`, mask: tail })
+  for (const u of new Set(lists.usernames)) {
+    words.push({ text: u, needle: u.toLowerCase(), find: finder([...u].length < 3 ? `^${escape(u)}$` : `(?<![\\p{L}\\p{N}])${escape(u)}(?![\\p{L}\\p{N}])`), mask: tail })
   }
-  for (const s of texts) words.push({ needle: s.toLowerCase(), source: escape(s), mask: tail })
-  const byKey = new Map(words.map((w) => [w.source.toLowerCase(), w]))
-  return {
-    isListed: (raw) => {
-      const ip = normalizeIp(raw)
-      return ip !== null && blocks.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
-    },
-    // The longest first, as it can hold a shorter one.
-    words: [...byKey.values()].sort((a, b) => b.source.length - a.source.length),
-  }
+  for (const s of texts) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
+  // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
+  const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length)
+  const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
+  return { addresses, first: sorted.filter(hasAddress), words: sorted.filter((w) => !hasAddress(w)) }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -127,6 +128,7 @@ function sources(): Sources {
   const compiled = compile(
     {
       ips: [...(defaults ? DEFAULT_IPS : []), ...fromVar.ips, ...file.ips, ...own.ips, ...ips],
+      maskOnlyIps: [...fromVar.maskOnlyIps, ...file.maskOnlyIps],
       hostnames: [...fromVar.hostnames, ...file.hostnames, ...hosts],
       usernames: [...fromVar.usernames, ...file.usernames, ...own.usernames],
     },
@@ -230,13 +232,12 @@ function maskSpans(text: string, spans: AddressSpan[], mask: (ip: string) => str
   return done ? out + text.slice(done) : text
 }
 
-function maskWords(text: string, { words }: Compiled): string {
+function maskWords(text: string, words: Word[]): string {
   if (!words.length) return text
   const lower = text.toLowerCase()
   let out = text
-  for (const { needle, source, mask } of words) {
-    if (!lower.includes(needle)) continue
-    out = aroundRefs(out, (part) => part.replace(new RegExp(source, "giu"), (match) => reference(match, mask(match))))
+  for (const { needle, find, mask } of words) {
+    if (lower.includes(needle)) out = aroundRefs(out, (part) => maskSpans(part, find(part), mask))
   }
   return out
 }
@@ -247,9 +248,28 @@ const HASH = /^[0-9a-f]{32,128}$/i
 /** `words`: also the names, not only the addresses. */
 function maskText(text: string, list: Compiled, words = true): string {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
-  let out = aroundRefs(text, (part) => maskSpans(part, findV6(part, list.isListed), v6Mask))
-  out = aroundRefs(out, (part) => maskSpans(part, findV4(part, list.isListed), v4Mask))
-  return words ? maskWords(out, list) : out
+  let out = words ? maskWords(text, list.first) : text
+  out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
+  out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))
+  return words ? maskWords(out, list.words) : out
+}
+
+/**
+ * At most the first `max` characters of a text that is masked later. A listed value is never
+ * cut in two, for what is left of it would no longer be recognised. Null when nothing is cut.
+ */
+export function cutText(text: string, max: number): string | null {
+  if ([...text].length <= max) return null
+  const list = sources().compiled
+  let room = max
+  let out = ""
+  for (const part of refParts(maskText(text, list))) {
+    const real = [...(part.id ? (valueOf(part.id) ?? "") : part.text)]
+    if (real.length > room) return part.id ? out : out + real.slice(0, room).join("")
+    out += real.join("")
+    room -= real.length
+  }
+  return out
 }
 
 /**
@@ -318,7 +338,10 @@ export function readLists(): ListView {
 
 /** Checks the lists and replaces the file: temp file (0600), fsync, rename. Nothing is written when an entry is bad. */
 export function saveLists(input: unknown): ListView {
-  const text = JSON.stringify({ version: 1, ...checkLists(input) }, null, 2)
+  const { maskOnlyIps, ...lists } = checkLists(input)
+  // Releases before this key refuse a file that has it, and then mask nothing of it. So it is
+  // written only when it has entries, and without any, going back to one stays safe.
+  const text = JSON.stringify({ version: 1, ...lists, ...(maskOnlyIps.length ? { maskOnlyIps } : {}) }, null, 2)
   if (Buffer.byteLength(text) > MAX_LIST_BYTES) throw new PurgeFileError("too_large")
   fs.mkdirSync(/*turbopackIgnore: true*/ dataDir(), { recursive: true })
   const file = inDataDir(LIST_FILE)
