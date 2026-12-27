@@ -25,6 +25,10 @@ export const TOOL_CHAIN_MSG = "MCP tool chain"
 export const ANNOTATION_MSGS = [SESSION_ANALYSIS_MSG, ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, DETONATION_MSG, CANARY_MSG, GATE_MSG, TRAIL_MSG, TOOL_CHAIN_MSG] as const
 const MSGS = new Set<string>(ANNOTATION_MSGS)
 
+/** Steps that are shown in the session of the event with their ID. */
+const STEP_MSGS = new Set<string>([GATE_MSG, TOOL_CHAIN_MSG])
+export const isStep = (e: { Msg?: string }) => STEP_MSGS.has(e.Msg ?? "")
+
 /**
  * An event gideon added about other events, rather than something a client did. These are
  * left out of traffic counts, session replays and attacker profiles. A used canary is one:

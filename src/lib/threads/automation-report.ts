@@ -52,6 +52,7 @@ export const REASONS: Record<string, { label: string; about: string }> = {
   scripted_sequence: { label: "固定的命令序列", about: "命令像是预先写好的，不受输出影响。" },
   model_judgement: { label: "gideon 的模型的判断", about: "gideon 自己的语言模型读过会话后这样认为。" },
   reasoning_gate_passed: { label: "通过了推理关卡", about: "连续快速答对了不同类型的题目。这是语言模型的有力证据，但并不确定。" },
+  tool_chain_completed: { label: "完成了 MCP 工具链", about: "连续快速答对了 MCP 工具给出的不同类型的题目。这是语言模型的有力证据，但并不确定。" },
   reasoning_gate_lead: { label: "在推理关卡答对一题", about: "只是线索，人也能做到。它不改变操作者。" },
 }
 /**

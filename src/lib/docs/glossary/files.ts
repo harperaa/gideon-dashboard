@@ -327,10 +327,10 @@ export const FILES: readonly GlossaryEntry[] = [
   },
   {
     id: "llm-reason-gate", group: "analysis", term: ["gideon 的理由：推理关卡", "gideon's reasons: the reasoning gate"], places: ["attack"],
-    labels: ["通过了推理关卡", "在推理关卡答对一题"],
-    def: ["gideon 判断操作者时，从推理关卡得出的理由。通过关卡表示连续快速答对了不同类型的题目，这时 gideon 会认为操作者是 AI 代理。只答对一题只是线索，不改变操作者。", "What gideon read from the reasoning gate when it named the driver. Passing it means fast correct answers in a row to different kinds of puzzle, and gideon then names an AI agent. One correct answer is only a hint and doesn't change the driver."],
+    labels: ["通过了推理关卡", "完成了 MCP 工具链", "在推理关卡答对一题"],
+    def: ["gideon 判断操作者时，从推理关卡得出的理由。通过关卡，或以同样方式完成 MCP 工具链，表示连续快速答对了不同类型的题目，这时 gideon 会认为操作者是 AI 代理。只答对一题只是线索，不改变操作者。", "What gideon read from the reasoning gate when it named the driver. Passing it, or completing the MCP tool chain in the same way, means fast correct answers in a row to different kinds of puzzle, and gideon then names an AI agent. One correct answer is only a hint and doesn't change the driver."],
     why: ["通过关卡是语言模型的有力证据，但并不确定：人也可能借助工具。请在会话中查看各个步骤。", "Passing is strong evidence of a language model, but not certainty: a person can have tools to help. Look at the steps in the session."],
-    also: "reasoning_gate_passed reasoning_gate_lead puzzle",
+    also: "reasoning_gate_passed reasoning_gate_lead tool_chain_completed puzzle",
   },
   {
     id: "llm-atlas", group: "analysis", term: ["AI 迹象与 ATLAS 的对应", "ATLAS mapping"], places: ["attack"],

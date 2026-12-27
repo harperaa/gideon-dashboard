@@ -171,7 +171,7 @@ describe("what gideon says itself", () => {
     expect(tookPromptBait(a)).toBe(true)
   })
   it("has a label and a glossary entry for each of its reason codes", () => {
-    const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "prompt_bait_fetch", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement", "reasoning_gate_passed", "reasoning_gate_lead"]
+    const codes = ["regular_timing", "rapid_input", "human_variance", "corrections", "backspaces", "deliberation_gaps", "prompt_bait_echo", "prompt_bait_fetch", "natural_language_input", "verbose_commands", "adaptive_commands", "scripted_sequence", "model_judgement", "reasoning_gate_passed", "tool_chain_completed", "reasoning_gate_lead"]
     expect(Object.keys(REASONS).sort()).toEqual([...codes].sort())
     for (const code of codes) expect(GLOSSARY.some((g) => g.labels?.includes(REASONS[code].label) && g.also?.split(" ").includes(code)), code).toBe(true)
     const skill = ["evasion", "persistence", "multi_stage_chain", "custom_payload", "obfuscation", "error_recovery", "many_tactics", "many_techniques", "adaptive_commands", "commodity_payload", "single_command", "commodity_sequence", "model_judgement"]
@@ -271,7 +271,7 @@ describe("the driver of a session", () => {
       expect(judge(shell(commands, () => 30, { Handler }))?.signals.filter((s) => s.id !== "steady")).toEqual([])
     }
   })
-  it.each([["reasoning_gate_passed", "llm_agent", 0.9], ["reasoning_gate_passed", "script", 0.6], ["reasoning_gate_lead", "unknown", 0.2], ["reasoning_gate_lead", "human", 0.55]])("is what gideon sends with %s: %s, %d", (code, Driver, Confidence) => {
+  it.each([["tool_chain_completed", "llm_agent", 0.9], ["reasoning_gate_passed", "llm_agent", 0.9], ["reasoning_gate_passed", "script", 0.6], ["reasoning_gate_lead", "unknown", 0.2], ["reasoning_gate_lead", "human", 0.55]])("is what gideon sends with %s: %s, %d", (code, Driver, Confidence) => {
     const log = shell(AGENT, () => 6)
     const said = (Reasons: string[]) => judge(log, { analyses: [analysis({ Analysis: { Status: "ok", Automation: { Driver, Confidence, Reasons } } })] })
     const a = said([code])!

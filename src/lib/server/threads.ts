@@ -16,7 +16,7 @@
 //
 // Updates are synchronous, so concurrent requests can't run two of them: the first one
 // after a change brings the index up to date and the others find it done.
-import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, GATE_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, techniquesOf } from "@/lib/analysis"
+import { ARTIFACT_ANALYSIS_MSG, DETONATION_ANALYSIS_MSG, ENRICHMENT_MSG, SESSION_ANALYSIS_MSG, analysisOf, enrichmentOf, isAnnotation, isStep, techniquesOf } from "@/lib/analysis"
 import { artifactOf, readArtifact } from "@/lib/artifacts"
 import { findTactic, findTechnique, tacticOrder } from "@/lib/attack/catalogue"
 import { withParent } from "@/lib/attack/ids"
@@ -274,7 +274,7 @@ class Update {
   }
 
   private add(e: GideonEvent) {
-    if (e.Msg === GATE_MSG) {
+    if (isStep(e)) {
       if (!e.SourceIp || !gateOf(e)) return
       this.idx.gates.set(e.SourceIp, insertByTime(this.idx.gates.get(e.SourceIp) ?? [], e))
       this.gateIps.add(e.SourceIp)
@@ -408,7 +408,7 @@ class Update {
     const { idx } = this
     const hit = new Set<Session>()
     for (const e of removed) {
-      if (e.Msg === GATE_MSG) {
+      if (isStep(e)) {
         const left = idx.gates.get(e.SourceIp)?.filter((g) => g !== e)
         if (!left) continue
         if (left.length) idx.gates.set(e.SourceIp, left)
