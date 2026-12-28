@@ -65,9 +65,9 @@ async function notebook(text: string) {
         const text = textAt(source, spot)!
         return { text, marks: source.marks ?? [], all: JSON.stringify(all) }
       }
-      const mark = (from: number, to: number, as: "highlight" | "comment" = "highlight") => {
+      /** Marks a part of the text as the browser has it; pass that text when it is known, masking it again is slow. */
+      const mark = (from: number, to: number, as: "highlight" | "comment" = "highlight", text = shown().text) => {
         marks.list = []
-        const { text } = shown()
         const range = { ...spot, from, to, check: textCheck(text) }
         if (as === "highlight") applyOp(nb, { op: "highlight", investigation, ...record, ...range, color: 0 }, undefined, marks)
         else if ("key" in record) applyOp(nb, { op: "addComment", investigation, ...record, body: "note", on: range }, undefined, marks)
@@ -106,7 +106,7 @@ describe.each(FORMS)("%s", (_, form) => {
       for (let from = 0; from < before.text.length; from++) {
         for (const to of new Set([from + 1, mask.from, mask.from + 1, Math.floor((mask.from + mask.to) / 2), mask.to - 1, mask.to, mask.to + 1, before.text.length])) {
           if (to <= from) continue
-          const m = mark(from, to)
+          const m = mark(from, to, "highlight", before.text)
           const touches = from < mask.to && to > mask.from
           // In the file: all of the value or nothing of it.
           expect([Math.min(m.start, start), Math.max(m.end, end)]).toEqual(touches ? [m.start, m.end] : [m.end <= start ? m.start : start, m.end <= start ? end : m.end])
@@ -118,7 +118,7 @@ describe.each(FORMS)("%s", (_, form) => {
         }
       }
     }
-  })
+  }, 60_000)
 
   it("listed after: a mark that ends inside the value grows to the mask, the same from every character of it", async () => {
     const { records } = await notebook(text)
@@ -128,7 +128,7 @@ describe.each(FORMS)("%s", (_, form) => {
         for (const [from, to] of [[0, i + 1], [i, text.length], [i, i + 1]]) {
           setList(NONE)
           expect(shown().text).toBe(text)
-          const { start: s, end: e } = mark(from, to, (i + n) % 2 ? "comment" : "highlight")
+          const { start: s, end: e } = mark(from, to, (i + n) % 2 ? "comment" : "highlight", text)
           expect([s, e]).toEqual([from, to])
           setList(LISTS.ips)
           const { text: masked, marks: [m, ...more], all } = shown()
@@ -145,7 +145,7 @@ describe.each(FORMS)("%s", (_, form) => {
       }
       expect(seen.size).toBe(3) // to the end, from the start, and inside: never which character
     }
-  })
+  }, 60_000)
 
   it("taken off the list: what was marked by its mask is all of the value", async () => {
     const { records } = await notebook(text)
