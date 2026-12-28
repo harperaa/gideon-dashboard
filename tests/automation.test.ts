@@ -67,8 +67,8 @@ describe("text", () => {
   it.each(AGENT.filter((c) => !c.startsWith("ss")))("sees the style of a model in %j", (c) => expect(isComposed(c)).toBe(true))
   it.each([...BOT, "cd /tmp || cd /var/run || cd /mnt", "ls 2>/dev/null", "ps aux | head", ""])("but not in %j", (c) => expect(isComposed(c)).toBe(false))
   it("finds sentences", () => {
-    expect(proseIn("# Now let me check the running services")).toBe("Now let me check the running services")
-    expect(proseIn("Can you show me what is in this folder?")).toContain("Can you show me")
+    expect(proseIn("# Now let me check the running services")).toEqual({ from: 2, to: 39 })
+    expect(proseIn("Can you show me what is in this folder?")).toEqual({ from: 0, to: 38 })
     for (const c of [...BOT, "for i in a b c d e; do echo x; done", "SELECT user FROM mysql.user", "LOAD DATA LOCAL INFILE", "apt install curl wget git nano vim", "GET / HTTP/1.1", ""]) expect(proseIn(c), c).toBeNull()
   })
   it("finds instructions for a model", () => {
@@ -87,7 +87,9 @@ describe("a session", () => {
     const a = judge(shell(AGENT, (i) => 6 + (i % 3)))!
     expect(signs(a)).toEqual(["composed", "prose", "steady"])
     expect(a).toMatchObject({ score: POINTS.steady + POINTS.composed + POINTS.prose, confidence: "high", techniques: ["AML.T0102"], report: null })
-    expect(a.signals[0]).toMatchObject({ id: "prose", example: "Now let me check the running services", values: { n: 1 } })
+    expect(a.signals[0]).toMatchObject({ id: "prose", values: { n: 1 } })
+    const { text, from, to } = a.signals[0].example!
+    expect(text.slice(from, to)).toBe("Now let me check the running services")
     expect(a.signals.find((s) => s.id === "composed")!.values.total).toBe(AGENT.length)
   })
   it("of a bot or a person is not", () => {
@@ -144,7 +146,8 @@ describe("what gideon says itself", () => {
     for (const c of [undefined, "certain", "constructor", -1, 2, NaN, null]) expect(readReport({ automation: { driver: "ai", confidence: c } })?.confidence, String(c)).toBeNull()
     expect(["LLM", "ai-agent", "agentic", "human", "script", "mail", "said"].map((driver) => readReport({ automation: { driver } })!.llm)).toEqual([true, true, true, false, false, false, false])
     const long = readReport({ automation: { driver: "x".repeat(999), reasons: Array(99).fill("y".repeat(999)) } })!
-    expect([long.driver.length, long.reasons.length, long.reasons[0].length]).toEqual([60, 20, 300])
+    // Whole: the page shortens them, once they are masked.
+    expect([long.driver.length, long.reasons.length, long.reasons[0].length]).toEqual([999, 20, 999])
     expect([0.824, 0, 1, "high"].map((confidence) => readReport({ automation: { driver: "llm", confidence } })!.percent)).toEqual([82, 0, 100, null])
   })
   // gideon's exact shape.
@@ -305,7 +308,7 @@ describe("sophistication", () => {
     for (const s of [null, "high", 5, [], {}]) expect(read(s)).toBeNull()
     expect(read({ Score: 0.5, Reasons: "evasion" })!.reasons).toEqual([])
     const long = read({ Score: 0.5, Reasons: Array(99).fill("y".repeat(999)) })!
-    expect([long.reasons.length, long.reasons[0].length]).toEqual([20, 300])
+    expect([long.reasons.length, long.reasons[0].length]).toEqual([20, 999])
   })
   it("counts different programs and ways of hiding, not repeats", () => {
     const facts = (...commands: string[]) => commandFacts(commands.map((Command) => ev({ Command })))

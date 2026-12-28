@@ -1,13 +1,13 @@
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
 import { investigationOf } from "@/lib/server/notebook/ops"
-import { readNotebook } from "@/lib/server/notebook/store"
+import { shownNotebook } from "@/lib/server/notebook/store"
 import { NextResponse } from "@/lib/server/response"
 
 /** One investigation with its items, comments and entries. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
-    return NextResponse.json(investigationOf(await readNotebook(), id), { headers: NO_STORE })
+    return NextResponse.json(investigationOf(await shownNotebook(), id), { headers: NO_STORE })
   } catch (e) {
     return notebookFailure(e)
   }

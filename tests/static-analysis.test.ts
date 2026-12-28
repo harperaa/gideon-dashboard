@@ -141,8 +141,8 @@ describe("staticOf", () => {
   })
 
   it("never cuts a character in half", () => {
-    const [cut] = staticOf({ Static: { strings: ["x".repeat(254) + "😀😀"] } })!.strings.items
-    expect(cut).toBe("x".repeat(254) + "…")
+    const [cut] = staticOf({ Static: { strings: ["x".repeat(254) + "😀😀😀"] } })!.strings.items
+    expect(cut).toBe("x".repeat(254) + "😀…")
     expect(staticOf({ Static: { strings: ["y".repeat(256)] } })!.strings.items[0]).toBe("y".repeat(256))
   })
 })

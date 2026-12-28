@@ -9,6 +9,7 @@
 // of range is left out. The UI shows it as escaped text only, never as links, and
 // as received: URLs, addresses and domains stay defanged.
 import type { Artifact } from "@/lib/artifacts"
+import { clipText } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 
 /**
@@ -111,12 +112,11 @@ function field(o: Obj, name: string): unknown {
   return key === undefined ? undefined : o[key]
 }
 
-/** At most `max` characters, the last one an ellipsis when something was cut; never half a surrogate pair. */
-function cut(s: string, max: number): string {
-  if (s.length <= max) return s
-  const last = s.charCodeAt(max - 2)
-  return `${s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 2 : max - 1)}…`
-}
+/**
+ * At most `max` characters, the last one an ellipsis when something was cut. A mask stays
+ * whole. The server masks a report before it is read here: a cut value is no longer found.
+ */
+const cut = (s: string, max: number): string => (s.length <= max || clipText(s, max) === s ? s : `${clipText(s, max - 1)}…`)
 
 const text = (v: unknown) => (typeof v === "string" ? cut(v, MAX_TEXT_CHARS) : "")
 const within = (v: unknown, min: number, max: number) => (typeof v === "number" && v >= min && v <= max ? v : null)

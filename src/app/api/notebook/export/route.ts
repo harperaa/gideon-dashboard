@@ -5,7 +5,7 @@ import { maskOut } from "@/lib/server/always-mask"
 import { SERVER_LANG } from "@/lib/server/lang"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
 import { investigationOf } from "@/lib/server/notebook/ops"
-import { NotebookError, readNotebook } from "@/lib/server/notebook/store"
+import { NotebookError, shownNotebook } from "@/lib/server/notebook/store"
 import { NextRequest, NextResponse } from "@/lib/server/response"
 
 /**
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   const lang = sp.get("lang")
   try {
     if (format !== "md" && format !== "json") throw new NotebookError("invalid")
-    const nb = maskOut(await readNotebook())
+    const nb = maskOut(await shownNotebook())
     const investigations = id === null ? nb.investigations : [investigationOf(nb, id)]
     const bookmarks = id === null ? nb.bookmarks : null
     const now = new Date().toISOString()

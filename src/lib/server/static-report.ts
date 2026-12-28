@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { isSha256 } from "@/lib/analyst"
 import { parseReport, parseStatic, type StaticAnalysis, type StoredStatic } from "@/lib/static-analysis"
+import { maskOut } from "./always-mask"
 import { fetchStatic, parseObject } from "./analyst"
 import { readCore } from "./config"
 import { GIDEON_ROOT, gideonEnv } from "./paths"
@@ -53,7 +54,7 @@ export async function readReport(sha256: string, log: (m: string) => void = cons
     const report = parseObject(await handle.readFile("utf8"))
     if (!report) return refuse("not valid JSON")
     if (report.sha256 !== sha256) return refuse("describes another file")
-    return parseReport(report)
+    return parseReport(maskOut(report)) // it shortens the texts
   } catch (e) {
     return code(e) === "ENOENT" ? null : refuse(`cannot be read (${code(e) ?? "error"})`)
   } finally {
@@ -64,6 +65,6 @@ export async function readReport(sha256: string, log: (m: string) => void = cons
 /** From gideon, else from disk; null when neither has one. */
 export async function storedStatic(sha256: string, signal?: AbortSignal): Promise<StoredStatic> {
   const answer = await fetchStatic(sha256, { signal })
-  const found = parseStatic(answer) ?? (await readReport(sha256))
+  const found = parseStatic(maskOut(answer)) ??(await readReport(sha256))
   return { static: found, ...(answer === "unauthorized" ? { problem: answer } : {}) }
 }

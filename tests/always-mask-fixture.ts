@@ -87,6 +87,7 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     "/api/insights/session": () => import("@/app/api/insights/session/route"),
     "/api/insights/context": () => import("@/app/api/insights/context/route"),
     "/api/alerts/history": () => import("@/app/api/alerts/history/route"),
+    "/api/alerts/test-rule": () => import("@/app/api/alerts/test-rule/route"),
     "/api/config/services": () => import("@/app/api/config/services/route"),
     "/api/config/services/activity": () => import("@/app/api/config/services/activity/route"),
     "/api/config/core": () => import("@/app/api/config/core/route"),

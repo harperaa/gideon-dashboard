@@ -5,6 +5,7 @@ import {
   askTarget, credentialValue, eventValue, itemKey, keyOf, MAX_BOOKMARKS, MAX_COMMENTS, MAX_FILE_BYTES, MAX_INVESTIGATIONS, MAX_ITEMS, MAX_NOTE_BYTES, MAX_TAGS, normalizeValue, readSnapshot,
   type Item, type ItemType, type Notebook, type Snapshot,
 } from "@/lib/notebook/types"
+import { cutText } from "@/lib/server/always-mask"
 import { applyOp } from "@/lib/server/notebook/ops"
 import { changeNotebook, damagedFiles, NotebookError, readNotebook } from "@/lib/server/notebook/store"
 import { inferredId } from "@/lib/threads/types"
@@ -125,8 +126,8 @@ describe("item identity", () => {
   })
 
   it("keeps known fields of a snapshot only, cut to size", () => {
-    expect(readSnapshot({ title: "t".repeat(900), time: "nope", ip: "x", sha256: "y", evil: 1, protocol: "SSH" })).toEqual({ title: "t".repeat(300), protocol: "SSH" })
-    expect(readSnapshot(null)).toEqual({})
+    expect(readSnapshot({ title: "t".repeat(900), time: "nope", ip: "x", sha256: "y", evil: 1, protocol: " SSH " }, cutText)).toEqual({ title: "t".repeat(300), protocol: "SSH" })
+    expect(readSnapshot(null, cutText)).toEqual({})
   })
 })
 

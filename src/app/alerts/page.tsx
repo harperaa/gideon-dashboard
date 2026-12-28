@@ -43,6 +43,7 @@ import {
 } from "@/lib/alerts/types"
 import { api, useApi } from "@/lib/fetcher"
 import { shown } from "@/lib/mask"
+import { clipText } from "@/lib/mask-ref"
 import { useSearchQuery, withSearch } from "@/components/search"
 import { eventsHref } from "@/lib/filters"
 import { useLocale, useT } from "@/components/i18n"
@@ -243,7 +244,7 @@ function AlertsView() {
                             <TableCell className="text-xs">
                               {st?.lastError ? (
                                 <span className="text-destructive" title={shown(st.lastError)}>
-                                  {t("评估出错：{error}", { error: shown(st.lastError).slice(0, 40) })}
+                                  {t("评估出错：{error}", { error: clipText(shown(st.lastError), 40) })}
                                 </span>
                               ) : !r.enabled ? (
                                 <span className="text-muted-foreground">{t("已停用")}</span>

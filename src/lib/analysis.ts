@@ -6,6 +6,7 @@
 // is checked here, and the UI shows all of it as escaped text, never as links.
 import { isTechniqueId } from "@/lib/attack/ids"
 import { CANARY_MSG } from "@/lib/canary"
+import { clipText } from "@/lib/mask-ref"
 import { staticText } from "@/lib/static-analysis"
 import { readReport, readSophistication, readTiming, type Report, type SessionSkill, type Timing } from "@/lib/threads/automation-report"
 import type { GideonEvent } from "@/lib/types"
@@ -156,9 +157,9 @@ export interface SandboxAlert {
 export function alertsOf(e: Pick<GideonEvent, "Alerts" | "MaxSeverity">): { alerts: SandboxAlert[]; max: AlertSeverity | null } | null {
   const alerts = objects(e.Alerts)
     .map((a) => ({
-      rule: str(a.rule).slice(0, 200),
+      rule: clipText(a.rule, 200),
       severity: alertSeverity(a.severity),
-      title: str(a.title).slice(0, 300),
+      title: clipText(a.title, 300),
       count: typeof a.count === "number" && Number.isSafeInteger(a.count) && a.count > 0 ? a.count : 1,
       // gideon writes year 1 when there is no time.
       firstAt: Date.parse(str(a.firstTs)) > 0 ? str(a.firstTs) : "",

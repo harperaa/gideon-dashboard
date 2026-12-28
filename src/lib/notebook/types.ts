@@ -21,7 +21,7 @@ export const MAX_REQUEST_BYTES = 80 * 1024
 export const MAX_TITLE = 120
 export const MAX_SUMMARY = 1000
 export const MAX_TAG = 32
-const MAX_SNAPSHOT = 300
+export const MAX_SNAPSHOT = 300
 
 export const MAX_INVESTIGATIONS = 200
 export const MAX_ITEMS = 300
@@ -182,14 +182,23 @@ export function itemLabel(type: ItemType, value: string, snapshot: Snapshot = {}
   return value
 }
 
-/** A snapshot with known fields only, each a short string, and a time that is one. */
-export function readSnapshot(v: unknown): Snapshot {
+/** The fields of a snapshot that are free text. */
+export const SNAPSHOT_TEXTS = ["protocol", "service", "title", "canaryType", "canaryAction"] as const
+
+/**
+ * A snapshot with known fields only, each a short string, and a time that is one. `shorten`
+ * is what makes them short: the server's cutText, which cuts no value that is masked later.
+ */
+export function readSnapshot(v: unknown, shorten: (text: string, max: number) => string | null): Snapshot {
   const out: Snapshot = {}
   if (typeof v !== "object" || v === null) return out
   const o = v as Record<string, unknown>
-  for (const k of ["protocol", "service", "title", "canaryType", "canaryAction"] as const) {
+  for (const k of SNAPSHOT_TEXTS) {
     const s = o[k]
-    if (typeof s === "string" && s.trim()) out[k] = [...s.trim().slice(0, MAX_SNAPSHOT * 2)].slice(0, MAX_SNAPSHOT).join("")
+    // Its length says whether it was cut, so a saved one keeps a space at its end.
+    const text = typeof s !== "string" || !s.trim() ? "" : [...s].length === MAX_SNAPSHOT ? s : s.trim()
+    const short = shorten(text, MAX_SNAPSHOT) ?? text
+    if (short) out[k] = short
   }
   const ip = typeof o.ip === "string" && normalizeValue("ip", o.ip)
   if (ip) out.ip = ip

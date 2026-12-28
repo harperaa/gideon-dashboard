@@ -4,6 +4,7 @@ import { ARTIFACT_MSG } from "@/lib/artifacts"
 import { BAIT_FIELD } from "@/lib/bait/types"
 import { FIELD_FILTERS, type EventFilter, type FieldFilterKey } from "@/lib/filters"
 import { BAIT_READS, RANGES, TIMELINE_PROTOCOLS, type RangeKey } from "./stats"
+import { cutText } from "./always-mask"
 import { gideonEnv } from "./paths"
 import { annotateKinds, llmServiceDescriptions } from "./kinds"
 import { isLlmKind, LLM_PLUGIN, LLM_SUFFIX } from "@/lib/protocols"
@@ -30,7 +31,8 @@ export async function loki<T>(path: string, params: Record<string, string>): Pro
     signal: AbortSignal.timeout(60_000),
   })
   const text = await res.text()
-  if (!res.ok) throw new Error(`Loki: ${text.trim().slice(0, 300)}`)
+  // It can quote the query, with the values that were searched for.
+  if (!res.ok) throw new Error(`Loki: ${cutText(text.trim(), 300) ?? text.trim()}`)
   return JSON.parse(text).data.result as T
 }
 
