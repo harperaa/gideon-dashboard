@@ -139,7 +139,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
 
-**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too.
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook.
 
 **Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
 

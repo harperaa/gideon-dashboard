@@ -6,8 +6,10 @@ import {
   normalizeValue, readSnapshot,
   type Answer, type Entry, type Investigation, type InvestigationRow, type Item, type Notebook, type NotebookIndex, type NotebookOp,
 } from "@/lib/notebook/types"
+import { isColor, MARK_FIELDS, MAX_HIGHLIGHTS, sameSpot, type MarkField, type Place, type TextRange } from "@/lib/notebook/marks"
 import { cutText } from "../always-mask"
-import { changeNotebook, damagedFiles, NotebookError, shownNotebook } from "./store"
+import { anchorOf, commentHash, newMarks, recordOf, withMarks, type Mark, type Marks } from "./marks"
+import { changeNotebook, damagedFiles, damagedMarks, NotebookError, readBoth, shownNotebook } from "./store"
 
 type Obj = Record<string, unknown>
 const invalid = () => new NotebookError("invalid")
@@ -81,17 +83,80 @@ function thread(nb: Notebook, o: Obj, now: string): Item {
   return item
 }
 
-const addEntry = (inv: Investigation, e: Omit<Entry, "id" | "at">, now: string) => {
+const addEntry = (inv: Investigation, e: Omit<Entry, "id" | "at">, now: string): string => {
   room(inv.entries, MAX_ENTRIES)
-  inv.entries.push({ id: randomUUID(), at: now, ...e })
+  const id = randomUUID()
+  inv.entries.push({ id, at: now, ...e })
   inv.updatedAt = now
+  return id
 }
 
-/** Applies one change to `nb`, or throws a NotebookError. Returns the ID of the investigation it was about. */
-export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOString()): { id?: string } {
+// ---- Highlights and commented texts ----
+
+/** The record that a request names, in an open investigation or among the bookmarks. */
+function place(nb: Notebook, o: Obj): Place {
+  if (o.investigation === undefined) return { item: find(nb.bookmarks, (b) => b.key === o.key) }
+  const inv = openInvestigation(nb, o.investigation)
+  if (o.key !== undefined) return { inv, item: find(inv.items, (i) => i.key === o.key) }
+  if (o.entry !== undefined) return { inv, entry: find(inv.entries, (e) => e.id === o.entry) }
+  return { inv }
+}
+
+/** Where a selection is. Only its positions come from the request; the text is the one that is saved. */
+function anchor(marks: Marks, at: Place, v: unknown) {
+  const o = (typeof v === "object" && v !== null ? v : {}) as Obj
+  if (!MARK_FIELDS.includes(o.field as MarkField) || (o.n !== undefined && !Number.isSafeInteger(o.n))) throw invalid()
+  const found = anchorOf(marks, at, { field: o.field as MarkField, ...(o.n === undefined ? {} : { n: o.n as number }), from: o.from as number, to: o.to as number, check: o.check as number } satisfies TextRange)
+  if (!found) throw invalid()
+  if (found === "moved") throw new NotebookError("moved")
+  return found
+}
+
+function highlight(marks: Marks, at: Place, o: Obj) {
+  if (!isColor(o.color)) throw invalid()
+  const mark: Mark = { id: randomUUID(), ...anchor(marks, at, o), color: o.color }
+  // It takes in those it overlaps, so that no text has two colours.
+  const over = marks.list.filter((m) => m.color !== undefined && m.record === mark.record && sameSpot(m, mark) && m.text === mark.text && m.start < mark.end && m.end > mark.start)
+  mark.start = Math.min(mark.start, ...over.map((m) => m.start))
+  mark.end = Math.max(mark.end, ...over.map((m) => m.end))
+  const others = marks.list.filter((m) => !over.includes(m))
+  if (others.filter((m) => m.color !== undefined && m.record === mark.record).length >= MAX_HIGHLIGHTS) throw new NotebookError("marks_full")
+  marks.list = [...others, mark]
+}
+
+const findHighlight = (marks: Marks, at: Place, id: unknown): Mark => {
+  const record = recordOf(marks, at)
+  return find(marks.list, (m) => m.id === id && m.color !== undefined && m.record === record)
+}
+
+/** How a change uses the marks, see changeNotebook. */
+export const marksUse = (o: unknown) => {
+  const { op, on } = (typeof o === "object" && o !== null ? o : {}) as Obj
+  if (op === "highlight" || op === "recolor" || op === "unhighlight") return "only"
+  return (op === "addComment" || op === "addEntry") && on !== undefined ? "add" : "follow"
+}
+
+/**
+ * Applies one change to `nb` and `marks`, or throws a NotebookError. Returns the ID of the
+ * investigation it was about, or of the comment that was added. `marks` is null when there are none to be had.
+ */
+export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOString(), marks: Marks | null = newMarks()): { id?: string } {
   if (typeof input !== "object" || input === null) throw invalid()
   const o = input as Obj
+  if (!marks && marksUse(o) !== "follow") throw new NotebookError("marks_unreadable")
   switch (o.op as NotebookOp["op"]) {
+    case "highlight":
+      highlight(marks!, place(nb, o), o)
+      return {}
+    case "recolor":
+      if (!isColor(o.color)) throw invalid()
+      findHighlight(marks!, place(nb, o), o.mark).color = o.color
+      return {}
+    case "unhighlight": {
+      const mark = findHighlight(marks!, place(nb, o), o.mark)
+      marks!.list = marks!.list.filter((m) => m !== mark)
+      return {}
+    }
     case "create":
       return { id: create(nb, o, now).id }
     case "update": {
@@ -128,8 +193,10 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
     case "addComment": {
       const item = thread(nb, o, now)
       room(item.comments, MAX_COMMENTS)
-      item.comments.push({ id: randomUUID(), body: note(o.body), at: now })
-      return {}
+      const comment = { id: randomUUID(), body: note(o.body), at: now }
+      if (o.on !== undefined) marks!.list.push({ id: randomUUID(), ...anchor(marks!, place(nb, o), o.on), comment: commentHash(marks!, comment.id) })
+      item.comments.push(comment)
+      return { id: comment.id }
     }
     case "editComment":
       Object.assign(find(thread(nb, o, now).comments, (c) => c.id === o.comment), { body: note(o.body), editedAt: now })
@@ -142,8 +209,16 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
     }
     case "addEntry": {
       const inv = openInvestigation(nb, o.investigation)
-      addEntry(inv, { body: note(o.body), refs: refs(inv, o.refs) }, now)
-      return { id: inv.id }
+      if (o.on === undefined) {
+        addEntry(inv, { body: note(o.body), refs: refs(inv, o.refs) }, now)
+        return { id: inv.id }
+      }
+      // An answer or a summary has no comments of its own, so a note is the comment. An older version shows it as one.
+      const { entry } = (o.on ?? {}) as Obj
+      const at = anchor(marks!, place(nb, { investigation: inv.id, entry }), o.on)
+      const id = addEntry(inv, { body: note(o.body), refs: refs(inv, o.refs) }, now)
+      marks!.list.push({ id: randomUUID(), ...at, comment: commentHash(marks!, id) })
+      return { id }
     }
     case "editEntry": {
       const inv = openInvestigation(nb, o.investigation)
@@ -170,7 +245,8 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
     }
     case "unbookmark": {
       const mark = nb.bookmarks.find((b) => b.key === o.key)
-      if (mark?.comments.length && o.force !== true) throw new NotebookError("has_comments")
+      const record = mark && marks?.list.length ? recordOf(marks, { item: mark }) : null
+      if (mark && o.force !== true && (mark.comments.length || marks?.list.some((m) => m.record === record))) throw new NotebookError("has_comments")
       nb.bookmarks = nb.bookmarks.filter((b) => b !== mark)
       return {}
     }
@@ -187,7 +263,7 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
   }
 }
 
-export const changeWith = (op: unknown) => changeNotebook((nb) => applyOp(nb, op))
+export const changeWith = (op: unknown) => changeNotebook((nb, marks) => applyOp(nb, op, undefined, marks), marksUse(op))
 
 /** Saves an analyst run, also when the investigation was closed while the model was answering. */
 export const saveAnswers = (investigation: string, question: string, answers: Answer[]) =>
@@ -212,12 +288,14 @@ export async function searchNotebook(q: string): Promise<string[]> {
 }
 
 export async function notebookIndex(): Promise<NotebookIndex> {
-  const [nb, damaged] = [await shownNotebook(), await damagedFiles()]
+  const both = await readBoth() // first, for it sets a damaged file aside
+  const [damaged, aside] = [await damagedFiles(), await damagedMarks()]
+  const nb = withMarks(...both, { bookmarks: true }) // last, for the positions are those of the list as it is now
   // Without a prototype: keys hold attacker text.
   const members: Record<string, number[]> = Object.create(null)
   nb.investigations.forEach((inv, n) => {
     for (const { key } of inv.items) (members[key] ??= []).push(n)
   })
   const row = ({ items, entries, ...rest }: Investigation): InvestigationRow => ({ ...rest, items: items.length, entries: entries.length })
-  return { investigations: nb.investigations.map(row), bookmarks: nb.bookmarks, members, damaged }
+  return { investigations: nb.investigations.map(row), bookmarks: nb.bookmarks, members, damaged, ...(aside.length ? { damagedMarks: aside } : {}) }
 }

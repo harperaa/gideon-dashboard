@@ -8,6 +8,7 @@ import { isSha256 } from "@/lib/analyst"
 import { isTechniqueId } from "@/lib/attack/ids"
 import { plainMasks, refShape } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
+import type { TextMark, TextRange } from "./marks"
 
 // ---- Limits ----
 
@@ -238,6 +239,11 @@ export function askTarget({ type, value, snapshot }: Pick<Item, "type" | "value"
 
 // ---- The notebook ----
 
+/** Only in answers: the notebook file has no marks, see ./marks. */
+interface Marked {
+  marks?: TextMark[]
+}
+
 export interface Comment {
   id: string
   /** Markdown. */
@@ -246,7 +252,7 @@ export interface Comment {
   editedAt?: string
 }
 
-export interface Item {
+export interface Item extends Marked {
   key: string
   type: ItemType
   value: string
@@ -268,7 +274,7 @@ export interface Answer {
   error?: string
 }
 
-export interface Entry {
+export interface Entry extends Marked {
   id: string
   at: string
   editedAt?: string
@@ -282,7 +288,8 @@ export interface Entry {
 
 export type Status = "open" | "closed"
 
-export interface Investigation {
+/** Its own marks are those of the summary. */
+export interface Investigation extends Marked {
   id: string
   title: string
   status: Status
@@ -323,11 +330,15 @@ export interface NotebookIndex {
   members: Record<string, number[]>
   /** Damaged notebook files that were set aside. */
   damaged: string[]
+  /** The same for the file with the highlights. */
+  damagedMarks?: string[]
 }
 
 type In = { investigation: string }
 /** Where a comment thread hangs: an item of an investigation, or a bookmark without one. */
 type Thread = { investigation?: string; key: string }
+/** The record a text is in: an item, an entry, or else the summary of the investigation. */
+export type RecordRef = { investigation?: string; key?: string; entry?: string }
 export type NotebookOp =
   | { op: "create"; title: string; summary?: string }
   | ({ op: "update"; title?: string; summary?: string; status?: Status } & In)
@@ -335,23 +346,33 @@ export type NotebookOp =
   /** To an investigation, or to a new one called `title`. */
   | { op: "addItem"; investigation?: string; title?: string; item: ItemInput; note?: string }
   | ({ op: "removeItem"; key: string } & In)
-  | ({ op: "addComment"; body: string } & Thread)
+  /** `on`: the part of the item's texts it is about. */
+  | ({ op: "addComment"; body: string; on?: TextRange } & Thread)
   | ({ op: "editComment"; comment: string; body: string } & Thread)
   | ({ op: "deleteComment"; comment: string } & Thread)
-  | ({ op: "addEntry"; body: string; refs: string[] } & In)
+  /** `on`: a part of a question, an answer (of `entry`) or the summary. Those have no comments of their own, so a note is one. */
+  | ({ op: "addEntry"; body: string; refs: string[]; on?: TextRange & { entry?: string } } & In)
   | ({ op: "editEntry"; entry: string; body: string; refs: string[] } & In)
   | ({ op: "deleteEntry"; entry: string } & In)
   | { op: "bookmark"; item: ItemInput }
-  /** Refused when it has comments, unless forced. */
+  /** Refused when it has comments or highlights, unless forced. */
   | { op: "unbookmark"; key: string; force?: boolean }
   | { op: "tag"; key: string; tags: string[] }
+  /** A highlight takes in those it overlaps. */
+  | ({ op: "highlight"; color: number } & TextRange & RecordRef)
+  | ({ op: "recolor"; mark: string; color: number } & RecordRef)
+  | ({ op: "unhighlight"; mark: string } & RecordRef)
 
 export const NOTEBOOK_ERRORS = {
   invalid: "请求无效",
+  moved: "这段文字刚刚更新过，请重新选择",
+  unplaced: "评论已保存，但未能保存它所针对的文字，请查看服务端日志",
+  marks_unreadable: "无法读取或保存高亮文件，请查看服务端日志",
+  marks_full: "高亮和针对文字的评论已达到上限",
   not_found: "笔记本中没有此项，可能已被删除",
   closed: "此调查已关闭，请先重新打开",
   exists: "此项已在该调查中",
-  has_comments: "此书签有评论，请在笔记本中删除它",
+  has_comments: "此书签有评论或高亮，请在笔记本中删除它",
   too_large: "内容过长，或笔记本已达到上限",
   unreadable: "无法读取或保存笔记本文件，请查看服务端日志",
 } as const

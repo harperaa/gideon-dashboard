@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   const lang = sp.get("lang")
   try {
     if (format !== "md" && format !== "json") throw new NotebookError("invalid")
-    const nb = maskOut(await shownNotebook())
+    const nb = maskOut(await shownNotebook(id === null ? {} : { investigation: id }))
     const investigations = id === null ? nb.investigations : [investigationOf(nb, id)]
     const bookmarks = id === null ? nb.bookmarks : null
     const now = new Date().toISOString()

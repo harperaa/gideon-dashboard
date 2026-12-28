@@ -107,6 +107,7 @@ const STORES: Store[] = [
 /** The other files in the data directory, and why a purge leaves them. A new file goes here or into a store. */
 export const KEPT_FILES: Record<string, string> = {
   "alerts.json": "alert rules and channels are configuration",
+  "ir-notebook-marks.json": "positions and keyed hashes only; the notebook's purge takes out those of what it changes",
   "llm.json": "settings",
   [LIST_FILE]: "the list itself",
   "mask.key": "random, made from nothing",

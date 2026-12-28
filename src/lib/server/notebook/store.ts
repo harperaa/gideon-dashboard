@@ -2,18 +2,27 @@
 // It holds the real values, so it needs no other file to be read and a purge can match them.
 // What is always masked is masked in the answers (../response). References that got into the
 // file are resolved when it is read.
+//
+// Highlights and the places of comments are in a file of their own beside it (./marks), so that
+// the notebook file stays one that older versions read and write without losing anything. The two
+// can't be written at once. The notebook goes first: after a crash in between, a comment is there
+// without its place, and a mark whose record is gone is ignored and removed by the next change.
 import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { MAX_MARKS, MAX_MARKS_BYTES } from "@/lib/notebook/marks"
 import {
-  canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, MAX_SNAPSHOT, normalizeValue, readSnapshot, SNAPSHOT_TEXTS,
+  canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
-import { cutText, resolveText, resolveTree, wholeWords } from "../always-mask"
+import { cutText, resolveText, resolveTree } from "../always-mask"
 import { writing } from "../shutdown"
+import { marksText, newMarks, parseMarks, prune, withMarks, type Marks } from "./marks"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
+export const MARKS_FILE = "ir-notebook-marks.json"
 const DAMAGED = /^ir-notebook\.damaged-[\w-]+\.json$/
+const DAMAGED_MARKS = /^ir-notebook-marks\.damaged-[\w-]+\.json$/
 
 const dataDir = () => process.env.DASHBOARD_DATA_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "data")
 const inDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
@@ -89,29 +98,54 @@ async function load(): Promise<Notebook> {
   if (isObj(v) && Array.isArray(v.investigations) && Array.isArray(v.bookmarks)) {
     return { version: 1, investigations: list(v.investigations, readInvestigation), bookmarks: list(v.bookmarks, readBookmark) }
   }
-  // Set aside, never deleted: someone may still get their notes out of it.
-  const aside = `ir-notebook.damaged-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`
-  await fs.rename(file, inDir(aside))
-  await fs.chmod(inDir(aside), 0o600).catch(() => {})
-  console.warn(`notebook: ${NOTEBOOK_FILE} is damaged; kept as ${aside}`)
+  await setAside(NOTEBOOK_FILE)
+  // Its marks go with it. The next change would remove them all, for none of their records is there now.
+  await setAside(MARKS_FILE).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "ENOENT") throw e
+  })
   return empty()
 }
 
-export async function damagedFiles(): Promise<string[]> {
-  const names = await fs.readdir(/*turbopackIgnore: true*/ dataDir()).catch(() => [])
-  return names.filter((n) => DAMAGED.test(n)).sort()
+/** Never deleted: someone may still get their notes out of it. */
+async function setAside(name: string) {
+  const aside = `${name.replace(/\.json$/, "")}.damaged-${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}.json`
+  await fs.rename(inDir(name), inDir(aside))
+  await fs.chmod(inDir(aside), 0o600).catch(() => {})
+  console.warn(`notebook: ${name} is damaged; kept as ${aside}`)
 }
+
+/**
+ * The marks. Null when the file is there and can't be used, or a newer version wrote it: the
+ * notebook is then shown without marks, and the file stays as it is.
+ */
+async function loadMarks(): Promise<Marks | null> {
+  try {
+    const marks = parseMarks(await fs.readFile(inDir(MARKS_FILE), "utf8"))
+    if (marks === "newer") {
+      console.warn(`notebook: ${MARKS_FILE} was written by a newer dashboard`)
+      return null
+    }
+    if (marks) return marks
+    await setAside(MARKS_FILE)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code !== "ENOENT") {
+      console.warn(`notebook: ${MARKS_FILE} can't be read (${code ?? "error"})`)
+      return null
+    }
+  }
+  return newMarks()
+}
+
+const filesLike = async (name: RegExp) => (await fs.readdir(/*turbopackIgnore: true*/ dataDir()).catch(() => [])).filter((n) => name.test(n)).sort()
+export const damagedFiles = () => filesLike(DAMAGED)
+/** They have no text in them, so a purge doesn't look at these. */
+export const damagedMarks = () => filesLike(DAMAGED_MARKS)
 /** `name` is one that damagedFiles returned. */
 export const readDamaged = async (name: string) => resolveText(await fs.readFile(inDir(name), "utf8"))
 export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
 
 // ---- Writing ----
-
-async function save(nb: Notebook) {
-  const text = JSON.stringify(nb)
-  if (Buffer.byteLength(text) > MAX_FILE_BYTES) throw new NotebookError("too_large")
-  await replaceFile(NOTEBOOK_FILE, text)
-}
 
 /** Temp file, fsync, rename, fsync of the directory: a crash leaves the old file or the new one. */
 async function replaceFile(name: string, text: string) {
@@ -148,26 +182,50 @@ function queued<T>(work: () => Promise<T>): Promise<T> {
 /** The notebook as it is in the file. What is shown or searched comes from shownNotebook. */
 export const readNotebook = (): Promise<Notebook> => queued(load)
 
+/** Both files, as they are at the same moment. For withMarks, right before the answer is masked. */
+export const readBoth = (): Promise<readonly [Notebook, Marks | null]> => queued(async () => [await load(), await loadMarks()] as const)
+
 /**
  * The notebook for an answer. A title or name of the greatest length was cut, maybe within a
  * value: by an older version, or before the value was listed. So it is shown up to its last
- * whole word. The file keeps what it has, for a purge to find.
+ * whole word. The file keeps what it has, for a purge to find. `only` says which records get
+ * their marks. The positions are those in the answer when it is masked right after this.
  */
-export async function shownNotebook(): Promise<Notebook> {
-  const shown = <I extends Item>(item: I): I => {
-    const snapshot = { ...item.snapshot }
-    for (const k of SNAPSHOT_TEXTS) if (snapshot[k]) snapshot[k] = wholeWords(snapshot[k], MAX_SNAPSHOT)
-    return { ...item, snapshot }
-  }
-  const nb = await readNotebook()
-  return { ...nb, investigations: nb.investigations.map((inv) => ({ ...inv, items: inv.items.map(shown) })), bookmarks: nb.bookmarks.map(shown) }
+export async function shownNotebook(only?: Parameters<typeof withMarks>[2]): Promise<Notebook> {
+  return only ? withMarks(...(await readBoth()), only) : withMarks(await readNotebook(), null)
 }
 
-/** Changes the notebook with `fn`, and saves it unless that throws. */
-export const changeNotebook = <R>(fn: (nb: Notebook) => R): Promise<R> =>
+/**
+ * What a change does to the marks. "follow": it only makes some of them go. "add": it is a
+ * comment with a place. "only": it leaves the notebook as it is, and its file too.
+ */
+export type MarksUse = "follow" | "add" | "only"
+
+/** Changes the notebook with `fn`, and saves it unless that throws. `marks` is null when their file can't be used. */
+export const changeNotebook = <R>(fn: (nb: Notebook, marks: Marks | null) => R, use: MarksUse = "follow"): Promise<R> =>
   queued(async () => {
     const nb = await load()
-    const result = fn(nb)
-    await save(nb)
+    const marks = await loadMarks()
+    if (!marks && use !== "follow") throw new NotebookError("marks_unreadable")
+    const before = marks && marksText(marks)
+    // First too: what is added now must not get the marks of what was there before.
+    if (marks) prune(marks, nb)
+    const result = fn(nb, marks)
+    if (marks) prune(marks, nb)
+    const text = JSON.stringify(nb)
+    if (use !== "only" && Buffer.byteLength(text) > MAX_FILE_BYTES) throw new NotebookError("too_large")
+    const after = marks && marksText(marks)
+    if (use !== "follow" && (marks!.list.length > MAX_MARKS || Buffer.byteLength(after!) > MAX_MARKS_BYTES)) throw new NotebookError("marks_full")
+
+    if (use !== "only") await replaceFile(NOTEBOOK_FILE, text)
+    if (after !== null && after !== before) {
+      try {
+        await replaceFile(MARKS_FILE, after)
+      } catch (e) {
+        console.error(`notebook: ${MARKS_FILE} can't be saved: ${(e as Error).message}`)
+        // Marks that should have gone mean nothing without their records, and are tried again.
+        if (use !== "follow") throw new NotebookError(use === "add" ? "unplaced" : "marks_unreadable")
+      }
+    }
     return result
   })

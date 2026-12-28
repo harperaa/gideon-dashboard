@@ -37,7 +37,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Analyst**: gideon's AI verdicts on sessions, files and sandbox runs, and a box for questions.
 - **ATT&CK and ATLAS**: filter sessions by tactic and technique, and see what any technique number means where it appears.
 - **ATT&CK page**: a heatmap of the techniques seen, and sessions that look driven by an AI agent, with the reasons.
-- **IR Notebook**: collect IPs, files, sessions and other indicators into investigations, with notes, analyst answers and exports.
+- **IR Notebook**: collect IPs, files, sessions and other indicators into investigations, with highlights, comments, notes, analyst answers and exports.
 - **Alerts**: rules on the server that notify your chat or webhook.
 - **Canaries**: fake secrets that tell you when someone uses them.
 - **Live events**: new events as they happen, with optional voice alerts.
@@ -394,17 +394,25 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - Items are grouped by type, each with its own comments, and link back to the page about them.
   - A timeline puts the items in the order they were seen.
   - Notes are Markdown and can refer to items. HTML and images in them are shown as text, and only links to pages of the dashboard can be clicked.
+- **Highlights and comments on text**: select text in an item, its service, an analyst question or answer, or the summary. A small toolbar offers four highlight colours and **Comment**. While text is selected, `H` highlights it in yellow and `C` comments on it.
+  - Click a highlight to change its colour, comment on it or remove it. Highlights that overlap become one.
+  - A comment on text quotes that text, and a click on either one leads to the other. A comment on an item is in the thread of the item. A comment on an answer, a question or the summary is a note.
+  - When the text has changed since, its highlights are gone, and a comment says that its text has changed. Notes and comments themselves can't be highlighted.
+  - A closed investigation shows its highlights but doesn't let you change them.
 - **Bookmarks**: the star on a session or event is a quick flag. Bookmarks have tags and comments of their own, and are listed on the notebook page.
 - **Asking the analyst**: tick up to 3 sessions, events or files and ask one question about them. Each item is asked about separately and counts against the usual limit of questions.
   - The dashboard sends only your question and the item's session ID or SHA256. gideon looks up the data itself and marks it as untrusted for the model. Text that an attacker wrote is never put in the question.
   - Items gideon has no ID for, such as an IP or a command, are never sent, and the page says so. That includes sessions the dashboard inferred: ask about one of their events instead.
   - Answers are saved as model output, up to 8,000 characters each.
-- **Export**: an investigation, or the whole notebook, as Markdown or JSON, and a list of its indicators to copy. Addresses are defanged (`203[.]0[.]113[.]7`) unless you switch on raw values. A raw export can contain live malware addresses.
-- **Storage**: one file on the server, `ir-notebook.json` in `DASHBOARD_DATA_DIR`, with mode `0600`. Include it in your backups. It holds captured credentials if you add them. A damaged file is kept beside it as `ir-notebook.damaged-<time>.json`, and the page tells you.
+- **Export**: an investigation, or the whole notebook, as Markdown or JSON, and a list of its indicators to copy. Addresses are defanged (`203[.]0[.]113[.]7`) unless you switch on raw values. A raw export can contain live malware addresses. Highlights, and the text a comment is about, are in the export too.
+- **Storage**: two files on the server, in `DASHBOARD_DATA_DIR`, with mode `0600`. Include both in your backups.
+  - `ir-notebook.json` has everything you write and collect. It holds captured credentials if you add them.
+  - `ir-notebook-marks.json` has the highlights and the places of comments, as positions and keyed hashes, and none of the text. Without it you lose those and nothing else. A dashboard version from before highlights ignores it, so you can go back to one and return.
+  - A damaged file is kept beside them as `ir-notebook.damaged-<time>.json` or `ir-notebook-marks.damaged-<time>.json`, and the page tells you.
   - Everyone who logs in shares one notebook.
-  - Limits: 4 MB in total, 200 investigations, 300 items in each, 500 bookmarks and 10 KB per note.
+  - Limits: 4 MB in total, 200 investigations, 300 items in each, 500 bookmarks and 10 KB per note. 50 highlights in each item, answer or summary, and 4,000 highlights and comments on text in total.
   - Two events of one session within the same second count as one item, because the log gives them the same ID and time.
-  - "Purge own test data" covers the notebook: it removes your own items and bookmarks, and replaces your identifiers in all other text with `[purged]`.
+  - "Purge own test data" covers the notebook: it removes your own items and bookmarks, and replaces your identifiers in all other text with `[purged]`. Highlights go with the item or text they were in.
 
 </details>
 
@@ -666,7 +674,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | Captured files | **Not purged:** they stay in gideon's quarantine, and the button and popup say how many. They leave the Artifacts page with the events that captured them |
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
-| IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Damaged copies of the file are scrubbed too |
+| IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Highlights of removed items and changed texts are removed; they hold no text, so they are not counted. Damaged copies of the notebook file are scrubbed too |
 | gideon's reports, and its analyses that name no address of yours | **Not purged** |
 | Alert rules | **Not purged.** They are configuration |
 | Loki | **Not purged.** That needs Loki's delete API and retention settings; this feature does not do it |
@@ -739,7 +747,7 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `pnpm dev`, on a loopback address only; ignored in production | — |
 | `DASHBOARD_HOST` | Address `pnpm dev` and `pnpm start` listen on. Set it in the environment; `.env.local` has no effect | `127.0.0.1` (Docker image: `0.0.0.0`) |
 | `PORT` | Port to listen on. Set it in the environment; `.env.local` has no effect | `3000` |
-| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history, LLM settings and the IR notebook (`ir-notebook.json`) | `./data` |
+| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history, LLM settings and the IR notebook (`ir-notebook.json` and `ir-notebook-marks.json`) | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |

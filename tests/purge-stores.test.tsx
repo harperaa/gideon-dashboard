@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ComponentType } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { credentialValue, itemKey, type Item, type ItemType, type Notebook, type Snapshot } from "@/lib/notebook/types"
+import { textCheck } from "@/lib/notebook/marks"
 import { runCli } from "@/lib/purge/core"
 import { totalOf, type KindCounts, type PurgeCount, type PurgePreview, type PurgeResult } from "@/lib/purge/kinds"
 import type { GideonEvent } from "@/lib/types"
@@ -324,6 +325,8 @@ describe("the data directory", () => {
     const [alerts, llm, masks, notebook] = await Promise.all([import("@/lib/server/alerts/store"), import("@/lib/server/llm"), import("@/lib/server/always-mask"), import("@/lib/server/notebook/store")])
     await notebook.readNotebook() // sets the damaged one aside
     await notebook.changeNotebook((nb) => void nb.bookmarks.push({ ...item("session", "s-own", { ip: IP }), tags: [] }))
+    const { changeWith } = await import("@/lib/server/notebook/ops")
+    await changeWith({ op: "highlight", key: "session:s-own", field: "text", from: 0, to: 2, check: textCheck("s-own"), color: 0 })
     await alerts.writeAlertsConfig({ rules: [], channels: [] })
     await alerts.appendHistory(HISTORY[0] as never)
     await llm.saveLlm({ global: {} })

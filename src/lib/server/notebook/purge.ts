@@ -2,6 +2,7 @@
 // real ones, never masked, so they can always be matched.
 import { isItemType, parseCredential, type Bookmark, type Investigation, type Item, type Notebook, type Snapshot } from "@/lib/notebook/types"
 import { PURGED, type OwnText } from "@/lib/purge/core"
+import { dropScrubbed } from "./marks"
 import { changeNotebook, damagedFiles, readDamaged, readNotebook, writeDamaged } from "./store"
 
 export { PURGED }
@@ -142,8 +143,11 @@ export async function purgeNotebook(m: TextMatcher): Promise<NotebookCounts> {
   let { counts } = purgeFrom(await readNotebook(), m)
   // Without a match the file is left alone, and none is created.
   if (counts.investigations.length || counts.bookmarks.items || counts.bookmarks.texts) {
-    counts = await changeNotebook((nb) => {
+    counts = await changeNotebook((nb, marks) => {
       const r = purgeFrom(nb, m)
+      // Highlights go with their item and with a text that is changed. They are no records of
+      // their own: they have no text, so they match nothing and are not counted.
+      if (marks) dropScrubbed(marks, nb, r.notebook)
       Object.assign(nb, r.notebook)
       return r.counts
     })
