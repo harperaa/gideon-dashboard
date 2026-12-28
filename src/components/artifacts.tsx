@@ -1,12 +1,12 @@
 "use client"
 
-import { useState } from "react"
 import { CheckIcon, CopyIcon } from "lucide-react"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { useCopied } from "@/hooks/use-copied"
 import { artifactSize, type Artifact } from "@/lib/artifacts"
 import { seenIn, valueItem } from "@/lib/notebook/items"
 import type { ItemInput } from "@/lib/notebook/types"
@@ -20,7 +20,7 @@ import { cn } from "cn"
 /** Copies a value; `name` says what it is, e.g. "SHA256". */
 export function CopyButton({ value, name }: { value: string; name: string }) {
   const t = useT()
-  const [copied, setCopied] = useState(false)
+  const [copied, showCopied] = useCopied()
   const copy = async (ev: React.MouseEvent) => {
     ev.stopPropagation() // table rows open the event on click
     try {
@@ -28,8 +28,7 @@ export function CopyButton({ value, name }: { value: string; name: string }) {
     } catch {
       return // no clipboard access (e.g. plain http): don't claim it was copied
     }
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    showCopied()
   }
   const label = copied ? t("已复制") : t("复制 {name}", { name })
   return (

@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { CheckIcon, CopyIcon, FilterIcon, PlayIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { ArtifactUrlList } from "@/components/artifacts"
@@ -26,6 +26,7 @@ import { trailOf } from "@/lib/trail"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useLocale, useT } from "@/components/i18n"
+import { useCopied } from "@/hooks/use-copied"
 import { eventsHref } from "@/lib/filters"
 import { dateTime } from "@/lib/format"
 import { credentialItem, eventItem, seenIn, sessionItem, valueItem } from "@/lib/notebook/items"
@@ -87,7 +88,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   const locale = useLocale()
   const router = useRouter()
   const drill = useDrill()
-  const [copied, setCopied] = useState(false)
+  const [copied, showCopied] = useCopied()
   const dt = useMemo(() => dateTime(locale), [locale])
 
   // The file itself: captured in this event, or the one an analysis is about.
@@ -133,8 +134,7 @@ export function EventPanel({ event: annotated }: { event: GideonEvent }) {
   }
   const copy = async () => {
     await navigator.clipboard?.writeText(JSON.stringify(event, null, 2)).catch(() => {})
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    showCopied()
   }
 
   return (
