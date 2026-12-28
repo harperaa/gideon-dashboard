@@ -21,7 +21,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { findBase64, findCoded, type Finder } from "./mask-encoded"
+import { findBase64, findCoded, isLineGap, type Finder } from "./mask-encoded"
 import { isGlued, nameFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
@@ -47,6 +47,8 @@ interface Compiled {
   words: Word[]
   /** All of these, for a text without references. */
   all: Finder[]
+  /** Names of fields that have nothing of the list in them: every record has the same ones. */
+  clean: Set<string>
 }
 
 interface Sources {
@@ -100,7 +102,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
   })
   const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
-  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...inAddresses, ...inWords(others)] }
+  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...inAddresses, ...inWords(others)], clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -273,8 +275,13 @@ function maskText(text: string, list: Compiled, words = true): string {
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), itself)) : text
   // With the names in any case: what is encoded is no word of the dashboard.
-  const holds = (decoded: string) => list.all.some((find) => find(decoded).length > 0) || findCoded(decoded, list.all).length > 0
-  out = aroundRefs(out, (part) => maskSpans(part, findBase64(part, holds, BASE64_MASK), itself))
+  const locate = (decoded: string) => {
+    const found: AddressSpan[] = []
+    for (const find of list.all) for (const span of find(decoded)) found.push(span)
+    for (const span of findCoded(decoded, list.all)) found.push(span)
+    return found
+  }
+  out = aroundRefs(out, (part) => maskSpans(part, findBase64(part, locate, BASE64_MASK), itself))
   out = aroundRefs(out, (part) => maskSpans(part, findCoded(part, list.all), itself))
   if (words) out = maskWords(out, list.first)
   out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
@@ -291,9 +298,20 @@ export function cutText(text: string, max: number): string | null {
   const list = sources().compiled
   let room = max
   let out = ""
-  for (const part of refParts(maskText(text, list))) {
+  // A value in base64 can have several lines, each with a mask of its own. Then none of them is kept.
+  let first = 0
+  let last = -1
+  const parts = refParts(maskText(text, list))
+  for (const [i, part] of parts.entries()) {
+    if (part.id) {
+      if (last < 0 || !isLineGap(parts.slice(last + 1, i).map((p) => p.text).join(""))) first = out.length
+      last = i
+    }
     const real = [...(part.id ? (valueOf(part.id) ?? "") : part.text)]
-    if (real.length > room) return part.id ? out : out + real.slice(0, room).join("")
+    if (real.length > room) {
+      if (part.id) return out.slice(0, first)
+      return parts[i + 1]?.id && last === i - 1 && last >= 0 && isLineGap(part.text) ? out.slice(0, first) : out + real.slice(0, room).join("")
+    }
     out += real.join("")
     room -= real.length
   }
@@ -343,6 +361,9 @@ export function wholeWords(text: string, max: number): string {
 const OWN_WORDS = new Set("source kind type state status severity op view stage protocol code level field groupby window confidence canarytype canaryaction driver reasons".split(" "))
 const isOwnWord = (field: string, v: string) => (OWN_WORDS.has(field.toLowerCase()) && /^[\w-]+$/.test(v)) || (field === "id" && isDriverId(v))
 const FIELD_NAME = /^[\w$]+$/
+/** How many names of fields are remembered as clean, and how long they are at most: a sender can choose some. */
+const MAX_CLEAN = 2000
+const MAX_CLEAN_LENGTH = 64
 
 const PAIR = /^(credential:)?(\["[^]*"\])$/
 /**
@@ -368,13 +389,19 @@ function inPair(text: string, fn: (part: string) => string): string | null {
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
   const maskValue = (text: string, words: boolean) => maskText(inPair(text, (part) => maskText(part, list)) ?? text, list, words)
+  // A key that could be the name of a field is one: no record here is keyed by username.
+  const maskField = (k: string) => {
+    if (list.clean.has(k)) return k
+    const out = maskValue(k, !FIELD_NAME.test(k))
+    if (out === k && k.length <= MAX_CLEAN_LENGTH && list.clean.size < MAX_CLEAN) list.clean.add(k)
+    return out
+  }
   const walk = (v: unknown, field: string): unknown => {
     if (typeof v === "string") return maskValue(v, !isOwnWord(field, v))
     if (Array.isArray(v)) return v.map((x) => walk(x, field))
     if (!v || typeof v !== "object") return v
     if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field)
-    // A key that could be the name of a field is one: no record here is keyed by username.
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskValue(k, !FIELD_NAME.test(k)), walk(x, k)]))
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k), walk(x, k)]))
   }
   return walk(value, "") as T
 }
