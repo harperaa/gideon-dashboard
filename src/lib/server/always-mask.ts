@@ -344,22 +344,46 @@ const OWN_WORDS = new Set("source kind type state status severity op view stage 
 const isOwnWord = (field: string, v: string) => (OWN_WORDS.has(field.toLowerCase()) && /^[\w-]+$/.test(v)) || (field === "id" && isDriverId(v))
 const FIELD_NAME = /^[\w$]+$/
 
+const PAIR = /^(credential:)?(\["[^]*"\])$/
+/**
+ * A pair as the notebook has it, in JSON (see credentialValue), with `fn` applied to the two
+ * texts in it, or null when `text` is no pair. In JSON a backslash or line break is escaped: a
+ * listed value may not be recognised there, and one that has either can't take the place of a mask.
+ */
+function inPair(text: string, fn: (part: string) => string): string | null {
+  const m = PAIR.exec(text)
+  if (!m) return null
+  let pair: unknown
+  try {
+    pair = JSON.parse(m[2])
+  } catch {
+    return null
+  }
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((p) => typeof p === "string")) return null
+  // Any other way to write it would be lost.
+  return JSON.stringify(pair) === m[2] ? (m[1] ?? "") + JSON.stringify(pair.map(fn)) : null
+}
+
 /** A JSON value with everything on the list masked, in keys as well. */
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
+  const maskValue = (text: string, words: boolean) => maskText(inPair(text, (part) => maskText(part, list)) ?? text, list, words)
   const walk = (v: unknown, field: string): unknown => {
-    if (typeof v === "string") return maskText(v, list, !isOwnWord(field, v))
+    if (typeof v === "string") return maskValue(v, !isOwnWord(field, v))
     if (Array.isArray(v)) return v.map((x) => walk(x, field))
     if (!v || typeof v !== "object") return v
     if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field)
     // A key that could be the name of a field is one: no record here is keyed by username.
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskText(k, list, !FIELD_NAME.test(k)), walk(x, k)]))
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskValue(k, !FIELD_NAME.test(k)), walk(x, k)]))
   }
   return walk(value, "") as T
 }
 
 /** The text with the real values in place of the masks that came from here. */
-export const resolveText = (text: string): string => replaceRefs(text, valueOf)
+export const resolveText = (text: string): string => {
+  const resolve = (part: string) => replaceRefs(part, valueOf)
+  return inPair(text, resolve) ?? resolve(text)
+}
 /** The same for every string of a JSON value. */
 export const resolveTree = <T>(value: T): T => mapStrings(value, resolveText)
 
