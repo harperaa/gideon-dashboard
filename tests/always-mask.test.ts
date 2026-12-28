@@ -200,6 +200,15 @@ describe("the list", () => {
     expect(seen(IP)).toBe("***.***.***.91")
   })
 
+  it("takes a change for names of fields too, that had nothing of it before", () => {
+    const record = { "203.0.113.10": 1, "login somebody": 2, plain: 3 }
+    for (let i = 0; i < 2; i++) expect(lib.maskOut(record)).toEqual(record)
+    lib.saveLists({ ips: ["203.0.113.10"], hostnames: [], usernames: ["somebody"] })
+    expect(JSON.parse(plainMasks(JSON.stringify(lib.maskOut(record))))).toEqual({ "***.***.***.10": 1, "login …body": 2, plain: 3 })
+    lib.saveLists({ ips: [], hostnames: [], usernames: [] })
+    expect(lib.maskOut(record)).toEqual(record)
+  })
+
   it("keeps the last good values of a file that breaks, and says so", () => {
     expect(seen(IN_RANGE)).toBe("***.***.***.17")
     fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), "{ broken")

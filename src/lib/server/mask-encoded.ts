@@ -106,10 +106,18 @@ const MIN_RUN = 6
 /** Of a longer run the rest is not looked at. */
 const MAX_RUN = 1 << 20
 const RUN = /[\w+/-]{6,}/g
-/** A run goes on in the next line when lines are as long as programs make them. */
-const RUN_LINES =/[\w+/-]{6,}(?:(?<=[\w+/-]{60})\r?\n[\w+/-]+)*/g
-const RUN_ESCAPED = /(?:[\w+/-]|%(?:25){0,3}2[bf]){6,}(?:(?<=[\w+/-]{60})\r?\n(?:[\w+/-]|%(?:25){0,3}2[bf])+)*/gi
-const ESCAPED_CHAR = /%(?:25){0,3}2([bf])|[\r\n]+/gi
+const RUN_ESCAPED = /(?:[\w+/-]|%(?:25){0,3}2[bf]){6,}/gi
+const ESCAPED_CHAR = /%(?:25){0,3}2([bf])/gi
+/** A line break, also written as \n, \\r, \x0a, \u000a, %0A or &#10;, or with the backslash of a shell before it. */
+export const LINE_BREAK = `\\\\{0,8}[\\r\\n]|(?:\\\\{1,8}|${PERCENT}5[cC])(?:[rn]|x0[aAdD]|u000[aAdD])|${PERCENT}0[aAdD]|&(?:amp;)?#(?:1[03]|[xX]0?[aAdD]);`
+const HAS_BREAK = new RegExp(LINE_BREAK)
+const BREAK = new RegExp(LINE_BREAK, "g")
+const BREAK_HERE = new RegExp(LINE_BREAK, "y")
+const REAL_BREAK = /[\r\n]/g
+/** Every break that is written in another way has one of these. As plain searches, for every string comes through here. */
+const mayEscape = (text: string) => text.includes("\\") || text.includes("%") || text.includes("&#") || text.includes("&amp;#")
+const mayBreak = (text: string) => text.includes("\n") || text.includes("\r") || mayEscape(text)
+const ESCAPED_HERE = /%(?:25){0,3}2[bf]/iy
 /** The end of an escape that stands before a run: %3D is no part of it. */
 const HEAD = /^(?:25){0,3}[0-9a-f]{2}/i
 const PADDING = /(?:=|%(?:25){0,3}3d){1,2}/iy
@@ -122,6 +130,7 @@ const VALUE = new Uint8Array(128)
 ;[..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"].forEach((c, i) => (VALUE[c.charCodeAt(0)] = i))
 VALUE["-".charCodeAt(0)] = 62
 VALUE["_".charCodeAt(0)] = 63
+const IN_PIECE = VALUE.map((n, code) => (n || code === "A".charCodeAt(0) ? 1 : 0))
 /** Characters of a text. NUL, for UTF-16 has it between them. */
 const READABLE = new Uint8Array(256)
 for (let i = 0x20; i < 0x7f; i++) READABLE[i] = 1
@@ -144,6 +153,8 @@ function looksReadable(s: string, start: number): boolean {
 }
 /** Too short for that: then all of it has to be. */
 const isShort = (s: string) => s.length < 12
+/** Whether `s` can be base64 of a text when it is read from character `phase` on. */
+const mayRead = (s: string, phase: number) => (phase === 0 && isShort(s) ? groupReadable(s, 0) : looksReadable(s, phase))
 
 /** How many bytes the character at `i` has when it is well-formed UTF-8, or 0. */
 function sizeAt(bytes: Buffer, i: number): number {
@@ -172,36 +183,301 @@ function readableParts(bytes: Buffer): [number, number][] {
 
 const isJoint = (c: string) => c === "/" || c === "-" || c === "_" || c === "+"
 
-/** Where the base64 with a listed value is in a run of its characters. */
-function inRun(s: string, holds: (text: string) => boolean): [number, number][] {
-  const out: [number, number][] = []
+/** Finds listed values in a decoded text, in any other form. In any order. */
+export type Locate = (text: string) => { from: number; to: number }[]
+type Range = [from: number, to: number]
+const NOWHERE: Range[] = []
+
+/** The bytes that the found values have in the readable part `a` to `b`. */
+function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] {
+  const text = bytes.toString("utf8", a, b)
+  let spans = locate(text)
+  /** Without the NULs of UTF-16. */
+  const narrow = !spans.length && text.includes("\0")
+  if (narrow) {
+    const chars = text.replaceAll("\0", "")
+    if (chars.length >= MIN_CHARS) spans = locate(chars)
+  }
+  if (!spans.length) return []
+  if (!narrow && text.length === b - a) return spans.map(({ from, to }) => [a + from, a + to])
+  const at: number[] = []
+  let byte = a
+  for (const c of text) {
+    if (!narrow || c !== "\0") for (let i = 0; i < c.length; i++) at.push(byte)
+    byte += Buffer.byteLength(c)
+  }
+  at.push(b)
+  return spans.map(({ from, to }) => [at[from], at[to]])
+}
+
+/**
+ * Where the base64 with a listed value is in `s`, in order: of each line that has a part of
+ * the value, all of it but for the words of a path before or after the base64.
+ */
+function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Range[] {
+  let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
-    if (!(phase === 0 && isShort(s) ? groupReadable(s, 0) : looksReadable(s, phase))) continue
+    if (!mayRead(s, phase)) continue
+    // Few runs come this far.
+    const lines = inLines ?? [[0, s.length]]
+    const single = lines.length === 1
+    found ??= new Map()
     const bytes = Buffer.from(phase ? s.slice(phase) : s, "base64")
     let done = 0
+    let line = 0
     for (const [a, b] of readableParts(bytes)) {
-      if (phase + Math.ceil(b / 3) * 4 <= done) continue
-      const text = bytes.toString("utf8", a, b)
-      const narrow = text.includes("\0") ? text.replaceAll("\0", "") : ""
-      if (!holds(text) && (narrow.length < MIN_CHARS || !holds(narrow))) continue
-      // All of the run, but for the words of a path before or after it.
-      let from = phase + Math.floor(a / 3) * 4
-      let to = Math.min(s.length, phase + Math.ceil(b / 3) * 4)
-      while (from > 0 && !isJoint(s[from - 1])) from--
-      while (to < s.length && !isJoint(s[to])) to++
-      if (from === 0 && to === s.length) return [[from, to]]
-      out.push([from, to])
-      done = to
+      const start = phase + Math.floor(a / 3) * 4
+      const end = Math.min(s.length, phase + Math.ceil(b / 3) * 4)
+      if (single && end <= done) continue
+      while (lines[line][1] <= start) line++
+      for (const [x, y] of valuesIn(bytes, a, b, locate).sort((p, q) => p[0] - q[0])) {
+        // The characters that have a bit of the value.
+        const first = phase + Math.floor((x * 8) / 6)
+        const last = phase + Math.floor((y * 8 - 1) / 6)
+        while (lines[line][1] <= first) line++
+        for (let n = line; n < lines.length && lines[n][0] <= last; n++) {
+          const [from, to] = lines[n]
+          let ranges = found.get(n)
+          if (!ranges) found.set(n, (ranges = []))
+          const known = ranges[ranges.length - 1]
+          if (known && known[0] <= Math.max(from, first) && known[1] >= Math.min(to, last + 1)) continue
+          const r: Range = [Math.max(from, start), Math.min(to, end)]
+          while (r[0] > from && !isJoint(s[r[0] - 1])) r[0]--
+          while (r[1] < to && !isJoint(s[r[1]])) r[1]++
+          if (single && r[0] === from && r[1] === to) return [r]
+          ranges.push(r)
+          done = r[1]
+        }
+      }
     }
+  }
+  if (!found?.size) return NOWHERE
+  return [...found].sort((a, b) => a[0] - b[0]).flatMap(([, ranges]) => ranges.sort((a, b) => a[0] - b[0]))
+}
+
+/** Pieces of base64 with only line breaks between them, as one text. */
+interface Joined {
+  text: string
+  lines: Range[]
+  /** Where character `i`, or the end, of line `n` is in the raw text. */
+  at: (n: number, i: number) => number
+}
+
+const isBlank = (c: string) => c === " " || c === "\t"
+
+const GAP = new RegExp(`^(?:${LINE_BREAK}|[ \\t>])+$`)
+/** Whether nothing but a line break is between two lines of base64. */
+export const isLineGap = (text: string): boolean => GAP.test(text) && HAS_BREAK.test(text)
+
+/** Where the characters of a piece with %2B or %2F start in the raw text. */
+function startsOf(raw: string, from: number, to: number): number[] {
+  const out: number[] = []
+  let done = from
+  for (const m of raw.slice(from, to).matchAll(ESCAPED_CHAR)) {
+    for (; done <= from + m.index; done++) out.push(done)
+    done = from + m.index + m[0].length
+  }
+  for (; done < to; done++) out.push(done)
+  return out
+}
+
+function join(raw: string, pieces: Range[]): Joined {
+  const lines: Range[] = []
+  let text = ""
+  for (const [from, to] of pieces) {
+    const piece = raw.slice(from, to)
+    const start = text.length
+    text += piece.includes("%") ? piece.replace(ESCAPED_CHAR, (_, c: string) => (c === "b" || c === "B" ? "+" : "/")) : piece
+    lines.push([start, text.length])
+  }
+  // Most have no value in them, so this is worked out only when asked for.
+  let known = -1
+  let starts: number[] = []
+  const at = (n: number, i: number) => {
+    const [from, to] = pieces[n]
+    const [a, b] = lines[n]
+    if (to - from === b - a) return from + i - a
+    if (known !== n) [known, starts] = [n, startsOf(raw, from, to)]
+    return starts[i - a] ?? to
+  }
+  return { text, lines, at }
+}
+
+/** All the base64 that goes on over line breaks, however long the lines are. */
+function* joinedRuns(raw: string): Generator<Joined> {
+  /** Before it, all is done. */
+  let pos = 0
+  const escapes = mayEscape(raw)
+  const breakHere = () => {
+    const c = raw[pos]
+    if (c === "\n" || c === "\r") {
+      pos++
+      return true
+    }
+    if (c !== "\\" && c !== "%" && c !== "&") return false
+    BREAK_HERE.lastIndex = pos
+    if (!BREAK_HERE.test(raw)) return false
+    pos = BREAK_HERE.lastIndex
+    return true
+  }
+  for (;;) {
+    // The expressions are set each time, for a text within the text is looked at in between.
+    let start: number
+    let next: number
+    if (escapes) {
+      BREAK.lastIndex = pos
+      const m = BREAK.exec(raw)
+      if (!m) return
+      start = m.index
+      next = BREAK.lastIndex
+    } else {
+      REAL_BREAK.lastIndex = pos
+      if (!REAL_BREAK.test(raw)) return
+      next = REAL_BREAK.lastIndex
+      start = next - 1
+    }
+    let to = start
+    while (to > pos && isBlank(raw[to - 1])) to--
+    let from = to
+    while (from > pos) {
+      if (!IN_PIECE[raw.charCodeAt(from - 1)]) {
+        ESCAPED_HERE.lastIndex = from - 1
+        if (raw[from - 1] !== "%" || !ESCAPED_HERE.test(raw)) break
+      }
+      from--
+    }
+    pos = next
+    // The end of an escape is no part of it, as below.
+    if (raw[from - 1] === "%") from += HEAD.exec(raw.slice(from, Math.min(to, from + 8)))?.[0].length ?? 0
+    if (from >= to || to - from > MAX_RUN) continue
+    let pieces: Range[] = [[from, to]]
+    let size = to - from
+    do {
+      // After a break, a shell that asks for more has a ">".
+      do {
+        while (isBlank(raw[pos]) || raw[pos] === ">") pos++
+      } while (breakHere())
+      let end = pos
+      for (;;) {
+        if (IN_PIECE[raw.charCodeAt(end)]) end++
+        else {
+          ESCAPED_HERE.lastIndex = end
+          if (raw[end] !== "%" || !ESCAPED_HERE.test(raw)) break
+          end = ESCAPED_HERE.lastIndex
+        }
+      }
+      if (end === pos) break
+      if (size + end - pos > MAX_RUN) {
+        if (pieces.length > 1) yield join(raw, pieces)
+        pieces = []
+        size = 0
+      }
+      if (end - pos <= MAX_RUN) {
+        pieces.push([pos, end])
+        size += end - pos
+      }
+      pos = end
+      while (isBlank(raw[pos])) pos++
+    } while (breakHere())
+    if (pieces.length > 1 && size >= MIN_RUN && !(pieces.length === 2 && isNoText(raw, pieces[0], pieces[1]))) yield join(raw, pieces)
+  }
+}
+
+/** Of two pieces: the last word of a line and the first of the next, as in nearly every output, are settled here. */
+function isNoText(raw: string, [a, b]: Range, [c, d]: Range): boolean {
+  const text = raw.slice(a, b) + raw.slice(c, d)
+  return !text.includes("%") && !mayRead(text, 0) && !mayRead(text, 1) && !mayRead(text, 2) && !mayRead(text, 3)
+}
+
+/**
+ * The lines of one base64 alone, when there are other words on the lines before or after it:
+ * they are all of one length, and the last can be shorter. Else a letter of what follows could
+ * be read as a part of a value at the end. `shorter`: without the shorter one, which can be the
+ * word after it.
+ */
+function* evenLines({ text, lines, at }: Joined, shorter: boolean): Generator<Joined> {
+  const length = (n: number) => lines[n][1] - lines[n][0]
+  const part = (first: number, n: number): Joined => {
+    const start = lines[first][0]
+    return { text: text.slice(start, lines[n - 1][1]), lines: lines.slice(first, n).map(([a, b]) => [a - start, b - start]), at: (k, i) => at(first + k, start + i) }
+  }
+  for (let first = 0, n = 1; n <= lines.length; n++) {
+    if (n < lines.length && length(n) <= length(n - 1) && length(n - 1) === length(first)) continue
+    if (!shorter && n - first > 1 && n - first < lines.length) yield part(first, n)
+    if (shorter && n - first > 2 && length(n - 1) < length(first)) yield part(first, n - 1)
+    first = n
+  }
+}
+
+const BREAK_AT_END = new RegExp(`(?:${LINE_BREAK})$`)
+
+/** All of both, in order. The letters of an escaped break before a line in `out` stay out. */
+function merged(raw: string, out: AddressSpan[], more: AddressSpan[]): AddressSpan[] {
+  if (!out.length || !more.length) return out.length ? out : more
+  const all: AddressSpan[] = []
+  let next = 0
+  for (const s of more) {
+    while (next < out.length && out[next].to < s.from) all.push(out[next++])
+    const same = out[next]
+    if (same && same.from > s.from && same.from - s.from <= 5 && same.to >= s.to && BREAK_AT_END.test(raw.slice(Math.max(0, s.from - 12), same.from))) continue
+    if (!same || same.from > s.to) all.push(s)
+    else out[next] = { ...same, from: Math.min(same.from, s.from), to: Math.max(same.to, s.to) }
+  }
+  return all.concat(out.slice(next)).reduce<AddressSpan[]>((list, s) => {
+    const last = list[list.length - 1]
+    if (last && s.from <= last.to) last.to = Math.max(last.to, s.to)
+    else list.push({ ...s })
+    return list
+  }, [])
+}
+
+/** Where the lines with a part of a value are in the raw text. */
+function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask: string): AddressSpan[] {
+  const ranges = inRun(text, lines, locate)
+  if (!ranges.length) return NONE
+  const out: AddressSpan[] = []
+  let line = 0
+  for (const [a, b] of ranges) {
+    while (lines[line][1] <= a) line++
+    const from = at(line, a)
+    let to = at(line, b)
+    PADDING.lastIndex = to
+    if (b === text.length) to += PADDING.exec(raw)?.[0].length ?? 0
+    const last = out[out.length - 1]
+    if (last && from <= last.to) last.to = Math.max(last.to, to)
+    else out.push({ from, to, ip: mask })
   }
   return out
 }
 
-/** Base64 that has a listed value in it. `holds` says whether a decoded text has one, in any other form. */
-export function findBase64(raw: string, holds: (text: string) => boolean, mask: string, level = 1): AddressSpan[] {
+/** Base64 that has a listed value in it: line by line, and as what the lines say together. */
+export function findBase64(raw: string, locate: Locate, mask: string, level = 1): AddressSpan[] {
   if (raw.length < MIN_RUN) return NONE
+  const inside: Locate = level < LEVELS ? (text) => {
+    const found = locate(text)
+    const deeper = findBase64(text, locate, mask, level + 1)
+    return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
+  } : locate
+  const alone = inLines(raw, inside, mask)
+  if (!mayBreak(raw)) return alone
+  const together: AddressSpan[] = []
+  for (const joined of joinedRuns(raw)) {
+    let spans = spansOf(raw, joined, inside, mask)
+    // Merged once for all parts, or many parts with a value each would take too long.
+    if (joined.lines.length > 2) for (const shorter of [false, true]) {
+      const inParts: AddressSpan[] = []
+      for (const part of evenLines(joined, shorter)) for (const span of spansOf(raw, part, inside, mask)) inParts.push(span)
+      spans = merged(raw, spans, inParts)
+    }
+    for (const span of spans) together.push(span)
+  }
+  return merged(raw, together, alone)
+}
+
+/** Within runs of the characters, each on one line. */
+function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
   let out = NONE
-  const runs = raw.includes("%") ? RUN_ESCAPED : raw.includes("\n") ? RUN_LINES : RUN
+  const runs = raw.includes("%") ? RUN_ESCAPED : RUN
   let next = 0
   for (;;) {
     // Set each time, for a run within a run is looked for with the same expression.
@@ -212,7 +488,7 @@ export function findBase64(raw: string, holds: (text: string) => boolean, mask: 
     next = index + run.length
     let s = run.length > MAX_RUN ? run.slice(0, MAX_RUN) : run
     let at = (i: number) => index + i
-    if (s.includes("%") || s.includes("\n")) {
+    if (s.includes("%")) {
       const from: number[] = []
       let text = ""
       let done = 0
@@ -222,10 +498,8 @@ export function findBase64(raw: string, holds: (text: string) => boolean, mask: 
       }
       for (const m of s.matchAll(ESCAPED_CHAR)) {
         keep(m.index)
-        if (m[1]) {
-          text += m[1].toLowerCase() === "b" ? "+" : "/"
-          from.push(index + m.index)
-        }
+        text += m[1].toLowerCase() === "b" ? "+" : "/"
+        from.push(index + m.index)
         done = m.index + m[0].length
       }
       keep(s.length)
@@ -236,9 +510,7 @@ export function findBase64(raw: string, holds: (text: string) => boolean, mask: 
     const head = raw[index - 1] === "%" ? (HEAD.exec(s)?.[0].length ?? 0) : 0
     if (head) s = s.slice(head)
     if (s.length < MIN_RUN) continue
-    const inside = (text: string) => holds(text) || (level < LEVELS && findBase64(text, holds, mask, level + 1).length > 0)
-    const found = inRun(s, inside).sort((a, b) => a[0] - b[0])
-    for (const [a, b] of found) {
+    for (const [a, b] of inRun(s, null, locate)) {
       const from = at(head + a)
       let to = at(head + b)
       PADDING.lastIndex = to

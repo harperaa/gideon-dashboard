@@ -39,9 +39,11 @@ describe.each(kinds)("%s", (_, value) => {
   it.each(Object.entries(BASE64))("in base64: %s", (name, write) => {
     const v = write(value)
     // Of other data, a part before or after a "/" that says nothing can stay.
-    const whole = name === "binary around it" ? "[\\w/]*\\*\\*\\*[\\w/=]*" : "\\*\\*\\*"
+    // Of several lines, those without a part of the value stay.
+    const whole = name === "binary around it" ? "[\\w/]*\\*\\*\\*[\\w/=]*" : name === "in lines" ? "\\*{3}\\n\\*{3}\\n(?:eX|l5)[\\w=]+" : "\\*\\*\\*"
     for (const [after, end] of [["", ""], ["&b=1", "&b=1"], [" x", " x"], ['"}', '"\\}'], ["],", "\\],"]]) expect(shown(`a=${v}${after}`), v).toMatch(new RegExp(`^a=${whole}${end}$`))
-    if (v.length < 20 || name === "binary around it") return
+    // For lines, see mask-wrapped-base64.test.ts.
+    if (v.length < 20 || name === "binary around it" || name === "in lines") return
     for (const before of GLUED) {
       const text = shown(`a=${before}${v}&b=1`)
       expect(text, before + v).toMatch(/\*\*\*&b=1$/)
@@ -113,7 +115,7 @@ it("masks a value with letters beyond ASCII", async () => {
   const { findCoded, findBase64 } = await import("@/lib/server/mask-encoded")
   const find = (text: string) => [...text.matchAll(/josé/g)].map((m) => ({ from: m.index, to: m.index + 4, ip: "x" }))
   for (const v of ["jos%C3%A9", "%6Aos%c3%a9", "jos%25C3%25A9", "jos\\u00e9", "jos\\xe9", "jos&#233;"]) expect(findCoded(`你=${v}&`, [find]), v).toEqual([{ from: 2, to: 2 + v.length, ip: "x" }])
-  expect(findBase64(b64Of("an josé: 1"), (text) => find(text).length > 0, "x")).toHaveLength(1)
+  expect(findBase64(b64Of("an josé: 1"), find, "x")).toHaveLength(1)
 })
 const b64Of = (v: string) => Buffer.from(v).toString("base64")
 
