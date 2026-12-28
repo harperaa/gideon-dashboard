@@ -5,7 +5,6 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ArrowLeftIcon, PencilIcon, SendIcon, Trash2Icon, XIcon } from "lucide-react"
 import { CopyButton } from "@/components/artifacts"
-import { AttackText } from "@/components/attack"
 import { CodeBlock } from "@/components/drill/parts"
 import { useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
@@ -20,10 +19,12 @@ import { request, TimeoutError, useApi } from "@/lib/fetcher"
 import { clipText } from "@/lib/mask-ref"
 import { answerError, timelineOf } from "@/lib/notebook/export"
 import { indicatorsOf, indicatorText } from "@/lib/notebook/indicators"
+import { textAt } from "@/lib/notebook/marks"
 import { ASK_UNSUPPORTED, askTarget, ITEM_TYPES, itemLabel, MAX_ASK_ITEMS, type Answer, type Entry, type Investigation, type Item, type ItemType, type NotebookOp } from "@/lib/notebook/types"
 import { CommentThread, Note, NoteForm, useWhen } from "./comments"
+import { CommentQuote, MarkedText, Marking } from "./marking"
 import { useNotebook } from "./provider"
-import { ConfirmDelete, ExportLinks, InvestigationDialog, ItemLink, SnapshotLine, StatusBadge } from "./shared"
+import { ConfirmDelete, ExportLinks, InvestigationDialog, ItemLink, ItemText, SnapshotLine, StatusBadge, useLoss } from "./shared"
 
 function Card({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -41,6 +42,7 @@ function Card({ title, action, children }: { title: string; action?: React.React
 export function InvestigationView({ id }: { id: string }) {
   const t = useT()
   const when = useWhen()
+  const loss = useLoss()
   const router = useRouter()
   const notebook = useNotebook()
   const { data: inv, error, reload } = useApi<Investigation>(`/api/notebook/investigations/${encodeURIComponent(id)}`)
@@ -81,7 +83,7 @@ export function InvestigationView({ id }: { id: string }) {
     setSelected(next)
   }
   return (
-    <>
+    <Marking investigation={id} locked={locked} change={change}>
       <PageHeader title={inv.title} description={t("创建于 {created}，更新于 {updated}", { created: when(inv.createdAt), updated: when(inv.updatedAt) })}>
         <StatusBadge status={inv.status} />
       </PageHeader>
@@ -93,7 +95,8 @@ export function InvestigationView({ id }: { id: string }) {
           <Button size="sm" variant="outline" onClick={() => void change({ op: "update", investigation: id, status: locked ? "open" : "closed" })}>{t(locked ? "重新打开" : "关闭调查")}</Button>
           <Button size="sm" variant="destructive" onClick={() => setDialog("delete")}><Trash2Icon /> {t("删除")}</Button>
         </div>
-        {inv.summary && <p className="max-w-prose text-sm break-words whitespace-pre-wrap"><Printable text={inv.summary} multiline /></p>}
+        {inv.summary && <p className="max-w-prose text-sm break-words whitespace-pre-wrap"><MarkedText multiline source={{ record: {}, spot: { field: "summary" }, text: inv.summary }} marks={inv.marks} /></p>}
+        {!locked && <p className="text-xs text-muted-foreground">{t("选中文字即可高亮或评论")}</p>}
         {locked && <p className="text-sm text-muted-foreground">{t("此调查已关闭。重新打开后才能修改其内容")}</p>}
 
         <div className="grid items-start gap-4 xl:grid-cols-2">
@@ -112,7 +115,7 @@ export function InvestigationView({ id }: { id: string }) {
       {dialog === "delete" && (
         <ConfirmDelete
           title={t("删除此调查？")}
-          text={t("其中的项目、评论、笔记和回答都会被删除，无法恢复。")}
+          text={loss("其中的项目、评论、笔记和回答都会被删除，无法恢复。", inv, ...inv.items, ...inv.entries)}
           onClose={() => setDialog(null)}
           onConfirm={async () => {
             setDialog(null)
@@ -120,7 +123,7 @@ export function InvestigationView({ id }: { id: string }) {
           }}
         />
       )}
-    </>
+    </Marking>
   )
 }
 
@@ -128,6 +131,7 @@ type Change = (op: NotebookOp) => Promise<boolean>
 
 function Items({ inv, locked, selected, onSelect, change }: { inv: Investigation; locked: boolean; selected: ReadonlySet<string>; onSelect: (key: string, on: boolean) => void; change: Change }) {
   const t = useT()
+  const loss = useLoss()
   const [removing, setRemoving] = useState<Item | null>(null)
   const investigation = inv.id
   const remove = (key: string) => {
@@ -149,18 +153,19 @@ function Items({ inv, locked, selected, onSelect, change }: { inv: Investigation
                 <li key={i.key} className="flex gap-2 py-2">
                   {!locked && <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={selected.has(i.key)} onChange={(e) => onSelect(i.key, e.target.checked)} aria-label={t("选择 {name}", { name: label })} />}
                   <div className="min-w-0 flex-1 space-y-1">
-                    <ItemLink item={i} />
+                    <ItemText item={i} />
                     <SnapshotLine item={i} />
                     <CommentThread
                       comments={i.comments}
                       locked={locked}
+                      quoteOf={(comment) => <CommentQuote comment={comment} marks={i.marks} textOf={(spot) => textAt({ item: i }, spot)} />}
                       onAdd={(body) => change({ op: "addComment", investigation, key: i.key, body })}
                       onEdit={(comment, body) => change({ op: "editComment", investigation, key: i.key, comment, body })}
                       onDelete={(comment) => void change({ op: "deleteComment", investigation, key: i.key, comment })}
                     />
                   </div>
                   {!locked && (
-                    <Button type="button" variant="ghost" size="icon-xs" aria-label={t("从调查中移除 {name}", { name: label })} title={t("从调查中移除")} onClick={() => (i.comments.length ? setRemoving(i) : remove(i.key))}>
+                    <Button type="button" variant="ghost" size="icon-xs" aria-label={t("从调查中移除 {name}", { name: label })} title={t("从调查中移除")} onClick={() => (i.comments.length || i.marks?.length ? setRemoving(i) : remove(i.key))}>
                       <XIcon />
                     </Button>
                   )}
@@ -171,7 +176,7 @@ function Items({ inv, locked, selected, onSelect, change }: { inv: Investigation
         </div>
       ))}
       {removing && (
-        <ConfirmDelete title={t("从调查中移除")} text={t("此项目的评论也会被删除，无法恢复。")} onClose={() => setRemoving(null)} onConfirm={() => (setRemoving(null), remove(removing.key))} />
+        <ConfirmDelete title={t("从调查中移除")} text={loss(removing.comments.length ? "此项目的评论也会被删除，无法恢复。" : null, removing)} onClose={() => setRemoving(null)} onConfirm={() => (setRemoving(null), remove(removing.key))} />
       )}
     </Card>
   )
@@ -211,8 +216,16 @@ function Refs({ keys, items }: { keys: string[]; items: Item[] }) {
 
 function Notes({ inv, locked, items, onUsed, change }: { inv: Investigation; locked: boolean; items: Item[]; onUsed: () => void; change: Change }) {
   const t = useT()
+  const loss = useLoss()
   const [deleting, setDeleting] = useState<Entry | null>(null)
   const investigation = inv.id
+  // A note can be a comment on a part of the summary, or of a question or an answer.
+  const quoteOf = (note: string) => {
+    const on = (r: { marks?: Investigation["marks"] }) => r.marks?.some((m) => m.comment === note)
+    if (on(inv)) return <CommentQuote comment={note} marks={inv.marks} textOf={(spot) => textAt({ inv }, spot)} />
+    const entry = inv.entries.find(on)
+    return entry && <CommentQuote comment={note} marks={entry.marks} textOf={(spot) => textAt({ entry }, spot)} />
+  }
   return (
     <Card title={t("笔记")}>
       {!inv.entries.length && <p className="text-sm text-muted-foreground">{t("还没有笔记")}</p>}
@@ -223,7 +236,7 @@ function Notes({ inv, locked, items, onUsed, change }: { inv: Investigation; loc
               <Run entry={e} items={inv.items} locked={locked} onDelete={() => setDeleting(e)} />
             ) : (
               <>
-                <Note note={e} locked={locked} onEdit={(body) => change({ op: "editEntry", investigation, entry: e.id, body, refs: e.refs })} onDelete={() => setDeleting(e)} />
+                <Note note={e} locked={locked} quote={quoteOf(e.id)} onEdit={(body) => change({ op: "editEntry", investigation, entry: e.id, body, refs: e.refs })} onDelete={() => setDeleting(e)} />
                 <Refs keys={e.refs} items={inv.items} />
               </>
             )}
@@ -247,7 +260,7 @@ function Notes({ inv, locked, items, onUsed, change }: { inv: Investigation; loc
       {deleting && (
         <ConfirmDelete
           title={t("删除此笔记？")}
-          text={t("无法恢复。")}
+          text={loss("无法恢复。", deleting)}
           onClose={() => setDeleting(null)}
           onConfirm={() => {
             void change({ op: "deleteEntry", investigation, entry: deleting.id })
@@ -270,21 +283,22 @@ function Run({ entry, items, locked, onDelete }: { entry: Entry; items: Item[]; 
         <Badge variant="secondary">{t("模型输出，可能有误")}</Badge>
         {!locked && <Button type="button" variant="ghost" size="icon-xs" className="ml-auto" aria-label={t("删除")} title={t("删除")} onClick={onDelete}><Trash2Icon /></Button>}
       </div>
-      <p className="text-sm font-medium break-words whitespace-pre-wrap"><Printable text={entry.body} multiline /></p>
+      <p className="text-sm font-medium break-words whitespace-pre-wrap"><MarkedText multiline source={{ record: { entry: entry.id }, spot: { field: "question" }, text: entry.body, refs: entry.refs }} marks={entry.marks} /></p>
       {/* By position: after a purge several answers can have the same key. */}
-      {entry.answers!.map((a, n) => <AnswerView key={n}answer={a} item={items.find((i) => i.key === a.key)} />)}
+      {entry.answers!.map((a, n) => <AnswerView key={n} answer={a} item={items.find((i) => i.key === a.key)} entry={entry} n={n} />)}
     </>
   )
 }
 
-function AnswerView({ answer: a, item }: { answer: Answer; item?: Item }) {
+/** `entry` and `n`: where it is saved. An answer that isn't has no text. */
+function AnswerView({ answer: a, item, entry, n }: { answer: Answer; item?: Item; entry?: Entry; n?: number }) {
   const t = useT()
   return (
     <div data-slot="answer" className="space-y-1 border-l-2 pl-3">
       {item ? <ItemLink item={item} /> : <span className="font-mono text-xs break-all text-muted-foreground"><Printable text={a.key} /></span>}
       {a.answer ? (
         <>
-          <p className="text-sm break-words whitespace-pre-wrap"><AttackText text={a.answer} multiline /></p>
+          <p className="text-sm break-words whitespace-pre-wrap"><MarkedText multiline techniques passive={!entry} source={{ record: { entry: entry?.id }, spot: { field: "answer", n }, text: a.answer, refs: item ? [item.key] : [] }} marks={entry?.marks} /></p>
           {a.clipped && <p className="text-xs text-muted-foreground">{t("回答过长，仅显示开头部分")}</p>}
           <p className="font-mono text-[11px] text-muted-foreground"><Printable text={[a.provider, a.model].filter(Boolean).join(" / ")} /></p>
         </>

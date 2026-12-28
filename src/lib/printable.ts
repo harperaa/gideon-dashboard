@@ -17,6 +17,9 @@
 const HIDDEN =
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufffd]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
 
+/** Whether a character (one code point) is shown as an escape. */
+export const isHidden = (c: string): boolean => HIDDEN.test(c)
+
 const hex = (n: number, w: number) => n.toString(16).padStart(w, "0")
 
 /** The visible form of one hidden character: \n \r \t \0 as usual, \xHH or \u{…}; U+FFFD as "·". */

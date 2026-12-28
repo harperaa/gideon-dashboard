@@ -166,6 +166,7 @@ export const HOWTOS: readonly HowTo[] = [
     steps: [
       { text: ["点击任意 IP、会话、文件或命令旁的 +，选择一个调查或新建一个，并写下为什么添加它。", "Click the + beside any IP, session, file or command, choose an investigation or start one, and note why you add it."], link: SESSIONS_LINK },
       { text: ["打开该调查，在时间线上检查顺序。缺少的一步往往就是下一个要找的东西。", "Open the investigation and check the order on its timeline. A missing step is often what to look for next."], link: NOTEBOOK_LINK },
+      { text: ["选中命令或回答中重要的部分，将其高亮或写下评论。", "Select the part of a command or an answer that matters, and highlight it or comment on it."] },
       { text: ["勾选最多三个会话、事件或文件，向分析员提问。回答会标记为模型输出保存。", "Tick up to three sessions, events or files and ask the analyst. The answers are saved, marked as model output."] },
       { text: ["对照事件核实回答，然后在笔记中用自己的话写下结论。", "Check the answers against the events, then write your conclusion in a note, in your own words."] },
       { text: ["复制指标列表或导出调查，然后关闭它。如果同一指标再次出现，+ 旁的数字会提醒你。", "Copy the indicator list or export the investigation, then close it. If one of its indicators turns up again, the number beside the + tells you."] },

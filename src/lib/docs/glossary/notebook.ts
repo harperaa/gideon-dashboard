@@ -38,6 +38,13 @@ export const NOTEBOOK: readonly GlossaryEntry[] = [
     also: "markdown entry comment thread",
   },
   {
+    id: "text-highlight", group: "notebook", term: ["高亮和针对文字的评论", "Highlights and comments on text"], places: ["notebook"],
+    labels: ["高亮", "针对的文字", "有评论的文字", "此评论所针对的文字已更改"],
+    def: ["在项目、回答或简要说明中选中文字，即可用四种颜色高亮，或只针对这段文字写评论。它们保存在服务器上，所有能登录的人都能看到。文字改动后，高亮会消失，评论会保留并注明。", "Select text in an item, an answer or the summary to highlight it in one of four colours, or to comment on just that part. They are kept on the server, for everyone who can log in. When the text changes, a highlight goes, and a comment stays and says so."],
+    why: ["长命令里往往只有一处重要。标出它，下一个读的人就不用再找。", "In a long command often only one part matters. Mark it, and the next reader needn't look for it again."],
+    also: "highlight colour mark annotate select text quote",
+  },
+  {
     id: "model-output", group: "notebook", term: ["保存的模型回答", "Saved model output"], places: ["notebook"],
     labels: ["向分析员提出的问题"],
     def: ["分析员对选中的会话、事件或文件的回答，每项一次，一次最多三项。只发送你的问题和该项的 ID；gideon 自己查找数据。", "The analyst's answers about the sessions, events or files you ticked: one each, three at most at a time. Only your question and the item's ID are sent, and gideon looks up the data itself."],

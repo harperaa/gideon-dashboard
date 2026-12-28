@@ -13,12 +13,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useApi } from "@/lib/fetcher"
+import { textAt } from "@/lib/notebook/marks"
 import { isTag, itemLabel, MAX_TAG, MAX_TAGS, type Bookmark } from "@/lib/notebook/types"
 import { cn } from "cn"
 import { AddToInvestigation } from "./add-to-investigation"
 import { CommentThread, useWhen } from "./comments"
+import { CommentQuote, Marking } from "./marking"
 import { useNotebook, type NotebookApi } from "./provider"
-import { ConfirmDelete, ExportLinks, InvestigationDialog, ItemLink, SnapshotLine, StatusBadge } from "./shared"
+import { ConfirmDelete, ExportLinks, InvestigationDialog, ItemText, SnapshotLine, StatusBadge, useLoss } from "./shared"
 
 const FILTERS = [{ value: "open", label: "进行中" }, { value: "closed", label: "已关闭" }, { value: "all", label: "全部" }]
 
@@ -37,10 +39,15 @@ export function NotebookView() {
             {t("笔记本文件曾经损坏，已另存为 {name}。其中的笔记可能需要手动恢复", { name })}
           </p>
         ))}
+        {notebook.index?.damagedMarks?.map((name) => (
+          <p key={name} role="alert" className="rounded-lg border border-destructive/40 px-3 py-2 text-sm break-words">
+            {t("高亮文件或它所属的笔记本文件曾经损坏，高亮文件已另存为 {name}。评论不受影响", { name })}
+          </p>
+        ))}
         {notebook.index ? (
           <>
             <Investigations notebook={notebook} />
-            <Bookmarks notebook={notebook} />
+            <Marking change={async (op) => !!(await notebook.change(op))}><Bookmarks notebook={notebook} /></Marking>
           </>
         ) : (
           !notebook.error && <Skeleton className="h-64" />
@@ -149,27 +156,29 @@ function Bookmarks({ notebook }: { notebook: NotebookApi }) {
 
 function BookmarkRow({ bookmark: b, notebook: { change } }: { bookmark: Bookmark; notebook: NotebookApi }) {
   const t = useT()
+  const loss = useLoss()
   const [deleting, setDeleting] = useState(false)
   const remove = (force: boolean) => void change({ op: "unbookmark", key: b.key, force })
   return (
     <li className="space-y-1.5 px-4 py-3">
       <div className="flex items-start gap-1">
-        <Button type="button" variant="ghost" size="icon-xs" className="size-5" aria-label={t("移除书签")} title={t("移除书签")} onClick={() => (b.comments.length ? setDeleting(true) : remove(false))}>
+        <Button type="button" variant="ghost" size="icon-xs" className="size-5" aria-label={t("移除书签")} title={t("移除书签")} onClick={() => (b.comments.length || b.marks?.length ? setDeleting(true) : remove(false))}>
           <StarIcon className="fill-amber-400 text-amber-500" />
         </Button>
-        <span className="min-w-0 flex-1"><ItemLink item={b} /></span>
+        <span className="min-w-0 flex-1"><ItemText item={b} /></span>
         <AddToInvestigation item={b} />
       </div>
       <SnapshotLine item={b} />
       <Tags bookmark={b} onChange={async (tags) => !!(await change({ op: "tag", key: b.key, tags }))} />
       <CommentThread
         comments={b.comments}
+        quoteOf={(comment) => <CommentQuote comment={comment} marks={b.marks} textOf={(spot) => textAt({ item: b }, spot)} />}
         onAdd={async (body) => !!(await change({ op: "addComment", key: b.key, body }))}
         onEdit={async (comment, body) => !!(await change({ op: "editComment", key: b.key, comment, body }))}
         onDelete={(comment) => void change({ op: "deleteComment", key: b.key, comment })}
       />
       {deleting && (
-        <ConfirmDelete title={t("移除书签")} text={t("此书签的评论也会被删除，无法恢复。")} onClose={() => setDeleting(false)} onConfirm={() => (setDeleting(false), remove(true))} />
+        <ConfirmDelete title={t("移除书签")} text={loss(b.comments.length ? "此书签的评论也会被删除，无法恢复。" : null, b)} onClose={() => setDeleting(false)} onConfirm={() => (setDeleting(false), remove(true))} />
       )}
     </li>
   )

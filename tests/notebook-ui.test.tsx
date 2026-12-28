@@ -203,15 +203,19 @@ describe("investigation page", () => {
     expect(items.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["IP (1)", "Session (4)", "Command (1)"])
     const line = [...screen.getByRole("region", { name: "Timeline" }).querySelectorAll("li button")].map((b) => b.textContent)
     expect(line).toEqual(["203.0.113.7", "session 4", "session 3", "session 2", "session 1"])
+    const body = () => document.querySelector("[data-slot=comments] [data-slot=markdown]")?.textContent
+    expect(body()).toBe(SCRIPT) // a short thread is open from the start
     fireEvent.click(items.getByRole("button", { name: "Comments (1)" }))
-    expect(items.getByText(SCRIPT)).toBeTruthy()
+    expect(body()).toBeUndefined()
+    fireEvent.click(items.getByRole("button", { name: "Comments (1)" }))
+    expect(body()).toBe(SCRIPT)
     assertNoLiveMarkup(document.body)
   })
 
   it("comments on an item, and refers to ticked items in a note", async () => {
     open()
     const items = within(await screen.findByRole("region", { name: "Items" }))
-    fireEvent.click(items.getAllByRole("button", { name: "Add a comment" })[0])
+    fireEvent.click(items.getAllByRole("button", { name: "Add a comment" })[1])
     fireEvent.change(items.getByLabelText("Write a comment"), { target: { value: "odd" } })
     fireEvent.click(items.getByRole("button", { name: "Comment" }))
     await waitFor(() => expect(nb.investigations[0].items[1].comments).toMatchObject([{ body: "odd" }]))

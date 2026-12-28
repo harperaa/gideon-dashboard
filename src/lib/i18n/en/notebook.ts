@@ -42,6 +42,28 @@ const en: Record<string, string> = {
   "删除此笔记？": "Delete this note?",
   "无法恢复。": "It can't be recovered.",
 
+  // Highlights and comments on a part of a text
+  "选中文字即可高亮或评论": "Select text to highlight it or comment on it",
+  标记文字: "Mark this text",
+  高亮: "Highlight",
+  "高亮：{color}": "Highlight: {color}",
+  黄色: "yellow",
+  绿色: "green",
+  蓝色: "blue",
+  粉色: "pink",
+  移除高亮: "Remove highlight",
+  打开此项: "Open item",
+  有评论的文字: "Commented text",
+  评论这段文字: "Comment on this text",
+  查看评论: "Show comment",
+  "查看评论 {n}": "Show comment {n}",
+  查看这段文字: "Go to this text",
+  针对的文字: "About",
+  此评论所针对的文字已更改: "The text this comment was on has changed",
+  "其中的高亮也会被删除。": "Highlights in it are deleted too.",
+  "高亮文件或它所属的笔记本文件曾经损坏，高亮文件已另存为 {name}。评论不受影响":
+    "The file with the highlights, or the notebook it belongs to, was damaged. The highlights are kept as {name}. This has no effect on comments",
+
   // The list
   调查: "Investigations",
   进行中: "Open",
@@ -115,7 +137,11 @@ const en: Record<string, string> = {
   "笔记本中没有此项，可能已被删除": "This is not in the notebook. It may have been deleted",
   "此调查已关闭，请先重新打开": "This investigation is closed. Reopen it first",
   此项已在该调查中: "This is already in that investigation",
-  "此书签有评论，请在笔记本中删除它": "This bookmark has comments. Remove it in the IR Notebook",
+  "此书签有评论或高亮，请在笔记本中删除它": "This bookmark has comments or highlights. Remove it in the IR Notebook",
+  "这段文字刚刚更新过，请重新选择": "This text was just updated. Select it again",
+  "评论已保存，但未能保存它所针对的文字，请查看服务端日志": "The comment was saved, but not which text it is about. See the server's log",
+  "无法读取或保存高亮文件，请查看服务端日志": "The file with the highlights can't be read or saved. See the server's log",
+  高亮和针对文字的评论已达到上限: "There are too many highlights or comments on text",
   "内容过长，或笔记本已达到上限": "Too long, or the notebook is full",
   "无法读取或保存笔记本文件，请查看服务端日志": "The notebook file can't be read or saved. See the server's log",
 }

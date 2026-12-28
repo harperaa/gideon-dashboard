@@ -1,7 +1,7 @@
 import { marked, type Token } from "marked"
 import { describe, expect, it } from "vitest"
 import { translator } from "@/lib/i18n"
-import { exportJson, exportMarkdown, mdBlock, mdCode, mdText, timelineOf } from "@/lib/notebook/export"
+import { defangedPart, exportJson,exportMarkdown, mdBlock, mdCode, mdText, timelineOf } from "@/lib/notebook/export"
 import { defangText, defangValue, indicatorsOf, indicatorText } from "@/lib/notebook/indicators"
 import { itemKey, type Bookmark, type Investigation, type Item, type ItemType, type Snapshot } from "@/lib/notebook/types"
 import { ATTR_BREAK, SCRIPT } from "./payloads"
@@ -79,6 +79,82 @@ describe("JSON export", () => {
     const safe = JSON.parse(exportJson([inv({ items: [item("ip", "203.0.113.7")], entries: [{ id: "e", at: NOW, body: "see 203.0.113.7", refs: ["ip:203.0.113.7"] }] })], null, { raw: false, now: NOW }))
     expect(safe).toMatchObject({ defanged: true, investigations: [{ indicators: { ips: ["203[.]0[.]113[.]7"] }, entries: [{ body: "see 203[.]0[.]113[.]7" }] }] })
     expect(safe.investigations[0].entries[0].refs).toEqual([safe.investigations[0].items[0].key]) // still matches
+  })
+})
+
+describe("highlights and the texts of comments", () => {
+  const URL = "http://u@files.example.com/x.sh"
+  const SUMMARY = "Came from 203.0.113.7, twice."
+  const ANSWER = "It fetched http://192.0.2.1/a.sh."
+  const range = (text: string, part: string) => ({ from: text.indexOf(part), to: text.indexOf(part) + part.length })
+  const marked = (): Investigation => inv({
+    summary: SUMMARY, marks: [{ field: "summary", id: "h1", color: 2, ...range(SUMMARY, "113.7, tw") }, { field: "summary", comment: "note", ...range(SUMMARY, "twice") }],
+    items: [
+      { ...item("url", URL, {}, ["the host", "all of it"]), marks: [{ field: "text", id: "h2", color: 0, ...range(URL, "tp://u@files.ex") }, { field: "text", comment: "c0", ...range(URL, "example.com") }] },
+      { ...item("command", "id", {}, ["was on another text"]), marks: [{ field: "text", comment: "c0", from: 0, to: 0, gone: true }] },
+    ],
+    entries: [
+      { id: "run", at: NOW, body: "What?", refs: [], answers: [{ key: `url:${URL}`, answer: ANSWER, provider: "p", model: "m" }], marks: [{ field: "answer", n: 0, id: "h3", color: 1, ...range(ANSWER, "2.0.2.1/a") }, { field: "answer", n: 0, comment: "about", ...range(ANSWER, "fetched") }] },
+      { id: "note", at: NOW, body: "Is that so?", refs: [] },
+      { id: "about", at: NOW, body: "With what?", refs: [] },
+    ],
+  })
+
+  it("are parts of the text beside them, defanged as that is", () => {
+    const texts = (raw: boolean) => {
+      const { investigations: [i] } = JSON.parse(exportJson([marked()], null, { raw, now: NOW }))
+      expect(JSON.stringify(i)).not.toMatch(/"marks"|"quotes"|"from"/)
+      const [url] = i.items
+      expect(i.summary).toContain(i.highlights[0].text)
+      expect(url.value).toContain(url.highlights[0].text)
+      expect(i.entries[0].answers[0].answer).toContain(i.entries[0].highlights[0].text)
+      return { summary: i.highlights, url: url.highlights, comments: i.items.map((x: { comments: { on?: object }[] }) => x.comments.map((c) => c.on)), answer: i.entries[0].highlights, notes: i.entries.map((e: { on?: object }) => e.on) }
+    }
+    expect(texts(true)).toEqual({
+      summary: [{ color: "blue", field: "summary", text: "113.7, tw" }], url: [{ color: "yellow", field: "text", text: "tp://u@files.ex" }],
+      comments: [[{ field: "text", text: "example.com" }, undefined], [{ field: "text", text: null }]],
+      answer: [{ color: "green", field: "answer", answer: 0, text: "2.0.2.1/a" }], notes: [undefined, { field: "summary", text: "twice" }, { field: "answer", text: "fetched" }],
+    })
+    expect(texts(false)).toMatchObject({
+      summary: [{ text: "113[.]7, tw" }], url: [{ text: "xp[://]u[@]files[.]ex" }], comments: [[{ text: "example[.]com" }, undefined], [{ text: null }]], answer: [{ text: "2[.]0[.]2[.]1/a" }],
+    })
+    const md = exportMarkdown([marked()], null, translator("en"), { raw: false, now: NOW })
+    for (const line of ["- Highlight \\(blue\\): ` 113[.]7, tw `", "  - Highlight \\(yellow\\): ` xp[://]u[@]files[.]ex `", "About: ` example[.]com `", "The text this comment was on has changed", "- Highlight \\(green\\): ` 2[.]0[.]2[.]1/a `", "About: ` twice `", "About: ` fetched `"]) {
+      expect(md).toContain(line)
+    }
+    expect(md).not.toMatch(/203\.0|192\.0|example\.com/)
+  })
+
+  it("follow the text through defanging, from and to every character", () => {
+    for (const text of [URL, `${URL} and 2001:db8::5, ftp://198.51.100.2:21/a?b=http://a.example.com v1.2.3 a@b.example.com 12:30:15`, SUMMARY, ANSWER]) {
+      const out = defangText(text)
+      const plain = (s: string) => s.replace(/\[|\]/g, "").replace(/hxxp|fxp/g, (x) => (x === "fxp" ? "ftp" : "http"))
+      expect(defangedPart(text, out, 0, text.length)).toBe(out)
+      let all = ""
+      for (let i = 0; i < text.length; i++) {
+        const one = defangedPart(text, out, i, i + 1)!
+        if (!text.startsWith("//", i) && !(text[i] === "/" && text[i - 1] === "/" && text[i - 2] === ":")) all += one
+        for (const to of [i + 1, i + 4, text.length]) expect(out).toContain(defangedPart(text, out, i, Math.min(to, text.length)))
+      }
+      expect(plain(all.replaceAll("[://]", "://"))).toBe(plain(out))
+    }
+  })
+
+  it("are no markup, whatever is in them", () => {
+    const h = hostile()
+    const all = (text: string, spot: object) => [{ ...spot, id: "h", color: 0, from: 0, to: text.length }, { ...spot, comment: "c0", from: 0, to: text.length }] as Investigation["marks"]
+    h.marks = all(h.summary, { field: "summary" })
+    for (const i of h.items) i.marks = [...all(i.value, { field: "text" })!, ...all(i.snapshot.service!, { field: "service" })!]
+    for (const e of h.entries) if (e.answers) e.marks = [...all(e.body, { field: "question" })!, ...all(e.answers[0].answer!, { field: "answer", n: 0 })!]
+    for (const raw of [true, false]) {
+      const md = exportMarkdown([h], null, translator("en"), { raw, now: NOW })
+      expect(md.match(/Highlight/g)!.length).toBe(1 + 4 * HOSTILE.length)
+      const found = tokens(md)
+      expect(found.filter((t) => ["html", "link", "image", "def", "table"].includes(t.type))).toEqual([])
+      expect(found.filter((t) => t.type === "heading" && /^#+ (out|heading)$/.test(t.raw.trim()))).toEqual([])
+      expect(md).not.toMatch(/[\u202e\u0007]/)
+      expect(exportJson([h], null, { raw, now: NOW })).not.toContain("<")
+    }
   })
 })
 

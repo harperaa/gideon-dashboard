@@ -1,14 +1,16 @@
 "use client"
 
 import { useState } from "react"
-import { MessageSquareIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { MessageSquareIcon, MessageSquarePlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { useLocale, useT } from "@/components/i18n"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
-import { byteLength } from "@/lib/analyst"
 import { dateTime } from "@/lib/format"
-import { MAX_NOTE_BYTES, type Comment } from "@/lib/notebook/types"
+import type { Comment } from "@/lib/notebook/types"
 import { Markdown } from "./markdown"
+import { useArrival, useMarking } from "./marking"
+import { NoteForm } from "./note-form"
+
+export { NoteForm }
 
 /** A time from the notebook file, which may be missing. */
 export function useWhen() {
@@ -16,62 +18,32 @@ export function useWhen() {
   return (iso?: string) => (iso && Number.isFinite(Date.parse(iso)) ? dt.format(new Date(iso)) : "–")
 }
 
-/** A Markdown field with its save button. `onSave` says whether it worked; the text stays when not. */
-export function NoteForm({ label, action, initial = "", onSave, onCancel }: { label: string; action: string; initial?: string; onSave: (body: string) => Promise<boolean>; onCancel?: () => void }) {
-  const t = useT()
-  const [body, setBody] = useState(initial)
-  const [busy, setBusy] = useState(false)
-  const tooLong = byteLength(body.trim()) > MAX_NOTE_BYTES
-  const ready = !busy && !tooLong && !!body.trim()
-  async function save() {
-    if (!ready) return
-    setBusy(true)
-    if (await onSave(body.trim())) setBody("")
-    setBusy(false)
-  }
-  return (
-    <div className="space-y-2">
-      <Textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void save()
-        }}
-        aria-label={label}
-        aria-invalid={tooLong}
-        placeholder={label}
-      />
-      <div className="flex items-center justify-end gap-2">
-        <p className={`mr-auto text-xs ${tooLong ? "text-destructive" : "text-muted-foreground"}`}>{tooLong ? t("内容过长（最多 10 KB）") : t("支持 Markdown")}</p>
-        {onCancel && <Button type="button" size="sm" variant="ghost" onClick={onCancel}>{t("取消")}</Button>}
-        <Button type="button" size="sm" variant="outline" disabled={!ready} onClick={() => void save()}>{action}</Button>
-      </div>
-    </div>
-  )
-}
-
-/** A note as it is read, with its times and, unless `locked`, buttons to change it. */
-export function Note({ note, locked, onEdit, onDelete }: { note: Comment; locked: boolean; onEdit: (body: string) => Promise<boolean>; onDelete: () => void }) {
+/** A note as it is read, with its times and, unless `locked`, buttons to change it. `quote` is the text it is about. */
+export function Note({ note, locked, quote, onEdit, onDelete }: { note: Comment; locked: boolean; quote?: React.ReactNode; onEdit: (body: string) => Promise<boolean>; onDelete: () => void }) {
   const t = useT()
   const when = useWhen()
   const [editing, setEditing] = useState(false)
+  const arrival = useArrival<HTMLDivElement>(note.id)
   if (editing) {
     return (
-      <NoteForm
-        label={t("编辑")}
-        action={t("保存")}
-        initial={note.body}
-        onCancel={() => setEditing(false)}
-        onSave={async (body) => {
-          const ok = await onEdit(body)
-          if (ok) setEditing(false)
-          return ok
-        }}
-      />
+      <div ref={arrival} className="space-y-2">
+        {quote}
+        <NoteForm
+          label={t("编辑")}
+          action={t("保存")}
+          initial={note.body}
+          onCancel={() => setEditing(false)}
+          onSave={async (body) => {
+            const ok = await onEdit(body)
+            if (ok) setEditing(false)
+            return ok
+          }}
+        />
+      </div>
     )
   }
   return (
-    <div className="space-y-1">
+    <div ref={arrival} className="space-y-1 rounded-sm">
       <div className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
         <span>{when(note.at)}</span>
         {note.editedAt && <span title={when(note.editedAt)}>· {t("已编辑")}</span>}
@@ -82,32 +54,65 @@ export function Note({ note, locked, onEdit, onDelete }: { note: Comment; locked
           </span>
         )}
       </div>
+      {quote}
       <Markdown source={note.body} />
     </div>
   )
 }
 
-/** The comments on one item, folded away until asked for. */
-export function CommentThread({ comments, locked = false, onAdd, onEdit, onDelete }: {
+/** With more than this, a thread is folded until asked for. */
+const OPEN_UP_TO = 3
+
+/** The comments on one item, on all of it or on a part of a text. `quoteOf` gives what a comment is about. */
+export function CommentThread({ comments, locked = false, quoteOf, onAdd, onEdit, onDelete }: {
   comments: Comment[]
   locked?: boolean
+  quoteOf?: (comment: string) => React.ReactNode
   onAdd: (body: string) => Promise<boolean>
   onEdit: (comment: string, body: string) => Promise<boolean>
   onDelete: (comment: string) => void
 }) {
   const t = useT()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(comments.length <= OPEN_UP_TO)
+  const [writing, setWriting] = useState(false)
+  // A click on the text of a comment opens the thread it is in.
+  const shown = useMarking()?.shown ?? null
+  const [seen, setSeen] = useState(shown)
+  if (shown !== seen) {
+    setSeen(shown)
+    if (shown && comments.some((c) => c.id === shown.comment)) setOpen(true)
+  }
   if (locked && !comments.length) return null
   return (
     <div data-slot="comments" className="space-y-2">
-      <Button type="button" size="xs" variant="ghost" className="-ml-2 text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <MessageSquareIcon /> {comments.length ? t("{n} 条评论", { n: comments.length }) : t("添加评论")}
-      </Button>
-      {open && (
+      <div className="flex flex-wrap gap-1.5">
+        {comments.length > 0 && (
+          <Button type="button" size="xs" variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <MessageSquareIcon /> {t("{n} 条评论", { n: comments.length })}
+          </Button>
+        )}
+        {!locked && !writing && <Button type="button" size="xs" variant="outline" onClick={() => setWriting(true)}><MessageSquarePlusIcon /> {t("添加评论")}</Button>}
+      </div>
+      {open && comments.length > 0 && (
         <div className="space-y-3 border-l-2 pl-3">
-          {comments.map((c) => <Note key={c.id} note={c} locked={locked} onEdit={(body) => onEdit(c.id, body)} onDelete={() => onDelete(c.id)} />)}
-          {!locked && <NoteForm label={t("写评论")} action={t("发表评论")} onSave={onAdd} />}
+          {comments.map((c) => <Note key={c.id} note={c} locked={locked} quote={quoteOf?.(c.id)} onEdit={(body) => onEdit(c.id, body)} onDelete={() => onDelete(c.id)} />)}
         </div>
+      )}
+      {!locked && writing && (
+        <NoteForm
+          autoFocus
+          label={t("写评论")}
+          action={t("发表评论")}
+          onCancel={() => setWriting(false)}
+          onSave={async (body) => {
+            const ok = await onAdd(body)
+            if (ok) {
+              setWriting(false)
+              setOpen(true)
+            }
+            return ok
+          }}
+        />
       )}
     </div>
   )

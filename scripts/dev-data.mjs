@@ -1335,6 +1335,10 @@ function notebook() {
         createdAt: at(300), updatedAt: at(120), items,
         entries: [
           { id: ID(), at: at(250), refs: [key(items[1]), key(items[3])], body: `## Sequence\n\n1. Scan of the web decoys\n2. SSH login, then a download\n3. FTP upload of the same tool\n4. Canary used hours later\n\nSee [the attacker's thread](/sessions?ip=${ONE}&range=all).` },
+          {
+            id: ID(), at: at(200), refs: [key(items[1])], body: "What did this session do after the login?",
+            answers: [{ key: key(items[1]), provider: "example", model: "example-model-a", answer: `The client logged in, read a credentials file and then fetched a tool from ${url} (T1105).\nIt did not try to stay on the machine.` }],
+          },
           { id: ID(), at: at(120), refs: [], body: "Next: compare the client string with the other addresses that use it." },
         ],
       },
