@@ -2,7 +2,7 @@
 
 import { useMemo } from "react"
 import Link from "next/link"
-import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, PlugIcon, PuzzleIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
+import { ArrowUpRightIcon, FileIcon, LogInIcon, LogOutIcon, PlugIcon, PuzzleIcon, RouteIcon, TerminalIcon, UserSearchIcon, WaypointsIcon } from "lucide-react"
 import { AnalysisView } from "@/components/analysis"
 import { ArtifactCard, ArtifactUrlList } from "@/components/artifacts"
 import { DriverBadge, ESTIMATE, SkillBadge } from "@/components/automation-report"
@@ -11,6 +11,7 @@ import { useLiveEvents } from "@/components/live"
 import { artifactOf, artifactUrls } from "@/lib/artifacts"
 import { gateOf, gateSummary, withGates } from "@/lib/gate"
 import { mcpOf, mcpSummary } from "@/lib/mcp"
+import { trailOf, trailSummary } from "@/lib/trail"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
@@ -127,10 +128,13 @@ export function SessionPanel({ id }: { id: string }) {
           {withGates(data.events, data.gates ?? []).map((e, i) => {
             const artifact = artifactOf(e)
             const gate = gateOf(e)
+            const trail = trailOf(e)
+            // One line says what these are; they are no request or input of their own.
+            const step = gate ? gateSummary(gate, t) : trail ? trailSummary(trail, t) : ""
             const mcp = mcpOf(e)
             // The name of a message is no input; with a reply of the decoy it stands above that.
             const command = mcp && !e.CommandOutput ? "" : e.Command
-            const Icon = gate ? PuzzleIcon : mcp ? PlugIcon : artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
+            const Icon = gate ? PuzzleIcon : trail ? RouteIcon : mcp ? PlugIcon : artifact ? FileIcon : e.Status === "Start" ? LogInIcon : e.Status === "End" ? LogOutIcon : TerminalIcon
             return (
               <li key={`${e.DateTime}-${i}`} className="relative">
                 <span className="absolute top-0.5 -left-[27px] flex size-5 items-center justify-center rounded-full border bg-background">
@@ -140,11 +144,11 @@ export function SessionPanel({ id }: { id: string }) {
                   {/* Room for the star and "+", which can't be inside the button. */}
                   <div className="flex min-h-5 items-center gap-2 pr-14 text-[11px] text-muted-foreground tabular-nums">
                     <span className="font-mono">{offset(Date.parse(e.DateTime) - start)}</span>
-                    <span>{gate ? t("推理关卡") : mcp ? t("MCP 客户端") : e.Msg}</span>
+                    <span>{gate ? t("推理关卡") : trail ? t("凭据踪迹") : mcp ? t("MCP 客户端") : e.Msg}</span>
                   </div>
                   {mcp && <div className="mt-1 text-xs break-words"><Printable text={mcpSummary(mcp, t)} /></div>}
-                  {gate && <div className="mt-1 text-xs break-words"><Printable text={gateSummary(gate, t)} /></div>}
-                  {!gate && e.RequestURI && (
+                  {step && <div className="mt-1 text-xs break-words"><Printable text={step} /></div>}
+                  {!step && e.RequestURI && (
                     <div className="mt-1 font-mono text-xs break-all">
                       {e.HTTPMethod} <Printable text={e.RequestURI} />
                     </div>
@@ -163,7 +167,7 @@ export function SessionPanel({ id }: { id: string }) {
                     </div>
                   ) : (
                     !artifact &&
-                    !gate &&
+                    !step &&
                     e.Status !== "End" &&
                     (e.User || e.Password) && (
                       <div className="mt-1 font-mono text-xs">

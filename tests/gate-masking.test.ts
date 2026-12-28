@@ -18,7 +18,7 @@ const VALUES = [IP, HOST, USER]
 const GATES = [
   gate({ Step: "correct", Action: `run on ${HOST}`, Family: `kind-of-${IP}`, Proof: `for ${USER}`, ResponseMs: 4000 }, shared),
   ...VALUES.map((v) => gate({ Step: v, Action: v, Family: v }, shared)),
-  gate({ Step: "correct", Proof: "strong", Family: "zone-signing" }, shared),
+  gate({ Step: "correct", Action: "build_trigger", Proof: "strong", Family: "zone-signing" }, shared),
 ]
 
 let own: Own

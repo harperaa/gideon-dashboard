@@ -7,6 +7,7 @@ import { EnrichmentLine } from "@/components/analysis"
 import { BaitBadge } from "@/components/bait-badge"
 import { CanaryBadge } from "@/components/canary-event"
 import { GateBadge } from "@/components/gate-event"
+import { TrailBadge } from "@/components/trail-event"
 import { DrillProvider, useDrill } from "@/components/drill/drill"
 import { enrichmentOf, enrichmentSummary } from "@/lib/analysis"
 import { useLive, useLiveEvents } from "@/components/live"
@@ -376,6 +377,7 @@ function EventsView() {
                         <BaitBadge event={e} />
                         <CanaryBadge event={e} />
                         <GateBadge event={e} compact />
+                        <TrailBadge event={e} compact />
                         <ItemActions item={eventItem(e)} className="ml-auto" />
                       </span>
                     </TableCell>

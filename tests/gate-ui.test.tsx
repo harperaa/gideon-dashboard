@@ -82,7 +82,10 @@ describe("a step", () => {
   })
 
   it("says what a lead and a strong pass mean, and never more than that", () => {
-    const view = (Proof: string) => render(<GateView gate={readGate({ Step: "correct", Proof, ResponseMs: 4900, CorrectInRow: 3, FamiliesInRow: 2, Fast: true })!} />).container.textContent!
+    const view = (Proof: string, Action = "notebook_command") => render(<GateView gate={readGate({ Step: "correct", Action, Proof, ResponseMs: 4900, CorrectInRow: 3, FamiliesInRow: 2, Fast: true })!} />).container.textContent!
+    // Of an action we don't know, strong is a lead too.
+    expect(view("strong", "other_action")).toContain("Solved one puzzle: a lead")
+    expect(view("strong", "other_action")).not.toContain("Strong")
     const lead = view("lead")
     expect(lead).toContain("Solved one puzzle: a lead, a person can do this too.")
     expect(lead).toContain("4.9 s")

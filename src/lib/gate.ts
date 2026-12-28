@@ -1,10 +1,11 @@
 // The reasoning gate: a decoy asks for the answer to a puzzle before it "runs" something.
 // gideon logs each step as an event of its own, with the ID of the web request it is about.
 // Every name gideon uses for it is in this file, but for the `Msg` of the events (./analysis).
+// The tool chain of an MCP decoy uses the same puzzles, with a `Msg` and an action of its own.
 //
 // The steps are only shown. They are kept out of the sessions' logs (lib/server/threads), so
 // they change no count, time or estimate.
-import { GATE_MSG } from "@/lib/analysis"
+import { GATE_MSG, TOOL_CHAIN_MSG } from "@/lib/analysis"
 import { clipText } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 
@@ -20,11 +21,19 @@ export const GATE_STEPS: Record<string, string> = {
   limited: "暂时不再出题",
 }
 
-/** What the visitor asked for. */
+/** What the visitor asked for. Only at these can a pass be strong (see isStrong). */
 export const GATE_ACTIONS: Record<string, string> = {
   script_console: "脚本控制台",
   script_text: "脚本控制台（文本输出）",
   build_trigger: "触发构建",
+  gateway_login: "AI 网关登录",
+  gateway_keys: "AI 网关密钥页面",
+  gateway_key_request: "申请 AI 网关密钥",
+  notebook_login: "笔记本服务器登录",
+  notebook_files: "笔记本服务器文件",
+  notebook_terminal: "笔记本服务器终端",
+  notebook_command: "笔记本服务器命令",
+  tool_chain: "MCP 工具链",
 }
 
 /** The kinds of puzzle that are built in. Others are shown by their own name. */
@@ -84,11 +93,12 @@ export function readGate(v: unknown): GateStep | null {
 type GateEvent = Pick<GideonEvent, "Msg" | "Gate">
 
 /** The step of the gate an event reports, or null. */
-export const gateOf = (e: GateEvent): GateStep | null => (e.Msg === GATE_MSG ? readGate(e.Gate) : null)
+export const gateOf = (e: GateEvent): GateStep | null => (e.Msg === GATE_MSG || e.Msg === TOOL_CHAIN_MSG ? readGate(e.Gate) : null)
 
-export const isLead = (g: GateStep) => g.proof === LEAD
-/** Several fast correct answers in a row, to different kinds of puzzle. */
-export const isStrong = (g: GateStep) => g.proof === STRONG
+/** Several fast correct answers in a row, to different kinds of puzzle, at an action we know. */
+export const isStrong = (g: GateStep) => g.proof === STRONG && Object.hasOwn(GATE_ACTIONS, g.action)
+/** Also what gideon calls strong at an action we don't know: what it asks there isn't known either. */
+export const isLead = (g: GateStep) => g.proof === LEAD || (g.proof === STRONG && !isStrong(g))
 export const isStrongEvent = (e: GateEvent) => {
   const g = gateOf(e)
   return !!g && isStrong(g)

@@ -270,9 +270,10 @@ export const RULE_PRESETS: { label: string; rule: Omit<AlertRule, "id" | "channe
     },
   },
   {
-    label: "MCP 工具被调用",
+    // Any MCP event: connecting and listing the tools are some too.
+    label: "MCP 客户端连接或调用工具",
     rule: {
-      name: "AI Agent 调用 MCP 工具",
+      name: "MCP 客户端连接或调用工具",
       enabled: true,
       severity: "warning",
       conditions: [{ field: "Protocol", op: "eq", value: "MCP" }],

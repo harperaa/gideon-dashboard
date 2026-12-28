@@ -1,10 +1,10 @@
 import type { GideonEvent, IpProfile, IpSession, SessionDetail } from "@/lib/types"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
-import { gateOf } from "@/lib/gate"
 import { isWebRequest, kindOf, serviceKindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { isInferredId } from "@/lib/threads/types"
+import { isShownStep } from "@/lib/trail"
 import { loadGeo } from "./geo"
 import { topCounts, topCredentials } from "./insights-core"
 import { LOKI_URL } from "./loki"
@@ -124,13 +124,13 @@ export async function sessionDetail(id: string, q?: string): Promise<SessionDeta
 
 /** Events shown of one session (its newest). */
 const MAX_SESSION_EVENTS = 2000
-/** `gates`: steps of the reasoning gate, oldest first; they are no events of the session. */
+/** `gates`: steps of the reasoning gate, the tool chain and the credential trail, oldest first; they are no events of the session. */
 type Found = { events: GideonEvent[]; gates: GideonEvent[]; analyses?: GideonEvent[]; sessionId?: string }
 
 async function loggedEvents(id: string, q?: string): Promise<Found> {
   const { events } = await collectEvents({ fields: { session: id }, q: q || undefined }, "all", MAX_SESSION_EVENTS)
   events.reverse()
-  return { events, gates: events.filter((e) => gateOf(e)) }
+  return { events, gates: events.filter(isShownStep) }
 }
 
 /** HTTP and MCP requests put together by SessionID or time (see ./threads). With Loki there are none. */

@@ -99,8 +99,7 @@ const d: Record<string, string> = {
   "恶意载荷下载": "Payload download",
   "单 IP 高频扫描": "High-rate scanning from one IP",
   "高频扫描": "High-rate scanning",
-  "MCP 工具被调用": "MCP tool called",
-  "AI Agent 调用 MCP 工具": "AI agent called an MCP tool",
+  "MCP 客户端连接或调用工具": "MCP client connected or called a tool",
   "蜜罐无事件（疑似停摆）": "No honeypot events (possibly down)",
   "gideon 无事件": "No gideon events",
 

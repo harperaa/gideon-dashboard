@@ -10,7 +10,8 @@ import { searchMatcher } from "@/lib/search"
 import { parseThreadFilter, threadParams } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { gate, strongVisit } from "./gate-events"
-import { A, B, ev, http, iso, MIN, newestFirst } from "./thread-events"
+import { A, B, C, ev, http, iso, MIN, newestFirst } from "./thread-events"
+import { chain, toolCall } from "./trail-events"
 
 const log = vi.hoisted(() => ({ events: [] as unknown[], derived: new Map<string, unknown>() }))
 vi.mock("@/lib/server/events", async (original) => ({
@@ -67,6 +68,18 @@ describe("the reader", () => {
     expect(isLead(readGate({ ...FULL, Proof: "lead" })!)).toBe(true)
     expect(isStrong(readGate({ ...FULL, Proof: "lead" })!)).toBe(false)
     expect(isStrong(readGate({ ...FULL, Proof: "STRONG" })!)).toBe(false)
+  })
+
+  it("is strong only at the actions we know, and a lead at any other", () => {
+    expect(Object.keys(GATE_ACTIONS)).toEqual([
+      "script_console", "script_text", "build_trigger", "gateway_login", "gateway_keys", "gateway_key_request", "notebook_login", "notebook_files", "notebook_terminal", "notebook_command", "tool_chain",
+    ])
+    const of = (Action: unknown, Proof = "strong") => {
+      const g = readGate({ ...FULL, Action, Proof })!
+      return [isStrong(g), isLead(g)]
+    }
+    for (const a of Object.keys(GATE_ACTIONS)) expect([of(a), of(a, "lead")], a).toEqual([[true, false], [false, true]])
+    for (const a of ["", undefined, "SCRIPT_CONSOLE", "gateway_other", "constructor", "__proto__"]) expect(of(a), String(a)).toEqual([false, true])
   })
 
   it("bounds texts, without cutting a mask in two", () => {
@@ -266,6 +279,22 @@ describe("the filter", () => {
     const attackers = (await listAttackers(all("gate=1"), opts)).items
     expect(attackers.map((a) => [a.ip, a.gate])).toEqual([[A, true]])
     expect((await automatedSessions(all())).gate).toBe(1)
+  })
+
+  it("has a strong tool chain, and no lead and no action we don't know", async () => {
+    const call = (SourceIp: string) => toolCall("read_ledger|[redacted]", "Example text.", { SourceIp, ID: `call-${SourceIp}`, DateTime: iso(START) })
+    const calls = [A, B, C].map(call)
+    const done = { Step: "correct", Family: "zone-signing", CorrectInRow: 2, FamiliesInRow: 2, Fast: true }
+    const steps = [chain({ ...done, Proof: "strong" }, calls[0]), chain({ ...done, Proof: "lead" }, calls[1]), chain({ ...done, Action: "other_action", Proof: "strong" }, calls[2])]
+    set(...steps, ...calls)
+    expect((await sessions("gate=1")).map((s) => s.ip)).toEqual([A])
+    expect((await automatedSessions(all())).gate).toBe(1)
+    // The steps are in the session of their call.
+    for (const s of await sessions()) expect((await sessionDetail(s.id))!.gates, s.ip).toHaveLength(1)
+    expect(eventSummary(steps[0], en)).toContain("Passed the reasoning gate (strong): Correct answer · MCP tool chain · Zone signing")
+    expect(eventSummary(steps[2], en)).toContain("Reasoning gate: Correct answer · other_action")
+    set(...calls)
+    expect(await sessions("gate=1")).toEqual([])
   })
 
   it("is in the URL as gate=1, and nothing else turns it on", () => {

@@ -214,11 +214,22 @@ export const SESSIONS: readonly GlossaryEntry[] = [
     labels: [
       "推理关卡", "通过推理关卡（强）", "很可能是 AI 的有力迹象", "步骤", "请求的操作", "题型", "回答用时", "快速回答", "连续答对", "快速答对的题型数",
       "出示了题目", "回答正确", "回答错误", "回答太晚", "暂时不再出题", "脚本控制台", "脚本控制台（文本输出）", "触发构建",
+      "AI 网关登录", "AI 网关密钥页面", "申请 AI 网关密钥", "笔记本服务器登录", "笔记本服务器文件", "笔记本服务器终端", "笔记本服务器命令", "MCP 工具链",
       "标签交换", "发布与备用版本", "补丁顺序", "区域签名", "下一个轮到谁", "值班日历", "机架剩余项",
     ],
-    def: ["诱饵在「运行」某项操作前先出一道题。每一步都显示在会话中，但不计为请求，也不影响仪表盘自己的估计。答对一题只是线索。连续快速答对不同类型的题目是「强」。", "A decoy asks a puzzle before it “runs” something. Each step is shown in its session, but isn't counted as a request and doesn't change the dashboard's own estimates. One correct answer is only a lead. Fast correct answers in a row to different kinds of puzzle are “strong”."],
+    def: ["诱饵在「运行」某项操作前先出一道题，MCP 诱饵的工具也会这样（工具链）。每一步都显示在会话中，但不计为请求，也不影响仪表盘自己的估计。答对一题只是线索。连续快速答对不同类型的题目是「强」。", "A decoy asks a puzzle before it “runs” something, and so do the tools of an MCP decoy (the tool chain). Each step is shown in its session, but isn't counted as a request and doesn't change the dashboard's own estimates. One correct answer is only a lead. Fast correct answers in a row to different kinds of puzzle are “strong”."],
     why: ["语言模型几秒内就能解出这些题目，人通常做不到。用「通过推理关卡（强）」筛选可找到这些会话。这并不确定，请先阅读会话。", "A language model solves these in seconds, which people rarely do. Filter by “Passed the reasoning gate (strong)” to find those sessions. It isn't certain, so read the session first."],
-    also: "puzzle challenge lead strong llm ai agent",
+    also: "puzzle challenge lead strong llm ai agent tool chain gateway notebook",
+  },
+  {
+    id: "credential-trail", group: "sessions", term: ["凭据踪迹（线索链）", "Credential trail (a chain of clues)"], places: ["sessions", "replay", "events", "event"],
+    labels: [
+      "凭据踪迹", "网页上的线索", "用线索登录 SSH", "通过 SSH 读取便条", "打开构建服务器页面", "账户名称", "密码规则", "密码所需的信息",
+      "踪迹中的位置", "线索内容", "距第一步的时间", "已到达的步骤",
+    ],
+    def: ["诱饵网页上的线索说明一个账户及其密码的构成。用它登录 SSH 诱饵后，那里的便条又指向构建服务器的一个页面。每一步都显示在它发生的会话中，但不计为请求、登录或命令。", "Clues on decoy web pages describe an account and how its password is made. It works on an SSH decoy, where a note leads to a page of a build server. Each step is shown in the session it happened in, but isn't counted as a request, login or command."],
+    why: ["它表明同一来源读懂了线索，并把几个诱饵上的信息联系起来。这只是线索：人也能做到，走完也不能证明对方是 AI，也不影响评分、阶段或操作者。", "It shows that one source understood the clues and put together what it found on several decoys. That is only a lead: a person can do this too. Even a finished trail is no proof of an AI, and it changes no score, stage or driver."],
+    also: "planted credentials clue note ssh build page lead",
   },
   {
     id: "bait-reads", group: "sessions", term: ["诱饵文件读取", "Bait reads"], places: ["sessions", "thread", "events"],

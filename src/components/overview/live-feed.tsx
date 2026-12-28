@@ -9,6 +9,7 @@ import { GateBadge } from "@/components/gate-event"
 import { useLive, useLiveEvents } from "@/components/live"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
+import { TrailBadge } from "@/components/trail-event"
 import { isAnnotation } from "@/lib/analysis"
 import { artifactOf } from "@/lib/artifacts"
 import { eventSummary } from "@/lib/event-sort"
@@ -105,7 +106,7 @@ export function LiveFeed({ className }: { className?: string }) {
                   </div>
                 </div>
                 <CanaryBadge event={e} />
-                <span className="relative z-10 empty:hidden"><GateBadge event={e} compact /></span>
+                <span className="relative z-10 empty:hidden"><GateBadge event={e} compact /><TrailBadge event={e} compact /></span>
                 <ItemActions item={eventItem(e)} className="relative z-10" />
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{relTime(e.DateTime, locale)}</span>
               </li>

@@ -6,6 +6,7 @@ import { canaryText } from "@/lib/canary"
 import { gateText } from "@/lib/gate"
 import { mcpText } from "@/lib/mcp"
 import { kindOf } from "@/lib/protocols"
+import { trailText } from "@/lib/trail"
 
 export const MAX_QUERY = 200
 
@@ -73,7 +74,7 @@ export function haystackOf(e: GideonEvent): string {
       if (typeof v === "string" && v) parts.push(v)
     }
     // Artifact: hashes, MIME type and source; ArtifactURLs: an array, whose values are its URLs.
-    parts.push(...values(e.HeadersMap), ...values(e.Metadata), ...values(e.Artifact), ...values(e.ArtifactURLs), ...annotationText(e), ...canaryText(e), ...gateText(e), ...mcpText(e))
+    parts.push(...values(e.HeadersMap), ...values(e.Metadata), ...values(e.Artifact), ...values(e.ArtifactURLs), ...annotationText(e), ...canaryText(e), ...gateText(e), ...trailText(e), ...mcpText(e))
     h = parts.join(SEP).toLowerCase()
     haystacks.set(e, h)
   }
