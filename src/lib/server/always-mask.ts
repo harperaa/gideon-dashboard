@@ -20,6 +20,7 @@ import {
 import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
+import { wordEnd } from "./mask-cut"
 import { findBase64, findCoded, type Finder } from "./mask-encoded"
 import { isGlued, nameFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
@@ -297,6 +298,41 @@ export function cutText(text: string, max: number): string | null {
     room -= real.length
   }
   return out
+}
+
+/**
+ * The part of a text from `from` to `to`, masked. Of a listed value that is only partly in it,
+ * at its start or its end, the whole mask is there. To be shortened with clipText.
+ */
+export function maskedPart(text: string, from = 0, to = text.length): string {
+  let out = ""
+  let at = 0
+  for (const part of refParts(maskText(text, sources().compiled))) {
+    if (at >= to) break
+    const end = at + (part.id ? (valueOf(part.id) ?? part.text) : part.text).length
+    if (end > from) out += part.id ? part.text : part.text.slice(Math.max(0, from - at), to - at)
+    at = end
+  }
+  return out
+}
+
+/**
+ * A text that was cut after `max` characters when it was saved, without the word it ends in:
+ * that can be the start of a listed value, which no longer looks like one. See ./mask-cut.
+ */
+export function wholeWords(text: string, max: number): string {
+  if ([...text].length < max) return text
+  // A listed text can have spaces and other characters that end a word.
+  const lower = text.toLowerCase()
+  let end = text.length
+  for (const { needle } of [...sources().compiled.first, ...sources().compiled.words]) {
+    for (let n = Math.min(needle.length, lower.length); n > 0; n--) {
+      if (!lower.endsWith(needle.slice(0, n))) continue
+      end = Math.min(end, text.length - n)
+      break
+    }
+  }
+  return text.slice(0, wordEnd(text.slice(0, end)))
 }
 
 /**

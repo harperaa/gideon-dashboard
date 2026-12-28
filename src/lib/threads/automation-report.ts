@@ -2,7 +2,9 @@
 // and `Sophistication` of a session analysis. Heuristics too, and gideon marks them as such.
 // Older versions send none of them.
 //
-// Unchecked JSON, partly from a model that read attacker input: clipped, bounded, text only.
+// Unchecked JSON, partly from a model that read attacker input: bounded, and text only. The
+// texts are whole here, for the server reads them before listed values are masked. The page
+// shortens them with clipText.
 
 export type Level = "low" | "medium" | "high"
 /** Lowest share of gideon's confidence (0 to 1) for each level. */
@@ -127,8 +129,10 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const field = (o: Obj, name: string) => o[name[0].toUpperCase() + name.slice(1)] ?? o[name]
 
 const MAX_REASONS = 20
-const readReasons = (v: unknown) =>
-  (Array.isArray(v) ? v : []).filter((r): r is string => typeof r === "string" && r !== "").slice(0, MAX_REASONS).map((r) => r.slice(0, 300))
+/** Characters the page shows of a reason and of a driver's name. */
+export const MAX_REASON = 300
+export const MAX_DRIVER = 60
+const readReasons = (v: unknown) => (Array.isArray(v) ? v : []).filter((r): r is string => typeof r === "string" && r !== "").slice(0, MAX_REASONS)
 const readShare = (v: unknown) => (typeof v === "number" && v >= 0 && v <= 1 ? v : null)
 
 /** `Sophistication: {Level, Score, Reasons?, Heuristic}` of an analysis. Null without a score from 0 to 1. */
@@ -152,7 +156,7 @@ export function readReport(analysis: unknown): Report | null {
   const share = readShare(c)
   const level = typeof c === "string" ? c.toLowerCase() : share === null ? "" : share >= REPORT_LEVELS.high ? "high" : share >= REPORT_LEVELS.medium ? "medium" : "low"
   return {
-    driver: driver.trim().slice(0, 60),
+    driver: driver.trim(),
     llm: /(?:^|[^a-z])(?:llm|ai|agent|agentic)(?:[^a-z]|$)/i.test(driver),
     confidence: isLevel(level) ? level : null,
     percent: share === null ? null : Math.round(share * 100),

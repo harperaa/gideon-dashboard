@@ -82,15 +82,65 @@ export async function readClean(own: Own, url: string): Promise<string> {
   return text
 }
 
-export async function checkExports(own: Own, events: GideonEvent[]) {
-  const { maskOut } = await import("@/lib/server/always-mask")
+/** Changes of the notebook one client can make in a minute, see /api/notebook. */
+const CHANGES = 60
+
+/** An investigation has room for 300 items, and the notebook for 200 investigations. */
+const PER_INVESTIGATION = 60
+
+/**
+ * Puts what the "+" buttons of the events would add in investigations: their IDs, and how many
+ * items they have together. As many as one client may add go through the route, and the others
+ * are applied in one change, by the code that the route uses.
+ */
+export async function fillNotebook(own: Own, events: GideonEvent[]): Promise<{ ids: string[]; items: number }> {
+  const { maskOut, resolveTree } = await import("@/lib/server/always-mask")
   const { eventItem, valueItem } = await import("@/lib/notebook/items")
-  for (const e of events) {
-    const shown = maskOut(e) as GideonEvent
-    for (const item of [eventItem(shown), valueItem("client", shown.UserAgent), valueItem("path", shown.RequestURI)]) expectClean(JSON.stringify((await own.post("/api/notebook", { op: "addItem", title: "Case", item })).body), "notebook")
+  const { keyOf } = await import("@/lib/notebook/types")
+  const { applyOp } = await import("@/lib/server/notebook/ops")
+  const { changeNotebook } = await import("@/lib/server/notebook/store")
+  const groups = Array.from({ length: Math.ceil(events.length / PER_INVESTIGATION) }, (_, n) => {
+    const added = new Map<string, object>()
+    for (const e of events.slice(n * PER_INVESTIGATION, (n + 1) * PER_INVESTIGATION)) {
+      const shown = maskOut(e) as GideonEvent
+      for (const item of [eventItem(shown), valueItem("client", shown.UserAgent ?? ""), valueItem("path", shown.RequestURI ?? ""), valueItem("command", shown.Command ?? "")]) {
+        // The page has no button for what can't be an item, and adds each once.
+        const key = keyOf(item.type, item.value)
+        if (key) added.set(key, item)
+      }
+    }
+    return [...added.values()]
+  })
+  const ids: string[] = []
+  const op = (n: number, item: object) => ({ op: "addItem", ...(ids[n] ? { investigation: ids[n] } : { title: "Case" }), item })
+  let changes = 0
+  for (const [n, items] of groups.entries()) {
+    for (const item of items.splice(0, CHANGES - changes)) {
+      changes++
+      const { status, body } = await own.post<{ id: string }>("/api/notebook", op(n, item))
+      expect(status, `${JSON.stringify(body)} for ${JSON.stringify(item)}`).toBe(200)
+      expectClean(JSON.stringify(body), "notebook")
+      ids[n] = body.id
+    }
   }
+  await changeNotebook((nb) => groups.forEach((items, n) => items.forEach((item) => {
+    changes++
+    ids[n] = applyOp(nb, resolveTree(op(n, item))).id!
+  })))
+  return { ids, items: changes }
+}
+
+export async function checkExports(own: Own, events: GideonEvent[]) {
+  const { ids, items } = await fillNotebook(own, events)
+  expect(items).toBeGreaterThanOrEqual(events.length)
   await readClean(own, "/api/notebook")
-  for (const format of ["md", "json"]) for (const raw of ["", "&raw=1"]) await readClean(own, `/api/notebook/export?format=${format}${raw}`)
+  for (const id of ids) await readClean(own, `/api/notebook/investigations/${id}`)
+  for (const format of ["md", "json"]) {
+    for (const raw of ["", "&raw=1"]) {
+      const text = await readClean(own, `/api/notebook/export?format=${format}${raw}`)
+      if (format === "json") expect((JSON.parse(text) as { investigations: { items: object[] }[] }).investigations.flatMap((i) => i.items)).toHaveLength(items)
+    }
+  }
 }
 
 /** Messages and test results of a rule on `condition`, by each of `fields`. */
@@ -105,7 +155,10 @@ export async function checkAlerts(own: Own, events: GideonEvent[], condition: { 
     for (const type of ["webhook", "slack", "discord", "telegram", "feishu", "dingtalk", "wecom"]) {
       expectClean(buildRequest({ id: "c", name: "c", type, enabled: true, url: "https://example.com/hook", chatId: "1" } as never, { rule: rule as never, firing, samples, at: new Date() }).payload, type)
     }
-    expectClean(JSON.stringify((await own.post("/api/alerts/test-rule", rule)).body), "test-rule")
+    const { status, body } = await own.post<{ samples: object[] }>("/api/alerts/test-rule", rule)
+    expect(status, "test-rule").toBe(200)
+    expect(body.samples.length, "test-rule").toBeGreaterThan(0)
+    expectClean(JSON.stringify(body), "test-rule")
   }
 }
 

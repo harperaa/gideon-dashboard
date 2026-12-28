@@ -24,11 +24,12 @@ import { baitTemplateOf } from "@/lib/bait/types"
 import { canaryOf } from "@/lib/canary"
 import { isCommand, isCredential } from "@/lib/event-facts"
 import { isStrongEvent, withGates } from "@/lib/gate"
+import { clipText } from "@/lib/mask-ref"
 import { serviceKindOf } from "@/lib/protocols"
 import { searchMatcher } from "@/lib/search"
 import { sortRows, type Sort, type SortValue } from "@/lib/sort"
-import { automationOf, driverOf, LEVELS, newestOf, tookPromptBait, type Automation } from "@/lib/threads/automation"
-import { DRIVER_IDS, driverRank, driverWeight, readSophistication, type DriverId, type SessionDriver, type SessionSkill } from "@/lib/threads/automation-report"
+import { automationOf, driverOf, LEVELS, MAX_EXAMPLE, newestOf, spaced, tookPromptBait, type Automation, type Piece, type Signal } from "@/lib/threads/automation"
+import { DRIVER_IDS, driverRank, driverWeight, readSophistication, type DriverId, type Level, type SessionDriver, type SessionSkill } from "@/lib/threads/automation-report"
 import { interest, type Totals } from "@/lib/threads/score"
 import { commandFacts, skillFacts, sophistication } from "@/lib/threads/sophistication"
 import {
@@ -36,11 +37,12 @@ import {
   SWEEP_PATHS, SWEEP_WINDOW, type Rule, type SessionFacts, type Stage,
 } from "@/lib/threads/stages"
 import {
-  ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSession, type AutomatedSessions, type DriverCounts, type Estimates, type LaneItem, type LoginLink, type Mark,
+  ATTACKER_SORT_TYPES, inferredId, MAX_AUTOMATED, MAX_ROW_TECHNIQUES, parseInferredId, SESSION_SORT_TYPES, sessionIdOf, type AttackerRow, type AutomatedSessions, type DriverCounts, type Estimates, type LaneItem, type LoginLink, type Mark,
   type ServiceRef, type SessionRow, type SharedValue, type Step, type TechniqueFacets, type Thread, type ThreadFilter, type ThreadPage, type ThreadView,
 } from "@/lib/threads/types"
 import { isShownStep } from "@/lib/trail"
 import type { GideonEvent } from "@/lib/types"
+import { maskedPart } from "./always-mask"
 import { derivedFromEvents, loadEvents } from "./events"
 import { loadGeo } from "./geo"
 import { searchGeoIps } from "./query"
@@ -151,7 +153,7 @@ interface Session extends Tally {
   /** Built when first shown. */
   marks: Mark[] | null
   /** Set when first asked for; null: no signs. */
-  automation?: Automation | null
+  automation?: Automation<Piece> | null
   /** Set when first asked for: one IP can have tens of thousands of sessions, and a list row reads them all. */
   driver?: SessionDriver
   skill?: SessionSkill
@@ -850,7 +852,7 @@ export async function techniqueFacets(f: ThreadFilter, of: ThreadView): Promise<
   })
 }
 
-function automationIn(s: Session): Automation | null {
+function automationIn(s: Session): Automation<Piece> | null {
   if (s.automation === undefined) s.automation = automationOf({ log: s.log, analyses: s.verdicts ?? [], techniques: s.techniques ?? [], llmDecoy: kindOfSession(s).endsWith("-LLM") })
   return s.automation
 }
@@ -879,17 +881,30 @@ export async function sessionEstimates(ip: string, ids: readonly string[]): Prom
 }
 
 /** Within a level: gideon's percentage, or the dashboard's points. */
-const strength = (a: Automation) => (a.report?.llm ? a.report.percent : null) ?? a.score
+const strength = (a: Automation<unknown>) => (a.report?.llm ? a.report.percent : null) ?? a.score
+
+/** Masked, then shortened: a value that is cut first is no longer found. */
+const short = (text: string) => clipText(maskedPart(text), MAX_EXAMPLE)
+const exampleOf = ({ text, from, to, encoded }: Piece) => {
+  const part = maskedPart(text, from, to)
+  return clipText(encoded ? spaced(part) : part, MAX_EXAMPLE)
+}
+/** A sign with its texts as they are shown. */
+const shownSignal = ({ example, hits, ...s }: Signal<Piece>): Signal => ({
+  ...s,
+  ...(example && { example: exampleOf(example) }),
+  ...(hits && { hits: hits.map((h) => ({ ...h, where: short(h.where), label: short(h.label) })) }),
+})
 
 /** The sessions `f` selects that a language model may have driven: those that echoed prompt bait, then the most likely. */
 export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessions> {
   const [{ idx, source }, qIps] = await Promise.all([loadThreads(), searchGeoIps(f.q)])
-  return view(idx, `l\0${JSON.stringify(f)}`, () => {
+  const list = view(idx, `l\0${JSON.stringify(f)}`, () => {
     const ok = reached(f)
     const all = select(idx, f, qIps).flatMap((m) => m.sessions).filter((s) => ok(maskOf(s), s))
     const levels = { low: 0, medium: 0, high: 0 }
     let reported = 0
-    const found: { s: Session; automation: AutomatedSession["automation"] }[] = []
+    const found: { s: Session; automation: Automation<Piece> & { confidence: Level } }[] = []
     for (const s of all) {
       const a = automationIn(s)
       if (a?.report) reported++
@@ -905,6 +920,8 @@ export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessi
       })),
     }
   })
+  // Not kept: a change of the masking list counts for the next answer.
+  return { ...list, items: list.items.map((i) => ({ ...i, automation: { ...i.automation, signals: i.automation.signals.map(shownSignal) } })) }
 }
 
 export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<ThreadPage<SessionRow>> {

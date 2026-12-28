@@ -6,7 +6,8 @@ import {
   normalizeValue, readSnapshot,
   type Answer, type Entry, type Investigation, type InvestigationRow, type Item, type Notebook, type NotebookIndex, type NotebookOp,
 } from "@/lib/notebook/types"
-import { changeNotebook, damagedFiles, NotebookError, readNotebook } from "./store"
+import { cutText } from "../always-mask"
+import { changeNotebook, damagedFiles, NotebookError, shownNotebook } from "./store"
 
 type Obj = Record<string, unknown>
 const invalid = () => new NotebookError("invalid")
@@ -34,7 +35,7 @@ function newItem(v: unknown, now: string): Item {
   if (!isItemType(o.type) || typeof o.value !== "string") throw invalid()
   const value = normalizeValue(o.type, o.value)
   if (value === null) throw invalid()
-  return { key: itemKey(o.type, value), type: o.type, value, snapshot: readSnapshot(o.snapshot), addedAt: now, comments: [] }
+  return { key: itemKey(o.type, value), type: o.type, value, snapshot: readSnapshot(o.snapshot, cutText), addedAt: now, comments: [] }
 }
 
 const find = <T>(list: T[], is: (x: T) => boolean): T => {
@@ -200,7 +201,7 @@ export const saveAnswers = (investigation: string, question: string, answers: An
 export async function searchNotebook(q: string): Promise<string[]> {
   const needle = q.toLowerCase()
   const has = (...texts: (string | undefined)[]) => texts.some((s) => s?.toLowerCase().includes(needle))
-  return (await readNotebook()).investigations
+  return (await shownNotebook()).investigations
     .filter(
       (inv) =>
         has(inv.title, inv.summary) ||
@@ -211,7 +212,7 @@ export async function searchNotebook(q: string): Promise<string[]> {
 }
 
 export async function notebookIndex(): Promise<NotebookIndex> {
-  const [nb, damaged] = [await readNotebook(), await damagedFiles()]
+  const [nb, damaged] = [await shownNotebook(), await damagedFiles()]
   // Without a prototype: keys hold attacker text.
   const members: Record<string, number[]> = Object.create(null)
   nb.investigations.forEach((inv, n) => {

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverDescription, PopoverTitle } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
 import { byteLength } from "@/lib/analyst"
+import { clipText } from "@/lib/mask-ref"
 import { ITEM_TYPES, itemLabel, keyOf, MAX_NOTE_BYTES, MAX_TITLE, type ItemInput } from "@/lib/notebook/types"
 import { printable } from "@/lib/printable"
 import { cn } from "cn"
@@ -32,7 +33,7 @@ export function AddToInvestigation({ item, className }: { item: ItemInput; class
   if (!notebook || !key) return null
 
   const members = membersOf(notebook.index, key)
-  const shown = printable(itemLabel(item.type, item.value, item.snapshot)).slice(0, 80)
+  const shown = clipText(printable(itemLabel(item.type, item.value, item.snapshot)), 80)
   const names = members.map((m) => m.title).join("\n")
   const label = t("将 {name} 加入调查", { name: shown })
   return (

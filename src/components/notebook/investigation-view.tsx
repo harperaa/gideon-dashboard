@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { ASK_ERRORS, byteLength, MAX_QUESTION_BYTES, type AskFailure } from "@/lib/analyst"
 import { request, TimeoutError, useApi } from "@/lib/fetcher"
+import { clipText } from "@/lib/mask-ref"
 import { answerError, timelineOf } from "@/lib/notebook/export"
 import { indicatorsOf, indicatorText } from "@/lib/notebook/indicators"
 import { ASK_UNSUPPORTED, askTarget, ITEM_TYPES, itemLabel, MAX_ASK_ITEMS, type Answer, type Entry, type Investigation, type Item, type ItemType, type NotebookOp } from "@/lib/notebook/types"
@@ -143,7 +144,7 @@ function Items({ inv, locked, selected, onSelect, change }: { inv: Investigation
           <h3 className="text-xs font-semibold text-muted-foreground">{t(ITEM_TYPES[g.type])} ({g.items.length})</h3>
           <ul className="divide-y">
             {g.items.map((i) => {
-              const label = itemLabel(i.type, i.value, i.snapshot).slice(0, 80)
+              const label = clipText(itemLabel(i.type, i.value, i.snapshot), 80)
               return (
                 <li key={i.key} className="flex gap-2 py-2">
                   {!locked && <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={selected.has(i.key)} onChange={(e) => onSelect(i.key, e.target.checked)} aria-label={t("选择 {name}", { name: label })} />}

@@ -187,7 +187,7 @@ describe("pages", () => {
 it("prompt bait keeps its ID, type and action, and shows and exports them", () => {
   const item = canaryItem(canaryOf(BAIT)!, seenIn(BAIT))
   expect(keyOf(item.type, item.value)).toBe(`canary:${BAIT_ID}`)
-  const snapshot = readSnapshot(item.snapshot)
+  const snapshot = readSnapshot(item.snapshot, () => null)
   expect(snapshot).toMatchObject({ title: "README note", ip: A, canaryType: "prompt_bait", canaryAction: "echo" })
   const saved = { key: `canary:${BAIT_ID}`, type: item.type, value: item.value, snapshot, addedAt: at(1), comments: [] }
   const { container } = show(<SnapshotLine item={saved} />)

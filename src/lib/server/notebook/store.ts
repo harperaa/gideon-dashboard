@@ -6,10 +6,10 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import {
-  canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
+  canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, MAX_SNAPSHOT, normalizeValue, readSnapshot, SNAPSHOT_TEXTS,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
-import { resolveText, resolveTree } from "../always-mask"
+import { cutText, resolveText, resolveTree, wholeWords } from "../always-mask"
 import { writing } from "../shutdown"
 
 export const NOTEBOOK_FILE = "ir-notebook.json"
@@ -40,7 +40,7 @@ const readComment = (o: Obj): Comment | null => (str(o.id) && str(o.body) ? { id
 function readItem(o: Obj): Item | null {
   const value = isItemType(o.type) ? normalizeValue(o.type, str(o.value)) : null
   if (!isItemType(o.type) || value === null) return null
-  return { key: itemKey(o.type, value), type: o.type, value, snapshot: readSnapshot(o.snapshot), addedAt: str(o.addedAt), comments: list(o.comments, readComment) }
+  return { key: itemKey(o.type, value), type: o.type, value, snapshot: readSnapshot(o.snapshot, cutText), addedAt: str(o.addedAt), comments: list(o.comments, readComment) }
 }
 
 function readBookmark(o: Obj): Bookmark | null {
@@ -145,7 +145,23 @@ function queued<T>(work: () => Promise<T>): Promise<T> {
   return run
 }
 
+/** The notebook as it is in the file. What is shown or searched comes from shownNotebook. */
 export const readNotebook = (): Promise<Notebook> => queued(load)
+
+/**
+ * The notebook for an answer. A title or name of the greatest length was cut, maybe within a
+ * value: by an older version, or before the value was listed. So it is shown up to its last
+ * whole word. The file keeps what it has, for a purge to find.
+ */
+export async function shownNotebook(): Promise<Notebook> {
+  const shown = <I extends Item>(item: I): I => {
+    const snapshot = { ...item.snapshot }
+    for (const k of SNAPSHOT_TEXTS) if (snapshot[k]) snapshot[k] = wholeWords(snapshot[k], MAX_SNAPSHOT)
+    return { ...item, snapshot }
+  }
+  const nb = await readNotebook()
+  return { ...nb, investigations: nb.investigations.map((inv) => ({ ...inv, items: inv.items.map(shown) })), bookmarks: nb.bookmarks.map(shown) }
+}
 
 /** Changes the notebook with `fn`, and saves it unless that throws. */
 export const changeNotebook = <R>(fn: (nb: Notebook) => R): Promise<R> =>

@@ -7,10 +7,11 @@ import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { PopoverTitle } from "@/components/ui/popover"
+import { clipText } from "@/lib/mask-ref"
 import { valueItem } from "@/lib/notebook/items"
 import type { Snapshot } from "@/lib/notebook/types"
 import { printable } from "@/lib/printable"
-import { DRIVERS, driverOfReport, REASONS, SKILL_REASONS, type Level, type Report, type SessionDriver, type SessionSkill, type Source, type Timing } from "@/lib/threads/automation-report"
+import { DRIVERS, driverOfReport, MAX_DRIVER, MAX_REASON, REASONS, SKILL_REASONS, type Level, type Report, type SessionDriver, type SessionSkill, type Source, type Timing } from "@/lib/threads/automation-report"
 import { SIGNALS } from "@/lib/threads/signals"
 
 // Who drove a session and how skilled they were, whose estimate that is, and what it is based
@@ -64,12 +65,13 @@ export function DriverBadge({ driver: d, highest }: { driver: SessionDriver; hig
   const t = useT()
   const confidence = d.percent !== null ? `${d.percent}%` : d.confidence ? t(LEVEL_LABELS[d.confidence]) : ""
   const heuristic = `(${t(ESTIMATE)})`
-  const name = d.name ? <Printable text={d.name} /> : t(DRIVERS[d.id])
+  const own = clipText(d.name, MAX_DRIVER)
+  const name = own ? <Printable text={own} /> : t(DRIVERS[d.id])
   return (
     <HoverCard
       slot="driver-trigger"
       cardSlot="driver-card"
-      name={[d.name ? printable(d.name) : t(DRIVERS[d.id]), confidence, heuristic].filter(Boolean).join(" ")}
+      name={[own ? printable(own) : t(DRIVERS[d.id]), confidence, heuristic].filter(Boolean).join(" ")}
       className={BADGE}
       cardClassName={CARD}
       card={<>
@@ -85,7 +87,7 @@ export function DriverBadge({ driver: d, highest }: { driver: SessionDriver; hig
     >
       <Badge data-slot="driver-badge" data-driver={d.id} data-source={d.source} variant={d.id === "llm_agent" ? "secondary" : "outline"} className="max-w-60">
         <DriverIcon id={d.id} />
-        <span className={d.id === "unknown" && !d.name ? "text-muted-foreground" : "truncate"}>{name}</span>
+        <span className={d.id === "unknown" && !own ? "text-muted-foreground" : "truncate"}>{name}</span>
         {confidence && <span className="font-normal tabular-nums">{confidence}</span>}
       </Badge>
     </HoverCard>
@@ -120,8 +122,9 @@ export function SkillBadge({ skill: s, named, highest }: { skill: SessionSkill; 
 }
 
 /** A reason code of gideon's: its name, and what it means. For a sign of the dashboard's own, the name. */
-export function ReasonLabel({ code }: { code: string }) {
+export function ReasonLabel({ code: whole }: { code: string }) {
   const t = useT()
+  const code = clipText(whole, MAX_REASON)
   const known = [REASONS, SKILL_REASONS].find((of) => Object.hasOwn(of, code))?.[code]
   const own = Object.hasOwn(SIGNALS, code) ? SIGNALS[code as keyof typeof SIGNALS] : null
   return (

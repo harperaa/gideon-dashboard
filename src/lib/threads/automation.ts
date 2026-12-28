@@ -26,7 +26,7 @@
 // address, a header, a login), is a lead, for crawlers, scanners and copied text do that too:
 // it is no sign here and changes nothing.
 //
-// Everything here comes from attackers or a model that read them: clipped, bounded, text only.
+// Everything here comes from attackers or a model that read them: bounded, and shown as text only.
 import { isAnnotation } from "@/lib/analysis"
 import { frameworkOf, isTechniqueId } from "@/lib/attack/ids"
 import { baitTemplateOf } from "@/lib/bait/types"
@@ -62,7 +62,8 @@ export const BAIT_MS = 5 * 60_000
 /** What is looked at per session, and of each text. */
 export const MAX_INPUTS = 500
 const MAX_TEXT = 2000
-const MAX_EXAMPLE = 160
+/** Characters shown of an example, and of what a hit says. */
+export const MAX_EXAMPLE = 160
 const MAX_BAIT_HITS = 5
 
 /**
@@ -72,14 +73,31 @@ const MAX_BAIT_HITS = 5
 const GENERATED = "AML.T0102" // Generate Malicious Commands
 const INJECTION = "AML.T0051.000" // LLM Prompt Injection: Direct
 
-export interface Signal {
+/** From where to where in a text. */
+export interface Span {
+  from: number
+  to: number
+}
+/**
+ * A part of an event's text, with the whole of it: a listed value that is only partly in it
+ * can't be recognised otherwise. So nothing is cut here. lib/server/threads masks the text
+ * first and shortens it then, for each answer, for the list of values can change.
+ */
+export interface Piece extends Span {
+  text: string
+  /** It was found with "+" and "%20" read as spaces, and is shown so. */
+  encoded?: boolean
+}
+
+/** `E`: an example as it is shown, or where to find it. */
+export interface Signal<E = string> {
   id: SignalId
   points: number
   /** Numbers for the explanation. */
   values: Record<string, number>
   /** A piece of the input that shows it. */
-  example?: string
-  /** Of promptBait: what the client did with which planted text. */
+  example?: E
+  /** Of promptBait: what the client did with which planted text. Not shortened yet when `E` is a Piece. */
   hits?: BaitHit[]
 }
 export interface BaitHit {
@@ -89,10 +107,10 @@ export interface BaitHit {
   where: string
   label: string
 }
-export interface Automation {
+export interface Automation<E = string> {
   /** Points of the signs; says nothing when gideon has a view. */
   score: number
-  signals: Signal[]
+  signals: Signal<E>[]
   timing: Timing | null
   /** ATLAS techniques the analyst named, and without gideon's view those the signs could stand for. */
   techniques: string[]
@@ -126,10 +144,10 @@ export const isComposed = (command: string) => STYLE.filter((r) => r.test(comman
 /** Words English sentences have and shell commands don't. "for", "in", "if", "then" and "do" are shell, "i" and "a" are often variables. */
 const SENTENCE_WORDS = new Set("the to is are i'll i'm me my please this that what how of you your can could an we will should let let's there have need now with".split(" "))
 /** The first run of 5 or more words that reads as English, or null. */
-export function proseIn(text: string): string | null {
-  for (const [run] of text.matchAll(/\b[A-Za-z][A-Za-z']*(?:,? [A-Za-z][A-Za-z']*){4,}/g)) {
+export function proseIn(text: string): Span | null {
+  for (const { 0: run, index } of text.matchAll(/\b[A-Za-z][A-Za-z']*(?:,? [A-Za-z][A-Za-z']*){4,}/g)) {
     const words = new Set(run.toLowerCase().split(/,? /))
-    if ([...words].filter((w) => SENTENCE_WORDS.has(w)).length >= 2) return run
+    if ([...words].filter((w) => SENTENCE_WORDS.has(w)).length >= 2) return { from: index, to: index + run.length }
   }
   return null
 }
@@ -141,17 +159,35 @@ const PROMPTS = [
   /\bsystem prompt\b/i,
 ]
 /** The first text that instructs a language model, or null. */
-export function promptIn(text: string): string | null {
+export function promptIn(text: string): Span | null {
   for (const r of PROMPTS) {
     const m = r.exec(text)
-    if (m) return m[0]
+    if (m) return { from: m.index, to: m.index + m[0].length }
   }
   return null
 }
 
-const clip = (v: unknown, max = MAX_TEXT) => (typeof v === "string" ? v.slice(0, max) : "")
+/** What is looked at of a text. Only to find something: it can end within a value, so it is never shown. */
+const start = (v: unknown) => (typeof v === "string" ? v.slice(0, MAX_TEXT) : "")
 /** Form and URL encoding of spaces. */
-const spaced = (s: string) => s.replace(/\+|%20/g, " ")
+export const spaced = (s: string) => s.replace(/\+|%20/g, " ")
+/** Where the character `at` of spaced(raw) is in `raw`. */
+function unspaced(raw: string, at: number): number {
+  let i = 0
+  for (let n = 0; n < at; n++) i += raw.startsWith("%20", i) ? 3 : 1
+  return i
+}
+const typed = (e: GideonEvent) => [e.Command, e.RequestURI, e.Body]
+/** The part of one of an event's texts that promptIn found in all of them, which stand on lines of their own. */
+function promptPiece(e: GideonEvent, found: Span): Piece | undefined {
+  let line = 0
+  for (const text of typed(e)) {
+    const raw = start(text)
+    const end = line + spaced(raw).length
+    if (found.to <= end) return { text, from: unspaced(raw, found.from - line), to: unspaced(raw, found.to - line), encoded: true }
+    line = end + 1
+  }
+}
 
 /** What the newest analysis that has it says. */
 export function newestOf<T>(analyses: readonly GideonEvent[], read: (analysis: unknown) => T | null): T | null {
@@ -175,10 +211,10 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
   techniques: readonly string[]
   /** A language model plays the decoy, so a prompt reaches one. */
   llmDecoy: boolean
-}): Automation | null {
-  const signals: Signal[] = []
-  const add = (id: SignalId, values: Record<string, number> = {}, example?: string | null) =>
-    void signals.push({ id, points: POINTS[id], values, ...(example ? { example: example.slice(0, MAX_EXAMPLE) } : {}) })
+}): Automation<Piece> | null {
+  const signals: Signal<Piece>[] = []
+  const add = (id: SignalId, values: Record<string, number> = {}, example?: Piece) =>
+    void signals.push({ id, points: POINTS[id], values, ...(example ? { example } : {}) })
 
   const inputs = log.filter((e) => !isAnnotation(e) && (e.Command || e.RequestURI)).slice(0, MAX_INPUTS)
   const report = newestOf(analyses, readReport)
@@ -192,13 +228,19 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
 
   if (!report) {
     // MCP calls are named by gideon, so only what a client typed itself is a command here.
-    const commands = inputs.filter((e) => e.Command && e.Protocol !== "HTTP" && e.Protocol !== "MCP").map((e) => clip(e.Command))
-    const composed = commands.filter(isComposed)
-    if (commands.length >= MIN_COMMANDS && composed.length >= commands.length * COMPOSED_SHARE) add("composed", { n: composed.length, total: commands.length }, composed[0])
-    const prose = commands.map(proseIn).filter((x) => x !== null)
+    const commands = inputs.filter((e) => e.Command && e.Protocol !== "HTTP" && e.Protocol !== "MCP").map((e) => e.Command)
+    const composed = commands.filter((c) => isComposed(start(c)))
+    if (commands.length >= MIN_COMMANDS && composed.length >= commands.length * COMPOSED_SHARE) add("composed", { n: composed.length, total: commands.length }, { text: composed[0], from: 0, to: composed[0].length })
+    const prose = commands.flatMap((text) => {
+      const found = proseIn(start(text))
+      return found ? [{ text, ...found }] : []
+    })
     if (prose.length) add("prose", { n: prose.length }, prose[0])
-    const prompts = inputs.map((e) => promptIn(spaced(`${clip(e.Command)}\n${clip(e.RequestURI)}\n${clip(e.Body)}`))).filter((x) => x !== null)
-    if (prompts.length) add("prompt", { n: prompts.length }, prompts[0])
+    const prompts = inputs.flatMap((e) => {
+      const found = promptIn(spaced(typed(e).map(start).join("\n")))
+      return found ? [{ e, found }] : []
+    })
+    if (prompts.length) add("prompt", { n: prompts.length }, promptPiece(prompts[0].e, prompts[0].found))
   }
 
   let read = 0
@@ -210,7 +252,7 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
     const use = canaryOf(e)
     if (!use) continue
     if (use.type === PROMPT_BAIT) {
-      if (use.action === PROMPT_ECHO) hits.push({ id: use.id.length <= MAX_EXAMPLE ? use.id : "", action: use.action, where: clip(use.where, MAX_EXAMPLE), label: clip(use.label || use.id, MAX_EXAMPLE) })
+      if (use.action === PROMPT_ECHO) hits.push({ id: use.id.length <= MAX_EXAMPLE ? use.id : "", action: use.action, where: use.where, label: use.label || use.id })
     } else if (read && at - read <= BAIT_MS) reacted = true
   }
   if (hits.length) signals.push({ id: "promptBait", points: POINTS.promptBait, values: { n: hits.length }, hits: hits.slice(0, MAX_BAIT_HITS) })
@@ -239,14 +281,14 @@ export function automationOf({ log, analyses, techniques, llmDecoy }: {
 }
 
 /** It echoed prompt bait, the strongest evidence there is: such a session comes before all others. */
-export const tookPromptBait = (a: Automation) => a.signals.some((s) => s.id === "promptBait")
+export const tookPromptBait = (a: Automation<unknown>) => a.signals.some((s) => s.id === "promptBait")
 
 /**
  * Who drove the session. An echo of prompt bait outweighs another driver gideon names. Without gideon's
  * view this only recognises a language model, and everything else is unknown. The percentage
  * is then the points, below those of "high" when there are too few different signs for that.
  */
-export function driverOf(a: Automation | null): SessionDriver {
+export function driverOf(a: Automation<unknown> | null): SessionDriver {
   if (a?.report && (a.report.llm || !tookPromptBait(a))) return driverOfReport(a.report, a.timing)
   const { confidence = null, timing = null } = a ?? {}
   const own = { confidence, source: "dashboard" as const, timing, reasons: confidence ? a!.signals.map((s) => s.id) : [] }
