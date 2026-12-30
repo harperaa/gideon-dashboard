@@ -6,22 +6,31 @@ import { useLocale, useT } from "@/components/i18n"
 import { LlmTag } from "@/components/protocol-badge"
 import { useSearchQuery } from "@/components/search"
 import { compact, delta } from "@/lib/format"
+import { loadedPart } from "@/lib/loaded"
 import type { Stats, TotalsKey } from "@/lib/types"
 import { cn } from "cn"
 
-/** Tiny area sparkline (one series, no axes); purely decorative next to the number. */
-export function Sparkline({ values, color = "var(--chart-1)", className }: { values: number[]; color?: string; className?: string }) {
+/**
+ * Tiny area sparkline (one series, no axes); purely decorative next to the number. `unknown`: so
+ * many values at the start are left out, and their place stays empty.
+ */
+export function Sparkline({ values, unknown = 0, color = "var(--chart-1)", className }: { values: number[]; unknown?: number; color?: string; className?: string }) {
   if (values.length < 2) return null
   const w = 120
   const h = 32
   const max = Math.max(1, ...values)
-  const x = (i: number) => (i / (values.length - 1)) * w
-  const y = (v: number) => h - 2 - (v / max) * (h - 4)
-  const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("")
+  const x = (i: number) => ((i / (values.length - 1)) * w).toFixed(1)
+  const y = (v: number) => (h - 2 - (v / max) * (h - 4)).toFixed(1)
+  const points = values.map((v, i) => `${x(i)},${y(v)}`).slice(unknown)
+  const line = `M${points.join("L")}`
   return (
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className={cn("h-8 w-full overflow-visible", className)} aria-hidden>
-      <path d={`${line}L${w},${h}L0,${h}Z`} fill={color} opacity={0.12} />
-      <path d={line} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      {points.length > 1 && (
+        <>
+          <path d={`${line}L${w},${h}L${x(unknown)},${h}Z`} fill={color} opacity={0.12} />
+          <path d={line} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        </>
+      )}
     </svg>
   )
 }
@@ -39,11 +48,14 @@ export function KpiCards({ stats }: { stats: Stats }) {
   const locale = useLocale()
   const q = useSearchQuery()
   const extra = stats.extra
+  const noChange = t("上一周期的数据未全部加载，因此无法比较")
+  /** Points of the timeline, and so of the sparklines, that nothing is known about. */
+  const unknown = stats.timeline.filter((r, i, all) => loadedPart(Number(r.t), Number(all[i + 1]?.t ?? Infinity), extra?.dataFrom) === "none").length
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {ITEMS.map((i) => {
         const value = stats.totals[i.key]
-        const d = delta(value, extra?.prevTotals[i.key])
+        const d = delta(value, extra?.prevTotals?.[i.key])
         const up = d !== null && d > 0
         // A tile's own `q` would replace the global search, so it is dropped while one is active.
         const { q: tileQ, ...params } = i.params ?? {}
@@ -70,10 +82,16 @@ export function KpiCards({ stats }: { stats: Stats }) {
                     "mb-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
                     up ? "bg-chart-2/12 text-chart-2" : "bg-chart-1/12 text-chart-1",
                   )}
-                  title={t("对比上一周期：{n}", { n: (extra?.prevTotals[i.key] ?? 0).toLocaleString(locale) })}
+                  title={t("对比上一周期：{n}", { n: (extra?.prevTotals?.[i.key] ?? 0).toLocaleString(locale) })}
                 >
                   {up ? <ArrowUpRightIcon className="size-3" /> : <ArrowDownRightIcon className="size-3" />}
                   {Math.abs(d * 100) >= 1000 ? ">999" : Math.abs(d * 100).toFixed(0)}%
+                </span>
+              )}
+              {extra?.prevTotals === null && (
+                <span data-slot="no-change" className="mb-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                  <span aria-hidden>–</span>
+                  <span className="sr-only">{noChange}</span>
                 </span>
               )}
             </div>
@@ -85,10 +103,14 @@ export function KpiCards({ stats }: { stats: Stats }) {
                 </span>
               </div>
             )}
-            {extra && <Sparkline values={extra.spark[i.key]} className="-mx-1 -mb-1" />}
+            {extra && <Sparkline values={extra.spark[i.key]} unknown={unknown} className="-mx-1 -mb-1" />}
           </Link>
         )
       })}
+      {extra?.prevTotals === null && (
+        // Each tile says it to screen readers already.
+        <p data-slot="no-change-note" aria-hidden className="col-span-full text-xs text-muted-foreground">– {noChange}</p>
+      )}
     </div>
   )
 }

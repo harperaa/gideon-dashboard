@@ -205,9 +205,10 @@ export const stayingOf = (s: OpenctiShare) => s.trash + s.kept
 
 /**
  * By record, what stayed there right before the purge, so that nothing is missed which becomes known
- * while it goes on; and whether it left something to remove. Kept until the purge says what came of it.
+ * while it goes on; the records with something to remove; and those in which the purge itself found
+ * something that stays. Kept until the purge says what came of it.
  */
-let before: { staying: Map<string, number>; isOwing: boolean } | undefined
+let before: { staying: Map<string, number>; owing: string[]; stays: string[] } | undefined
 export function takeBefore() {
   const b = before
   before = undefined
@@ -240,5 +241,9 @@ export function purgeOpencti(own: Own) {
     }
   })
   if (changed) write(next)
-  before = { staying: before?.staying ?? new Map(shares.map((s) => [s.id, stayingOf(s)])), isOwing: !!before?.isOwing || next.some(isOwing) }
+  before = {
+    staying: before?.staying ?? new Map(shares.map((s) => [s.id, stayingOf(s)])),
+    owing: [...(before?.owing ?? []), ...next.filter(isOwing).map((s) => s.id)],
+    stays: [...(before?.stays ?? []), ...next.filter((s, i) => stayingOf(s) > stayingOf(shares[i])).map((s) => s.id)],
+  }
 }

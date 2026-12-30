@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/chart"
 import { useLocale, useT } from "@/components/i18n"
 import { eventsHref } from "@/lib/filters"
+import { loadedPart } from "@/lib/loaded"
 import { isLlmKind, PROTOCOL_CHART } from "@/lib/protocols"
 import type { Stats } from "@/lib/types"
 
@@ -39,6 +40,10 @@ export function TimelineChart({ stats }: { stats: Stats }) {
   const router = useRouter()
   const format = useMemo(() => fmt(stats.range, locale), [stats.range, locale])
   const bucket = stats.timeline.length > 1 ? Number(stats.timeline[1].t) - Number(stats.timeline[0].t) : 3600_000
+  const dataFrom = stats.extra?.dataFrom
+  const isUnknown = (at: number) => loadedPart(at, at + bucket, dataFrom) === "none"
+  // Their time alone: the axis keeps the whole range, and nothing is drawn where nothing is known.
+  const rows = stats.timeline.map((r) => (isUnknown(Number(r.t)) ? { t: r.t } : r))
   return (
     <Card className="min-w-0">
       <CardHeader>
@@ -52,11 +57,11 @@ export function TimelineChart({ stats }: { stats: Stats }) {
       <CardContent>
         <ChartContainer config={PROTOCOL_CHART} className="aspect-auto h-[300px] w-full [&_.recharts-surface]:cursor-pointer">
           <AreaChart
-            data={stats.timeline}
+            data={rows}
             margin={{ left: -12, right: 8, top: 8 }}
             onClick={(state) => {
               const at = Number(state?.activeLabel)
-              if (!Number.isFinite(at) || at <= 0) return
+              if (!Number.isFinite(at) || at <= 0 || isUnknown(at)) return
               router.push(eventsHref({ from: at, to: at + bucket, range: "all" }))
             }}
           >
