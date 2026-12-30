@@ -21,7 +21,7 @@ const ATTACKER = pub(1)
 const HIDDEN = pub(9)
 const at = Date.now() - 20 * 60_000
 const EVENTS = [ATTACKER, HIDDEN, SENSOR, "198.51.100.20"].map((SourceIp, i) => ev({ DateTime: iso(at + i * 1000), ID: `s-${i}`, SourceIp, User: "root", Command: "id" }))
-const HOSTILE = ["<img src=x onerror=alert(1)>", "[click](https://example.com/x) **bold**", "right\u202eto left\u0007", "https://example.com/y"]
+const HOSTILE = ["<img src=x onerror=alert(1)>", "[click](https://example.com/x) **bold**", "right \u202eto left\u0007", "https://example.com/y", "in\u200bside a word"]
 
 let on: WithOtx
 let asked: string[]
@@ -127,8 +127,9 @@ describe("on the pages", () => {
     await waitFor(() => expect(text()).toContain("OTX pulses: 40"), SLOW)
     expect(text()).toContain(HOSTILE[0])
     expect(text()).toContain(HOSTILE[1])
-    expect(text()).toContain("36 more")
-    expect(text()).not.toMatch(/[\u202e\u0007]/)
+    expect(text()).toContain("right to left")
+    expect(text()).toContain("36 more") // the last one isn't kept
+    expect(text()).not.toMatch(/[\u202e\u0007\u200b]|side a word/)
     expect(document.querySelector("img")).toBeNull()
     const links = [...document.querySelectorAll<HTMLAnchorElement>("a[href^=http]")]
     expect(links.map((a) => [a.getAttribute("href"), a.rel, a.target])).toEqual([[`https://otx.alienvault.com/indicator/ip/${ATTACKER}`, "noopener noreferrer", "_blank"]])

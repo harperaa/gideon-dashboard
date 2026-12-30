@@ -371,23 +371,43 @@ describe("odd answers", () => {
   const name = (text: string) => on.counts.entryOf({ pulse_info: { count: 1, pulses: [{ name: text }] } }, 1).names
   it("names are cut however they are written", async () => {
     on = await withOtx()
-    const [long] = name(`a\u{e0110}${"\u{e0100}b".repeat(100_000)}\u{e0100}`)
+    const [long] = name(`\u{e0110}a${" \u{e0100}b".repeat(100_000)}\u{e0100}`)
     expect(long.length).toBeLessThanOrEqual(121)
     expect(long).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
     expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
+    const started = performance.now()
+    for (const part of [" \u200bb", "b\u0301", "b\u3164 ", " \u0085b"]) expect(name(part.repeat(1_000_000))[0].length, part).toBeLessThanOrEqual(121)
+    for (const nothing of ["\u0335", "\u3164", "\u200b"]) expect(name(nothing.repeat(1_000_000))).toEqual([])
+    expect(performance.now() - started).toBeLessThan(10_000)
   })
 
   it("names with a listed value in them are not kept", async () => {
     const mine = pub(9)
     on = await withOtx({ lists: { ips: [mine], hostnames: ["unlisted-lab.example"] } })
     const { maskOut } = await import("@/lib/server/always-mask")
-    for (const text of [mine, `from ${mine} port`, hide(mine), `\u{e0110}${hide(`from ${mine}`)}`, "at unlisted-lab.example", `${"x".repeat(115)} ${mine}`]) expect(name(text), text).toEqual([])
+    for (const text of [mine, `from ${mine} port`, hide(mine), [...mine].join("\u0301"), `${[...mine].join("\u0335")}\u0335`, `\u{e0110}${hide(`from ${mine}`)}`, "at unlisted-lab.example", `${"x".repeat(115)} ${mine}`]) expect(name(text), text).toEqual([])
+    for (const listed of [mine, "unlisted-lab.example"]) {
+      const split = `${listed.slice(0, 4)}\u00ad${listed.slice(4)}`
+      const texts = ["\u3164", "\uffa0", "\u0085", "\ufffd", "\u200b"].flatMap((c) => [[...listed].join(c), `lab${c}${listed}${c}x7`, `7${c}${listed}`, `x${c}${split}`, `${c} ${listed} ${c}`])
+      for (const text of [...texts, `a${"\u200b".repeat(5000)}b\u3164${listed}\u3164c`]) expect(name(text), text).toEqual([])
+    }
     expect(name(maskOut(mine)).join()).not.toMatch(/[\u{e0100}-\u{e01ef}]/u) // no reference
+  })
+
+  it("names with a character that doesn't show inside a word are not kept, whatever they say", async () => {
+    on = await withOtx()
+    for (const c of ["\u3164", "\u00ad", "\u200b", "\u0085", "\ufeff", "\u{e0101}", "\u034f"]) {
+      expect(name(`bot${c}net`), c).toEqual([])
+      expect(name(`a b${c}\u0301${c}c`), c).toEqual([])
+      expect(name(`${c}botnet ${c} two${c} `), c).toEqual([expect.stringMatching(/^botnet\s+two\s*$/)])
+    }
+    // Accents and the vowel signs of a script belong to their words.
+    for (const text of ["cafe\u0301", "\u0e20\u0e32\u0e29\u0e32 \u0e01\u0e47", "\ud55c\uad6d\uc5b4".normalize("NFD")]) expect(name(text), text).toHaveLength(1)
   })
 
   it("names with the key in them are not kept, also when it would be cut", async () => {
     on = await withOtx()
-    for (const text of [`${"x".repeat(110)}${KEY}`, hide(KEY), `\u{e0110}${hide(KEY)}`]) expect(name(text)).toEqual([])
+    for (const text of [`${"x".repeat(110)}${KEY}`, hide(KEY), [...KEY].join("\u0335"), [...KEY].join("\u3164"), [...KEY].join("\u0085"), `a\u3164${KEY}\u3164b`, `\u{e0110}${hide(KEY)}`]) expect(name(text)).toEqual([])
   })
 })
 

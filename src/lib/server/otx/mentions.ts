@@ -3,9 +3,33 @@
 // only decides that something is NOT sent, so what might be a mention is one. What is masked is
 // decided in ../always-mask, and what is purged in lib/purge/core; both know fewer forms.
 import net from "node:net"
+import { formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 import { findMaskedV4, findMaskedV6 } from "../mask-addresses"
 import { bytesOf } from "./public-ip"
-import { visible } from "./visible"
+
+/** The text, and all that it can be read as without the characters in it that don't show. */
+export const readings = (text: string): string[] => [text, ...formsForMasking(text).map((f) => f.text)]
+
+/** An accent goes with its letter. It only counts as hidden when it shows as nothing, as a variation selector does. */
+const ACCENT = /(?!\p{Default_Ignorable_Code_Point})\p{M}/u
+
+/**
+ * Whether a character that doesn't show stands inside a word or an address. With different ones,
+ * inside a listed value and beside it, no reading above has the value alone: such a text is
+ * neither kept nor sent.
+ */
+export function hiddenInWord(text: string): boolean {
+  if (!hasHidden(text)) return false
+  let word = false
+  let hidden = false
+  for (const c of text.normalize("NFC")) {
+    if (hasHidden(c) && !ACCENT.test(c)) hidden = word
+    else if (/\s/.test(c)) word = hidden = false
+    else if (hidden) return true
+    else word = true
+  }
+  return false
+}
 
 const canonical = (ip: string) => (net.isIPv6(ip) ? new net.SocketAddress({ address: ip.split("%")[0], family: "ipv6" }).address : ip)
 const familyOf = (ip: string) => (net.isIPv4(ip) ? "ipv4" : "ipv6")
@@ -110,8 +134,9 @@ function as6(ip: string): string[] {
  * has it. `min`: larger ranges than these don't count, such as the 0.0.0.0/0 in a setting.
  */
 export function mentionedIn(texts: string[], min = { ipv4: 0, ipv6: 0 }): (ip: string) => boolean {
-  // The dot of 203[.]0[.]113[.]9, and the underscore as a dash.
-  const text = visible(texts.join("\n").normalize("NFKC")).replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+  // Each text is read alone, so that two never become one where a line break counts as not shown.
+  // Then the dot of 203[.]0[.]113[.]9, and the underscore as a dash.
+  const text = texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
   const named = addressesIn(text)
   const ranges = rangesIn(text, min)
   const inside = new Set<string>()

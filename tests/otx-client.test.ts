@@ -75,6 +75,11 @@ describe("listed values", () => {
     ["a hash among the strings", { purge: `strings:\n  - ${HASH}\n` }, HASH],
     ["a hash in capitals", { purge: `strings:\n  - ${HASH.toUpperCase()}\n` }, HASH],
     ["a part of a hash", { purge: `strings:\n  - ${HASH.slice(0, 12)}\n` }, HASH],
+    ["a hash with characters in it that don't show", { purge: `strings:\n  - "${["\u3164", "\u200b", "\u0085", "\u0335"].map((c, i) => HASH.slice(i * 16, i * 16 + 16) + c).join("")}"\n` }, HASH],
+    ["a hash with one such character in it and another beside it", { purge: `strings:\n  - "a\u3164${HASH.slice(0, 9)}\u00ad${HASH.slice(9)}"\n` }, HASH],
+    ["an address with one in it and another beside it", { purge: `strings:\n  - "7\u3164203.0\u00ad.113.9"\n` }, pub(9)],
+    ["the same under usernames", { lists: { usernames: ["7\u3164203.0\u00ad.113.9"] } }, pub(9)],
+    ["a hash between Hangul fillers", { purge: `strings:\n  - "a\u3164${HASH}\u3164b"\n` }, HASH],
     ["a hash as a username", { lists: { usernames: [HASH] } }, HASH],
     ["an address in the dashboard's environment", { env: { DASHBOARD_PUBLIC_URL: `https://${pub(9)}:3000` } }, pub(9)],
     ["an IPv6 address in a URL of the environment", { env: { GIDEON_CANARY_URL: `http://[${URL6}]:2117` } }, URL6],
@@ -108,7 +113,8 @@ describe("listed values", () => {
     ["6to4", "2002:cb00:7109::1"], ["NAT64", "64:ff9b::cb00:7109"], ["mapped", "::ffff:cb00:7109"], ["IPv4-compatible", "::cb00:7109"], ["inside a global IPv6 address", "2001:db8:5::cb00:7109"], ["decimal in an IPv6 address", "2001:db8:5::203:0:113:9"],
   ]
   const IN_TEXT: [string, string][] = [
-    ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"],
+    ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"], ["marks on the digits", "203\u0301.0.1\u03351\u20dd3.9"],
+    ["Hangul fillers", "203.0\u3164.113.\uffa09"], ["words with Hangul fillers for blanks", "7\u3164203.0.113.9\u31647"], ["control characters", "203.0\u0085.113\ufffd.9"],
     ["a range", "203.0.113.0/28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
   ]
   const NOTATIONS6: [string, string][] = [
@@ -147,12 +153,26 @@ describe("listed values", () => {
     }
   })
 
-  it.each(["1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa "])("a long text of %j is compared in a moment", async (part) => {
+  it.each(["1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa ", "1.\u200b", "1\u0301.", "\u0335", "1.\u3164", "\u3164", "1\u0085."])("a long text of %j is compared in a moment", async (part) => {
     const { mentionedIn } = await import("@/lib/server/otx/mentions")
     const started = performance.now()
     const has = mentionedIn([part.repeat(Math.floor((200 * 1024) / part.length)), pub(9)])
     expect(has(pub(9))).toBe(true)
     expect(performance.now() - started).toBeLessThan(5000)
+  })
+
+  it("an entry of which nothing shows is in no value", async () => {
+    on = await withOtx({ purge: 'strings:\n  - "\u3164\u3164\u3164\u3164"\n  - "\u200b\u200b\u200b\u200b"\n' })
+    expect(on.client.gate().problems).toEqual([])
+    expect(on.client.gate().pass(pub(77))).toBe(pub(77))
+    expect(on.client.gate().pass(HASH)).toBe(HASH)
+  })
+
+  it("entries that stand next to each other are read one by one", async () => {
+    const { mentionedIn } = await import("@/lib/server/otx/mentions")
+    const has = mentionedIn(["7", "203.0.\u200b113.9", "7"])
+    expect(has(pub(9))).toBe(true)
+    expect(has(pub(97))).toBe(false)
   })
 
   it("this machine's own addresses are compared in the same way", async () => {

@@ -10,15 +10,15 @@ import os from "node:os"
 import { Readable } from "node:stream"
 import type { OtxProblem, OtxTest } from "@/lib/otx"
 import { DEFAULT_IPS, isIp } from "@/lib/purge/core"
+import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { listSources, maskOut, type ListSources } from "../always-mask"
 import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
 import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
-import { mentionedIn } from "./mentions"
+import { mentionedIn, readings } from "./mentions"
 import { publicIp } from "./public-ip"
 import { deleteKey, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
-import { visible } from "./visible"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -85,8 +85,11 @@ function isListed(value: string, list: ListSources): boolean {
   }
   // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
   if (maskOut(value) !== value) return true
-  const texts = [...list.purge.strings, ...list.purge.userAgents].map(visible)
-  const names = [list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames).map(visible)
+  // With different characters that don't show, only the letters and digits alone are sure to have
+  // the value. An entry of nothing but those has an empty reading, which is in every value.
+  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim())
+  const texts = read([...list.purge.strings, ...list.purge.userAgents])
+  const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
   const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
   return texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))
 }

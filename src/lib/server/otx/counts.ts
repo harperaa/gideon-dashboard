@@ -6,6 +6,7 @@
 import fs from "node:fs"
 import type { OtxStatus, Pulses, PulsesByIp } from "@/lib/otx"
 import { clipText } from "@/lib/mask-ref"
+import { formsForMasking } from "@/lib/purge/hidden-chars"
 import { maskOut } from "../always-mask"
 import { loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
@@ -13,8 +14,8 @@ import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 import { isStopping, onStop } from "../shutdown"
 import { gate, hasKey, lookupIp, pageOf, type Gate, type Lookup } from "./client"
+import { hiddenInWord, readings } from "./mentions"
 import { countsFile, readFile } from "./store"
-import { visible } from "./visible"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -295,12 +296,11 @@ const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.
 /**
  * A name as it is kept, or "". Anyone can choose one, so it is looked at without the characters
  * that can't be seen, and before it is cut: neither the key nor a listed value may be in it.
+ * With such a character inside a word it isn't kept at all.
  */
 function nameOf(name: unknown): string {
-  if (typeof name !== "string") return ""
-  const shown = visible(name)
-  if (hasKey(name) || hasKey(shown)) return ""
-  const start = shown.slice(0, MAX_RAW_NAME)
+  if (typeof name !== "string" || hiddenInWord(name) || readings(name).some(hasKey)) return ""
+  const start = (formsForMasking(name)[0]?.text ?? name).slice(0, MAX_RAW_NAME)
   return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
 }
 
