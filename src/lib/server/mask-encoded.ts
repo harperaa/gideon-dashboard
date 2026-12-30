@@ -210,9 +210,9 @@ function wideValues(bytes: Buffer, locate: Locate): Range[] {
   if (!bytes.includes(0)) return NOWHERE
   const out: Range[] = []
   const even = bytes.subarray(0, bytes.length & ~1)
-  for (const of of [bytes, Buffer.from(even).swap16()]) {
+  for (const order of [bytes, Buffer.from(even).swap16()]) {
     for (const first of [0, 1]) {
-      const text = of.toString("utf16le", first)
+      const text = order.toString("utf16le", first)
       if (hasHidden(text)) for (const { from, to } of locate(text)) out.push([first + 2 * from, first + 2 * to])
     }
   }

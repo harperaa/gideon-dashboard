@@ -171,7 +171,7 @@ let lastGood: { file?: MaskLists; purge?: ReturnType<typeof parseIdentifiers> } 
 // remembered. The first bytes are a check of the rest, and make each value's keystream its own.
 
 const CHECK = 6
-const g = globalThis as unknown as { __maskKeys?: Map<string, Buffer> }
+const g = globalThis as unknown as { __maskKeys?: Map<string, Buffer>; __masksMade?: Map<string, string> }
 const keys = (g.__maskKeys ??= new Map())
 
 /** The key of this data directory, created the first time one is needed. */
@@ -221,7 +221,7 @@ const known = new Map<string, string>()
  * alone when a text is masked again: a text from outside can have the characters of a
  * reference in it, or a real one with other text in place of its mask.
  */
-const made = new Map<string, string>()
+const made = (g.__masksMade ??= new Map())
 
 function reference(value: string, mask: string): string {
   const key = maskKey()
