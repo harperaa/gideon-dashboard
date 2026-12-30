@@ -4,13 +4,22 @@ import { useMemo } from "react"
 import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useLocale, useT } from "@/components/i18n"
+import { LoadedFrom } from "@/components/overview/loaded-from"
 import { eventsHref } from "@/lib/filters"
+import { cn } from "cn"
 
 const HOUR = 3600_000
+/** An hour that nothing is known about: hatched, unlike the plain colour of a real 0. */
+const UNKNOWN = "rounded-[3px] bg-[repeating-linear-gradient(135deg,var(--muted-foreground)_0_1px,transparent_1px_4px)] opacity-40 ring-1 ring-muted-foreground/50 ring-inset"
 
-/** Hour-by-day activity of the last 7 days (local time); each cell links to that hour's events. */
-export function HourHeatmap({ hourly, start }: { hourly: number[]; start: number }) {
+/**
+ * Hour-by-day activity of the last 7 days (local time); each cell links to that hour's events.
+ * `dataFrom`: see StatsExtra. The hours before it say so and link to nothing.
+ */
+export function HourHeatmap({ hourly, start, dataFrom }: { hourly: number[]; start: number; dataFrom: number | null }) {
+  const isUnknown = (t: number) => dataFrom === null || t + HOUR <= dataFrom
   const t = useT()
+  const noData = t("未加载数据")
   const locale = useLocale()
   const { rows, max } = useMemo(() => {
     const byDay = new Map<string, { label: string; cells: ({ t: number; count: number } | null)[] }>()
@@ -41,7 +50,9 @@ export function HourHeatmap({ hourly, start }: { hourly: number[]; start: number
             <div key={r.label} className="contents">
               <div className="truncate pr-1 text-[10px] leading-5 text-muted-foreground">{r.label}</div>
               {r.cells.map((c, h) =>
-                c ? (
+                c && isUnknown(c.t) ? (
+                  <div key={h} data-slot="no-data" title={`${hourFmt.format(new Date(c.t))}: ${noData}`} className={cn("h-5", UNKNOWN)} />
+                ) : c ? (
                   <Link
                     key={h}
                     href={eventsHref({ from: c.t, to: c.t + HOUR, range: "all" })}
@@ -63,6 +74,11 @@ export function HourHeatmap({ hourly, start }: { hourly: number[]; start: number
             <div key={h} className="text-center">{h % 6 === 0 ? String(h).padStart(2, "0") : ""}</div>
           ))}
         </div>
+        {dataFrom !== null && isUnknown(start) && (
+          <LoadedFrom at={dataFrom}>
+            <span aria-hidden className={cn("mr-1.5 inline-block size-3 align-[-2px]", UNKNOWN)} />
+          </LoadedFrom>
+        )}
       </CardContent>
     </Card>
   )
