@@ -172,6 +172,50 @@ describe("names with accents", () => {
   }, 60_000)
 })
 
+describe("a name with many marks that doesn't go on", () => {
+  const NAMES = ["йод", "ёлка", "άννα", "ΐσος", "ᾴδης", "ιωνας", "김\u0301철수", "élan"]
+  /** The least of a few runs, or the first below `enough`. */
+  const ms = (text: string, enough = 0) => {
+    let least = Infinity
+    for (let i = 0; i < 3 && least > enough; i++) {
+      const started = performance.now()
+      // Another text each time, for what is known of the last one is kept.
+      lib.maskOut(`${text} ${i}`)
+      least = Math.min(least, performance.now() - started)
+    }
+    return least
+  }
+  /** Eight times the text: 64 times as long if it were quadratic, which is seconds. */
+  const inProportion = (texts: (n: number) => string[], name: (text: string) => string) => {
+    const long = texts(96_000)
+    for (const [i, text] of texts(12_000).entries()) {
+      const limit = 24 * Math.max(ms(text, 10), 10)
+      expect(ms(long[i], limit), name(text)).toBeLessThan(limit)
+    }
+  }
+  it.each(["usernames", "hostnames"])("%s", (kind) => {
+    // A host name has no mark by itself.
+    const listed = kind === "usernames" ? NAMES : NAMES.filter((n) => !/\p{M}/u.test(n)).map((n) => `${n}.example.com`)
+    list({ [kind]: listed })
+    for (const name of listed) expect(seen(`a ${name} b`), name).toMatch(/^a (?:…|\*{4}\.com)/)
+    // The names are in the text as well: one that has nothing of them isn't searched.
+    const all = NAMES.join(" ") + NAMES.map((n) => ` ${n}.example.com`).join("")
+    const texts = (n: number) => NAMES.flatMap((name) => {
+      const [, base, own] = /^(\P{M}+?)(\p{M}*)/u.exec(name.normalize("NFD"))!
+      return [own || "\u0302", "\u0301\u0316", "\u0308\u0345\u0316", "\u0345"].flatMap((marks) => ["x", `${name.slice(1)}x`].map((end) => `${all} ${base}${marks.repeat(n / marks.length)}${end}`))
+    })
+    // In steps, so that the first that is too slow ends the test.
+    for (const n of [24, 28, 60, 1200]) for (const text of texts(n)) expect(ms(text, 500), `${n} ${escape(text.slice(all.length, all.length + 10))}`).toBeLessThan(500)
+    inProportion(texts, (text) => escape(text.slice(all.length, all.length + 10)))
+  }, 60_000)
+  it("runs of colours, of parts of them, and of what is a mark and hidden as well", () => {
+    list({ usernames: ["йод", USER], ips: [V4] })
+    const parts = ["\x1b", "\x1b[", "\x1b[31m", "\x1b[31", `\x1b[${"1;".repeat(20)}`, `\x1b[${"1".repeat(41)}m`, "\x1b[ ", "\x1b(", "\x1b(B", "\x1b\u200b", "\x1b[0m\u0306", "\x1b2026-01-01", "\x1b[1m2026-01-01", "\ufe0f", "\u034f", "\ufe0f\u0306", "\u200b\x01"]
+    const texts = (n: number) => parts.flatMap((part) => ["", "x"].map((end) => `йод ${USER} и${part.repeat(n / part.length)}${end}`))
+    inProportion(texts, (text) => JSON.stringify(text.slice(0, 60)))
+  }, 60_000)
+})
+
 describe("with characters that look like others", () => {
   it.each(Object.entries(ALIKE))("%s", (_, put) => {
     const texts: Record<string, string> = {}

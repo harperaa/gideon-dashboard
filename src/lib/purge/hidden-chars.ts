@@ -202,7 +202,7 @@ const NOTHING = 256
 /** The kinds of every character, once they are known. A scan for all of them at once is much faster than an expression for each. */
 let table: Uint16Array | null = null
 const IS_HIDDEN = new RegExp(`[${HIDDEN}]`, "u")
-const IS_MARK =new RegExp(`[\\p{M}${JAMO}]`, "u")
+const IS_MARK = new RegExp(`[\\p{M}${JAMO}]`, "u")
 const IS_END = /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 function kindsOf(code: number): number {
   table ??= new Uint16Array(0x110000)
@@ -491,7 +491,11 @@ export function formsForMasking(text: string): readonly PlainForm[] {
 export function lettersOf(text: string, accents: boolean, words = false): string {
   if (words) text = wordsOf(text)?.text ?? text
   if (MAYBE.test(text) && kindsIn(text) & LETTER) text = inAscii(text).text
-  const letters = (s: string) => (accents ? s.toLowerCase().normalize("NFD") : s.toLowerCase()).replace(LEFT_OUT, "")
+  const letters = (s: string) => {
+    const bare = s.toLowerCase().replace(LEFT_OUT, "")
+    // Only now, when no letter has more marks than its own: to put a long run of them in order takes the square of its length.
+    return accents ? bare.normalize("NFD").replace(LEFT_OUT, "") : bare
+  }
   return HAS_SEQUENCE.test(text) ? `${letters(text)}\n${letters(text.replace(SEQUENCES, ""))}` : letters(text)
 }
 

@@ -37,18 +37,29 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 /** Accents and the like, which are of no one script. The vowel signs of a script are letters of its words. */
 const GENERAL_MARK = "(?=\\p{M})\\p{Script=Inherited}"
 const SYLLABLE = /^[\uac00-\ud7a3]/
+/**
+ * The one mark that is a letter in another case, the Greek iota. Where case doesn't count, each
+ * would match the other: a run of the mark could start a name at every place, and the time would
+ * grow with the square of its length. So a character that is nothing else stands for it.
+ */
+const IOTA = "\u0345"
+const IOTA_MARK = "\ue345"
+const markForms = (text: string) => text.replaceAll(IOTA, IOTA_MARK)
 
 /**
- * A regular expression for `name` in a text that has marks: with each letter as one character or
- * as several, its marks in any order, and any number of others on it. A letter without a mark
- * that it has in the name is another one.
+ * A regular expression for `name` in a text that has marks (markForms): with each letter as one
+ * character or as several, its marks in any order, and any number of others on it. A letter
+ * without a mark that it has in the name is another one.
  */
 export function withMarks(name: string): string {
   return (name.normalize("NFC").match(/[^]\p{M}*/gu) ?? []).map((letter) => {
     const isSyllable = SYLLABLE.test(letter)
     const [base, ...marks] = isSyllable ? [...letter] : [...new Set(letter.normalize("NFD"))]
-    const more = `(?:${/^[\x20-\x7e]$/.test(base) ? "\\p{M}" : [GENERAL_MARK, ...marks].join("|")})*`
-    const having = (list: string[]) => list.map((mark) => `(?=${more}${mark})`).join("") + more
+    // One class for all of them: with a mark that fits in two ways, each one more would double the time.
+    const isMark = `[\\p{M}${IOTA_MARK}]`
+    const other = /^[\x20-\x7e]$/.test(base) ? isMark : `(?=${isMark})[\\p{Script=Inherited}${IOTA_MARK}${markForms(marks.join(""))}]`
+    const more = `(?:(?!${IOTA})${other})*`
+    const having = (list: string[]) => list.map((mark) => `(?=${more}${markForms(mark)})`).join("") + more
     // Korean can be written letter by letter, and all of a syllable but its last letter can be one character.
     if (isSyllable) {
       const all = base.normalize("NFD")
@@ -69,7 +80,13 @@ function expressions(source: (letters: (name: string) => string) => string) {
   const here = new RegExp(usual, "iuy")
   let marked: string | undefined
   return {
-    in: (text: string) => new RegExp(hasHidden(text) ? (marked ??= source(withMarks)) : usual, "giu"),
+    /** What gives the matches in the text one by one. It can be told where to go on. */
+    in(text: string) {
+      const isMarked = hasHidden(text)
+      const re = new RegExp(isMarked ? (marked ??= source(withMarks)) : usual, "giu")
+      const searched = isMarked ? markForms(text) : text
+      return { next: () => re.exec(searched), goOn: (at: number) => void (re.lastIndex = at) }
+    },
     /**
      * Where the name `m` ends, or -1 where it goes on as another one. With a letter behind its
      * last marks it is only a name when those are no part of it, for they end a word too.
@@ -92,7 +109,15 @@ const ON_LETTERS = new RegExp(`(?:${GENERAL_MARK}|\\p{Default_Ignorable_Code_Poi
 /** A function that finds `text` anywhere, or, with `whole`, where it is all there is. */
 export function textFinder(text: string, whole = false): Find<AddressSpan> {
   const expression = expressions((letters) => (whole ? `^${letters(text)}$` : letters(text)))
-  return (all) => [...all.matchAll(expression.in(all))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: plain(m[0]) }))
+  return (all) => {
+    const out: AddressSpan[] = []
+    const matches = expression.in(all)
+    for (let m = matches.next(); m; m = matches.next()) {
+      const to = m.index + m[0].length
+      out.push({ from: m.index, to, ip: plain(all.slice(m.index, to)) })
+    }
+    return out
+  }
 }
 
 /** A function that finds the username `name` where no letter or digit is directly beside it. */
@@ -100,11 +125,11 @@ export function userFinder(name: string): Find<AddressSpan> {
   const expression = expressions((letters) => letters(name))
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = expression.in(text)
-    for (let m = re.exec(text); m; m = re.exec(text)) {
+    const matches = expression.in(text)
+    for (let m = matches.next(); m; m = matches.next()) {
       const to = expression.end(text, m, edge)
-      if (to >= 0 && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: plain(m[0]) })
-      else re.lastIndex = after(text, m.index)
+      if (to >= 0 && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: plain(text.slice(m.index, m.index + m[0].length)) })
+      else matches.goOn(after(text, m.index))
     }
     return out
   }
@@ -144,11 +169,11 @@ export function nameFinder(name: string): Find<AddressSpan> {
 
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = expression.in(text)
-    for (let m = re.exec(text); m; m = re.exec(text)) {
+    const matches = expression.in(text)
+    for (let m = matches.next(); m; m = matches.next()) {
       const to = expression.end(text, m, edge)
       if (to < 0 || !startsAt(text, m.index, edge)) {
-        re.lastIndex = after(text, m.index)
+        matches.goOn(after(text, m.index))
         continue
       }
       let from = withLabels(text, m.index)

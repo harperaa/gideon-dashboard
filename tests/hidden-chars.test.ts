@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { findForMasking, formForPurge, formsForMasking, hasForms, hasHidden } from "@/lib/purge/hidden-chars"
+import { findForMasking, formForPurge, formsForMasking, hasForms, hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { ALIKE, ALL_CHARS, CHARS, FILLERS, PLACES, readAs } from "./hidden-values"
 
 // Text without the characters that show as nothing, and the way back to where it came from: in
@@ -100,6 +100,17 @@ describe("accents", () => {
     // With what is behind it that doesn't show.
     expect([form.start(at), form.end(at + 4)]).toEqual([2, 8])
     expect(found("x jose\u0301 y", "josé")).toEqual(["jose\u0301"])
+  })
+  it("say nothing about the letters, composed or not, whatever the character", () => {
+    const other: string[] = []
+    for (let n = 0x80; n < 0x30000; n++) {
+      if (n >= 0xd800 && n < 0xe000) continue
+      const text = `a${String.fromCodePoint(n).toLowerCase()}\u0301\u0316b`
+      if (lettersOf(text, true) !== lettersOf(text.normalize("NFD"), true)) other.push(n.toString(16))
+    }
+    // These two look like nothing in ASCII, but what they are made of does.
+    expect(other).toEqual(["387", "1e9b"])
+    expect(lettersOf("Jose\u0316\u0301 É \u1ec5", true)).toBe("joseee")
   })
   it("of a script stay in every form", () => {
     for (const form of [...formsForMasking("क्षत्रिय\u200b"), formForPurge("क्षत्रिय\u200b")!]) expect(form.text).toBe("क्षत्रिय")

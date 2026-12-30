@@ -20,7 +20,7 @@ function parseAsk(text: string): AskRequest | AskErrorCode {
   if (byteLength(asked) > MAX_QUESTION_BYTES) return "too_large"
   if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId || byteLength(sessionId) > MAX_SESSION_ID_BYTES)) return "invalid"
   if (sha256 !== undefined && (typeof sha256 !== "string" || !isSha256(sha256))) return "invalid"
-  return { question: asked,...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }
+  return { question: asked, ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }
 }
 
 /** Whether the chat is set up. Says nothing about where, or why not. */
