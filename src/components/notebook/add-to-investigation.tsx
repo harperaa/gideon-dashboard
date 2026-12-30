@@ -66,7 +66,8 @@ export function AddToInvestigation({ item, className }: { item: ItemInput; class
       )}
       {state !== "unused" && (
         <Popover open={state === "open"} onOpenChange={(open) => setState(open ? "open" : "closed")}>
-          <PopoverContent anchor={trigger} finalFocus={trigger} align="start" className="w-80">
+          {/* Moves up over the "+" where there is no room below it, and scrolls if it is taller than the screen. */}
+          <PopoverContent anchor={trigger} finalFocus={trigger} align="start" collisionAvoidance={{ side: "shift", fallbackAxisSide: "none" }} className="max-h-(--available-height) w-80 overflow-y-auto">
             <Picker item={item} members={new Set(members.map((m) => m.id))} onDone={() => setState("closed")} />
           </PopoverContent>
         </Popover>
@@ -114,23 +115,29 @@ function Picker({ item, members, onDone }: { item: ItemInput; members: Set<strin
           {t(ITEM_TYPES[item.type])}: <span className="font-mono"><Printable text={itemLabel(item.type, item.value, item.snapshot)} /></span>
         </PopoverDescription>
       </div>
-      <fieldset>
-        <legend className="mb-1 text-xs text-muted-foreground">{t("进行中的调查")}</legend>
-        <div className="max-h-48 overflow-y-auto">
-          {open.map((i) =>
-            option(
-              i.id,
-              <>
-                <span className="min-w-0 flex-1 truncate"><Printable text={i.title} /></span>
-                {members.has(i.id) && <span className="text-xs text-muted-foreground">{t("已加入")}</span>}
-              </>,
-              members.has(i.id),
-            ),
-          )}
-          {option(NEW, t("新建调查"))}
-        </div>
-      </fieldset>
-      {choice === NEW && <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={MAX_TITLE} aria-label={t("调查标题")} placeholder={t("调查标题")} required />}
+      <div role="radiogroup" aria-label={t("加入调查")} className="space-y-2">
+        {/* Not in the list below: there it could be scrolled out of sight. */}
+        {option(NEW, t("新建调查"))}
+        {choice === NEW && <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={MAX_TITLE} aria-label={t("调查标题")} placeholder={t("调查标题")} required />}
+        {open.length > 0 && (
+          <div role="group" aria-labelledby={`${id}-open`}>
+            <p id={`${id}-open`} className="mb-1 text-xs text-muted-foreground">{t("进行中的调查")}</p>
+            {/* On a low screen, what the rest of the popup (18rem) leaves, but two rows at least. */}
+            <div data-slot="open-investigations" className="max-h-[clamp(3.5rem,calc(var(--available-height)-18rem),12rem)] overflow-y-auto">
+              {open.map((i) =>
+                option(
+                  i.id,
+                  <>
+                    <span className="min-w-0 flex-1 truncate"><Printable text={i.title} /></span>
+                    {members.has(i.id) && <span className="text-xs text-muted-foreground">{t("已加入")}</span>}
+                  </>,
+                  members.has(i.id),
+                ),
+              )}
+            </div>
+          </div>
+        )}
+      </div>
       <Textarea value={note} onChange={(e) => setNote(e.target.value)} aria-label={t("备注（可选）")} aria-invalid={tooLong} placeholder={t("备注（可选）")} className="min-h-14" />
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onDone}>{t("取消")}</Button>
