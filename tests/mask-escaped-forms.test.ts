@@ -45,7 +45,9 @@ it("finds a value directly after an escape", () => {
 it("leaves a longer name after an escape", () => {
   for (const before of BEFORE.concat("")) for (const more of ["not", "my-", "a"]) {
     // "\n" and "ot" could be read so, but "\not" ends in no escape.
-    expect(found(`a=${before}x${more}example.com`, "example.com"), before + more).toEqual([])
+    // Behind a backslash, "xa" is an escape with one digit, or with the "e" of the name as its second: see mask-short-escapes.test.ts.
+    const isEscape = more === "a" && /(?:\\|5c)$/i.test(before)
+    expect(found(`a=${before}x${more}example.com`, "example.com"), before + more).toEqual(isEscape ? ["example.com"] : [])
   }
   for (const text of ["5Cnexample.com", "%5Cnotexample.com", "x1bexample.com", "%5Bmexample.com"]) expect(found(text, "example.com"), text).toEqual([])
 })

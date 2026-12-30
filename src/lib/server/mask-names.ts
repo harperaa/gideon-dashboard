@@ -10,7 +10,7 @@
 // to a fixed length, so the time grows with the length of the text and no faster.
 import type { AddressSpan } from "@/lib/purge/core"
 import { hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
-import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL } from "./mask-addresses"
+import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL, SHORT_ESCAPE } from "./mask-addresses"
 
 const MAX_LABELS = 8
 const MAX_LABEL = 63
@@ -26,7 +26,7 @@ const ESCAPE_HEAD = /^(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:
 /** Whether a letter or digit stands directly before `at`, and isn't the end of an escape. */
 function isGlued(text: string, at: number, edge?: Edge): boolean {
   const before = (length: number) => text.slice(Math.max(0, at - length), at)
-  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
+  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !SHORT_ESCAPE.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
 }
 const LETTER_AFTER = /^[\p{L}\p{N}]/u
 const endsAt = (text: string, at: number, edge?: Edge) => !LETTER_AFTER.test(text.slice(at, at + 2)) || edge?.(at, "end") === true

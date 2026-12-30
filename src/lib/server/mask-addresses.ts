@@ -119,6 +119,8 @@ export function addressList(entries: string[]): AddressList {
 export const ESCAPE = /(?:%(?:25){0,3}[0-9a-f]{2}|(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}|[abefnrtv]))$/i
 /** \012 and \0. A backslash can also stand before an address for another reason. */
 export const OCTAL = /(?:\\|%(?:25){0,3}5c)[0-7]{1,3}$/i
+/** The start of one that has fewer digits, or that goes on with the first letters of what follows: \x0face is \x0f and ace, or \x0 and face. */
+export const SHORT_ESCAPE = /(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]?|u[0-9a-f]{0,3})|%(?:25){0,3}[0-9a-f]|&(?:amp;)?#(?:\d{1,6}|x[0-9a-f]{0,6}))$/i
 /** %2525255CU0000000a */
 export const MAX_ESCAPE = 18
 
@@ -156,7 +158,8 @@ function starts(run: string, before: string, isGroup: (s: string) => boolean, ma
   const edges = edge ? offsets.filter((at) => at > 0 && edge(at, "start")) : []
   if (offsets[0] === 0) return [0, ...after(ESCAPE), ...edges]
   const escaped = [...after(ESCAPE), ...after(OCTAL)]
-  return escaped.length ? [...escaped, ...edges] : offsets
+  // The escape can also be a shorter one, and what follows start within it: \x0203 is \x02 and 03, or \x0 and 203.
+  return escaped.length ? [...escaped, ...offsets.filter((at) => at < Math.max(...escaped) && !escaped.includes(at)), ...edges] : offsets
 }
 
 /** Where it can end in `run`, the digits after its last separator. The longest comes first. */

@@ -335,14 +335,19 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
   return out ?? parts
 }
 
+const GLUED = /^[0-9a-z]*$/i
+const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
 /**
  * The spans, each together with what `next` finds that starts or ends in it. Without a character
  * that shows as nothing, the end of an address and the start of what is behind it can look like
  * one address. Then both have one mask: of the other value the rest would stay, or be what the
- * mask shows.
+ * mask shows. `coded`: the spans are from the decoded text, where the digits behind an escape can
+ * have been read as a part of it: \0203 is \020 and 3, or \0 and 203. The zone of an IPv6 address
+ * can take the start of what follows too: %0host.
  */
-function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
-  if (!spans.some((s) => hasForms(text.slice(s.from, s.to)))) return spans
+function withNext(text: string, spans: AddressSpan[], next: Finder[], coded = false): AddressSpan[] {
+  const mayCut = ({ from, to }: AddressSpan) => GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
+  if (coded ? !spans.length : !spans.some(mayCut)) return spans
   const others = next.flatMap((find) => find(text))
   if (!others.length) return spans
   const out: AddressSpan[] = []
@@ -356,10 +361,11 @@ function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSp
       isOwn ||= isFound.has(s)
       continue
     }
-    // What has nothing to do with these is found when it is its turn.
-    if (last && !isOwn) out.pop()
+    // What has nothing to do with these is found when it is its turn. But what only letters or digits keep apart from one has to be found now: once that is a mask, they would make another value of it.
+    const isGlued = last !== undefined && GLUED.test(text.slice(last.to, s.from))
+    if (last && !isOwn && !isGlued) out.pop()
     out.push(s)
-    isOwn = isFound.has(s)
+    isOwn = isFound.has(s) || (isOwn && isGlued)
   }
   if (!isOwn) out.pop()
   return out
@@ -402,10 +408,10 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
     return found
   }
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)
-  mask((part, edge) => findCoded(part, list.all, edge), itself)
+  const coded: Finder = (part, edge) => findCoded(part, list.all, edge)
+  out = maskParts(out, (part) => withNext(part, hidden ? findAsciiForMasking(part, coded) : coded(part), list.all, true), itself)
   if (words) maskWords(list.first)
   const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
-    if (!hidden) return mask(find, by)
     out = maskParts(out, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next), itself)
   }
   maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
