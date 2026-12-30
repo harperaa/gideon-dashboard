@@ -70,6 +70,47 @@ describe("in base64", () => {
   })
 })
 
+describe("other ways to write a character that shows as nothing", () => {
+  const utf8 = (c: string, write: (n: number) => string) => [...Buffer.from(c)].map(write).join("")
+  const octal = (n: number) => n.toString(8).padStart(3, "0")
+  const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, "0")
+  const FORMS: Record<string, string[]> = {
+    "a name in HTML": ["&shy;", "&shy", "&zwj;", "&zwnj;", "&lrm;", "&rlm;", "&ZeroWidthSpace;", "&NoBreak;", "&NegativeThinSpace;", "&InvisibleTimes;", "&ic;", "&amp;zwj;", "%26zwj%3B", "%26shy;"],
+    "a number in HTML without its end": ["&#8203", "&#x200b", "&#X200B", "&#173", "&amp;#8203", "%26%238203", "&#1"],
+    "%u": ["%u200B", "%u00ad", "%25u200b", "%u001b"],
+    octal: ["\\342\\200\\213", "\\0342\\0200\\0213", "\\\\342\\\\200\\\\213", "\\302\\255", "\\001", "\\033", "\\033[31m", "\\0", "\\000", "\\200", "%5C342%5C200%5C213"],
+    "\\x{}": ["\\x{200b}", "\\x{AD}", "\\x{0000200b}", "\\\\x{200b}", "\\x{1b}[0m"],
+    "a byte that is no text": ["%AD", "%80", "%FF", "%25AD", "%AD%AD", "%E2%80"],
+    "quoted-printable": [utf8("\u200b", (n) => `=${hex(n)}`), utf8("\u00ad", (n) => `=${hex(n)}`), utf8("\u200b", (n) => `=${hex(n).toLowerCase()}`), "=AD", "=01", "=1B", "=1B[31m", "=\n", "=\r\n", "=\\r\\n"],
+    colours: ["\\x1b[31m", "\\u001b[0m", "\\e[1;31m", "%1B%5B31m", "%1B[0m", "&#27;[31m"],
+  }
+  it.each(Object.entries(FORMS))("%s", (_, forms) => {
+    const texts: Record<string, string> = {}
+    // Not in front of a digit, which would belong to the number of a character that has no end.
+    const inside = (v: string, c: string) => (v === VALUES.IPv6 ? `${v.slice(0, 4)}${c}${v.slice(4)}` : PLACES.inside(v, c))
+    for (const c of forms) for (const [kind, v] of Object.entries(VALUES)) for (const [before, after] of [["", ""], ["see ", " there"], ["a=", "&b=1"], ["x%3D", "%26"]]) texts[`${JSON.stringify(before + c)} ${kind}`] = `${before}${inside(v, c)}${after}`
+    expect(unmasked(texts)).toEqual([])
+  })
+  it("octal that was written byte by byte", () => {
+    for (const c of ["\u200b", "\u00ad", "\u{e0101}", "\u3164", "\u2028", "\x02", "\x7f"]) for (const v of Object.values(VALUES)) expect(unmasked({ [`${c} ${v}`]: `x ${inside(v, utf8(c, (n) => `\\${octal(n)}`))} y` })).toEqual([])
+  })
+  it("only the value is in the mask", () => {
+    expect(seen(`a=${inside(V4, "&shy;")}&b=${inside(USER, "%u200B")};c`)).toBe("a=***.***.***.10&b=…yops;c")
+    // With one behind it that has no width.
+    expect(seen(`a ${inside(V4, "\\342\\200\\213")}\\342\\200\\213 b=${inside(HOST, "=E2=80=8B")}=E2=80=8B;c`)).toBe("a ***.***.***.10 b=****.com;c")
+  })
+  it("never hides less than before", () => {
+    for (const [text, out] of [
+      ["\\\\192.0.2.10\\a&shy;b", "\\\\***.***.***.10\\a&shy;b"], ["ip=192.0.2.10&x=\\001", "ip=***.***.***.10&x=\\001"], ["ip=%3192.0.2.10&y=%AD", "ip=***.***.***.10&y=%AD"], ["u=%63aseyops\\0", "u=…yops\\0"], ["&#192.0.2.10 &#8203", "&#***.***.***.10 &#8203"],
+    ]) expect(seen(text), text).toBe(out)
+  })
+  it("other text stays", () => {
+    for (const text of [
+      "a=1&b=2&it=3&ic=4", "month=01&page=12&id=1A", "C:\\100\\200\\file.txt", "x=ADDED", "192.0.2.&shy;100", "casey&#8203opsy", "host=\\342\\200\\213example.org", "YWJjZGVm==\nabc", "caf%E9", "%FF%FE%31", "\\1 \\2 $1", "=E2=80=8B", "&shyness; &itself; &shy", "%u4f60%u597d",
+    ]) same(text)
+  })
+})
+
 describe("in what a terminal shows", () => {
   const COLOURS = ["\x1b[31m", "\x1b[0m", "\x1b[m", "\x1b[1;4;38;5;120m", "\x1b[K", "\x1b(B\x1b[m"]
 

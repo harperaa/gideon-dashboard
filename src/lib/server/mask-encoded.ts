@@ -1,5 +1,6 @@
 // Finds listed values for ./always-mask whose own letters and digits are encoded: as %31, \x31,
-// \u0031 or &#49;, or in base64. This is for masking only: a purge selects nothing by it.
+// \u0031 or &#49;, or in base64, or that have a character in them which shows as nothing and is
+// encoded, in these and a few more ways. This is for masking only: a purge selects nothing by it.
 //
 // The text is decoded, and searched with the finders for plain text. An attacker chooses the
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
@@ -16,45 +17,96 @@ const NONE: AddressSpan[] = []
 
 const PERCENT = "%(?:25){0,3}"
 const BACKSLASH = `(?:\\\\|${PERCENT}5c)`
+/** The characters without a width that have names in HTML, by those in lower case. */
+const NAMED: Record<string, string> = {
+  shy: "\u00ad", zwj: "\u200d", zwnj: "\u200c", lrm: "\u200e", rlm: "\u200f", zerowidthspace: "\u200b", nobreak: "\u2060",
+  negativeverythinspace: "\u200b", negativethinspace: "\u200b", negativemediumspace: "\u200b", negativethickspace: "\u200b",
+  applyfunction: "\u2061", af: "\u2061", invisibletimes: "\u2062", it: "\u2062", invisiblecomma: "\u2063", ic: "\u2063",
+}
+const NAMES = Object.keys(NAMED).join("|")
+const AND = `(?:&(?:amp;)?|${PERCENT}26)`
+const SEMICOLON = `(?:;|${PERCENT}3b)`
 /** An encoded letter, digit, "-", "_" or control character. What is encoded otherwise, such as %2F, the finders for plain text know. */
-const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9ac-f]|7f)|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|u\\{)|&(?:amp;)?#`, "i")
-/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, and %31. */
-const TOKEN = new RegExp(
-  [
-    `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
-    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u(?:([0-9a-f]{8}|[0-9a-f]{4})|\\{0{0,5}([0-9a-f]{1,6})\\}))`,
-    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))(?:;|${PERCENT}3b)`,
-    `${PERCENT}([0-7][0-9a-f])`,
-  ].join("|"),
-  "gi",
-)
-const BYTE = new RegExp(`(?:${PERCENT}|${BACKSLASH}{1,4}x)([89a-f][0-9a-f])`, "gi")
+const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9a-f]|7f|u[0-9a-f]{4})|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|[xu]\\{)|&(?:amp;)?#|${AND}(?:${NAMES})${SEMICOLON}`, "i")
+/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, %31, %u0031, and &shy;. */
+const TOKENS = [
+  `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
+  `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u([0-9a-f]{8}|[0-9a-f]{4})|[xu]\\{0{0,5}([0-9a-f]{1,6})\\})`,
+  `${AND}(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))${SEMICOLON}`,
+  `${PERCENT}(?:([0-7][0-9a-f])|u([0-9a-f]{4}))`,
+  `${AND}(${NAMES})${SEMICOLON}`,
+]
+const TOKEN = new RegExp(TOKENS.join("|"), "gi")
+
+// Some ways to write a character can as well be something else: \100.64.0.1 is an address behind
+// a backslash, or an "@" and the rest of it, and "=" is mostly just that. So these are read in
+// addition to the others and never instead of them.
+
+/** Octal bytes above 177, quoted-printable ones above 7F, \101, \0 or \e, a control character in quoted-printable or a line break that isn't one, &#8203 and &shy without the end. */
+const LOOSE_TOKENS = [
+  `(?<octal>(?:${BACKSLASH}{1,4}[23][0-7]{2})+|(?:${BACKSLASH}{1,4}0[23][0-7]{2}){2,})`,
+  "(?<quoted>(?:=[c-f][0-9a-f](?:=[89ab][0-9a-f]){1,3})+)",
+  `${BACKSLASH}{1,4}(?:(?<low>[01][0-7]{2})|(?<nul>0)(?![0-7]{2})|(?<esc>e)(?=\\[))`,
+  `=(?:(?<control>ad|0[0-8bcef]|1[a-f]|7f)|(?<soft>\\r?\\n|\\\\{1,4}(?:r\\\\{1,4})?n))`,
+  `${AND}(?:(?:#|${PERCENT}23)(?:0{0,5}(?<dec>\\d{1,7})|x0{0,4}(?<hex>[0-9a-f]{1,6}))|(?<shy>shy))`,
+]
+const LOOSE_TOKEN = new RegExp([...TOKENS, ...LOOSE_TOKENS].join("|"), "gi")
+const LOOSE = new RegExp(`(?:\\\\|5[cC])(?:[0-3][0-7]{2}|0|e\\[)|(?:&(?:amp;)?|26)(?:(?:#|%(?:25){0,3}23)[xX]?[0-9a-fA-F]+(?!;|[0-9a-fA-F]|%(?:25){0,3}3[bB])|[sS][hH][yY])|=(?:[c-fC-F][0-9a-fA-F]=[89abAB]|AD|0[0-8BCEF]|1[A-F]|7F|\\r?\\n|\\\\{1,4}[rn])|(?<!%(?:25){0,3}[89a-fA-F][0-9a-fA-F])%(?:25){0,3}[89abAB][0-9a-fA-F]`)
+const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || text.includes("&") || text.includes("%")) && LOOSE.test(text)
+
+const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
 
 const isCoded = (text: string) => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
 
-/** The decoded text, and where each character of it starts in `raw`. */
-function decodeOnce(raw: string): { text: string; from: number[] } {
+/** What one of the ways in LOOSE_TOKENS stands for, or null when it is most likely none. */
+function looseChar(all: string, { low, nul, esc, control, soft, dec, hex, shy }: Record<string, string | undefined>): string | null {
+  if (low) return String.fromCharCode(parseInt(low, 8))
+  if (nul) return "\0"
+  if (esc) return "\x1b"
+  // In quoted-printable the letters are capitals. In lower case it is something else: a=added.
+  if (control) return /[a-z]/.test(control) ? null : String.fromCharCode(parseInt(control, 16))
+  if (soft) return ""
+  if (shy) return NAMED.shy
+  const code = dec ? Number(dec) : parseInt(hex ?? "", 16)
+  return code <= 0x10ffff ? String.fromCodePoint(code) : null
+}
+
+interface Decoded {
+  text: string
+  /** Where each character of it starts in the text before. */
+  from: number[]
+  /** Whether bytes were left as they are, for they are no text. */
+  isBroken: boolean
+}
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. */
+function decodeOnce(raw: string, loose: boolean): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
+  let isBroken = false
   const keep = (to: number) => {
     text += raw.slice(done, to)
     for (; done < to; done++) from.push(done)
   }
-  for (const m of raw.matchAll(TOKEN)) {
-    const [all, bytes, x, u, braced, decimal, hex, percent] = m
+  for (const m of raw.matchAll(loose ? LOOSE_TOKEN : TOKEN)) {
+    const [all, ofHex, x, u, braced, decimal, hex, percent, percentU, name] = m
+    const bytes = ofHex ?? m.groups?.octal ?? m.groups?.quoted
     let to = m.index + all.length
     if (bytes) {
       const parts = [...bytes.matchAll(BYTE)]
-      const values = Buffer.from(parts.map((p) => parseInt(p[1], 16)))
+      const values = Buffer.from(parts.map((p) => (p[1] ? parseInt(p[1], 16) : parseInt(p[2], 8))))
       let chars = values.toString("utf8")
       // U+FFFD can be in the text itself.
       const isText = !chars.includes("\ufffd") || Buffer.from(chars).equals(values)
-      if (!isText && all[0] === "%") continue
+      if (!isText && m.groups?.quoted) continue
+      if (!isText && all[0] === "%" && !loose) {
+        isBroken = true
+        continue
+      }
       // With a backslash, each can also be a character by itself.
-      if (!isText) chars = values.toString("latin1")
+      if (!isText) chars = all[0] === "%" || m.groups?.octal ? "\ufffd".repeat(values.length) : values.toString("latin1")
       keep(m.index)
       let at = 0
       for (const c of chars) {
@@ -66,35 +118,47 @@ function decodeOnce(raw: string): { text: string; from: number[] } {
       // \U has eight digits, and after the four of \u can be others.
       const isLong = u?.length === 8 && all[all.length - 9] === "U"
       if (u?.length === 8 && !isLong) to -= 4
-      const code = decimal ? Number(decimal) : parseInt(x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent, 16)
+      const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
+      const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
+      const c = code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
+      if (c === null) continue
       keep(m.index)
-      const c = String.fromCodePoint(code)
       text += c
       for (let i = 0; i < c.length; i++) from.push(m.index)
     }
     done = to
   }
   keep(raw.length)
-  return { text, from }
+  return { text, from, isBroken }
 }
 
-function decode(raw: string): { text: string; at: (i: number) => number } {
-  let { text, from } = decodeOnce(raw)
-  for (let n = 1; n < ROUNDS && isCoded(text); n++) {
-    const next = decodeOnce(text)
+function decode(raw: string, loose: boolean): { text: string; at: (i: number) => number; isBroken: boolean } {
+  let { text, from, isBroken } = decodeOnce(raw, loose)
+  for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
+    const next = decodeOnce(text, loose)
     const outer = from
     from = next.from.map((i) => outer[i])
     text = next.text
+    isBroken ||= next.isBroken
   }
-  return { text, at: (i) => from[i] ?? raw.length }
+  return { text, at: (i) => from[i] ?? raw.length, isBroken }
 }
 
-/** Listed values with encoded letters or digits. The first finders go first where two find something. */
+/** Listed values with encoded letters or digits, or with an encoded character in them that shows as nothing. The first finders go first where two find something. */
 export function findCoded(raw: string, finders: Finder[], edge?: Edge, level = 1): AddressSpan[] {
-  if (!isCoded(raw)) return NONE
-  const { text, at } = decode(raw)
-  let out: AddressSpan[] = []
+  let out = NONE
+  let again = isLoose(raw)
+  if (isCoded(raw)) {
+    const strict = decode(raw, false)
+    out = findDecoded(strict, [], finders, edge, level)
+    again ||= strict.isBroken || isLoose(strict.text)
+  }
+  return again ? findDecoded(decode(raw, true), out, finders, edge, level) : out
+}
+
+/** `out` with what is found in the decoded text beside it. */
+function findDecoded({ text, at }: { text: string; at: (i: number) => number }, out: AddressSpan[], finders: Finder[], edge: Edge | undefined, level: number): AddressSpan[] {
   // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
   const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t, e) => findAsciiForMasking(t, (form, inner) => (form === t ? NONE : findCoded(form, finders, inner, level + 1)), e)] : []
   for (const find of [...finders, ...within]) {
