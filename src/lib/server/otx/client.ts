@@ -18,7 +18,8 @@ import { publicIp } from "./public-ip"
 import { deleteKey, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
-const TIMEOUT_MS = 5000
+/** With the time for reading the answer. No page waits for it. */
+const TIMEOUT_MS = 15_000
 /** An address that is in many pulses has a long answer. */
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024
 const MAX_WAIT_MS = 24 * 60 * 60_000

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { OtxProblem } from "@/lib/otx"
 import { publicIp } from "@/lib/server/otx/public-ip"
 import { MARKER } from "./always-mask-fixture"
-import { endless, json, KEY, LISTS, pause, pub, SENSOR, standIn, withOtx, type WithOtx } from "./otx-util"
+import { endless, fakeClock, json, KEY, LISTS, pause, pub, SENSOR, standIn, until, withOtx, type WithOtx } from "./otx-util"
 import { ev, iso } from "./thread-events"
 
 // What may be sent to OTX, and where. Every check looks at what the stand-in received.
@@ -307,20 +307,24 @@ describe("requests", () => {
   setFlagsFromString("--expose-gc")
   const gc = runInNewContext("gc") as () => void
 
-  it("end after 5 s although the answer goes on, after a garbage collection too", async () => {
+  it("end after 15 s although the answer goes on, after a garbage collection too", async () => {
     on = await withOtx()
     on.otx.reply = endless
-    const started = performance.now()
-    const result = on.client.lookupIp(pub(77))
+    fakeClock()
+    let result: unknown
+    void on.client.lookupIp(pub(77)).then((r) => (result = r))
     while (!on.otx.seen.length) await pause(5)
     await pause(100)
     for (let i = 0; i < 3; i++) {
       gc()
       await pause(5)
     }
-    expect(await result).toEqual({ kind: "unavailable", answered: false })
-    expect(performance.now() - started).toBeLessThan(8000)
-    expect(performance.now() - started).toBeGreaterThan(4500)
+    await vi.advanceTimersByTimeAsync(14_900)
+    await pause(100)
+    expect(result).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(100)
+    await until(() => result !== undefined, "the end of the request")
+    expect(result).toEqual({ kind: "unavailable", answered: false })
   })
 
   it("take no more than 4 MiB, and nothing that is no JSON object", async () => {

@@ -35,6 +35,10 @@ const requests = async (n: number) => {
   await pause(40)
   expect(on.otx.seen).toHaveLength(n)
 }
+const waiting = () => {
+  const { queue, later, busy } = (globalThis as unknown as { __otxCounts: { queue: Set<string>; later: Map<string, unknown>; busy: boolean } }).__otxCounts
+  return { queue: [...queue], later: [...later.keys()], busy }
+}
 const saved = () => (JSON.parse(fs.readFileSync(on.file("otx-counts.json"), "utf8")) as { ips: Record<string, Entry> }).ips
 
 describe("the queue", () => {
@@ -196,6 +200,57 @@ describe("when OTX doesn't answer", () => {
     expect(on.otx.asked()).toEqual([pub(1), pub(2)])
     expect(await known(pub(1))).toEqual({ count: null })
     expect(await known(pub(2))).toMatchObject({ count: 1 })
+  })
+
+  it("goes on with the others when one address always takes too long", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = (req, res) => (req.url!.includes(`/${pub(1)}/`) ? endless : json(pulses(1)))(req, res)
+    await on.counts.pulsesOf([pub(1), pub(2), pub(3), pub(4)])
+    await pass(0)
+    await requests(1)
+    await pass(15_000)
+    await until(() => waiting().later.length === 1)
+    expect(await on.config()).toMatchObject({ down: true })
+    await pass(MINUTE)
+    await requests(2)
+    // One answer ends the wait for everyone.
+    expect(await on.config()).toMatchObject({ down: false, retryAt: null })
+    for (let i = 0; i < 4; i++) await pass(2000)
+    expect(on.otx.asked().slice(0, 4)).toEqual([pub(1), pub(2), pub(3), pub(4)])
+    for (const n of [2, 3, 4]) expect(await known(pub(n))).toMatchObject({ count: 1 })
+    expect(await known(pub(1))).toEqual({ count: null })
+    // It is tried again, less and less often, and doesn't hold up a new one for long.
+    await pass(15_000)
+    await until(() => !waiting().busy)
+    await one(pub(5))
+    await pass(MINUTE)
+    expect(on.otx.asked().filter((ip) => ip === pub(5))).toHaveLength(1)
+    expect(await known(pub(5))).toMatchObject({ count: 1 })
+  })
+
+  it("remembers tries only of what waits: not of what was cut off, listed or purged", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = (req) => req.socket.destroy()
+    await on.counts.pulsesOf([pub(1), pub(2), pub(3)])
+    await pass(0)
+    await requests(1)
+    await pass(MINUTE)
+    await requests(2)
+    await pass(2 * MINUTE)
+    await requests(3)
+    const all = [pub(1), pub(2), pub(3)]
+    expect(waiting()).toMatchObject({ queue: expect.arrayContaining(all), later: expect.arrayContaining(all) })
+    on.counts.purgeCounts((await import("@/lib/server/purge-stores")).ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+    expect(waiting().queue).not.toContain(pub(1))
+    expect(waiting().later).not.toContain(pub(1))
+    on.saveLists({ ips: [pub(2)] })
+    await one(pub(3))
+    expect(waiting()).toMatchObject({ queue: [pub(3)], later: [pub(3)] })
+    await on.counts.pulsesOf(Array.from({ length: 1000 }, (_, i) => `2001:db8::${(i + 1).toString(16)}`))
+    expect(waiting().queue).toHaveLength(1000)
+    expect(waiting().later).toEqual([])
   })
 
   it.each([

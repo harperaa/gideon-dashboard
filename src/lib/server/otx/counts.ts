@@ -48,8 +48,8 @@ interface State {
   entries: Map<string, Entry>
   /** Addresses to look up, the next one first. */
   queue: Set<string>
-  /** Those that OTX answered with an error, and when to try again. */
-  later: Map<string, { tries: number; at: number }>
+  /** Those of them that got no answer or an error, and when to try again. */
+  later:Map<string, { tries: number; at: number }>
   /** The masking list the entries were last compared with. */
   stamp: string
   busy: boolean
@@ -118,8 +118,18 @@ function clearTimers(s: State) {
 function stop(s: State) {
   const unsaved = s.saveTimer !== undefined
   clearTimers(s)
-  s.queue.clear()
+  setQueue(s, [])
   if (unsaved) save(s)
+}
+
+/** What waits, and with it what is known of tries: an address that is not in the queue is not in `later`. */
+function setQueue(s: State, ips: string[]) {
+  s.queue = new Set(ips)
+  for (const ip of s.later.keys()) if (!s.queue.has(ip)) s.later.delete(ip)
+}
+function leaveQueue(s: State, ip: string) {
+  s.queue.delete(ip)
+  s.later.delete(ip)
 }
 
 // ---- Reading ----
@@ -141,6 +151,7 @@ function view(e: Entry | undefined, now: number): Pulses {
 function sweep(s: State, { stamp, pass }: Gate) {
   if (s.stamp === stamp) return
   s.stamp = stamp
+  setQueue(s, [...s.queue].filter((ip) => pass(ip) !== null))
   let dropped = false
   for (const ip of s.entries.keys()) if (pass(ip) === null) dropped = s.entries.delete(ip)
   if (dropped) save(s)
@@ -165,7 +176,7 @@ function read(ips: string[], detail: boolean, enqueue: boolean): PulsesByIp | un
   }
   if (enqueue && due.length && !now.paused && !isStopping()) {
     // The page someone looks at goes first.
-    s.queue = new Set([...due, ...s.queue].slice(0, MAX_QUEUE))
+    setQueue(s, [...new Set([...due, ...s.queue])].slice(0, MAX_QUEUE))
     schedule(s)
   }
   return out
@@ -199,7 +210,10 @@ export function queueStatus(): Pick<OtxStatus, "down" | "retryAt"> {
 // ---- Looking up ----
 
 function schedule(s: State) {
-  if (s.busy || s.timer || !s.queue.size || isStopping()) return
+  // Again each time: what was just added can go before what the timer was set for.
+  clearTimeout(s.timer)
+  s.timer = undefined
+  if (s.busy || !s.queue.size || isStopping()) return
   const first = Math.min(...[...s.queue].map((ip) => s.later.get(ip)?.at ?? 0))
   s.timer = setTimeout(() => {
     s.timer = undefined
@@ -219,7 +233,7 @@ async function step(s: State) {
   try {
     finish(s, ip, await lookupIp(ip))
   } catch {
-    s.queue.delete(ip) // nothing of it is logged: the reason can have the address in it
+    leaveQueue(s, ip) // nothing of it is logged: the reason can have the address in it
   } finally {
     s.busy = false
     schedule(s)
@@ -229,7 +243,7 @@ async function step(s: State) {
 function finish(s: State, ip: string, found: Lookup) {
   const now = Date.now()
   const { down } = s
-  if (found.kind === "off") return s.queue.clear()
+  if (found.kind === "off") return setQueue(s, [])
   // Purged or removed while it was on its way.
   if (!s.queue.has(ip)) return
   if (found.kind === "rejected") return
@@ -241,21 +255,17 @@ function finish(s: State, ip: string, found: Lookup) {
   if (found.kind === "unavailable") {
     s.down = true
     if (!down) console.warn("otx: no answer; the last counts stay")
-    if (!found.answered) {
-      s.failures++
-      s.nextAt = now + backOff(s.failures)
-      return
-    }
-    // Something about this address: it must not hold up the others for long.
+    // OTX can be down, or need too long for this address alone. The next request is about
+    // another one, so that one address can't hold up the others.
+    s.failures = found.answered ? 0 : s.failures + 1
+    s.nextAt = now + backOff(Math.max(1, s.failures))
     const tries = (s.later.get(ip)?.tries ?? 0) + 1
-    s.later.set(ip, { tries, at: now + backOff(tries) })
-    s.nextAt = now + MINUTE
     s.queue.delete(ip)
     s.queue.add(ip) // at the end
+    s.later.set(ip, { tries, at: now + backOff(tries) })
     return
   }
-  s.queue.delete(ip)
-  s.later.delete(ip)
+  leaveQueue(s, ip)
   if (found.kind === "refused") {
     if (s.entries.delete(ip)) save(s)
     return
@@ -305,7 +315,7 @@ export function purgeCounts({ text }: Own) {
   const s = state()
   let changed = false
   for (const [ip, { names }] of s.entries) if ([ip, ...names].some(text.match)) changed = s.entries.delete(ip)
-  for (const ip of s.queue) if (text.match(ip)) s.queue.delete(ip)
+  setQueue(s, [...s.queue].filter((ip) => !text.match(ip)))
   if (changed || s.saveTimer) save(s)
 }
 
@@ -313,7 +323,7 @@ export function purgeCounts({ text }: Own) {
 export function forgetCounts() {
   const s = state()
   clearTimers(s)
-  s.queue.clear() // a request that is on its way must not bring the next one
+  setQueue(s, []) // a request that is on its way must not bring the next one
   g.__otxCounts = undefined
   fs.rmSync(s.file, { force: true })
 }
