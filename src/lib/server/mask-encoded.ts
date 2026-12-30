@@ -326,48 +326,52 @@ function mixedParts(s: string, phase: number, readable: boolean): Range[] {
   let at = 0
   let bits = 0
   let value = 0
-  const close = (end: number) => {
-    const isAll = start === 0 && end === at && at >= MIN_CHARS
-    if ((controls && shown >= (isAll ? MIN_CHARS : MIN_TEXT)) || (wide && !readable && (isAll || end - start >= MIN_TEXT))) {
-      if (out === NOWHERE) out = []
-      out.push([start, end])
-    }
-    shown = controls = wide = more = lead = 0
-  }
-  for (let i = phase; i < s.length; i++) {
-    value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
-    bits += 6
-    if (bits < 8) continue
-    bits -= 8
-    const b = (value >> bits) & 0xff
-    if (more) {
-      if (lead ? goesOn(lead, b) : (b & 0xc0) === 0x80) {
-        lead = 0
-        if (!--more) wide++
-        at++
-        continue
+  // The last turn is for the end of the last part. That end is in the loop and no function, for every word comes through here.
+  for (let i = phase; ; i++) {
+    const isLast = i >= s.length
+    let b = 0
+    let kind = 0
+    let end = -1
+    if (isLast) end = more ? leadAt : at
+    else {
+      value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
+      bits += 6
+      if (bits < 8) continue
+      bits -= 8
+      b = (value >> bits) & 0xff
+      if (more) {
+        if (lead ? goesOn(lead, b) : (b & 0xc0) === 0x80) {
+          lead = 0
+          if (!--more) wide++
+          at++
+          continue
+        }
+        // What this byte is can start after the one that went nowhere.
+        end = leadAt
       }
-      // What this byte is can start after the one that went nowhere.
-      if (short) return out
-      close(leadAt)
-      start = at
+      kind = KIND[b]
+      if (!kind && end < 0) end = at
+      if (short && end >= 0) return out
     }
-    const kind = KIND[b]
+    if (end >= 0) {
+      const isAll = start === 0 && end === at && at >= MIN_CHARS
+      if ((controls && shown >= (isAll ? MIN_CHARS : MIN_TEXT)) || (wide && !readable && (isAll || end - start >= MIN_TEXT))) {
+        if (out === NOWHERE) out = []
+        out.push([start, end])
+      }
+      if (isLast) return out
+      shown = controls = wide = more = lead = 0
+      start = kind ? at : at + 1
+    }
     if (kind === SHOWN) shown++
     else if (kind === CONTROL) controls++
     else if (kind >= 4) {
       more = kind - 3
       lead = b
       leadAt = at
-    } else if (kind !== NUL) {
-      if (short) return out
-      close(at)
-      start = at + 1
     }
     at++
   }
-  close(more ? leadAt : at)
-  return out
 }
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
 
@@ -705,6 +709,9 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
   return merged(raw, together, alone)
 }
 
+/** Every event has some, and as base64 they say nothing. */
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 /** Within runs of the characters, each on one line. */
 function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
   let out = NONE
@@ -740,7 +747,7 @@ function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
     }
     const head = raw[index - 1] === "%" ? (HEAD.exec(s)?.[0].length ?? 0) : 0
     if (head) s = s.slice(head)
-    if (s.length < MIN_RUN) continue
+    if (s.length < MIN_RUN || (s.length === 36 && UUID.test(s))) continue
     for (const [a, b] of inRun(s, null, locate)) {
       const from = at(head + a)
       let to = at(head + b)

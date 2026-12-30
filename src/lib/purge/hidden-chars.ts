@@ -318,6 +318,9 @@ const isBlank = (code: number) => code === 32 || code === 9
 /** Base64 goes on over a line break, also when that is written as \n or the like, and with blanks or a ">" beside it. */
 const BREAK_BEFORE = /(?:[\r\n>;]|\\[rn]|0[ad])$/i
 const BREAK_BEHIND = /^[\r\n\\%&]/
+const ESC = 27
+/** A date and time by itself, in a colour. Nothing listed fits in it, and in the log of many programs every line starts with one. */
+const TIME_HERE = new RegExp(`(?<=^|\\s)(?:${SEQUENCE}){1,4}\\d{4}-\\d\\d-\\d\\d(?:T\\d\\d:\\d\\d:\\d\\d(?:[.,]\\d{1,9})?(?:Z|[+-]\\d\\d:?\\d\\d)?)?(?:${SEQUENCE}){0,4}(?=\\s|$)`, "y")
 /**
  * The words of the text that have a character of the kinds that this file is about, with one blank
  * behind each, or null when that is most of it. A value without a blank can only be in another form
@@ -342,6 +345,13 @@ function findWords(text: string): PlainForm | null {
       hit = next
       continue
     }
+    if (code === ESC) {
+      TIME_HERE.lastIndex = hit
+      if (TIME_HERE.test(text)) {
+        hit = TIME_HERE.lastIndex
+        continue
+      }
+    }
     let a = hit
     while (a > done) {
       if (!isBlank(text.charCodeAt(a - 1))) {
@@ -364,11 +374,10 @@ function findWords(text: string): PlainForm | null {
       if (isGap(b, end)) break
       b = end
     }
-    const word = text.slice(a, b + 1)
+    hit = done = b + 1
     from.push(a)
     to.push(out.length)
-    out += word
-    hit = done = b + 1
+    out += text.slice(a, b + 1)
     if (out.length > text.length * 0.75) return null
   }
   const start = (i: number) => {

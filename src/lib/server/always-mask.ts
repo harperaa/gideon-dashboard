@@ -55,6 +55,8 @@ interface Compiled {
   all: Finder[]
   /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
   next: { v6: Finder[]; v4: Finder[] }
+  /** Whether a name or text on the list has fewer than three characters, or some that are not in ASCII. */
+  hasOdd: boolean
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
 }
@@ -126,7 +128,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const last4 = inAddresses[1]
   const inOthers = inWords(others)
   const all = [...inWords(first), ...inAddresses, ...inOthers]
-  return { addresses, canaryIds, first, words: others, wordsIn, all, next: { v6: [last4, ...inOthers], v4: inOthers }, clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -371,6 +373,8 @@ const BAIT = /bait-/i
 /** Of base64 nothing is shown: its last characters are a part of the value. */
 const BASE64_MASK = "***"
 const itself = (mask: string) => mask
+/** Every address has these, and every name and text but for `hasOdd`. */
+const THREE = /[ -~]{3}/
 /** `words`: also the names, not only the addresses. */
 function maskedParts(text: string, list: Compiled, words = true): Part[] {
   let out = partsOf(text)
@@ -391,6 +395,8 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   // With the names in any case: what is encoded is no word of the dashboard.
   const locate: Locate = (decoded, edge) => {
     const found: AddressSpan[] = []
+    // As base64, most words say a few characters of any script, and this says sooner that they are nothing listed.
+    if (!list.hasOdd &&!THREE.test(decoded) && !hasForms(decoded)) return found
     for (const find of list.all) for (const span of find(decoded, edge)) found.push(span)
     for (const span of findAsciiForMasking(decoded, (form, inner) => findCoded(form, list.all, inner), edge)) found.push(span)
     return found

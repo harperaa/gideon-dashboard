@@ -58,6 +58,12 @@ describe("in base64", () => {
     }
     expect(unmasked(texts)).toEqual([])
   })
+  it("a name that is not in ASCII, or only in part", () => {
+    for (const v of ["例子用户", "žofie", "éß字", "a例b"]) {
+      list({ usernames: [v] })
+      expect(unmasked({ alone: `x=${b64(v)}`, beside: `x=${b64(`例 ${v} 例`)}`, between: `x=${b64(`${v}\u200b`)}` }), v).toEqual([])
+    }
+  })
   it("of two lines", () => {
     const text = b64([..."caseyops"].join("\u200b"))
     expect(unmasked({ lines: `${text.slice(0, 16)}\n${text.slice(16)}` })).toEqual([])
@@ -214,6 +220,16 @@ describe("in what a terminal shows", () => {
       expect(seen(`${c}${V4}${c} x${c}${USER}${c}x ${c}${HOST}${c}`)).toBe(`${c}***.***.***.10${c} x${c}…yops${c}x ${c}****.com${c}`)
       expect(seen(`${c}${inside(V4, "\x1b[1m")}${c} x${c}${inside(USER, "\u200b")}${c}x`)).toBe(`${c}***.***.***.10${c} x${c}…yops${c}x`)
     }
+  })
+  it("a value beside a date in a colour, which is not looked at again", () => {
+    const texts: Record<string, string> = {}
+    for (const c of COLOURS) for (const date of ["2026-01-01", "2026-01-01T10:20:30.012Z", "2026-01-01T10:20:30+01:00"]) for (const [kind, v] of Object.entries(VALUES)) {
+      for (const [where, text] of Object.entries({
+        behind: `${c}${date} ${c}${v}`, "within, behind": `${c}${date}${c} ${inside(v, c)}${c}`, before: `x${c}${v}\n${c}${date}${c} -`, "within, before": `${inside(v, "\u200b")}\n${c}${date}`, glued: `${c}${date}${c}${v}`,
+      })) texts[`${kind} ${where} ${date} ${JSON.stringify(c)}`] = text
+      same(`${c}${date}${c}\n${c}${date} ok`)
+    }
+    expect(unmasked(texts)).toEqual([])
   })
   it("an escape character before a bracket that is no colour", () => {
     expect(seen(`\x1b[${inside(USER, "\u200b")}] (\x1b${USER})`)).toBe("\x1b[…yops] (\x1b…yops)")
