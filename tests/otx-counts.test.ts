@@ -2,6 +2,7 @@ import fs from "node:fs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Entry } from "@/lib/server/otx/counts"
 import { endless, fakeClock, json, KEY, pause, pub, pulses, SENSOR, until, withOtx, type WithOtx } from "./otx-util"
+import { cpu } from "./perf/timed"
 import { ev, iso } from "./thread-events"
 
 // The queue and the cache: when OTX is asked, what is made of its answers, and what pages get.
@@ -287,6 +288,20 @@ describe("when OTX doesn't answer", () => {
     expect(await minutesFor({ slow: 10, others: 5, step: 5000 })).toBeLessThan(25)
   }, 90_000)
 
+  it("a new one every minute that is cut off doesn't hold up those that waited before", async () => {
+    on = await withOtx()
+    fakeClock()
+    const waited = Array.from({ length: 5 }, (_, i) => pub(i + 1))
+    on.otx.reply = (req, res) => (waited.some((ip) => req.url!.includes(`/${ip}/`)) ? json(pulses(1)) : reset)(req, res)
+    await on.counts.pulsesOf([pub(100), ...waited])
+    await pass(0)
+    for (let i = 1; i <= 12; i++) {
+      await on.counts.pulsesOf([pub(100 + i)])
+      for (let s = 0; s < 60; s += 10) await pass(10_000)
+    }
+    expect(waited.filter((ip) => on.otx.asked().includes(ip))).toEqual(waited)
+  })
+
   it("waits for a new address no longer than two minutes, but still as long as a 429 says", async () => {
     on = await withOtx()
     fakeClock()
@@ -454,11 +469,12 @@ describe("odd answers", () => {
     expect(long.length).toBeLessThanOrEqual(121)
     expect(long).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
     expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
-    const started = performance.now()
-    for (const part of [" \u200bb", "b\u0301", "b\u3164 ", " \u0085b"]) expect(name(part.repeat(1_000_000))[0].length, part).toBeLessThanOrEqual(121)
-    for (const nothing of ["\u0335", "\u3164", "\u200b"]) expect(name(nothing.repeat(1_000_000))).toEqual([])
-    expect(performance.now() - started).toBeLessThan(10_000)
-  })
+    // Of the processor, for this machine may have a lot else to do.
+    expect(await cpu(async () => {
+      for (const part of [" \u200bb", "b\u0301", "b\u3164 ", " \u0085b"]) expect(name(part.repeat(1_000_000))[0].length, part).toBeLessThanOrEqual(121)
+      for (const nothing of ["\u0335", "\u3164", "\u200b"]) expect(name(nothing.repeat(1_000_000))).toEqual([])
+    })).toBeLessThan(10_000)
+  }, 60_000)
 
   it("names with a listed value in them are not kept", async () => {
     const mine = pub(9)

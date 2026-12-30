@@ -1,12 +1,12 @@
 // How long the Share page and its routes take with a long record and a long log, and for how long
 // nothing else can run meanwhile (vitest project "perf", run by `pnpm test`).
 import fs from "node:fs"
-import { monitorEventLoopDelay } from "node:perf_hooks"
 import { afterEach, expect, it, vi } from "vitest"
 import type { Share } from "@/lib/server/share/ledger"
 import type { SharedList } from "@/lib/share"
 import { pub } from "../otx-util"
 import { dropped, ran, withShare, type WithShare } from "../share-util"
+import { timed } from "./timed"
 
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }))
 
@@ -17,20 +17,6 @@ const FILES = 600
 const SOURCES = 100
 const sha = (n: number) => n.toString(16).padStart(64, "0")
 const v6 = (n: number) => `2001:db8:7::${(n + 1).toString(16)}`
-
-/** The time that `work` takes, and the longest in which nothing else could run. */
-async function timed<T>(work: () => Promise<T>) {
-  const delay = monitorEventLoopDelay({ resolution: 5 })
-  await new Promise((r) => setTimeout(r, 20))
-  delay.enable()
-  await new Promise((r) => setTimeout(r, 20))
-  const started = performance.now()
-  const result = await work()
-  const ms = performance.now() - started
-  await new Promise((r) => setTimeout(r, 20))
-  delay.disable()
-  return { result, ms, blocked: delay.max / 1e6 - 5 }
-}
 
 it.each([["the same 100", 0], ["100 others each", SOURCES]])("the list of 600 files, from %s IPv6 addresses", async (name, step) => {
   on = await withShare({ events: [ran(pub(1))] })

@@ -65,6 +65,8 @@ interface State {
   entries: Map<string, Entry>
   /** Addresses to look up, the next one first. */
   queue: Set<string>
+  /** Since when each of them waits. */
+  since: Map<string, number>
   /** Those of them that got no answer or an error, and when to try again. */
   later: Map<string, { tries: number; at: number }>
   /** What the entries were last compared with: see Gate. */
@@ -92,7 +94,7 @@ function state(): State {
   const file = countsFile()
   if (g.__otxCounts?.file !== file) {
     if (g.__otxCounts) clearTimers(g.__otxCounts)
-    g.__otxCounts = { file, entries: load(file), queue: new Set(), later: new Map(), stamp: "", busy: false, nextAt: 0, failedAt: 0, restMs: 0, failures: 0, limits: 0, down: false }
+    g.__otxCounts = { file, entries: load(file), queue: new Set(), since: new Map(), later: new Map(), stamp: "", busy: false, nextAt: 0, failedAt: 0, restMs: 0, failures: 0, limits: 0, down: false }
   }
   return g.__otxCounts
 }
@@ -147,14 +149,15 @@ function stop(s: State) {
   if (unsaved) save(s)
 }
 
-/** What waits, and with it what is known of tries: an address that is not in the queue is not in `later`. */
+/** What waits, and with it what is known of tries: an address that is not in the queue is not in `later` or `since`. */
 function setQueue(s: State, ips: string[]) {
+  const now = Date.now()
   s.queue = new Set(ips)
+  s.since = new Map(ips.map((ip) => [ip, s.since.get(ip) ?? now]))
   for (const ip of s.later.keys()) if (!s.queue.has(ip)) s.later.delete(ip)
 }
 function leaveQueue(s: State, ip: string) {
-  s.queue.delete(ip)
-  s.later.delete(ip)
+  for (const all of [s.queue, s.since, s.later]) all.delete(ip)
 }
 
 // ---- Reading ----
@@ -310,11 +313,16 @@ function readyAt(s: State): number {
   return Math.max(s.nextAt, s.failedAt + (isUntried ? Math.min(s.restMs, MAX_REST_MS) : s.restMs))
 }
 
-/** The one with the fewest tries, and of those the first: one that never gets an answer can't hold up the others. */
+/**
+ * The one with the fewest tries, and of those the first: one that never gets an answer can't hold
+ * up the others. After a request without an answer it is the one that has waited longest, for new
+ * ones that get none either could go before all others again and again.
+ */
 function nextOf(s: State, now: number): string | undefined {
   const tries = (ip: string) => s.later.get(ip)?.tries ?? 0
+  const goesFirst = (a: string, b: string) => tries(a) - tries(b) || (s.restMs ? s.since.get(a)! - s.since.get(b)! : 0)
   let next: string | undefined
-  for (const ip of s.queue) if ((s.later.get(ip)?.at ?? 0) <= now && (next === undefined || tries(ip) < tries(next))) next = ip
+  for (const ip of s.queue) if ((s.later.get(ip)?.at ?? 0) <= now && (next === undefined || goesFirst(ip, next) < 0)) next = ip
   return next
 }
 

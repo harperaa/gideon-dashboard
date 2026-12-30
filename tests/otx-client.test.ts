@@ -11,6 +11,7 @@ import type { OtxProblem } from "@/lib/otx"
 import { publicIp } from "@/lib/server/otx/public-ip"
 import { MARKER } from "./always-mask-fixture"
 import { endless, fakeClock, json, KEY, LISTS, pause, pub, SENSOR, standIn, until, withOtx, type WithOtx } from "./otx-util"
+import { cpu } from "./perf/timed"
 import { ev, iso } from "./thread-events"
 
 // What may be sent to OTX, and where. Every check looks at what the stand-in received.
@@ -119,6 +120,7 @@ describe("listed values", () => {
     ["one hexadecimal number with a prefix", "0xcb007109"], ["bytes with blanks", "cb 00 71 09"], ["bytes with a prefix", "0xcb 0x00 0x71 0x09"], ["bytes with a prefix and commas", "0xcb, 0x00, 0x71, 0x09"], ["bytes with a prefix and dots", "0xcb.0x00.0x71.0x09"],
     ["bytes with dashes", "cb-00-71-09"], ["bytes with colons", "cb:00:71:09"], ["bytes with colons, backwards", "09:71:00:cb"], ["bytes without zeros", "cb.0.71.9"], ["two groups", "cb00:7109"], ["escaped bytes", "\\xcb\\x00\\x71\\x09"], ["encoded bytes", "%cb%00%71%09"],
     ["mixed bases", "0xcb.0.0161.9"], ["three numbers", "203.0.28937"], ["two numbers", "203.28937"], ["the letter x", "203x0x113x9"], ["blanks around the dots", "203 . 0 . 113 . 9"], ["commas", "203, 0, 113, 9"], ["slashes", "203/0/113/9"], ["words for the dots", "203 dot 0 (dot) 113[dot]9"],
+    ["digits of another script", "\u0662\u0660\u0663.\u0660.\u0661\u0661\u0663.\u0669"], ["6to4 in reverse DNS", `${"2002cb00710900000000000000000001".split("").reverse().join(".")}.ip6.arpa`],
   ]
   const IN_TEXT: [string, string][] = [
     ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"], ["marks on the digits", "203\u0301.0.1\u03351\u20dd3.9"],
@@ -127,11 +129,14 @@ describe("listed values", () => {
     ["a range", "203.0.113.0/28"], ["a range with blanks", "203.0.113.0 / 28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a range of the last number", "203.0.113.1-20"], ["the same in words", "203.0.113.1 to 20"], ["ranges of more numbers", "203.0.110-113.1-20"],
     ["a netmask", "203.0.113.0/255.255.255.240"], ["a netmask after a blank", "203.0.113.0 netmask 255.255.255.240"], ["a wildcard", "203.0.113.0 0.0.0.15"], ["octal parts of a range", "0313.0.0161.0/28"],
     ["the beginning, with dashes", "203-0-113-"], ["the beginning, with dots", "at 203.0.113. and more"], ["three numbers of four", "203.0.113"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
+    ["a netmask in hexadecimal", "203.0.113.0 netmask 0xfffffff0"], ["the same after a slash", "203.0.113.0/fffffff0"], ["a range in hexadecimal", "cb007100/28"], ["a range as one number", "3405803776/28"], ["more last numbers", "203.0.113.1,5,9"], ["ranges of more last numbers", "203.0.113.1, 5-10, 20"],
   ]
   const NOTATIONS6: [string, string][] = [
     ["dashes in full", `${FULL6}.example.net`], ["dashes, shortened", "ip-2001-db8-7--9.example.net"], ["no separators", "h20010db8000700000000000000000009"],
     ["reverse DNS", `${FULL6.replaceAll("-", "").split("").reverse().join(".")}.ip6.arpa`], ["a zone of reverse DNS", `${"20010db80007".split("").reverse().join(".")}.ip6.arpa`],
     ["blanks", FULL6.replaceAll("-", " ")], ["bytes", FULL6.replaceAll("-", "").match(/../g)!.join(":")], ["a range from one to another", "2001:db8:7::1 - 2001:db8:7::ff"],
+    ["one number", BigInt(`0x${FULL6.replaceAll("-", "")}`).toString()], ["backwards", FULL6.replaceAll("-", "").split("").reverse().join("")], ["digits backwards, with dots", FULL6.replaceAll("-", "").split("").reverse().join(".")],
+    ["groups backwards", FULL6.split("-").reverse().join(":")], ["bytes backwards", FULL6.replaceAll("-", "").match(/../g)!.reverse().join("-")],
   ]
   /** These have all of 203.0.113.0/24, so there is no other address in it to let through. */
   const WHOLE = /\*|^113\.|203.0.113(?:[.-](?!\d)|$)/
@@ -156,7 +161,7 @@ describe("listed values", () => {
         expect(await on.client.lookupIp(value), where).toEqual({ kind: "refused" })
         expect(on.otx.seen, where).toEqual([])
         // In bytes, 20:01:0d:b8 is an IPv4 address as well, and every address of the examples begins with it.
-        for (const other of [...(text.startsWith("20:01:") ? [] : ["2001:db8:77::1"]), ...(WHOLE.test(text) ? [] : [pub(77)])]) expect(on.client.gate().pass(other), where).toBe(other)
+        for (const other of [...(/^20:01:|-01-20$/.test(text) ? [] : ["2001:db8:77::1"]), ...(WHOLE.test(text) ? [] : [pub(77)])]) expect(on.client.gate().pass(other), where).toBe(other)
       }
       await on.close()
     }
@@ -187,13 +192,11 @@ describe("listed values", () => {
     }
   })
 
-  it.each(["1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa ", "1.\u200b", "1\u0301.", "\u0335", "1.\u3164", "\u3164", "1\u0085."])("a long text of %j is compared in a moment", async (part) => {
+  it.each(["(", "[(", "{\\", "\\", "1,", "203.0.113.1,", "1", "\u0661", "1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa ", "1.\u200b", "1\u0301.", "\u0335", "1.\u3164", "\u3164", "1\u0085."])("a long text of %j is compared in a moment", async (part) => {
     const { mentionedIn } = await import("@/lib/server/otx/mentions")
-    const started = performance.now()
-    const has = mentionedIn([part.repeat(Math.floor((200 * 1024) / part.length)), pub(9)])
-    expect(has(pub(9))).toBe(true)
-    expect(performance.now() - started).toBeLessThan(5000)
-  })
+    // Of the processor, for this machine may have a lot else to do.
+    expect(await cpu(async () => expect(mentionedIn([part.repeat(Math.floor((200 * 1024) / part.length)), pub(9)])(pub(9))).toBe(true))).toBeLessThan(5000)
+  }, 60_000)
 
   it("an entry of which nothing shows is in no value", async () => {
     on = await withOtx({ purge: 'strings:\n  - "\u3164\u3164\u3164\u3164"\n  - "\u200b\u200b\u200b\u200b"\n' })

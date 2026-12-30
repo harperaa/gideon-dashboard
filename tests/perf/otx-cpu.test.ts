@@ -4,6 +4,7 @@ import fs from "node:fs"
 import { afterEach, expect, it } from "vitest"
 import { pause, pub, withOtx, type WithOtx } from "../otx-util"
 import { ev, iso } from "../thread-events"
+import { cpu, median } from "./timed"
 
 const ROWS = 50
 const LENGTH = 8000
@@ -27,14 +28,6 @@ const NAMES = Array.from({ length: 10 }, (_, i) => `SSH brute force and miner ca
 
 let on: WithOtx
 afterEach(() => on.close())
-
-const cpu = async (work: () => Promise<unknown>) => {
-  const before = process.cpuUsage()
-  await work()
-  const { user, system } = process.cpuUsage(before)
-  return (user + system) / 1000
-}
-const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)]
 
 it.each(PAGES)("adds little to %s", async (name, text) => {
   const at = Date.now() - 60_000

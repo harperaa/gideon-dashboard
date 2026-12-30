@@ -65,6 +65,11 @@ class Found {
   addNumber(n: number) {
     if (n < 2 ** 32) this.addBoth([Math.floor(n / 2 ** 24), (n >>> 16) & 255, (n >>> 8) & 255, n & 255])
   }
+  /** All 32 digits of an IPv6 address, forwards and backwards. */
+  addHex(hex: string) {
+    this.add(grouped(hex))
+    this.add(grouped([...hex].reverse().join("")))
+  }
   addSubnet(ip: string, prefix: number) {
     if (!net.isIP(ip)) return
     const family = familyOf(ip)
@@ -147,11 +152,16 @@ function numbersIn(text: string, loose: boolean, each: (ips: string[], to: numbe
     }
     if (plain >= 7) {
       const groups = last(8)
-      if (groups.slice(1, 7).every((s) => s.length <= 4)) each(starts(groups[0]).flatMap((first) => ends(groups[7]).map((end) => [first, ...groups.slice(1, 7), end].join(":"))), to)
+      if (groups.slice(1, 7).every((s) => s.length <= 4)) {
+        each(starts(groups[0]).flatMap((first) => ends(groups[7]).map((end) => [first, ...groups.slice(1, 7), end])).flatMap((all) => [all.join(":"), all.toReversed().join(":")]), to)
+      }
     }
     if (plain >= 15) {
       const pairs = last(16)
-      if (pairs.slice(1, 15).every((s) => s.length === 2)) each([grouped(pairs[0].slice(-2).padStart(2, "0") + pairs.slice(1, 15).join("") + pairs[15].slice(0, 2).padStart(2, "0"))], to)
+      if (pairs.slice(1, 15).every((s) => s.length === 2)) {
+        const all = [pairs[0].slice(-2).padStart(2, "0"), ...pairs.slice(1, 15), pairs[15].slice(0, 2).padStart(2, "0")]
+        each([grouped(all.join("")), grouped(all.toReversed().join(""))], to)
+      }
     }
   }
 }
@@ -201,7 +211,12 @@ function addressesIn(text: string, loose: boolean, found: Found) {
     if (n !== null) found.addNumber(n)
   }
   // As one number, with and without separators in it.
-  for (const hex of digitsIn(text, "0-9a-f", 32, 32, loose)) add(grouped(hex))
+  for (const hex of digitsIn(text, "0-9a-f", 32, 32, loose)) found.addHex(hex)
+  for (const [digits] of text.matchAll(/(?<![0-9a-f][.:-])[0-9a-f](?:([.:-])[0-9a-f])(?:\1[0-9a-f]){30}(?![.:-]?[0-9a-f])/gi)) found.addHex(digits.replace(/[.:-]/g, ""))
+  for (const digits of digitsIn(text, "0-9", 38, 39, loose)) {
+    const hex = BigInt(digits).toString(16)
+    if (hex.length <= 32) add(grouped(hex.padStart(32, "0")))
+  }
   for (const hex of digitsIn(text, "0-9a-f", 8, 8, loose)) found.addNumber(parseInt(hex, 16))
   for (const digits of digitsIn(text, "0-9", 12, 12, loose)) found.addBoth(digits.match(/.{3}/g)!)
   for (const digits of digitsIn(text, "0-9", 8, 10, loose)) found.addNumber(Number(digits))
@@ -253,7 +268,29 @@ function rangesIn(text: string, loose: boolean, bare: boolean, found: Found) {
   each(`${loose ? "" : "(?<![\\d.])"}((?:\\d{1,3}\\.){1,3})in-addr\\.arpa`, (zone) => addZone(zone.split(".").filter(Boolean).reverse()))
   each("((?:[0-9a-f]\\.){1,32})ip6\\.arpa", (zone) => {
     const digits = zone.split(".").filter(Boolean).reverse().join("")
-    found.addSubnet(grouped(digits.padEnd(32, "0")), 4 * digits.length)
+    const ip = grouped(digits.padEnd(32, "0"))
+    found.addSubnet(ip, 4 * digits.length)
+    if (digits.length >= 12) found.add(ip) // long enough to have the IPv4 address of 6to4 in it
+  })
+  // With the netmask or the address in hexadecimal, or the address as one number.
+  each(`(${V4})(?:/| |netmask |mask ){1,3}(?:0x)?([0-9a-f]{8})(?![0-9a-f])`, (ip, mask) => {
+    const prefix = prefixOf(mask.match(/../g)!.map((byte) => parseInt(byte, 16)).join("."))
+    if (prefix !== null) found.addSubnet(plain(ip), prefix)
+  })
+  each(`(?<![0-9a-f])(?:0x)?([0-9a-f]{8}|\\d{9,10})/(\\d{1,2})(?!\\d)`, (number, prefix) => {
+    // Eight digits can be either.
+    for (const n of [...(number.length === 8 ? [parseInt(number, 16)] : []), ...(/^\d+$/.test(number) ? [Number(number)] : [])]) {
+      if (n < 2 ** 32) found.addSubnet([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."), Number(prefix))
+    }
+  })
+  // More last numbers: 203.0.113.1,5,9-12.
+  each(`(${V4})((?:, ?\\d{1,3}(?:-\\d{1,3})?)+)(?![\\d-]|\\.\\d)`, (ip, others) => {
+    const network = plain(ip).split(".").slice(0, 3)
+    for (const [, from, to] of others.matchAll(/(\d+)(?:-(\d+))?/g)) {
+      const first = [...network, Number(from)].join(".")
+      found.add(first)
+      if (to) found.addSpan(first, [...network, Number(to)].join("."))
+    }
   })
 }
 
@@ -303,7 +340,14 @@ function as6(ip: string): string[] {
  * With the dot of 203[.]0[.]113[.]9 as a dot, and an underscore as a dash. Each text is read alone,
  * so that two never become one where a line break counts as not shown.
  */
-const plainText = (texts: string[]) => texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+const plainText = (texts: string[]) => texts.flatMap(readings).join("\n").normalize("NFKC").replace(OTHER_DIGIT, digitOf).replace(/(?<![[({\\])[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+/** Of a script with digits of its own, such as Arabic. They stand in a row of ten, from 0 on. */
+const OTHER_DIGIT = /(?![0-9])\p{Nd}/gu
+function digitOf(c: string): string {
+  let before = 0
+  while (/\p{Nd}/u.test(String.fromCodePoint(c.codePointAt(0)! - before - 1))) before++
+  return String(before % 10)
+}
 
 function searchAll(texts: string[], min: Min): Found {
   const found = new Found(min)
