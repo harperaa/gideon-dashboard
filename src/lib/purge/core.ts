@@ -7,12 +7,13 @@
 // No value from the identifiers file is ever turned into a regular expression, and
 // error messages name the offending entry by position, never by value.
 import { createHash, randomBytes } from "node:crypto"
-import { createReadStream, createWriteStream } from "node:fs"
+import { constants, createReadStream, createWriteStream, type BigIntStats } from "node:fs"
 import fs from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
+import { setTimeout as sleep } from "node:timers/promises"
 import { createGunzip, createGzip } from "node:zlib"
 import YAML from "yaml"
 import { formForPurge } from "./hidden-chars.ts"
@@ -323,7 +324,8 @@ const CLOCK_SKEW_MS = 5 * 60_000
 export type Run =
   /** No file, or a purge that was finished long ago. */
   | { state: "missing" }
-  | { state: "confirmed"; ids: Identifiers; at: number; text: string }
+  /** `failed`: the host tried and did not finish. It can try again, and so can the dashboard. */
+  | { state: "confirmed"; ids: Identifiers; at: number; text: string; failed: boolean }
   /** Confirmed too long ago. */
   | { state: "stale" }
   /** Purged just now. A second start by the same trigger must not take this for "missing". */
@@ -338,7 +340,7 @@ export async function readRun(purgeFile: string, now = Date.now()): Promise<Run>
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" }
     throw new PurgeFileError("unreadable", RUN_FILE)
   }
-  let data: { at?: unknown; done?: unknown; identifiers?: unknown } | null
+  let data: { at?: unknown; done?: unknown; failed?: unknown; identifiers?: unknown } | null
   try {
     data = JSON.parse(text)
   } catch {
@@ -349,7 +351,7 @@ export async function readRun(purgeFile: string, now = Date.now()): Promise<Run>
   const old = now - at > RUN_TTL_MS
   if (data.done === true) return { state: old ? "missing" : "done" }
   const ids = validateIdentifiers(data.identifiers)
-  return old ? { state: "stale" } : { state: "confirmed", ids, at, text }
+  return old ? { state: "stale" } : { state: "confirmed", ids, at, text, failed: data.failed === true }
 }
 
 async function writeRun(purgeFile: string, content: object) {
@@ -373,10 +375,11 @@ async function writeRun(purgeFile: string, content: object) {
 /** An earlier confirmation is still waiting for the host. */
 export class RunWaitingError extends Error {}
 
-/** Whether a confirmation waits for the host. A damaged or stale one doesn't: the host refuses it. */
+/** Whether a confirmation waits for the host. A damaged or stale one doesn't: the host refuses it. Nor does one that failed. */
 export async function isRunWaiting(purgeFile: string, now = Date.now()): Promise<boolean> {
   try {
-    return (await readRun(purgeFile, now)).state === "confirmed"
+    const run = await readRun(purgeFile, now)
+    return run.state === "confirmed" && !run.failed
   } catch (e) {
     // What can't be read could be one that waits.
     if (e instanceof PurgeFileError && e.code !== "unreadable") return false
@@ -398,6 +401,18 @@ async function finishRun(purgeFile: string, text: string) {
   const now = await readRun(purgeFile).catch(() => null)
   if (now?.state === "confirmed" && now.text !== text) return
   await writeRun(purgeFile, { at: new Date().toISOString(), done: true })
+}
+
+/** After a purge that failed: the values stay for another try, and the dashboard can tell. */
+async function failRun(purgeFile: string, text: string) {
+  const now = await readRun(purgeFile)
+  if (now.state === "confirmed" && now.text === text) await writeRun(purgeFile, { at: new Date(now.at).toISOString(), failed: true, identifiers: now.ids })
+}
+
+/** Whether the host tried the last confirmation and did not finish. */
+export const hasRunFailed = async (purgeFile: string) => {
+  const run = await readRun(purgeFile)
+  return run.state === "confirmed" && run.failed
 }
 
 // ---------------------------------------------------------------------------
@@ -716,6 +731,11 @@ export interface LogFile {
   skip?: "symlink" | "not_file" | "unsupported_compression"
 }
 
+/** A file as it was when it was listed. */
+export interface ListedFile extends LogFile {
+  st: BigIntStats
+}
+
 const OTHER_COMPRESSION = [".bz2", ".xz", ".zst", ".lz4", ".zip", ".7z"]
 const TMP_MARK = ".purge-"
 
@@ -723,19 +743,19 @@ const TMP_MARK = ".purge-"
  * The live log plus rotated siblings in the same directory: "<name>.1",
  * "<name>.2.gz", "<name>-20260101.gz" and similar. Our own temp files are ignored.
  */
-export async function listLogFiles(logFile: string): Promise<LogFile[]> {
+export async function listLogFiles(logFile: string): Promise<ListedFile[]> {
   const dir = path.dirname(logFile)
   const base = path.basename(logFile)
   const names = await fs.readdir(dir).catch(() => [] as string[])
-  const out: LogFile[] = []
+  const out: ListedFile[] = []
   for (const name of names.sort()) {
     const current = name === base
     if (!current && !name.startsWith(base + ".") && !name.startsWith(base + "-")) continue
     if (name.includes(TMP_MARK) || name.endsWith(".tmp")) continue
     const p = path.join(dir, name)
-    const st = await fs.lstat(p).catch(() => null)
+    const st = await fs.lstat(p, { bigint: true }).catch(() => null)
     if (!st) continue
-    const f: LogFile = { path: p, current, gzip: name.endsWith(".gz") }
+    const f: ListedFile = { path: p, current, gzip: name.endsWith(".gz"), st }
     if (st.isSymbolicLink()) f.skip = "symlink"
     else if (!st.isFile()) f.skip = "not_file"
     else if (OTHER_COMPRESSION.some((ext) => name.endsWith(ext))) f.skip = "unsupported_compression"
@@ -751,101 +771,259 @@ const NEWLINE = 0x0a
  * The lines of a log as they are in the file, each with its line break. Only "\n" ends one:
  * node's readline also stops at U+2028, which JSON can have within a string.
  */
-export async function* lineReader(file: string, gzip: boolean): AsyncGenerator<Buffer> {
-  const raw = createReadStream(file)
+export async function* lineReader(file: string | Readable, gzip: boolean): AsyncGenerator<Buffer> {
+  const raw = typeof file === "string" ? createReadStream(file) : file
   let input: Readable = raw
   if (gzip) {
     const gunzip = createGunzip()
-    raw.on("error", (e) => gunzip.destroy(e))
+    raw.on("error", (e: Error) => gunzip.destroy(e))
     input = raw.pipe(gunzip)
   }
-  let held: Buffer[] = []
-  for await (const chunk of input as AsyncIterable<Buffer>) {
-    let from = 0
-    for (let nl = chunk.indexOf(NEWLINE); nl !== -1; nl = chunk.indexOf(NEWLINE, from)) {
-      const end = chunk.subarray(from, nl + 1)
-      yield held.length ? Buffer.concat([...held, end]) : end
-      held = []
-      from = nl + 1
+  try {
+    let held: Buffer[] = []
+    for await (const chunk of input as AsyncIterable<Buffer>) {
+      let from = 0
+      for (let nl = chunk.indexOf(NEWLINE); nl !== -1; nl = chunk.indexOf(NEWLINE, from)) {
+        const end = chunk.subarray(from, nl + 1)
+        yield held.length ? Buffer.concat([...held, end]) : end
+        held = []
+        from = nl + 1
+      }
+      if (from < chunk.length) held.push(chunk.subarray(from))
     }
-    if (from < chunk.length) held.push(chunk.subarray(from))
+    if (held.length) yield Buffer.concat(held)
+  } finally {
+    raw.destroy()
   }
-  if (held.length) yield Buffer.concat(held)
 }
 
-/** Counts matching lines without changing anything. */
-export async function scanLogFile(f: LogFile, matcher: Matcher): Promise<Counts> {
-  const counts = emptyCounts()
-  if (f.skip) return counts
-  for await (const line of lineReader(f.path, f.gzip)) addHits(counts, lineHits(line.toString("utf8"), matcher))
-  return counts
+// ---- Rotation ----
+//
+// The log can be rotated at any time, also while it is read or purged: files get other names,
+// the live one is copied and emptied, older ones are compressed. So a file is known by what it
+// is (device, inode, size, time of the last change) and never by its name alone.
+
+const idOf = (st: BigIntStats) => `${st.dev}:${st.ino}`
+const isUnchanged = (a: BigIntStats, b: BigIntStats) => idOf(a) === idOf(b) && a.size === b.size && a.mtimeNs === b.mtimeNs
+/** Unchanged, or the live file with new lines at its end. */
+const isStill = (current: boolean, a: BigIntStats, b: BigIntStats) => isUnchanged(a, b) || (current && idOf(a) === idOf(b) && b.size > a.size)
+
+/** Whether nothing was rotated between two listings. */
+export const sameFiles = (a: ListedFile[], b: ListedFile[]) =>
+  a.length === b.length && a.every((f, i) => f.path === b[i].path && f.skip === b[i].skip && isStill(f.current, f.st, b[i].st))
+
+/** Another file has the name by now, or the file is not what it was. Listing the files again helps. */
+export class LogMovedError extends Error {
+  constructor(file: string) {
+    super(`the log was rotated while it was read: ${file}`)
+  }
 }
+
+/** A .gz that ends too early and was changed in this time is still being written. */
+const WRITING_MS = 10 * 60_000
+export const isBeingWritten = (e: unknown, f: ListedFile) =>
+  f.gzip && String((e as NodeJS.ErrnoException).code).startsWith("Z_") && Date.now() - Number(f.st.mtimeMs) < WRITING_MS
+/** Errors that a rotation causes, and that are over once it is done. */
+export const isMoving = (e: unknown) => e instanceof LogMovedError || ["ENOENT", "ELOOP"].includes(String((e as NodeJS.ErrnoException).code))
+
+const HEAD = 64 * 1024
+async function headOf(file: string, length: number): Promise<Buffer> {
+  const h = await fs.open(file, "r")
+  try {
+    const out = Buffer.alloc(length)
+    return out.subarray(0, (await h.read(out, 0, length, 0)).bytesRead)
+  } finally {
+    await h.close()
+  }
+}
+
+/**
+ * The files without a copy that the live one was not emptied after yet. All of its lines are in
+ * the live file too, and each would count twice. Lines have a time and an ID, so two logs don't
+ * begin alike unless one is a copy.
+ */
+export async function withoutCopies(files: ListedFile[]): Promise<ListedFile[]> {
+  const live = files.find((f) => f.current && !f.skip)
+  if (!live) return files
+  const out: ListedFile[] = []
+  for (const f of files) {
+    if (!f.current && !f.skip && !f.gzip && f.st.size && f.st.size <= live.st.size) {
+      const length = Math.min(Number(f.st.size), HEAD)
+      const [a, b] = await Promise.all([headOf(f.path, length), headOf(live.path, length)]).catch((e) => {
+        if (isMoving(e)) return [null, null]
+        throw e
+      })
+      if (a?.length === length && b && a.equals(b)) continue
+    }
+    out.push(f)
+  }
+  return out
+}
+
+/** The matching lines of a file, by a hash of the line: how often it is there and what it matches. */
+type Found = Map<string, { n: number; hits: Category[] }>
+
+/** The lines of a file that is open, without those that match, which go into `found`. */
+async function* keptLines(input: Readable, gzip: boolean, matcher: Matcher, found: Found, signal?: AbortSignal) {
+  for await (const line of lineReader(input, gzip)) {
+    signal?.throwIfAborted()
+    const text = line.toString("utf8")
+    const hits = lineHits(text, matcher)
+    if (!hits.length) {
+      yield line
+      continue
+    }
+    const key = createHash("sha256").update(text.trimEnd()).digest("base64")
+    const known = found.get(key)
+    if (known) known.n++
+    else found.set(key, { n: 1, hits })
+  }
+}
+
+const countFound = (found: Found): Counts => {
+  const out = emptyCounts()
+  for (const { n, hits } of found.values()) for (let i = 0; i < n; i++) addHits(out, hits)
+  return out
+}
+
+/** Opens a file to read it, if it is still the one that was listed. */
+async function openLog(f: LogFile | ListedFile) {
+  const h = await fs.open(f.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const st = await h.stat({ bigint: true })
+    if (!st.isFile() || ("st" in f && !isStill(f.current, f.st, st))) throw new LogMovedError(f.path)
+    return { h, st }
+  } catch (e) {
+    await h.close()
+    throw e
+  }
+}
+
+/** All of an open file. A stream made by the handle would close it at the end. */
+const contentOf = (h: fs.FileHandle) =>
+  Readable.from(
+    (async function* () {
+      for (let at = 0; ; ) {
+        const { buffer, bytesRead } = await h.read(Buffer.allocUnsafe(HEAD), 0, HEAD, at)
+        if (!bytesRead) return
+        at += bytesRead
+        yield buffer.subarray(0, bytesRead)
+      }
+    })(),
+  )
 
 export interface RewriteDeps {
   /** Overridable for tests. */
   chown?: (file: string, uid: number, gid: number) => Promise<void>
+  /** A rotated file that was changed in this time can still be being written. */
+  quietMs?: number
+  /** How long to wait for a rotation that is under way, and how often. */
+  waitMs?: number
+  tries?: number
+  /** Stops the work, and leaves no temporary file. */
+  signal?: AbortSignal
+}
+
+interface Done {
+  /** The file that has only lines to keep: the same one if nothing matched. */
+  st: BigIntStats
+  found: Found
+}
+
+/** Finds the matching lines without changing anything. */
+async function scan(f: LogFile, matcher: Matcher, signal?: AbortSignal): Promise<Done> {
+  const { h, st } = await openLog(f)
+  try {
+    const found: Found = new Map()
+    for await (const line of keptLines(contentOf(h), f.gzip, matcher, found, signal)) void line
+    if (!isStill(f.current, st, await h.stat({ bigint: true }))) throw new LogMovedError(f.path)
+    return { st, found }
+  } finally {
+    await h.close()
+  }
+}
+
+/** For a look at all files right before and right after one is replaced. */
+interface Around {
+  list: () => Promise<ListedFile[]>
+  /** It can still be being written. */
+  isFresh: (f: ListedFile) => boolean
 }
 
 /**
  * Removes matching lines: filter into a temp file in the same directory, fsync,
  * copy mode and owner, then rename over the original. The original is left alone
- * when nothing matches, and the rewrite is aborted if the file changed meanwhile
- * (the writer must be stopped).
+ * when nothing matches, and the rewrite is given up if the name stands for another
+ * file by then or the file changed meanwhile (the writer must be stopped).
  */
-export async function rewriteLogFile(f: LogFile, matcher: Matcher, deps: RewriteDeps = {}): Promise<Counts> {
-  const counts = emptyCounts()
-  if (f.skip) return counts
-  const before = await fs.lstat(f.path)
-  if (!before.isFile()) throw new Error(`not a regular file: ${f.path}`)
+async function rewrite(f: LogFile, matcher: Matcher, deps: RewriteDeps, around?: Around): Promise<Done> {
   const dir = path.dirname(f.path)
   const tmp = path.join(dir, `.${path.basename(f.path)}${TMP_MARK}${randomBytes(6).toString("hex")}.tmp`)
-  const mode = before.mode & 0o7777
-
-  const rl = lineReader(f.path, f.gzip)
+  const { h, st: before } = await openLog(f)
+  const found: Found = new Map()
   async function* kept() {
-    for await (const line of rl) {
-      const hits = lineHits(line.toString("utf8"), matcher)
-      if (hits.length) {
-        addHits(counts, hits)
-        continue
-      }
+    for await (const line of keptLines(contentOf(h), f.gzip, matcher, found, deps.signal)) {
       yield line
       if (line[line.length - 1] !== NEWLINE) yield Buffer.from("\n") // what gideon appends next is a line of its own
     }
   }
+  let after: BigIntStats
   try {
     const out = createWriteStream(tmp, { flags: "wx", mode: 0o600 })
     if (f.gzip) await pipeline(Readable.from(kept()), createGzip(), out)
     else await pipeline(Readable.from(kept()), out)
 
-    if (counts.total === 0) {
+    if (!found.size) {
       await fs.unlink(tmp)
-      return counts
+      // Under whatever name it has by now.
+      if (!isStill(f.current, before, await h.stat({ bigint: true }))) throw new LogMovedError(f.path)
+      return { st: before, found }
     }
-    const h = await fs.open(tmp, "r+")
+    const t = await fs.open(tmp, "r+")
     try {
-      await h.sync()
+      await t.sync()
     } finally {
-      await h.close()
+      await t.close()
     }
-    await fs.chmod(tmp, mode)
-    if (before.uid !== process.getuid?.() || before.gid !== process.getgid?.()) {
-      await (deps.chown ?? fs.chown)(tmp, before.uid, before.gid)
-    }
-    const after = await fs.lstat(f.path)
-    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino) {
-      throw new Error(`file changed while purging (is the writer really stopped?): ${f.path}`)
+    await fs.chmod(tmp, Number(before.mode) & 0o7777)
+    const [uid, gid] = [Number(before.uid), Number(before.gid)]
+    if (uid !== process.getuid?.() || gid !== process.getgid?.()) await (deps.chown ?? fs.chown)(tmp, uid, gid)
+    after = await fs.lstat(tmp, { bigint: true })
+    const others = async () => (await around?.list())?.filter((x) => x.path !== f.path) ?? []
+    const othersBefore = await others()
+    if (around && othersBefore.some(around.isFresh)) throw new LogMovedError(f.path)
+    const now = await fs.lstat(f.path, { bigint: true })
+    if (!isUnchanged(before, now)) {
+      // gideon goes on writing to the file it has open, so what it writes after a rename is lost.
+      if (isStill(f.current, before, now)) throw new Error(`file changed while purging (is the writer really stopped?): ${f.path}`)
+      throw new LogMovedError(f.path)
     }
     await fs.rename(tmp, f.path)
+    // No check can be one with the rename, so the name can have been given to another file in
+    // between. A rotation leaves traces: then this fails, for what was replaced is not known.
+    const placed = await fs.lstat(f.path, { bigint: true }).catch(() => null)
+    const isOurs = placed && isStill(f.current, after, placed)
+    if (!isOurs || !isUnchanged(before, await h.stat({ bigint: true })) || !sameFiles(othersBefore, await others())) {
+      throw new Error(`the log was rotated at the very moment a file was replaced, so a few lines can be missing or there twice: ${f.path}`)
+    }
   } catch (e) {
     await fs.unlink(tmp).catch(() => {})
     throw e
+  } finally {
+    await h.close()
   }
   // Persist the rename itself; not every platform can fsync a directory.
   const d = await fs.open(dir, "r").catch(() => null)
   if (d) await d.sync().catch(() => {}).finally(() => d.close())
-  return counts
+  return { st: after, found }
 }
+
+/** Counts matching lines without changing anything. */
+export const scanLogFile = async (f: LogFile, matcher: Matcher): Promise<Counts> => (f.skip ? emptyCounts() : countFound((await scan(f, matcher)).found))
+
+/** Removes matching lines from one file. */
+export const rewriteLogFile = async (f: LogFile, matcher: Matcher, deps: RewriteDeps = {}): Promise<Counts> =>
+  f.skip ? emptyCounts() : countFound((await rewrite(f, matcher, deps)).found)
 
 export interface LogReport {
   current: Counts
@@ -856,27 +1034,100 @@ export interface LogReport {
   skipped: number
 }
 
+/** Matching lines can be left. `report` has what was removed until then. */
+export class PurgeIncompleteError extends Error {
+  report: LogReport
+  constructor(cause: unknown, report: LogReport) {
+    super((cause as Error).message, { cause })
+    this.report = report
+  }
+}
+
+/** Temporary files of a purge that was killed. */
+async function removeLeftovers(logFile: string) {
+  const dir = path.dirname(logFile)
+  const base = `.${path.basename(logFile)}`
+  for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+    if (name.startsWith(base) && /^(?:[.-].*)?\.purge-[0-9a-f]{12}\.tmp$/.test(name.slice(base.length))) await fs.unlink(path.join(dir, name)).catch(() => {})
+  }
+}
+
+/**
+ * Counts or removes the matching lines of the log and its rotated files. The files are listed
+ * again until each one that is there was looked at as it is now. If that takes too long, this
+ * throws: it never reports a success for files it has not seen.
+ */
 export async function processLogs(
   logFile: string,
   matcher: Matcher,
   mode: "scan" | "apply",
   deps: RewriteDeps = {},
 ): Promise<LogReport> {
-  const files = await listLogFiles(logFile)
-  const current: Counts[] = []
-  const rotated: Counts[] = []
-  let skipped = 0
-  let scanned = 0
-  for (const f of files) {
-    if (f.skip) {
-      skipped++
-      continue
-    }
-    const c = mode === "apply" ? await rewriteLogFile(f, matcher, deps) : await scanLogFile(f, matcher)
-    scanned++
-    ;(f.current ? current : rotated).push(c)
+  const { quietMs = 2_000, waitMs = 500, tries = 120, signal } = deps
+  const apply = mode === "apply"
+  if (apply) await removeLeftovers(logFile)
+  const list = async () => (apply ? listLogFiles(logFile) : withoutCopies(await listLogFiles(logFile)))
+
+  /** By device and inode: the files that were looked at, as they were then. */
+  const done = new Map<string, Done>()
+  const isDone = (f: ListedFile) => {
+    const known = done.get(idOf(f.st))
+    return !!known && isStill(f.current, known.st, f.st)
   }
-  return { current: sumCounts(current), rotated: sumCounts(rotated), files: scanned, skipped }
+  const isFresh = (f: ListedFile) => !f.current && !f.skip && !isDone(f) && Math.abs(Date.now() - Number(f.st.mtimeMs)) < quietMs
+
+  let files = await list()
+  const atStart = files.map((f) => f.st)
+  /** Lines that were counted, to count one only once when a rotation made a copy of it meanwhile. */
+  const counted = new Map<string, number>()
+  const report: LogReport = { current: emptyCounts(), rotated: emptyCounts(), files: 0, skipped: 0 }
+  const count = (f: ListedFile, found: Found) => {
+    const isNew = !atStart.some((st) => isStill(f.current, st, f.st))
+    for (const [key, { n, hits }] of found) {
+      const before = counted.get(key) ?? 0
+      for (let i = isNew ? before : 0; i < n; i++) addHits(f.current ? report.current : report.rotated, hits)
+      counted.set(key, isNew ? Math.max(before, n) : before + n)
+    }
+  }
+  const around: Around = { list, isFresh }
+
+  try {
+    for (let i = 0; i < tries; i++) {
+      signal?.throwIfAborted()
+      const todo = files.filter((f) => !f.skip && !isDone(f))
+      if (!todo.length) {
+        // A file can be missed when it gets another name while the files are listed.
+        const again = await list()
+        if (sameFiles(files, again)) {
+          const read = files.filter((f) => !f.skip)
+          if (!apply) for (const f of read) count(f, done.get(idOf(f.st))!.found)
+          return { ...report, files: read.length, skipped: files.length - read.length }
+        }
+        files = again
+        continue
+      }
+      // Replacing a file that is still being written would lose the rest of it.
+      let wait = apply && todo.some(isFresh)
+      if (!wait) {
+        for (const f of todo) {
+          try {
+            const result = apply ? await rewrite(f, matcher, deps, around) : await scan(f, matcher, signal)
+            done.set(idOf(result.st), result)
+            if (apply) count(f, result.found)
+          } catch (e) {
+            if (!isMoving(e) && !isBeingWritten(e, f)) throw e
+            wait = true
+            if (isMoving(e)) break
+          }
+        }
+      }
+      if (wait) await sleep(waitMs, undefined, { signal })
+      files = await list()
+    }
+    throw new Error("the log files kept changing: a rotation, a copy or a compression was not finished in time")
+  } catch (e) {
+    throw apply ? new PurgeIncompleteError(e, report) : e
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -960,6 +1211,8 @@ export interface AuditRecord {
   /** Records changed or removed, per store. */
   stores?: Record<string, number>
   rawLogRequested?: boolean
+  /** The purge failed after it had removed these. */
+  incomplete?: true
 }
 
 /** One JSON line: time, source and counts. Never identifier values or file paths. */
@@ -1098,8 +1351,13 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
   }
   const logFile = log ?? (await resolveLogFileFromEnv(env))
   const matcher = buildMatcher(ids)
+  // Stopped from outside, it still removes its temporary file and says that it is not done.
+  const stop = new AbortController()
+  const onSignal = () => stop.abort(new Error("stopped"))
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+  for (const s of signals) process.on(s, onSignal)
   try {
-    const report = await processLogs(logFile, matcher, apply ? "apply" : "scan", io.deps)
+    const report = await processLogs(logFile, matcher, apply ? "apply" : "scan", { signal: stop.signal, ...io.deps })
     if (apply && run.state === "confirmed") await finishRun(file!, run.text)
     io.out(apply ? "Applied.\n" : "Dry run (nothing changed). Use --apply --writer-stopped to delete.\n")
     io.out(formatCounts("live log", report.current))
@@ -1110,7 +1368,18 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
     }
     return 0
   } catch (e) {
-    io.err(`purge failed: ${(e as Error).message}\n`)
+    io.err(`${apply ? "purge" : "count"} failed: ${(e as Error).message}\n`)
+    if (e instanceof PurgeIncompleteError) {
+      const { current, rotated } = e.report
+      io.err("The purge is NOT complete: matching entries can be left in the log. Run it again.\n")
+      io.err(formatCounts("removed from the live log so far", current) + formatCounts("removed from rotated logs so far", rotated))
+      if (run.state === "confirmed") await failRun(file!, run.text).catch(() => {})
+      if (current.total + rotated.total) {
+        await appendAudit(auditFile(env), { source: "cli", action: "apply", rawLog: current, rotatedLogs: rotated, incomplete: true }).catch(() => {})
+      }
+    }
     return 1
+  } finally {
+    for (const s of signals) process.off(s, onSignal)
   }
 }

@@ -36,6 +36,8 @@ export interface PurgePreview extends PurgeStatus {
   hostnames: boolean
   /** An earlier confirmation waits for the host, so this one would be refused. */
   waiting: boolean
+  /** The host tried the last confirmation and did not finish, so the log can still have some of it. */
+  failed: boolean
   log: { read: number; skipped: number; error: string | null }
 }
 
