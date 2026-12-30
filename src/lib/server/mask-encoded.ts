@@ -6,7 +6,7 @@
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
-import { findAsciiForMasking, hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, hasForms, type Edge, type Find } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
 export type Finder = Find<AddressSpan>
@@ -160,7 +160,7 @@ export function findCoded(raw: string, finders: Finder[], edge?: Edge, level = 1
 /** `out` with what is found in the decoded text beside it. */
 function findDecoded({ text, at }: { text: string; at: (i: number) => number }, out: AddressSpan[], finders: Finder[], edge: Edge | undefined, level: number): AddressSpan[] {
   // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
-  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t, e) => findAsciiForMasking(t, (form, inner) => (form === t ? NONE : findCoded(form, finders, inner, level + 1)), e)] : []
+  const within: Finder[] = level < ROUNDS && hasForms(text) ? [(t, e) => findAsciiForMasking(t, (form, inner) => (form === t ? NONE : findCoded(form, finders, inner, level + 1)), e)] : []
   for (const find of [...finders, ...within]) {
     const more = find(text, edge && ((i, side) => edge(at(i), side)))
     if (!more.length) continue
@@ -360,9 +360,9 @@ function mixedParts(s: string, phase: number, readable: boolean): Range[] {
 }
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
 
-/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
+/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing, looks like another or can be half of such a one, 0 for all others. */
 let units: Uint8Array | null = null
-const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasHidden(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
+const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasForms(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
 
 /**
  * The bytes of values in UTF-16 that have characters between them which show as nothing. Without

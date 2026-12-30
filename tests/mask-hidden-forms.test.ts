@@ -3,7 +3,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { linkForm, plainMasks } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
-import { CHARS, HOST, LISTS, PLACES, USER, V4, VALUES } from "./hidden-values"
+import { ALIKE, CHARS, HOST, LISTS, PLACES, USER, V4, VALUES } from "./hidden-values"
 
 // More ways in which a listed value can have something in it that doesn't show: see mask-hidden.
 
@@ -164,6 +164,41 @@ describe("names with accents", () => {
       expect(ms(of(200_000)), escape(part)).toBeLessThan(Math.max(ms(of(25_000)), 5) * 30)
     }
   }, 60_000)
+})
+
+describe("with characters that look like others", () => {
+  it.each(Object.entries(ALIKE))("%s", (_, put) => {
+    const texts: Record<string, string> = {}
+    for (const [kind, v] of Object.entries(VALUES)) {
+      const alike = put(v)
+      if (alike === v) continue
+      for (const [before, after] of [["", ""], ["see ", " there"], ["a=", "&b=1"], ["这是 ", "，"], ["http://", "/x"]]) texts[`${kind} ${before}`] = before + alike + after
+      texts[`${kind} in part`] = `see ${v.slice(0, 2)}${put(v.slice(2))} there`
+      for (const c of ["\u200b", "\x01", "\u0335", "\u3164", "\x1b[1m"]) texts[`${kind} with ${JSON.stringify(c)}`] = `see ${[...alike].join(c)} there`
+      texts[`${kind} percent`] = `see ${encodeURIComponent(alike)} there`
+      texts[`${kind} in JSON`] = `see ${[...alike].map((c) => (c > "~" ? [...Array(c.length).keys()].map((i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join("") : c)).join("")} there`
+      texts[`${kind} in HTML`] = `see ${[...alike].map((c) => (c > "~" ? `&#${c.codePointAt(0)};` : c)).join("")} there`
+      texts[`${kind} in base64`] = `x=${b64(`see ${alike} there`)}`
+    }
+    expect(unmasked(texts)).toEqual([])
+  })
+  it("only the value is in the mask", () => {
+    for (const put of [ALIKE["full-width"], ALIKE["mathematical, bold"]]) expect(seen(`用户 ${put(USER)}，${put(V4)}。${put("abc")} ${put(HOST)}。`)).toMatch(/^用户 …\S+，\*{3}\.\*{3}\.\*{3}\.10。\S+ \*{4}\.com。$/)
+  })
+  it("never hides less than before", () => {
+    // What is directly behind the value makes another one of it only when it is read as ASCII.
+    for (const [text, out] of [[`${V4}\u00b2`, "***.***.***.10\u00b2"], [`${V4}０ x`, "***.***.***.10０ x"], [`１${V4}`, "１***.***.***.10"], [`${HOST}。x`, "****.com。x"]]) expect(seen(text)).toBe(out)
+  })
+  it("a listed name with such characters", () => {
+    list({ usernames: ["ｃａｓｅｙ", "m²user"], hostnames: ["büro.example.com"] })
+    expect(unmasked({ same: "a ｃａｓｅｙ b", hidden: "a ｃａ\u200bｓｅｙ b", raised: "a m²user b", host: "a büro。example。com b", decomposed: "a bu\u0308ｒo.example.com b" })).toEqual([])
+  })
+  it("another value stays", () => {
+    for (const put of Object.values(ALIKE)) for (const v of ["192.0.2.100", "caseyopsy", "host.example.org", "2001:db8:1234:5678::11"]) same(`a ${put(v)} b`)
+  })
+  it("ordinary text stays", () => {
+    for (const text of ["这是一个句子，１２３。攻击者使用（wget）：下载。", "12–15 passwords — none", "x² + y³ ≤ ½ №5 ™", "⑴ first ⒉ second"]) same(text)
+  })
 })
 
 describe("in what a terminal shows", () => {

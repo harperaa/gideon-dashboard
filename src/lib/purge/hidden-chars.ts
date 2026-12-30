@@ -5,17 +5,19 @@
 // There are two forms of it, for two purposes. They are not interchangeable:
 //
 // - WIDE, to HIDE a value: `findForMasking`, `findAsciiForMasking` for addresses, and what they
-//   are made of (`formsForMasking`, `hasHidden`, `lettersOf`). For the masking, and for all else
+//   are made of (`formsForMasking`, `hasForms`, `hasHidden`, `lettersOf`). For the masking, and for all else
 //   that must not let a listed value out, such as what is sent to another service. Hiding too much is harmless, so it
 //   reads a text in every way in which a person could: without all that Unicode calls
 //   default-ignorable, control characters, U+FFFD and combining marks. What some programs show
 //   as a blank is read both ways, as nothing and as a blank, and each of them by itself: one can
 //   be nothing within a value while another one keeps the value apart from what is beside it.
+//   Characters that look like one of ASCII, such as full-width digits, are read as that one too.
 // - NARROW, to DELETE a record: `formForPurge`. For the purge and its command line tool, and
 //   nothing else. A record that isn't listed must never be selected, so there is one form only,
 //   the text as a person reads it: without what is certain to take up no width. All else stays
 //   and counts as a character: blanks such as the Hangul fillers, control characters, accents,
-//   and whatever shows in some programs or fonts, such as the soft hyphen.
+//   whatever shows in some programs or fonts, such as the soft hyphen, and what only looks like
+//   another character.
 //
 // The command line tool runs this file as it is (see ./core): it imports nothing and has only
 // erasable TypeScript.
@@ -38,7 +40,7 @@ const HIDDEN = `\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb${CONTROLS}`
 const JAMO = "\\u1161-\\u1175\\u11a8-\\u11c2"
 const ANY = new RegExp(`[${HIDDEN}\\p{M}${JAMO}]`, "u")
 /** Every text with one of them has one of these, and most texts have none, which this says sooner. */
-const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad-\uffff]/
+const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00aa\u00ad-\uffff]/
 const HIDDEN_RUN = new RegExp(`[${HIDDEN}]+`, "gu")
 const HAS_SEQUENCE = new RegExp(SEQUENCE)
 const SEQUENCES = new RegExp(SEQUENCE, "g")
@@ -143,7 +145,66 @@ export function formForPurge(text: string): PlainForm | null {
 
 // ---- Wide: to hide a value ----
 
-/** The last text that has none: one text is searched for many values. */
+/** Where the characters are that Unicode calls another form of one or more in ASCII: full-width, mathematical, raised, in a circle. */
+const ALIKE_IN = [
+  [0xaa, 0xba], [0x132, 0x133], [0x17f, 0x17f], [0x1c7, 0x1cc], [0x1f1, 0x1f3], [0x2b0, 0x2e3], [0x1d2c, 0x1dbf], [0x2024, 0x2024], [0x2070, 0x209c], [0x20a8, 0x20a8], [0x2100, 0x217f], [0x2460, 0x24ea], [0x2c7c, 0x2c7d],
+  [0x3250, 0x33ff], [0xa7f0, 0xa7f9], [0xfb00, 0xfb06], [0xfe10, 0xfe6b], [0xff01, 0xff5e], [0x107a5, 0x107a5], [0x1ccd6, 0x1ccf9], [0x1d400, 0x1d7ff], [0x1f100, 0x1f16c], [0x1f190, 0x1f190], [0x1fbf0, 0x1fbf9],
+]
+/** Others that a person takes for one, or that a browser takes for the dot of a host name. */
+const ALIKE: Record<string, string> = {
+  ".": "\u00b7\u06d4\u2022\u2027\u2219\u22c5\u3002\u30fb\ua4f8\ufe12\uff61\uff65",
+  ":": "\u02d0\u02f8\u0589\u05c3\u205a\u2236\ua4fd\ua789",
+  "-": "\u02d7\u2010\u2011\u2012\u2013\u2014\u2015\u2043\u2212\ufe31\ufe32\ufe58",
+}
+/** In a row, from the first one on. */
+const ALIKE_FROM: [number, string][] = [
+  [0x24eb, "11 12 13 14 15 16 17 18 19 20 1 2 3 4 5 6 7 8 9 10 0"], [0x2776, "1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10"],
+  ...[0x1f150, 0x1f170, 0x1f1e6].map((from): [number, string] => [from, "a b c d e f g h i j k l m n o p q r s t u v w x y z"]),
+]
+interface Alike {
+  as: Map<string, string>
+  any: RegExp
+  /**
+   * Those that a value can have. Without one of them, others such as a full-width comma say nothing.
+   * Nor does a dot or dash at the end of a word, or with a Chinese one behind it: that is in every sentence.
+   */
+  inValue: RegExp
+}
+let alike: Alike | null = null
+/** Made when the first text needs it. */
+function alikes(): Alike {
+  if (alike) return alike
+  const as = new Map<string, string>()
+  for (const [from, to] of ALIKE_IN) for (let n = from; n <= to; n++) {
+    const c = String.fromCodePoint(n)
+    // In brackets is one way to draw it: (1).
+    const plain = c.normalize("NFKC").replace(/^\((.+)\)$/, "$1")
+    if (/^[!-~]+$/.test(plain)) as.set(c, plain)
+  }
+  for (const [plain, all] of Object.entries(ALIKE)) for (const c of all) as.set(c, plain)
+  for (const [from, all] of ALIKE_FROM) for (const [i, plain] of all.split(" ").entries()) as.set(String.fromCodePoint(from + i), plain)
+  const oneOf = (chars: string[]) => `[${chars.join("")}]`
+  const all = [...as.keys()]
+  const like = (re: RegExp) => oneOf(all.filter((c) => re.test(as.get(c)!)))
+  return (alike = { as, any: new RegExp(oneOf(all), "gu"), inValue: new RegExp(`${like(/[A-Za-z0-9]/)}|${like(/^[.:_-]$/)}(?![\\s\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]|$)`, "u") })
+}
+/** The text with what looks like characters of ASCII as those, or null when it has none that a value can have. */
+function inAscii(text: string): PlainForm | null {
+  const { as, any, inValue } = alikes()
+  return inValue.test(text) ? replaced(text, any, (c) => as.get(c)!) : null
+}
+
+/** The last text that has no other form: one text is searched for many values. */
+let single = ""
+/** Whether the text can be read in more ways than one: with a character that `hasHidden` looks for, or one that looks like another. */
+export function hasForms(text: string): boolean {
+  if (text === single) return false
+  if (MAYBE.test(text) && (ANY.test(text) || alikes().inValue.test(text))) return true
+  single = text
+  return false
+}
+
+/** The last text that has none. */
 let clean = ""
 /** Whether the text has any character that can show as nothing, or only on the one before it. */
 export function hasHidden(text: string): boolean {
@@ -160,17 +221,25 @@ const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.
 
 function formsOf(text: string): NonNullable<typeof last> {
   if (last?.text === text) return last
+  // Beside a look-alike a value can end that goes on in ASCII, so the text as it is counts as well.
+  const folded = inAscii(text)
+  const shown = folded ? [...shownOf(text), ...shownOf(folded.text).map((f) => within(folded, f))] : shownOf(text)
+  return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
+}
+
+/** The text without what shows as nothing, in one to four ways. */
+function shownOf(text: string): PlainForm[] {
+  if (!hasHidden(text)) return [{ text, ...SAME }]
   const withoutSequences = HAS_SEQUENCE.test(text) ? text.replace(SEQUENCES, "") : text
   // With nothing else in it, as most output of a terminal, there is one way to read it: a "[" stays before what is behind an ESC, so the text itself says the rest.
   const runs = withoutSequences === text ? [HIDDEN_RUN] : ANY.test(withoutSequences) ? [HIDDEN_RUN, HIDDEN_ON_TERMINAL] : [HIDDEN_ON_TERMINAL]
-  const shown = runs.flatMap((run) => {
+  return runs.flatMap((run) => {
     const mayBeBlank = (part: string) => MAY_BE_BLANK.test(run === HIDDEN_ON_TERMINAL ? part.replace(SEQUENCES, "") : part)
     return [
       replaced(text, run, nothing) ?? { text, ...SAME },
       ...(mayBeBlank(text) ? [replaced(text, run, (part) => (mayBeBlank(part) ? " " : "")) ?? { text, ...SAME }] : []),
     ]
   })
-  return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
 }
 
 /**
@@ -181,10 +250,11 @@ function formsOf(text: string): NonNullable<typeof last> {
  * - without all marks on ASCII characters, for addresses and names that are written with those
  * - the same four with a blank for what can show as one
  * - all of these as a terminal shows them, without the colours and the like
+ * - and all again with what looks like characters of ASCII as those
  * Accents that are part of a word stay in the first two. A name to look for has to be in NFC.
  */
 export function formsForMasking(text: string): readonly PlainForm[] {
-  if (!hasHidden(text)) return NONE
+  if (!hasForms(text)) return NONE
   const known = formsOf(text)
   return (known.all ??= distinct(text, [
     ...known.shown.flatMap((f) => {
@@ -197,11 +267,12 @@ export function formsForMasking(text: string): readonly PlainForm[] {
 
 /**
  * The letters and digits of a text without anything that can be left out in one of its forms, in
- * lower case. A name is in a form only when what this makes of the name is in what it makes of
+ * lower case, and look-alikes as what they look like. A name is in a form only when what this makes of the name is in what it makes of
  * the text: a quick way to tell that it isn't. `accents`: also for names that are not in ASCII,
  * which takes longer. Both have to be made in the same way.
  */
 export function lettersOf(text: string, accents: boolean): string {
+  if (MAYBE.test(text)) text = inAscii(text)?.text ?? text
   const letters = (s: string) => (accents ? s.toLowerCase().normalize("NFD") : s.toLowerCase()).replace(LEFT_OUT, "")
   return HAS_SEQUENCE.test(text) ? `${letters(text)}\n${letters(text.replace(SEQUENCES, ""))}` : letters(text)
 }
@@ -247,11 +318,11 @@ function united<S extends Span>(a: S[], b: S[]): S[] {
 /** What `find` finds in the text and in all its forms for masking, as places in the text. `find` gives them in order. */
 export const findForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, formsForMasking(text), find, edge)
 /** The same for what is written in ASCII only: addresses, escapes and base64. It has fewer forms. */
-export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, hasHidden(text) ? formsOf(text).ascii : NONE, find, edge)
+export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, hasForms(text) ? formsOf(text).ascii : NONE, find, edge)
 
 function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: Find<S>, edge?: Edge): S[] {
   let out = find(text, edge)
-  if (!hasHidden(text)) return out
+  if (!hasForms(text)) return out
   const hasEdges = edge !== undefined || MAY_BE_BLANK.test(text)
   const hasSequence = HAS_SEQUENCE.test(text)
   for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))

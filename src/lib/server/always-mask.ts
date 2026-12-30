@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type MaskLists,
@@ -36,7 +36,7 @@ const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(
 interface Word {
   /** Lowercase: a text without it is not searched with `find`. */
   needle: string
-  /** The same for a text that has characters which don't show (lettersOf). */
+  /** The same for a text that has more than one form (lettersOf). */
   letters: string
   find: Finder
   mask: (match: string) => string
@@ -103,7 +103,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   let last = { text: "", hidden: false, letters: "" }
   const lettersIn = (text: string) => {
     if (last.text !== text) {
-      const hidden = hasHidden(text)
+      const hidden = hasForms(text)
       last = { text, hidden, letters: hidden ? lettersOf(text, accents) : text.toLowerCase() }
     }
     return last
@@ -319,8 +319,8 @@ const itself = (mask: string) => mask
 function maskedParts(text: string, list: Compiled, words = true): Part[] {
   let out = partsOf(text)
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
-  // In the text as it is, and without what shows as nothing. Nearly every text has none of that, which is settled once.
-  const hidden = hasHidden(text)
+  // In the text as it is, and in its other forms. Nearly every text has none of those, which is settled once.
+  const hidden = hasForms(text)
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
     out = maskParts(out, hidden ? (part) => inForms(part, find) : find, by)
   }

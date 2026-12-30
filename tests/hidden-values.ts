@@ -30,6 +30,28 @@ const ACCENT = /^(?!\p{Default_Ignorable_Code_Point})\p{M}$/u
 /** What a person reads there, in plain characters: nothing, a letter with something on it, or a blank. */
 export const readAs = (c: string) => (ZERO_WIDTH.test(c) ? "" : ACCENT.test(c) ? "\u0436" : " ")
 
+/** A text with each of its letters and digits from another row of characters, where the row has it. */
+const fromRow = (upper: number, lower: number, digit: number) => (v: string) =>
+  [...v].map((c) => {
+    const [row, first] = /[A-Z]/.test(c) ? [upper, "A"] : /[a-z]/.test(c) ? [lower, "a"] : /\d/.test(c) ? [digit, "0"] : [0, ""]
+    return row ? String.fromCodePoint(row + c.charCodeAt(0) - first.charCodeAt(0)) : c
+  }).join("")
+const withSeparators = (dot: string, colon: string, dash = "-") => (v: string) => v.replaceAll(".", dot).replaceAll(":", colon).replaceAll("-", dash)
+/** Ways to write a value with characters that look like those of ASCII. */
+export const ALIKE: Record<string, (v: string) => string> = {
+  "full-width": (v) => [...v].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join(""),
+  "full-width letters and digits": fromRow(0xff21, 0xff41, 0xff10),
+  "mathematical, bold": fromRow(0x1d400, 0x1d41a, 0x1d7ce),
+  "mathematical, monospace": fromRow(0x1d670, 0x1d68a, 0x1d7f6),
+  "mathematical, sans-serif": fromRow(0x1d5a0, 0x1d5ba, 0x1d7e2),
+  "in circles": (v) => v.replace(/[a-z]/g, (c) => String.fromCodePoint(0x24d0 + c.charCodeAt(0) - 97)).replace(/[1-9]/g, (c) => String.fromCodePoint(0x245f + Number(c))).replaceAll("0", "\u24ea"),
+  "raised digits": (v) => v.replace(/\d/g, (c) => "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079"[Number(c)]),
+  "ideographic full stop": withSeparators("\u3002", "\uff1a"),
+  "half-width full stop": withSeparators("\uff61", "\ufe55"),
+  "middle dot and ratio": withSeparators("\u00b7", "\u2236", "\u2011"),
+  "one dot leader": withSeparators("\u2024", "\ufe13", "\u2013"),
+}
+
 const cut = (v: string) => Math.floor(v.length / 2)
 /** Where the characters are. */
 export const PLACES: Record<string, (v: string, c: string) => string> = {
