@@ -1,0 +1,397 @@
+// The log and its newest rotated file are read as one, whatever a rotation is doing.
+// Documentation IPs only.
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { gzipSync } from "node:zlib"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { GideonEvent } from "@/lib/types"
+import { buildMatcher, processLogs } from "@/lib/purge/core"
+
+let dir: string
+let log: string
+let old: string
+
+const T0 = Date.now() - 3600_000
+let clock = 0
+/** Each is a second after the one before. */
+const line = (id: string, over: Partial<GideonEvent> = {}) =>
+  JSON.stringify({
+    event: { DateTime: new Date(T0 + 1000 * ++clock).toISOString().replace(/\.\d+Z$/, "Z"), Protocol: "SSH", Status: "Stateless", Msg: "New SSH Login Attempt", ID: id, SourceIp: "192.0.2.10", User: "root", Password: "example", Command: "", Description: "SSH", Handler: "", ...over },
+    level: "info",
+    msg: "New Event",
+  }) + "\n"
+const lines = (...ids: string[]) => ids.map((id) => line(id)).join("")
+/** What gideon writes when it starts. */
+const BANNER = "gideon\nListening on port 22\n"
+const MINE = "203.0.113.7"
+const purge = () => processLogs(log, buildMatcher({ ips: [MINE], usernames: [], userAgents: [], strings: [] }), "apply", { quietMs: 40, waitMs: 20 })
+
+async function setup(env: Record<string, string> = {}) {
+  const all = { GIDEON_LOG_FILE: log, GIDEON_DEMO: "true", GIDEON_SERVICES_DIR: path.join(dir, "services"), DASHBOARD_DATA_DIR: dir, ...env }
+  for (const [k, v] of Object.entries(all)) vi.stubEnv(k, v)
+  vi.resetModules()
+  const mod = await import("@/lib/server/events")
+  mod.invalidateEventsCache()
+  const ids = async () => (await mod.loadEvents()).events.map((e) => e.ID).reverse()
+  const events = async () => (await mod.loadEvents()).events
+  const dataFrom = async () => (await mod.loadEvents()).dataFrom
+  let replaced = 0
+  mod.whenLogReplaced("test", () => void replaced++)
+  return { ...mod, ids, events, dataFrom, replaced: () => replaced }
+}
+/** The same as a first read gives. */
+async function expectFresh(s: Awaited<ReturnType<typeof setup>>, ids: string[]) {
+  expect(await s.ids()).toEqual(ids)
+  s.invalidateEventsCache()
+  expect(await s.ids()).toEqual(ids)
+}
+
+beforeEach(async () => {
+  clock = 0
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "events-rotation-"))
+  log = path.join(dir, "gideon.log")
+  old = `${log}.1`
+})
+afterEach(async () => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
+describe("copy and truncate", () => {
+  // Read at each step, or only at some of them: every rotation is looked at in a different moment.
+  const STEPS = ["before", "gone", "mid-copy", "copied", "emptied", "first lines", "more"] as const
+  it.each([
+    ["at every step", [...STEPS]],
+    ["before and long after", ["before", "more"]],
+    ["in the middle of the copy", ["before", "mid-copy", "emptied", "more"]],
+    ["only once it is copied", ["copied", "first lines"]],
+    ["for the first time in the middle of the copy", ["mid-copy", "copied", "emptied"]],
+  ] as [string, (typeof STEPS)[number][]][])("has each event once, looked at %s", async (_, looks) => {
+    await fs.writeFile(old, BANNER + lines("a", "b"))
+    const live = BANNER + lines("c", "d", "e")
+    await fs.writeFile(log, live)
+    const s = await setup()
+    const step = async (name: (typeof STEPS)[number], ids: string[]) => {
+      if (looks.includes(name)) expect([name, await s.ids()]).toEqual([name, ids])
+    }
+    await step("before", ["a", "b", "c", "d", "e"])
+    await fs.writeFile(`${log}.2.gz`, gzipSync(await fs.readFile(old)))
+    await fs.rm(old)
+    await step("gone", ["c", "d", "e"])
+    const at = live.indexOf('"ID":"d"')
+    await fs.writeFile(old, live.slice(0, at))
+    await step("mid-copy", ["c", "d", "e"])
+    await fs.appendFile(old, live.slice(at))
+    await step("copied", ["c", "d", "e"])
+    await fs.truncate(log, 0)
+    await step("emptied", ["c", "d", "e"])
+    await fs.appendFile(log, lines("f"))
+    await step("first lines", ["c", "d", "e", "f"])
+    await fs.appendFile(log, lines("g", "h", "i", "j", "k"))
+    await step("more", ["c", "d", "e", "f", "g", "h", "i", "j", "k"])
+    await expectFresh(s, ["c", "d", "e", "f", "g", "h", "i", "j", "k"])
+  })
+
+  it("uses the parsed events again, also those that came after the last look", async () => {
+    await fs.writeFile(log, lines("a", "b"))
+    const s = await setup()
+    const before = await s.events()
+    const index = {}
+    s.derivedFromEvents.set("test", index)
+    await fs.appendFile(log, lines("c"))
+    await fs.copyFile(log, old)
+    await fs.truncate(log, 0)
+    await fs.appendFile(log, lines("d"))
+    const after = await s.events()
+    expect(after.map((e) => e.ID)).toEqual(["d", "c", "b", "a"])
+    expect(after.slice(2)).toEqual(before)
+    expect(after[3]).toBe(before[1])
+    // Nothing was let go, so what was made from them goes on too.
+    expect([s.replaced(), s.derivedFromEvents.get("test")]).toEqual([0, index])
+  })
+
+  it("gives the same array when only the file changed that the events are in", async () => {
+    await fs.writeFile(log, lines("a", "b"))
+    const s = await setup()
+    const before = await s.events()
+    await fs.copyFile(log, old)
+    expect(await s.events()).toBe(before)
+    await fs.truncate(log, 0)
+    expect(await s.events()).toBe(before)
+  })
+
+  it("follows a second rotation, and lets go of what is in neither file any more", async () => {
+    await fs.writeFile(log, lines("a"))
+    const s = await setup()
+    await s.ids()
+    for (const [next, ids] of [["b", ["a", "b"]], ["c", ["b", "c"]], ["d", ["c", "d"]]] as const) {
+      await fs.copyFile(log, old)
+      await fs.truncate(log, 0)
+      await fs.appendFile(log, lines(next))
+      expect(await s.ids()).toEqual(ids)
+    }
+    expect(s.replaced()).toBe(2)
+    // Two between two looks.
+    await fs.writeFile(old, lines("x"))
+    await fs.writeFile(log, lines("y"))
+    await expectFresh(s, ["x", "y"])
+  })
+
+  it("loses what the rotation lost, and nothing else", async () => {
+    await fs.writeFile(log, lines("a", "b"))
+    const s = await setup()
+    await fs.copyFile(log, old)
+    await fs.appendFile(log, lines("late"))
+    expect(await s.ids()).toEqual(["a", "b", "late"])
+    await fs.truncate(log, 0)
+    expect(await s.ids()).toEqual(["a", "b"])
+  })
+
+  it("reads again when the live file is emptied while it is read", async () => {
+    await fs.writeFile(log, lines("a", "b", "c"))
+    const s = await setup()
+    const open = fs.open.bind(fs)
+    let done = false
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      if (!done && args[0] === old) {
+        done = true
+        await fs.copyFile(log, old)
+        await fs.truncate(log, 0)
+      }
+      return handle
+    })
+    // There is no rotated file yet, so the first try finds none to open.
+    await fs.writeFile(old, "")
+    expect(await s.ids()).toEqual(["a", "b", "c"])
+    expect(done).toBe(true)
+  })
+})
+
+describe("rename and create", () => {
+  it("goes on with the renamed file, to which gideon still writes for a moment", async () => {
+    const first = lines("a")
+    const b = line("b")
+    await fs.writeFile(log, first + b.slice(0, 40))
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a"])
+    const [a] = await s.events()
+    await fs.rename(log, old)
+    expect(await s.ids()).toEqual(["a"]) // no demo data, though there is no live file
+    await fs.appendFile(old, b.slice(40))
+    expect(await s.ids()).toEqual(["a", "b"])
+    await fs.writeFile(log, "")
+    expect(await s.ids()).toEqual(["a", "b"])
+    await fs.appendFile(old, lines("c"))
+    await fs.appendFile(log, lines("d"))
+    expect(await s.ids()).toEqual(["a", "b", "c", "d"])
+    expect((await s.events())[3]).toBe(a)
+    expect(s.replaced()).toBe(0)
+  })
+
+  it("isn't confused by a rename between opening the two files", async () => {
+    await fs.writeFile(old, lines("a"))
+    await fs.writeFile(log, lines("b"))
+    const s = await setup()
+    const open = fs.open.bind(fs)
+    let done = false
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (!done && args[0] === old) {
+        done = true
+        await fs.rename(log, old)
+        await fs.writeFile(log, lines("c"))
+      }
+      return open(...args)
+    })
+    expect(await s.ids()).toEqual(["b", "c"])
+  })
+})
+
+describe("two files that look alike", () => {
+  it("are not taken for a copy because of what gideon writes at each start", async () => {
+    await fs.writeFile(old, BANNER + lines("a"))
+    await fs.writeFile(log, BANNER)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a"])
+    await fs.appendFile(log, lines("b"))
+    await expectFresh(s, ["a", "b"])
+  })
+
+  it("keep an event that was logged twice, also with the rotation in between", async () => {
+    const first = lines("a")
+    const same = line("b")
+    await fs.writeFile(old, first + same + same)
+    await fs.writeFile(log, same + lines("c"))
+    await expectFresh(await setup(), ["a", "b", "b", "b", "c"])
+  })
+
+  it.each([
+    ["the live file", true],
+    ["the copy", false],
+  ])("are still known as a copy when a purge took the first lines out of %s", async (_, isLive) => {
+    const [mine, a, b] = [line("mine", { SourceIp: MINE }), line("a"), line("b")]
+    await fs.writeFile(log, isLive ? a + b : mine + a + b)
+    await fs.writeFile(old, isLive ? mine + a + b : a + b)
+    const s = await setup()
+    expect((await s.ids()).filter((id) => id !== "mine")).toEqual(["a", "b"])
+  })
+})
+
+describe("the rotated file", () => {
+  it("is read only when it is a regular, uncompressed one with this name", async () => {
+    await fs.writeFile(log, lines("a"))
+    await fs.writeFile(`${log}.2`, lines("x"))
+    await fs.writeFile(`${log}.1.gz`, gzipSync(lines("y")))
+    await fs.writeFile(path.join(dir, "other"), lines("z"))
+    await fs.symlink(path.join(dir, "other"), old)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a"])
+    await fs.rm(old)
+    await fs.mkdir(old)
+    expect(await s.ids()).toEqual(["a"])
+    await fs.rmdir(old)
+    await fs.link(log, old) // the same file by another name
+    expect(await s.ids()).toEqual(["a"])
+  })
+
+  it("can be all there is, and without it the demo data is shown again", async () => {
+    await fs.writeFile(old, lines("a"))
+    const s = await setup()
+    expect(await s.loadEvents()).toMatchObject({ source: "log", events: [{ ID: "a" }] })
+    await fs.rm(old)
+    expect(await s.loadEvents()).toMatchObject({ source: "demo" })
+  })
+})
+
+describe("the limits", () => {
+  it("are for both files together, the live one first", async () => {
+    await fs.writeFile(old, lines("a", "b", "c", "d"))
+    await fs.writeFile(log, lines("e", "f"))
+    const s = await setup({ GIDEON_LOG_MAX_EVENTS: "5" })
+    expect(await s.ids()).toEqual(["b", "c", "d", "e", "f"])
+    await fs.appendFile(log, lines("g", "h"))
+    expect(await s.ids()).toEqual(["d", "e", "f", "g", "h"])
+    await fs.appendFile(log, lines("i", "j"))
+    await expectFresh(s, ["f", "g", "h", "i", "j"])
+  })
+
+  it("in bytes count both files too", async () => {
+    const size = line("x").length
+    clock = 0
+    await fs.writeFile(old, lines("a", "b", "c", "d"))
+    await fs.writeFile(log, lines("e", "f"))
+    const s = await setup({ GIDEON_LOG_MAX_BYTES: String(Math.floor(size * 4.5)) })
+    expect(await s.ids()).toEqual(["c", "d", "e", "f"])
+    await fs.appendFile(log, lines("g"))
+    expect(await s.ids()).toEqual(["d", "e", "f", "g"])
+    await fs.appendFile(log, lines("h", "i"))
+    await expectFresh(s, ["f", "g", "h", "i"])
+  })
+
+  it("show more of the rotated file again when the live one gets shorter", async () => {
+    await fs.writeFile(old, lines("a", "b", "c"))
+    await fs.writeFile(log, ["m1", "m2", "m3"].map((id) => line(id, { SourceIp: MINE })).join("") + lines("d"))
+    const s = await setup({ GIDEON_LOG_MAX_EVENTS: "5" })
+    expect(await s.ids()).toEqual(["c", "m1", "m2", "m3", "d"])
+    await purge()
+    expect(await s.ids()).toEqual(["a", "b", "c", "d"])
+  })
+
+  it("matches a first read after any sequence of lines and rotations", async () => {
+    let seed = 11
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    await fs.writeFile(log, "")
+    const s = await setup({ GIDEON_LOG_MAX_BYTES: "9000", GIDEON_LOG_MAX_EVENTS: "25" })
+    for (let i = 0; i < 160; i++) {
+      const kind = rnd(12)
+      if (kind === 0) {
+        await fs.copyFile(log, old)
+        if (rnd(2)) await s.ids()
+        await fs.truncate(log, 0)
+      } else if (kind === 1) {
+        await fs.rename(log, old)
+        if (rnd(2)) await s.ids()
+        await fs.writeFile(log, "")
+      } else await fs.appendFile(log, line(`e${i}`, { Command: "é".repeat(rnd(300)) }))
+      if (rnd(3)) {
+        const ids = await s.ids()
+        if (i % 4 === 0) {
+          s.invalidateEventsCache()
+          expect(ids).toEqual(await s.ids())
+          expect(ids.length).toBeLessThanOrEqual(25)
+          expect(new Set(ids).size).toBe(ids.length)
+        }
+      }
+    }
+  })
+})
+
+describe("a purge", () => {
+  const mine = (id: string) => line(id, { SourceIp: MINE })
+
+  it("of the rotated file alone takes its events out of memory, and nothing else", async () => {
+    await fs.writeFile(old, lines("a") + mine("m1"))
+    await fs.writeFile(log, lines("b"))
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a", "m1", "b"])
+    s.derivedFromEvents.set("test", await s.events())
+    await purge()
+    expect(await s.ids()).toEqual(["a", "b"])
+    expect([s.replaced(), s.derivedFromEvents.has("test")]).toEqual([1, false])
+  })
+
+  it.each([
+    ["before", async () => { await purge(); await fs.copyFile(log, old); await fs.truncate(log, 0) }],
+    ["after", async () => { await fs.copyFile(log, old); await fs.truncate(log, 0); await purge() }],
+    ["between the two steps of", async () => { await fs.copyFile(log, old); await purge(); await fs.truncate(log, 0) }],
+  ])("%s a rotation leaves none of it in the files or in memory", async (_, work) => {
+    // A listed event between two of the same length: what is left moves up by one line.
+    await fs.writeFile(log, lines("a") + mine("m") + lines("b", "c"))
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a", "m", "b", "c"])
+    await work()
+    await expectFresh(s, ["a", "b", "c"])
+    for (const f of [log, old]) expect(await fs.readFile(f, "utf8")).not.toContain(MINE)
+  })
+})
+
+describe("the start of what is loaded", () => {
+  const at = (n: number) => Math.floor((T0 + 1000 * n) / 1000) * 1000
+  const time = (ms: number) => ({ DateTime: new Date(ms).toISOString() })
+
+  it("goes back to the first event of the rotated file", async () => {
+    await fs.writeFile(old, lines("a", "b"))
+    await fs.writeFile(log, lines("c"))
+    const s = await setup()
+    expect(await s.dataFrom()).toBe(at(1))
+    await fs.rm(old)
+    expect(await s.dataFrom()).toBe(at(3))
+  })
+
+  it("isn't moved by an event with an impossible time", async () => {
+    await fs.writeFile(log, line("x", time(0)) + line("y", { DateTime: "0001-01-01T00:00:00Z" }) + lines("a"))
+    const s = await setup()
+    expect(await s.dataFrom()).toBe(at(3))
+  })
+
+  it("is not before what a limit left out, whatever a late event says", async () => {
+    await fs.writeFile(log, lines("a", "b", "c") + line("late", time(at(-9000))) + lines("d"))
+    const s = await setup({ GIDEON_LOG_MAX_EVENTS: "2" })
+    expect((await s.ids()).sort()).toEqual(["d", "late"])
+    expect(await s.dataFrom()).toBe(at(3))
+    // The late one is left out itself, which says nothing about the start.
+    await fs.appendFile(log, line("late", time(at(-9000))))
+    expect(await s.dataFrom()).toBe(at(3))
+    await fs.appendFile(log, line("late", time(at(-9000))))
+    expect(await s.dataFrom()).toBe(at(5))
+  })
+
+  it("is that of the live file when there is no room for the rotated one", async () => {
+    await fs.writeFile(old, lines("a", "b"))
+    await fs.writeFile(log, lines("c", "d"))
+    const s = await setup({ GIDEON_LOG_MAX_EVENTS: "2" })
+    expect(await s.dataFrom()).toBe(at(3))
+  })
+})

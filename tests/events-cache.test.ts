@@ -153,15 +153,15 @@ describe("appends", () => {
 })
 
 describe("rotation, truncation and rewrites", () => {
-  it("starts over after a rename and a new file", async () => {
+  it("goes on after a rename and a new file, with both of them", async () => {
     await fs.writeFile(log, line("a") + line("b"))
     const { ids } = await setup()
     expect(await ids()).toEqual(["b", "a"])
     await fs.rename(log, `${log}.1`)
     await fs.writeFile(log, line("c") + line("d") + line("e"))
-    expect(await ids()).toEqual(["e", "d", "c"])
+    expect(await ids()).toEqual(["e", "d", "c", "b", "a"])
     await fs.appendFile(log, line("f"))
-    expect(await ids()).toEqual(["f", "e", "d", "c"])
+    expect(await ids()).toEqual(["f", "e", "d", "c", "b", "a"])
   })
 
   it("starts over when truncated in place, also when already longer again", async () => {
