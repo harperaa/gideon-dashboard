@@ -229,8 +229,12 @@ describe("the name", () => {
       `At ${SECRET_NAME}`, "By caseyops", "By CASEYOPS again", "The night train", "Seen by ***.***.***.50", "Seen by …yops", "Key ••••", "line\nbreak", "bell \u0007 name", "right \u202e left", "zero\u200bwidth", `Key ${KEY}`,
       // With characters that don't show, or marks, in it or in what is listed.
       "x\u3164case\u00adyops", "x\u3164caseyops", "By case\uffa0yops", "By case\u0335yops", "By cas\u0301eyops", "The\u0085night train", "blank\u3164filler", "soft\u00adhyphen", "a stro\u0335ke", "At marlab-nine", "At mar lab-nine",
+      // With something else between the letters or numbers, or in another base.
+      "From 203 0 113 50", "From 203,0,113,50", "From 203/0/113/50", "From 0313.0.0161.062", "From 0xcb.0x0.0x71.0x32", "From cb 00 71 32", "From 203, 0, 113, 50",
+      "At node7-unlisted-lab-example", "At node7 unlisted lab example", "By c a s e y o p s", "By c.a.s.e.y.o.p.s", "By 63617365796f7073", "By 63 61 73 65 79 6f 70 73", "By 0x63 0x61 0x73 0x65 0x79 0x6f 0x70 0x73", "The night-train", "nighttrain bots",
+      `Key ${KEY.slice(0, 12)}`, `Key ${KEY.slice(-9)}`, `Key ${KEY.slice(4, 16).toUpperCase()}`, "Key e x a m p l e k e y",
     ]
-    for (const name of ["Caf\u00e9 bots", "\u591c\u95f4\u626b\u63cf\u5668"]) expect(on.client.gate().passName(name), name).toBe(true)
+    for (const name of ["Caf\u00e9 bots", "\u591c\u95f4\u626b\u63cf\u5668", "Hostile activity, week 12 of 2026", "SSH bots and miners 2026-12", "Example lab: brute force"]) expect(on.client.gate().passName(name), name).toBe(true)
     for (const name of bad) await expect(shareConfirm({ token: p.token, selected: [0], choice: { ...CHOICE, name }, to: "otx" }), JSON.stringify(name)).rejects.toMatchObject({ problem: "name" })
     expect(on.otx.seen).toEqual([])
     expect(await shareConfirm({ token: p.token, selected: [0], choice: { ...CHOICE, name: "SSH bots, week 12" }, to: "otx" })).toEqual({ result: "shared" })

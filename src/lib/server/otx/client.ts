@@ -105,6 +105,8 @@ interface Texts {
   /** Both without separators, for a hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one. */
   whole: string[]
 }
+/** The letters and digits alone, without what says that they are hexadecimal. */
+const joinedOf = (text: string) => text.replace(/0x|\\x/g, " ").replace(/[^\p{L}\p{N}]+/gu, "")
 let lastTexts: Texts | undefined
 /** All that is listed besides addresses. Read once for each state of the lists: thousands of values can be compared in a row. */
 function textsOf(list: ListSources): Texts {
@@ -114,7 +116,7 @@ function textsOf(list: ListSources): Texts {
   const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
   const texts = read([...list.purge.strings, ...list.purge.userAgents])
   const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
-  const whole = [...texts, ...names].map((t) => t.replace(/0x|\\x/g, " ").replace(/[^\p{L}\p{N}]+/gu, ""))
+  const whole = [...texts, ...names].map(joinedOf)
   return (lastTexts = { stamp: list.stamp, texts, names, whole })
 }
 
@@ -133,10 +135,24 @@ const NOT_IN_NAME = /[\p{C}\p{Zl}\p{Zp}]|\*{2}|…|•{2}/u
 
 /** Plain words only: no address, hash or key, nothing that doesn't show, and nothing that is masked, or would be. */
 function isNeutral(name: string, list: ListSources): boolean {
-  const listed = textsOf(list).names.map((n) => n.trim()).filter((n) => n.length >= 3)
-  return [name, name.normalize("NFKC")].every((n) =>
-    n === n.trim() && n.length >= NAME_LENGTH.min && n.length <= NAME_LENGTH.max && !NOT_IN_NAME.test(n) && !hasHidden(n) && resolveText(n) === n && !isListed(n, list) &&
-    !listed.some((l) => n.toLowerCase().includes(l)) && !mentionsAny(n) && !/[0-9a-f]{32}/i.test(n) && !hasKey(n))
+  const { texts, names, whole } = textsOf(list)
+  const plain = [...texts, ...names].map((t) => t.trim())
+  // What is listed can also stand there with something between its letters, or in hexadecimal.
+  const inHex = [...plain, ...whole].flatMap((t) => [t, t.toUpperCase()]).map((t) => Buffer.from(t).toString("hex"))
+  const listed = [...plain, ...whole, ...inHex, ...keyParts()].filter((t) => t.length >= 3)
+  return [name, name.normalize("NFKC")].every((n) => {
+    const small = n.toLowerCase()
+    const joined = joinedOf(small)
+    return n === n.trim() && n.length >= NAME_LENGTH.min && n.length <= NAME_LENGTH.max && !NOT_IN_NAME.test(n) && !hasHidden(n) && resolveText(n) === n && !isListed(n, list) &&
+      !listed.some((l) => small.includes(l) || joined.includes(l)) && !mentionsAny(n) && !/[0-9a-f]{32}/.test(joined) && !hasKey(n)
+  })
+}
+
+const KEY_PART = 8
+/** Every part of the key that is long enough to be of use to someone. */
+function keyParts(): string[] {
+  const key = joinedOf((readKey() ?? "").toLowerCase())
+  return Array.from({ length: Math.max(0, key.length - KEY_PART + 1) }, (_, i) => key.slice(i, i + KEY_PART))
 }
 
 /** The masking list has to be in order, with the sensor's own addresses on it. */
