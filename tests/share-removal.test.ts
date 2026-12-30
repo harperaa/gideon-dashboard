@@ -639,53 +639,48 @@ describe("a purge", () => {
     expect(on.ledger()).toEqual([])
   })
 
-  it("says that a key of the account is needed, and goes on with the other pulses", async () => {
-    on = await withShare()
-    await on.share()
-    on.client.setKey("b-example-key-of-another")
-    const mine: Reply = json({ user_id: 2 })
-    on.server.first = (req) => (req.url === "/api/v1/users/me" ? mine : null)
-    // The other account has one with the same address.
-    const [share] = on.ledger()
-    const { markOf } = await import("@/lib/server/otx/store")
-    const pulse = on.server.create(JSON.stringify({ name: "Other", public: false, TLP: "amber", description: "", indicators: [pub(1), pub(3)].map((indicator) => ({ indicator, type: "IPv4", description: "" })) }))
-    const second = { ...share, id: "second", account: markOf("account", "second", "2"), pulse: pulse.id, items: pulse.indicators.map((i, n) => ({ n, type: "ip", value: i.indicator, ref: i.id, state: "shared" })) }
-    fs.writeFileSync(on.file("shared.json"), JSON.stringify({ version: 1, shares: [share, second] }))
+  /** Two shares, each with something of address 1 and something else. `between`: before the second. */
+  const shareTwice = async (between = () => {}) => {
+    on = await withShare({ clear: [pub(1), pub(2), pub(3)], events: [ran(pub(1)), ran(pub(2)), ran(pub(3)), dropped(pub(1), hash("a"))] })
+    for (const values of [[pub(1), pub(2)], [hash("a"), pub(3)]]) {
+      const p = await on.preview()
+      expect((await on.confirm(p, { selected: p.rows.flatMap((r, i) => (values.includes(r.value) ? [i] : [])) })).body).toEqual({ result: "shared" })
+      if (values.includes(pub(1))) between()
+    }
     on.saveLists({ ips: [pub(1)] })
+    return on.ledger().map((s) => s.pulse!)
+  }
+
+  it("says that a key of the account is needed, and goes on with the other pulses", async () => {
+    const [a, b] = await shareTwice(() => {
+      on.client.setKey("b-example-key-of-another")
+      on.server.first = (req) => (req.url === "/api/v1/users/me" ? json({ username: "x", user_id: 2 }) : null)
+    })
     expect(await purge()).toMatchObject({ shared: "other_key" })
-    expect(on.ledger().map((s) => s.pending.length)).toEqual([2, 0])
-    expect(on.server.all.get(pulse.id)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
-    expect(on.server.all.get(share.pulse!)!.indicators).toHaveLength(3)
+    expect(on.ledger().map((s) => s.pending.length)).toEqual([1, 0])
+    expect(on.server.all.get(b)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
+    expect(on.server.all.get(a)!.indicators).toHaveLength(2)
   })
 
-  it("goes on with the next pulse when OTX keeps one, and stops at its deadline", async () => {
-    on = await withShare()
-    await on.share()
-    const [share] = on.ledger()
-    const { markOf } = await import("@/lib/server/otx/store")
-    const pulse = on.server.create(JSON.stringify({ name: "Next", public: false, TLP: "amber", description: "", indicators: [pub(1), pub(3)].map((indicator) => ({ indicator, type: "IPv4", description: "" })) }))
-    const second = { ...share, id: "second", account: markOf("account", "second", "1"), pulse: pulse.id, items: pulse.indicators.map((i, n) => ({ n, type: "ip", value: i.indicator, ref: i.id, state: "shared" })) }
-    const both = JSON.stringify({ version: 1, shares: [share, second] })
-    fs.writeFileSync(on.file("shared.json"), both)
-    on.saveLists({ ips: [pub(1)] })
-    on.server.first = (req) => (req.method === "PATCH" && req.url!.includes(share.pulse!) ? json({ detail: "no" }, 400) : null)
+  it("goes on with the next pulse when OTX keeps one", async () => {
+    const [a, b] = await shareTwice()
+    on.server.first = (req) => (req.url!.includes(a) && (req.method === "PATCH" || req.url!.endsWith("/delete")) ? json({ detail: "no" }, 400) : null)
     expect(await purge()).toMatchObject({ shared: "pending" })
-    expect(on.ledger().map((s) => s.pending.length)).toEqual([2, 0])
-    expect(on.server.all.get(pulse.id)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
+    expect(on.ledger().map((s) => s.pending.length)).toEqual([1, 0])
+    expect(on.server.all.get(b)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
+  })
 
-    // OTX begins every answer and doesn't end it.
-    fs.writeFileSync(on.file("shared.json"), both)
+  it("waits 20 s for OTX and no longer, also when an answer never ends", async () => {
+    await shareTwice()
+    on.server.first = () => down
+    expect(await purge()).toMatchObject({ shared: "pending" })
     on.server.first = (req) => (req.method === "PATCH" ? endless : null)
     const { removePurged } = await import("@/lib/server/share/remove")
-    const { purgeShared } = await import("@/lib/server/share/ledger")
-    const { ownOf } = await import("@/lib/server/purge-stores")
-    const { loadPurgeList } = await import("@/lib/purge/core")
-    purgeShared(ownOf((await loadPurgeList(on.file("own.purge.yaml"))).ids))
     fakeClock()
     let result: unknown
     void removePurged().then((r) => (result = r))
     const seen = on.otx.seen.length
-    await until(() => on.otx.seen.length > seen + 1, "the request")
+    await until(() => on.otx.seen.slice(seen).some((r) => r.method === "PATCH"), "the request")
     await vi.advanceTimersByTimeAsync(20_100)
     await until(() => result !== undefined, "the end of the purge")
     expect(result).toBe("pending")
