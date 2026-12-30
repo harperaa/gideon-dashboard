@@ -202,18 +202,37 @@ export type Locate = (text: string) => { from: number; to: number }[]
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
+/** By each unit of UTF-16: 1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
+let units: Uint8Array | null = null
+const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasHidden(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
+
 /**
  * The bytes of values in UTF-16 that have characters between them which show as nothing. Without
- * those, valuesIn finds them: their second byte is a NUL.
+ * those, valuesIn finds them: their second byte is a NUL. Bytes that are something else hardly
+ * ever have a few such units in a row, so nearly all of them are only looked at once.
  */
 function wideValues(bytes: Buffer, locate: Locate): Range[] {
   if (!bytes.includes(0)) return NOWHERE
+  const table = unitTable()
   const out: Range[] = []
-  const even = bytes.subarray(0, bytes.length & ~1)
-  for (const order of [bytes, Buffer.from(even).swap16()]) {
-    for (const first of [0, 1]) {
-      const text = order.toString("utf16le", first)
-      if (hasHidden(text)) for (const { from, to } of locate(text)) out.push([first + 2 * from, first + 2 * to])
+  for (const first of [0, 1]) {
+    for (const low of [0, 1]) {
+      let shown = 0
+      let hidden = 0
+      for (let i = first; ; i += 2) {
+        const kind = i + 1 < bytes.length ? table[bytes[i + low] | (bytes[i + 1 - low] << 8)] : 0
+        if (kind === 1) shown++
+        else if (kind === 2) hidden++
+        else {
+          if (hidden && shown >= 2) {
+            const start = i - 2 * (shown + hidden)
+            const part = bytes.subarray(start, i)
+            for (const { from, to } of locate((low ? Buffer.from(part).swap16() : part).toString("utf16le"))) out.push([start + 2 * from, start + 2 * to])
+          }
+          shown = hidden = 0
+          if (i + 1 >= bytes.length) break
+        }
+      }
     }
   }
   return out
