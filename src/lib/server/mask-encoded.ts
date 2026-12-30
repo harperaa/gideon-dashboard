@@ -146,8 +146,10 @@ const VALUE = new Uint8Array(128)
 VALUE["-".charCodeAt(0)] = 62
 VALUE["_".charCodeAt(0)] = 63
 const IN_PIECE = VALUE.map((n, code) => (n || code === "A".charCodeAt(0) ? 1 : 0))
-/** Characters of a text: ASCII with its control characters, for a value can have those in it. UTF-16 has a NUL between them. */
-const READABLE = new Uint8Array(256).fill(1, 0, 0x80)
+/** Characters of a text. NUL, for UTF-16 has it between them. Other control characters are in `mixedParts`. */
+const READABLE = new Uint8Array(256)
+for (let i = 0x20; i < 0x7f; i++) READABLE[i] = 1
+for (const c of "\0\t\n\r\x1b") READABLE[c.charCodeAt(0)] = 1
 
 /** Whether the four characters from `i` on are three of a readable text. */
 function groupReadable(s: string, i: number): boolean {
@@ -201,7 +203,59 @@ export type Locate = (text: string) => { from: number; to: number }[]
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
-/** By each unit of UTF-16: 1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
+const SHOWN = 1
+const CONTROL = 2
+const NUL = 3
+/** By each byte: one of these, 4 to 6 for the first of 2 to 4 bytes of UTF-8, or 0 for what no value goes on after. */
+const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
+  b === 0 ? NUL : "\t\n\r\x1b".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
+
+/**
+ * The parts of what `s` says from character `phase` on that are readable but for control
+ * characters in them. Half of all bytes are one or the other, so this looks at every run of base64
+ * without decoding it, and other bytes give few parts.
+ */
+function mixedParts(s: string, phase: number): Range[] {
+  let out = NOWHERE
+  let start = 0
+  let shown = 0
+  let controls = 0
+  let more = 0
+  let at = 0
+  let bits = 0
+  let value = 0
+  const end = () => {
+    if (controls && shown >= MIN_TEXT) {
+      if (out === NOWHERE) out = []
+      out.push([start, at])
+    }
+    shown = controls = more = 0
+  }
+  for (let i = phase; i < s.length; i++) {
+    value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
+    bits += 6
+    if (bits < 8) continue
+    bits -= 8
+    const b = (value >> bits) & 0xff
+    if (more && (b & 0xc0) === 0x80) more--
+    else {
+      const kind = more ? 0 : KIND[b]
+      if (kind === SHOWN) shown++
+      else if (kind === CONTROL) controls++
+      else if (kind >= 4) more = kind - 3
+      else if (kind !== NUL) {
+        end()
+        start = at + 1
+      }
+    }
+    at++
+  }
+  end()
+  return out
+}
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
+
+/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
 let units: Uint8Array | null = null
 const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasHidden(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
 
@@ -240,19 +294,14 @@ function wideValues(bytes: Buffer, locate: Locate): Range[] {
 /** The bytes that the found values have in the readable part `a` to `b`. */
 function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] {
   const text = bytes.toString("utf8", a, b)
-  let spans = locate(text)
-  /** Without the NULs of UTF-16. */
-  const narrow = !spans.length && text.includes("\0")
-  if (narrow) {
-    const chars = text.replaceAll("\0", "")
-    if (chars.length >= MIN_CHARS) spans = locate(chars)
-  }
+  // The NULs of UTF-16 are among the characters that it looks behind.
+  const spans = locate(text)
   if (!spans.length) return []
-  if (!narrow && text.length === b - a) return spans.map(({ from, to }) => [a + from, a + to])
+  if (text.length === b - a) return spans.map(({ from, to }) => [a + from, a + to])
   const at: number[] = []
   let byte = a
   for (const c of text) {
-    if (!narrow || c !== "\0") for (let i = 0; i < c.length; i++) at.push(byte)
+    for (let i = 0; i < c.length; i++) at.push(byte)
     byte += Buffer.byteLength(c)
   }
   at.push(b)
@@ -266,7 +315,9 @@ function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] 
 function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Range[] {
   let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
-    if (!mayRead(s, phase)) continue
+    const readable = mayRead(s, phase)
+    const mixed = mixedParts(s, phase)
+    if (!readable && !mixed.length) continue
     // Few runs come this far.
     const lines = inLines ?? [[0, s.length]]
     const single = lines.length === 1
@@ -274,9 +325,18 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
     const bytes = Buffer.from(phase ? s.slice(phase) : s, "base64")
     let done = 0
     let line = 0
-    const parts = readableParts(bytes).map(([a, b]): [number, number, Range[]?] => [a, b])
-    const wide = wideValues(bytes, locate)
-    if (wide.length) parts.push([0, bytes.length, wide])
+    const parts: [number, number, Range[]?][] = []
+    if (readable) {
+      for (const [a, b] of readableParts(bytes)) parts.push([a, b])
+      const wide = wideValues(bytes, locate)
+      if (wide.length) parts.push([0, bytes.length, wide])
+    }
+    for (const [a, b] of mixed) {
+      // First without them, which is one search instead of several.
+      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, "")).length) continue
+      const values = valuesIn(bytes, a, b, locate)
+      if (values.length) parts.push([a, b, values])
+    }
     for (const [a, b, values] of parts) {
       const start = phase + Math.floor(a / 3) * 4
       const end = Math.min(s.length, phase + Math.ceil(b / 3) * 4)
