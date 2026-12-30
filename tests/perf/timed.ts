@@ -1,25 +1,37 @@
-import { monitorEventLoopDelay } from "node:perf_hooks"
+/** The processor time of this process, in ms. Unlike a clock it doesn't count what other programs do meanwhile. */
+const spent = (since?: NodeJS.CpuUsage) => {
+  const { user, system } = process.cpuUsage(since)
+  return (user + system) / 1000
+}
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-/** The time that `work` takes, and the longest in which nothing else could run. Load the modules before, or they count too. */
+/**
+ * The time that `work` takes, and `blocked`: the most processor time between two moments at which
+ * something else could run. Load the modules before, or they count too.
+ */
 export async function timed<T>(work: () => Promise<T>) {
-  const delay = monitorEventLoopDelay({ resolution: 5 })
-  await wait(20)
-  delay.enable()
-  await wait(20)
+  let blocked = 0
+  let isOver = false
+  let before = process.cpuUsage()
+  const turn = () => {
+    blocked = Math.max(blocked, spent(before))
+    before = process.cpuUsage()
+    if (!isOver) setImmediate(turn)
+  }
+  setImmediate(turn)
   const started = performance.now()
-  const result = await work()
-  const ms = performance.now() - started
-  await wait(20)
-  delay.disable()
-  return { result, ms, blocked: delay.max / 1e6 - 5 }
+  try {
+    const result = await work()
+    const ms = performance.now() - started
+    await new Promise((r) => setTimeout(r, 20))
+    return { result, ms, blocked }
+  } finally {
+    isOver = true
+  }
 }
 
 export async function cpu(work: () => Promise<unknown>) {
   const before = process.cpuUsage()
   await work()
-  const { user, system } = process.cpuUsage(before)
-  return (user + system) / 1000
+  return spent(before)
 }
 export const median = (all: number[]) => [...all].sort((a, b) => a - b)[Math.floor(all.length / 2)]
