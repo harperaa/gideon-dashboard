@@ -88,12 +88,14 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   for (const h of each(lists.hostnames.filter((h) => !isIp(h)))) {
     const labels = h.toLowerCase().split(".")
     const last = labels[labels.length - 1]
+    // Of a name with one label, the last one is all of it: www.node7 is no "****.node7". One or two letters say little.
+    const showsLast = labels.length > 1 || [...h].length < 3
     words.push({
       text: h,
       host: true,
       needle: labels.reduce((a, b) => (b.length > a.length ? b : a)),
       find: nameFinder(h),
-      mask: (match) => (match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
+      mask: (match) => (showsLast && match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
     })
   }
   // One or two letters are in too many words, so those only count as a whole value.
