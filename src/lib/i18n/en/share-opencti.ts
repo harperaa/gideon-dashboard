@@ -27,7 +27,7 @@ const d: Record<string, string> = {
   "每一项成为一个 STIX 指标，名称就是该值本身，始终标记为 TLP:AMBER。不会创建其他对象，脉冲名称也不会发送。":
     "Each item becomes one STIX indicator, named after the value itself and always marked TLP:AMBER. No other objects are created, and the pulse name isn't sent.",
   "IP 地址在 {n} 天后到期。哈希值的有效期由服务器决定。": "IP addresses expire after {n} days. How long a hash stays valid is up to the server.",
-  "服务器上已有的指标会跳过，不作更改。": "Indicators that the server already has are skipped and not changed.",
+  "服务器上已有且此令牌的用户能看到的指标会跳过，不作更改。": "Indicators that this token's user can see at the server already are skipped and not changed.",
   "服务器可能会把这些内容转给它自己的扩充服务，例如公开的查询服务。": "The server may pass these on to its own enrichment services, such as public lookup services.",
   "每次最多可共享 {n} 项到 OpenCTI。": "At most {n} items can be shared to OpenCTI at a time.",
   "共享 {m} 项到 OpenCTI": "Share {m} to OpenCTI",

@@ -115,7 +115,7 @@ function errorCodes(body: Record<string, unknown> | null): string[] | null {
 
 /**
  * Whether one of an answer's errors is about a part of the result, and not about the request as a
- * whole. The change was made then, and only what it gives back couldn't be read.
+ * whole. Then the change can have been made, and only what it gives back couldn't be read.
  */
 const isAboutPart = (body: Record<string, unknown> | null) =>
   Array.isArray(body?.errors) && body.errors.some((e: { path?: unknown } | null) => e?.path !== undefined && e?.path !== null && !(Array.isArray(e.path) && e.path.length === 1))

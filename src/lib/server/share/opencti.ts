@@ -302,7 +302,7 @@ export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
       found = true
       if (item && !r.isAmber) unmarked.push(item.n)
       else if (item?.ends && item.ends !== r.until) undated.push({ n: item.n, ref: r.id, ends: item.ends })
-      noteItem(s.id, at.n, { ref: r.id, until, ...(r.isAmber ? { state: "shared" } : { state: "removing", marks: r.marks }) })
+      noteItem(s.id, at.n, { ref: r.id, until, state: r.isAmber ? "shared" : "removing", ...(!r.isAmber && { marks: r.marks }) })
     }
     // It never arrived, so it can be shared again. What has no mark can't be looked for.
     if (list.isComplete && Date.now() - s.at > SETTLED_MS) changeOpencti(s.id, (x) => ({ ...x, lost: x.lost.filter((l) => l.mark === null), items: x.items.filter((i) => i.state !== "unknown") }))

@@ -186,7 +186,7 @@ export const HOWTOS: readonly HowTo[] = [
       { text: ["两个服务都已设置时，选择共享到 OTX、OpenCTI 或两者。OpenCTI 服务器可能会把内容转给它自己的扩充服务。", "With both services set, choose OTX, OpenCTI or both. An OpenCTI server may pass things on to its own enrichment services."] },
       { text: ["对于 OTX，保留默认名称，或写一个不含自己信息的名称。只有在接受任何人都能立即复制时才公开。", "For OTX, keep the name, or write one that says nothing about you. Make it public only if it is fine that anyone can copy it at once."] },
       { text: ["确认共享，或下载 STIX 2.1 文件自行转交。", "Confirm it, or download the STIX 2.1 file to pass it on yourself."] },
-      { text: ["以后可以在同一页面移除单项或一次共享的全部内容。在 OpenCTI 上，他人使用过的内容会保留。别人已复制的内容无法收回。", "You can remove an item or all of a share on the same page later. At OpenCTI, what others have used stays. Copies that others made can't be recalled."] },
+      { text: ["以后可以在同一页面移除单项或一次共享的全部内容。在 OpenCTI 上，他人使用或更改过的内容会保留。别人已复制的内容无法收回。", "You can remove an item or all of a share on the same page later. At OpenCTI, what others have used or changed stays. Copies that others made can't be recalled."] },
     ],
   },
 ]

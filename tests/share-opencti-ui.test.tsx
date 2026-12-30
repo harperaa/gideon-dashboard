@@ -62,7 +62,7 @@ it("shares to OpenCTI only when that is chosen, and removes it again after a war
   expect(text()).not.toContain("What is sent to OpenCTI")
   fireEvent.click(await box("OpenCTI"))
   fireEvent.click(await box("OTX"))
-  for (const part of ["always marked TLP:AMBER", "IP addresses expire after 30 days", "Indicators that the server already has are skipped", "its own enrichment services"]) await says(part)
+  for (const part of ["always marked TLP:AMBER", "IP addresses expire after 30 days", "Indicators that this token's user can see at the server already are skipped", "its own enrichment services"]) await says(part)
   await click("Select all")
   await click("Share 3 to OpenCTI")
   await says("Shared to OpenCTI")

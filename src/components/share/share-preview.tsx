@@ -293,7 +293,7 @@ function OpenctiTerms() {
       <ul className="list-disc space-y-1 pl-5">
         <li>{t("每一项成为一个 STIX 指标，名称就是该值本身，始终标记为 TLP:AMBER。不会创建其他对象，脉冲名称也不会发送。")}</li>
         <li>{t("IP 地址在 {n} 天后到期。哈希值的有效期由服务器决定。", { n: IP_DAYS })}</li>
-        <li>{t("服务器上已有的指标会跳过，不作更改。")}</li>
+        <li>{t("服务器上已有且此令牌的用户能看到的指标会跳过，不作更改。")}</li>
         <li>{t("服务器可能会把这些内容转给它自己的扩充服务，例如公开的查询服务。")}</li>
       </ul>
       <p className="text-muted-foreground">{t("随所选内容一起发送的固定文字（英文）：")}</p>
