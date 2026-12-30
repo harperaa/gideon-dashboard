@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { api, useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
-import { OTX_PROBLEMS, type OtxStatus, type OtxTest } from "@/lib/otx"
+import { BROKEN_ENTRIES, OTX_PROBLEMS, type OtxStatus, type OtxTest } from "@/lib/otx"
 
 const URL_PATH = "/api/config/otx"
 const RESULTS: Record<OtxTest, string> = {
@@ -61,6 +61,7 @@ export function OtxCard() {
   })
 
   const blocked = !!status?.problems.length
+  const broken = (Object.keys(BROKEN_ENTRIES) as (keyof typeof BROKEN_ENTRIES)[]).filter((where) => status?.broken[where])
   const editing = status && (!status.set || replacing)
   return (
     <Card>
@@ -82,6 +83,12 @@ export function OtxCard() {
               </>
             ) : (
               <p className="text-xs text-muted-foreground">{t("遮盖列表正常，传感器的地址也已确认在其中。")}</p>
+            )}
+            {broken.length > 0 && (
+              <>
+                <p className="text-destructive">{t("有些条目看起来像写错的 IP 地址，因此原本要遮盖的地址没有被遮盖：")}</p>
+                <ul className="list-disc space-y-1 pl-5 text-xs">{broken.map((where) => <li key={where}>{t(BROKEN_ENTRIES[where], { n: status.broken[where] })}</li>)}</ul>
+              </>
             )}
             {status.set && status.paused && <p className="text-destructive">{t("OTX 拒绝了此 Key，查询已暂停。请测试或替换 Key。")}</p>}
             {status.set && !status.paused && !blocked && status.down && <p>{t("OTX 目前没有响应；继续显示上次的数量。")}</p>}

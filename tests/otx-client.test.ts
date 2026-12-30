@@ -279,7 +279,8 @@ describe("lists that are not in order", () => {
     ["a purge file that is gone", {}, (o) => fs.rmSync(o.file("own.purge.yaml")), ["purge_missing"]],
     ["an invalid entry in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.0/99" } }, () => {}, ["env_bad"]],
     ["an address with a mistake in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.7,203.0.113.999" } }, () => {}, ["env_bad"]],
-    ["a part of an address in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113." } }, () => {}, ["env_bad"]],
+    ["an address with a letter for a number in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.7,203.O.113.9" } }, () => {}, ["env_bad"]],
+    ["a part of an address in the environment",{ env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113." } }, () => {}, ["env_bad"]],
     ["an IPv6 address with a mistake in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "2001:db8:::9" } }, () => {}, ["env_bad"]],
     ["an entry in the environment that is nothing", { env: { DASHBOARD_OWNER_IDENTIFIERS: "example-user, bad entry!" } }, () => {}, ["env_bad"]],
     ["a list that may not be read any more", {}, (o) => {
@@ -312,6 +313,20 @@ describe("lists that are not in order", () => {
     await pause(50)
     expect(on.otx.seen).toEqual([])
     expect(on.own.sent.join("\n")).not.toContain("203.0.113")
+  })
+
+  it("counts the entries that look like a mistyped address, by source and without a value", async () => {
+    const broken = ["203.O.113.9", "203.0.113.999", "203.0.113"]
+    const names = ["example.com", "node7.example.net", "203.0.113.example.org", "192.0.2.io", "9.113.0.203.in-addr.arpa", "ip-203-0-113-9.example.net", "3com.example", "caseyops", "k8s", "4.example"]
+    on = await withOtx({ lists: { hostnames: [...broken, ...names], usernames: ["203.0.113.4l", "caseyops"] }, purge: "usernames:\n  - example-user\nstrings:\n  - 203.0.113.256\n  - \"2001:db8:::9\"\n  - \"00:00:5e:00:53:01\"\n  - \"12:34:56\"\n  - version 1.2.3\n" })
+    expect(await on.config()).toMatchObject({ problems: [], broken: { env: 0, file: 4, purge: 2 } })
+    expect(on.own.sent.join("\n")).not.toMatch(/203\.|2001:db8/)
+    // The others are told apart by the list they are on. In the environment only their form says what they are.
+    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", [...broken, ...names].join(","))
+    expect(await on.config()).toMatchObject({ problems: ["env_bad"], broken: { env: 3 } })
+    expect(on.client.gate().pass(pub(77))).toBeNull()
+    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", names.join(","))
+    expect(await on.config()).toMatchObject({ problems: [], broken: { env: 0 } })
   })
 
   it("no list at all: nothing is sent, and the shared range is no entry", async () => {
@@ -348,7 +363,7 @@ describe("the key", () => {
 
   it("is set, tested, replaced and removed, and is in no answer, log or other file", async () => {
     on = await withOtx({ key: null })
-    expect(await on.config()).toEqual({ set: false, problems: [], paused: false, down: false, retryAt: null })
+    expect(await on.config()).toEqual({ set: false, problems: [], broken: { env: 0, file: 0, purge: 0 }, paused: false, down: false, retryAt: null })
     expect((await post({ action: "test" })).body).toMatchObject({ result: "off" })
     expect(on.otx.seen).toEqual([])
     expect((await post({ action: "set", key: KEY })).body).toMatchObject({ set: true, problems: [] })
@@ -544,7 +559,7 @@ describe("requests", () => {
     const code = fs.readFileSync(path.join("src", client), "utf8")
     expect(code.match(/\.request\(/g)).toHaveLength(1)
     expect(code).not.toMatch(/\bfetch\(|export (?:async )?function send\b|export \{/)
-    // Itself, the lookup, a new pulse, what has only IDs in it, and the test of the key.
-    expect(code.match(/\bsend\(/g)).toHaveLength(5)
+    // Itself, the lookups of an address and of a file, a new pulse, what has only IDs in it, and the test of the key.
+    expect(code.match(/\bsend\(/g)).toHaveLength(6)
   })
 })

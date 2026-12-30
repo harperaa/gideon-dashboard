@@ -44,6 +44,12 @@ const d: Record<string, string> = {
   "Key 文件已损坏或无法读取。请替换 Key。": "The key file is damaged or can't be read. Replace the key.",
   "这不是生产构建：它只连接本机上的 OTX 替身，而替身没有设置。": "This is not a production build: it only talks to a stand-in for OTX on this machine, and none is set.",
 
+  // entries that look like a mistyped address
+  "有些条目看起来像写错的 IP 地址，因此原本要遮盖的地址没有被遮盖：": "Some entries look like a mistyped IP address, so the address that was meant isn't masked:",
+  "服务器环境变量：{n} 个。更正之前不会向 OTX 发送任何内容。": "In the server's environment: {n}. Nothing is sent to OTX until it is corrected.",
+  "始终遮盖的值：{n} 个": "Always masked values: {n}",
+  "清除标识符文件：{n} 个": "In the file with the purge identifiers: {n}",
+
   // the counts
   "OTX 脉冲": "OTX pulses",
   "包含此 IP 的 OTX 脉冲数，查询于{age}": "OTX pulses with this IP, looked up {age}",

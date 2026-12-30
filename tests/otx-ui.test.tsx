@@ -190,6 +190,22 @@ describe("the card for the key", () => {
     expect(document.documentElement.outerHTML).not.toMatch(MARKER)
   })
 
+  it("warns of entries that look like a mistyped address, with their source and number", async () => {
+    await start({ env: { DASHBOARD_OWNER_IDENTIFIERS: `${pub(191)},203.0.113.999` }, lists: { hostnames: ["203.O.113.9", "203.0.113", "host.example.com"] }, purge: "strings:\n  - 203.0.113.256\n" })
+    await card()
+    await waitFor(() => expect(text()).toContain("Some entries look like a mistyped IP address, so the address that was meant isn't masked:"), SLOW)
+    expect(text()).toContain("In the server's environment: 1. Nothing is sent to OTX until it is corrected.")
+    expect(text()).toContain("Always masked values: 2")
+    expect(text()).toContain("In the file with the purge identifiers: 1")
+    expect(document.documentElement.outerHTML).not.toMatch(/203\.[0O]/)
+    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", pub(191))
+    on.saveLists({ hostnames: ["host.example.com"] })
+    fireEvent.click(await button("Remove key"))
+    await waitFor(() => expect(text()).not.toContain("In the server's environment"), SLOW)
+    expect(text()).not.toContain("Always masked values")
+    expect(text()).toContain("In the file with the purge identifiers: 1")
+  })
+
   it("says that the key was refused", async () => {
     await start()
     on.otx.reply = json("", 401)

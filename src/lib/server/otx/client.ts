@@ -8,7 +8,7 @@ import https from "node:https"
 import net from "node:net"
 import os from "node:os"
 import { Readable } from "node:stream"
-import type { OtxProblem, OtxTest } from "@/lib/otx"
+import type { OtxProblem, OtxStatus, OtxTest } from "@/lib/otx"
 import { DEFAULT_IPS, isIp, isIpOrRange } from "@/lib/purge/core"
 import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { NAME_LENGTH, PUBLIC_TLPS, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
@@ -17,9 +17,10 @@ import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
 import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
+import { looksBroken } from "./broken-address"
 import { mentionedIn, mentionsAny, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { checkReadable, deleteKey, isPulseId, listFile, markOf, ownUrls,readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { checkReadable, deleteKey, isPulseId, listFile, markOf, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -121,13 +122,21 @@ function textsOf(list: ListSources): Texts {
 }
 
 /** Entries in the environment are told apart by their form alone, so one with a mistake in it passes for a name. */
-function hasBrokenEntry(raw: string): boolean {
-  return raw.split(",").map((s) => s.trim()).filter(Boolean).some((entry) => {
+function hasBrokenEntry(): boolean {
+  return envEntries().some((entry) => {
     if (isIpOrRange(entry)) return false // ./always-mask checks these
     // Digits and dots alone, or hexadecimal with colons, are meant as an address.
-    if (/^[\d/]*\.[\d./]*$/.test(entry) || /^[\da-f:./%]*:[\da-f:./%]*$/i.test(entry)) return true
+    if (looksBroken(entry) || /^[\d/]*\.[\d./]*$/.test(entry) || /^[\da-f:./%]*:[\da-f:./%]*$/i.test(entry)) return true
     return !/^[\p{L}\p{M}\p{N}_.@\\+$-]+$/u.test(entry)
   })
+}
+const envEntries = () => (process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+
+/** How many entries look like a mistyped address, by source. Those among the addresses can't: a file with a wrong one there isn't used at all. */
+export function brokenEntries(): OtxStatus["broken"] {
+  const { file, purge } = listSources()
+  const count = (entries: string[]) => entries.filter(looksBroken).length
+  return { env: count(envEntries()), file: count([...file.hostnames, ...file.usernames]), purge: count([...purge.usernames, ...purge.strings]) }
 }
 
 /** A mask, with or without its reference, or a line break and the like. */
@@ -160,7 +169,7 @@ function listProblems(list: ListSources, seen: Settings["seen"] | undefined, exa
   const out: OtxProblem[] = []
   if (list.problems.file) out.push("file_bad")
   if (list.problems.purge) out.push("purge_bad")
-  if (list.env.bad || hasBrokenEntry(process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "")) out.push("env_bad")
+  if (list.env.bad || hasBrokenEntry()) out.push("env_bad")
   if (seen?.env && !list.there.env) out.push("env_missing")
   if (seen?.file && !list.there.file) out.push("file_missing")
   // One that is set has to be there, whether it was before or not.
