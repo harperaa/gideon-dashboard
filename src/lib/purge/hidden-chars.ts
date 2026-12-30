@@ -87,8 +87,15 @@ const SAME: Omit<PlainForm, "text"> = { start: (i) => i, end: (i) => i }
 const within = (outer: PlainForm, inner: PlainForm | null): PlainForm =>
   inner ? { text: inner.text, start: (i) => outer.start(inner.start(i)), end: (i) => outer.end(inner.end(i)) } : outer
 
+/** The last text that has none: one text is searched for many values. */
+let clean = ""
 /** Whether the text has any of these characters. */
-export const hasHidden = (text: string): boolean => MAYBE.test(text) && ANY.test(text)
+export function hasHidden(text: string): boolean {
+  if (text === clean) return false
+  if (MAYBE.test(text) && ANY.test(text)) return true
+  clean = text
+  return false
+}
 
 /**
  * The same text without the characters that show as nothing, accents composed (NFC): for a
