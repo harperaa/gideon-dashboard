@@ -68,3 +68,14 @@ it("one long text takes time in proportion to its length", async () => {
   console.log(`8,000 characters: ${less.toFixed(0)} ms, 64,000: ${more.toFixed(0)} ms`)
   expect(more).toBeLessThan(less * 8 * 2.5)
 }, 120_000)
+
+it("so does one with very many values in base64 that only hidden characters keep apart", async () => {
+  const { maskOut } = await import("@/lib/server/always-mask")
+  for (const piece of ["MTAwLjY0LjAuMQ\u200b", "xMTAwLjY0LjAuMQ\u0001", "caseyopsMTAwLjY0LjAuMQ\u3164", "caseyops\u200bMTAwLjY0LjAuMQ==\u0001"]) {
+    const time = (length: number) => cpu(async () => void maskOut(repeated(piece, length)))
+    await time(16_000)
+    const [less, more] = [await time(16_000), await time(128_000)]
+    console.log(`${JSON.stringify(piece)}: 16,000 characters: ${less.toFixed(0)} ms, 128,000: ${more.toFixed(0)} ms`)
+    expect(more, piece).toBeLessThan(Math.max(less, 10) * 8 * 2.5)
+  }
+}, 120_000)
