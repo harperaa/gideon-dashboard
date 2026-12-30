@@ -177,9 +177,16 @@ it("says that something can't be seen any more, and offers nothing else for it",
   for (const name of ["Remove all", "Try removal again"]) expect(screen.queryByRole("button", { name })).toBeNull()
 })
 
-it("says that something found without TLP:AMBER was removed", async () => {
+it.each<[string, boolean, string]>([
+  ["found without TLP:AMBER was removed", true, "without a confirmed marking TLP:AMBER, so it was removed"],
+  ["wasn't found, as far as this user can see", false, "Not found at OpenCTI, as far as this user can see."],
+])("says that something %s", async (_, isThere, said) => {
   await start({ events: [ran(pub(1), {}, 3 * DAY)] })
-  on.cti.on = (name, { variables }) => (name === "Share" ? (on.cti.add({ ...(variables.input as Record<string, unknown>), objectMarking: [] }), json({}, 500)) : null)
+  on.cti.on = (name, { variables }) => {
+    if (name !== "Share") return null
+    if (isThere) on.cti.add({ ...(variables.input as Record<string, unknown>), objectMarking: [] })
+    return json({}, 500)
+  }
   await on.to("opencti")
   await show(async () => {
     const [{ default: Page }, { Toaster }] = await Promise.all([import("@/app/share/page"), import("sonner")])
@@ -188,7 +195,7 @@ it("says that something found without TLP:AMBER was removed", async () => {
     }
   })
   await click("Look for it in OpenCTI")
-  await says("without a confirmed marking TLP:AMBER, so it was removed")
+  await says(said)
   expect(on.cti.there()).toEqual([])
 })
 

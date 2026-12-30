@@ -160,12 +160,12 @@ export const isExpired = (i: Pick<Item, "until">, now = Date.now()) => i.until !
 export const valuesOf = (i: Pick<Item, "value" | "from">) => [i.value, ...(i.from ?? [])]
 export const itemKey = (i: { type: IndicatorType; value: string }) => `${i.type} ${i.value}`
 
-/** By `itemKey`: what is shared now, may be, or was and was taken back. */
+/** By `itemKey`: what is shared now, may be, or was and was taken back, whether OTX has done that yet or not. */
 export function sharedValues(): Map<string, "shared" | "removed"> {
   const out = new Map<string, "shared" | "removed">()
   for (const s of readLedger()) {
     for (const i of s.items) {
-      if (i.state === "removed") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
+      if (i.state !== "shared" || s.state === "removing") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
       else if (!isExpired(i)) out.set(itemKey(i), "shared")
     }
   }

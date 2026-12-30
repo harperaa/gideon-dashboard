@@ -5,12 +5,12 @@ import { randomUUID } from "node:crypto"
 import type { PurgeResult } from "@/lib/purge/kinds"
 import type { OpenctiOutcome, OpenctiShared, OpenctiStop, SharedList, ShareRow } from "@/lib/share"
 import {
-  accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, ONLY_AMBER, readIndicator, readRights, readTrash, setExpiry, type Not, type Own,
+  accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, ONLY_AMBER, readIndicator, readRights, readTrash, setExpiry, type Not, type Own, type Remote,
 } from "../opencti/client"
 import { markOf } from "../otx/store"
-import { LedgerError, valuesOf } from "./ledger"
+import { itemKey, LedgerError, sharedValues, valuesOf } from "./ledger"
 import {
-  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, noteStep, readOpencti, sendingTo, takeStaying, type Due, type OpenctiItem, type OpenctiShare,
+  beginOpencti, changeOpencti, dueOf, endOpencti, isOwing, noteDue, noteItem, noteSending, noteStep, readOpencti, sendingTo, stayingOf, takeBefore, type Due, type OpenctiItem, type OpenctiShare,
 } from "./opencti-ledger"
 import { audit, compare, inTurn, ShareError } from "./remove"
 import { patternOf } from "./stix"
@@ -61,6 +61,15 @@ export async function shareToOpencti(rows: ShareRow[], stamp: string, from: Map<
   return { ...out, left: rows.length - out.shared - out.existed - out.failed - out.unknown }
 }
 
+/** From OTX, which has a turn of its own: that can happen at any time. When it can't be told, nothing is sent. */
+export function isTakenBack(row: ShareRow): boolean {
+  try {
+    return sharedValues().get(itemKey(row)) === "removed"
+  } catch {
+    return true
+  }
+}
+
 /** Gives why nothing more is to be tried. */
 async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] | undefined, out: OpenctiShared, done: Record<"shared" | "unknown", ShareRow[]>): Promise<OpenctiStop | undefined> {
   const { type, value } = row
@@ -72,7 +81,7 @@ async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] |
   }
   const until = row.until && `${row.until}T00:00:00.000Z`
   const n = noteSending(own.id, { type, value, ...(from && { from }), ...(until && { ends: until }) })
-  const made = await addIndicator(own, { type, value, until }, stamp)
+  const made = await addIndicator(own, { type, value, until }, stamp, () => !isTakenBack(row))
   if (made === "unsure") {
     noteItem(own.id, n, { state: "unknown" })
     done.unknown.push(row)
@@ -102,7 +111,9 @@ async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] |
     const outcome = await settleUnmarked(own.id, [n], Date.now() + REMOVE_MS)
     return outcome === "done" || outcome === "trash" ? undefined : "marking"
   }
-  noteItem(own.id, n, { ref: made.id, state: "shared", until: made.until ?? undefined })
+  // The server can add markings of its own. With them it is as it was created, and can be removed later on.
+  const isMarkedByServer = made.marks.length > 1 && !made.marks.includes("?")
+  noteItem(own.id, n, { ref: made.id, state: "shared", until: made.until ?? undefined, ...(isMarkedByServer && { marks: made.marks }) })
   done.shared.push(row)
   if (!until) return
   const { isSet, isDown } = await putExpiry(own, n, made.id, until)
@@ -166,7 +177,7 @@ async function settle(id: string, end: number): Promise<Settled | "other_server"
     const now = await removeOne(s, due, rights.hasTrash)
     if (now === "deleted") noteStep(id, due.ref, { asked: undefined, deleted: true })
     else came.add(now)
-    if (now === "kept" || now === "unseen") noteDue(id, due.ref, now)
+    if (now === "kept" || now === "unseen" || now === "trash") noteDue(id, due.ref, now)
     if (now === "pending" || now === "no_right") break
   }
   const deleted = dueOf(find(id)).flatMap((d) => (d.deleted ? d.ref : []))
@@ -174,20 +185,24 @@ async function settle(id: string, end: number): Promise<Settled | "other_server"
   return ORDER.find((o) => came.has(o)) ?? "done"
 }
 
+/** Whether nobody else has created, used or changed it since. `marks`: see Due. */
+const isUntouched = (it: Remote, marks: readonly string[] = ONLY_AMBER) => it.isOurs && it.isUnused && it.marks.join() === marks.join()
+
 /** Asked right before it is deleted, so that nothing is lost that somebody else did with it since. */
-async function removeOne(own: Own, { ref, asked, deleted, marks = ONLY_AMBER as string[] }: Due, hasTrash: boolean): Promise<"deleted" | Exclude<Settled, "trash" | "done">> {
+async function removeOne(own: Own, { ref, asked, deleted, marks }: Due, hasTrash: boolean): Promise<"deleted" | Exclude<Settled, "done">> {
   if (deleted) return "deleted"
   const failed = (why: Not) => (why === "forbidden" ? "no_right" : why === "failed" ? "refused" : "pending")
   const before = await readIndicator(own, ref)
   if (typeof before === "string") return failed(before)
   if (!before.it) {
-    if (asked) return "deleted"
-    const trash = hasTrash ? await readTrash(own) : null
+    if (!hasTrash) return asked ? "deleted" : "unseen"
+    const trash = await readTrash(own)
     if (trash === "down") return "pending"
-    return trash && typeof trash !== "string" && trash.all.some((e) => e.of === ref) ? "deleted" : "unseen"
+    if (typeof trash !== "string" && trash.all.some((e) => e.of === ref)) return "deleted"
+    // We asked and never heard the answer. All of our trash without it says that it wasn't us.
+    return asked && (typeof trash === "string" || !trash.isComplete) ? "trash" : "unseen"
   }
-  const isAsBefore = before.it.marks.join() === marks.join()
-  if (!before.it.isOurs || !before.it.isUnused || !isAsBefore) return "kept"
+  if (!isUntouched(before.it, marks)) return "kept"
   noteStep(own.id, ref, { asked: true })
   const answer = await deleteIndicator(own, ref)
   // Without an answer it may be deleted. After any other, it wasn't.
@@ -310,7 +325,19 @@ export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
     const end = Date.now() + REMOVE_MS
     const outcome = now && dueOf(now).length ? await settleUnmarked(s.id, unmarked, end) : "done"
     let isUndated = false
-    for (const { n, ref, ends } of undated) if (Date.now() > end || !(await putExpiry(s, n, ref, ends)).isSet) isUndated = true
+    for (const { n, ref, ends } of undated) {
+      // The list is older by now, and a date that somebody else relies on isn't ours to change.
+      const read = Date.now() > end ? "down" : await readIndicator(s, ref)
+      const it = typeof read === "string" ? null : read.it
+      if (it && isUntouched(it)) {
+        if (!(await putExpiry(s, n, ref, ends)).isSet) isUndated = true
+        continue
+      }
+      const isTheirs = it !== null && !it.isOurs
+      if (isTheirs) isKept = true
+      else isUndated = true
+      noteItem(s.id, n, { until: it?.until ?? undefined, ...(isTheirs && { ref, state: "kept" as const }) })
+    }
     if (unmarked.length && outcome !== "done") return "unmarked_left"
     if (isKept) return "found_kept"
     if (unmarked.length) return "unmarked"
@@ -337,17 +364,8 @@ const PURGE_MS = 20_000
  * told of all that stays there, also of what was known to stay before it was purged.
  */
 export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
-  const owing = () => readOpencti().filter((s) => s.pending.length || s.lost.length)
-  const staying = () => readOpencti().reduce((sum, s) => sum + s.trash + s.kept, 0)
-  const stayed = takeStaying()
-  let before = 0
-  let isOwing = false
-  try {
-    before = staying()
-    isOwing = owing().length > 0
-  } catch {
-    // damaged: see below
-  }
+  const owing = () => readOpencti().filter(isOwing)
+  const before = takeBefore()
   return inTurn("opencti", async () => {
     try {
       const all = owing()
@@ -359,9 +377,9 @@ export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
         if (outcome === "pending" || outcome === "no_right") break
       }
       if (owing().length) return isOther ? "other_server" : "pending"
-      if (stayed || staying() > before) return "left"
-      // Something else that was in turn first may have done it.
-      return isOwing ? "removed" : "none"
+      // Something else that was in turn first may have done it, or found out that it stays.
+      if (before && readOpencti().some((s) => stayingOf(s) > (before.staying.get(s.id) ?? 0))) return "left"
+      return all.length || before?.isOwing ? "removed" : "none"
     } catch (e) {
       console.error("share: removing what was purged from OpenCTI:", e instanceof LedgerError ? "the record is damaged" : ((e as NodeJS.ErrnoException).code ?? "error"))
       return "pending"

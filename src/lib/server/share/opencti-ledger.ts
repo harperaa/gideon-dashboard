@@ -22,7 +22,7 @@ export interface Due {
   asked?: true
   /** It has deleted it, but for its trash. */
   deleted?: true
-  /** The markings it had when it was found without TLP:AMBER. Without this it was TLP:AMBER, and only that. */
+  /** The markings it had when it was created, or when it was found without TLP:AMBER. Not there if it was TLP:AMBER alone. */
   marks?: string[]
 }
 const stepsOf = ({ asked, deleted, marks }: Omit<Due, "ref">): Omit<Due, "ref"> => ({ ...(asked && { asked }), ...(deleted && { deleted }), ...(marks && { marks }) })
@@ -170,15 +170,15 @@ export function noteDue(id: string, ref: string, now: "removed" | "trash" | "kep
 }
 
 /**
- * By `itemKey`: what OpenCTI has or may have of ours, and what was taken back. Another server knows
- * nothing of what this one has. Also when it has expired, for the object is still there then.
+ * By `itemKey`: what OpenCTI has or may have of ours, and what was taken back, done or not. Another
+ * server knows nothing of what this one has. Also when it has expired, for the object is still there then.
  */
 export function openctiValues(): Map<string, "shared" | "removed"> {
   const out = new Map<string, "shared" | "removed">()
   for (const s of readOpencti()) {
     const isHere = s.account === accountMark(s.id)
     for (const i of s.items) {
-      if (i.state === "removed" || i.state === "trash") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
+      if (i.state === "removed" || i.state === "trash" || i.state === "removing") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
       else if (isHere) out.set(itemKey(i), "shared")
     }
   }
@@ -198,12 +198,20 @@ export function countOpencti(own: Own, hit: (idents: Ident[]) => void) {
   for (const i of shares.flatMap((s) => s.items)) hit(identsOf(own, i))
 }
 
-/** How many of what was purged here had stayed at OpenCTI before, since `takeStaying` was last called. */
-let staying = 0
-export function takeStaying(): number {
-  const n = staying
-  staying = 0
-  return n
+/** OpenCTI still has to remove something that was purged here, or may have it. */
+export const isOwing = (s: OpenctiShare) => s.pending.length > 0 || s.lost.length > 0
+/** How many of what was purged here stay at OpenCTI. */
+export const stayingOf = (s: OpenctiShare) => s.trash + s.kept
+
+/**
+ * By record, what stayed there right before the purge, so that nothing is missed which becomes known
+ * while it goes on; and whether it left something to remove. Kept until the purge says what came of it.
+ */
+let before: { staying: Map<string, number>; isOwing: boolean } | undefined
+export function takeBefore() {
+  const b = before
+  before = undefined
+  return b
 }
 
 /** As `purgeShared` in ./ledger: the values go, and what OpenCTI still has to remove is kept by its ID, or as a mark. */
@@ -218,13 +226,11 @@ export function purgeOpencti(own: Own) {
     return
   }
   let changed = false
-  let stay = 0
   const next = shares.map((s): OpenctiShare => {
     const gone = s.items.filter((i) => identsOf(own, i).length)
     if (!gone.length) return s
     changed = true
     const count = (...states: OpenctiItem["state"][]) => gone.filter((i) => states.includes(i.state)).length
-    stay += count("trash", "kept", "unseen")
     return {
       ...s, items: s.items.filter((i) => !gone.includes(i)), purged: s.purged + gone.length,
       pending: [...s.pending, ...gone.flatMap((i) => (i.ref && (i.state === "shared" || i.state === "removing") ? { ref: i.ref, ...stepsOf(i) } : []))],
@@ -234,5 +240,5 @@ export function purgeOpencti(own: Own) {
     }
   })
   if (changed) write(next)
-  staying += stay
+  before = { staying: before?.staying ?? new Map(shares.map((s) => [s.id, stayingOf(s)])), isOwing: !!before?.isOwing || next.some(isOwing) }
 }

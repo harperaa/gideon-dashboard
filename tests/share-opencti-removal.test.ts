@@ -208,20 +208,42 @@ describe("a request that ends without a clear answer", () => {
       expect(Date.parse(meant)).toBeGreaterThan(Date.now() + 28 * DAY)
       const after = since()
       expect(await on.act("check", record)).toBe("found")
-      expect(after.names()).toEqual(["Rights", "Created", "Expire", "One"])
+      expect(after.names()).toEqual(["Rights", "Created", "One", "Expire", "One"])
       expect(after.text()).not.toMatch(/203\.0\.113/)
       expect([on.cti.find(pub(1)).valid_until, on.record()[0].items[0].until]).toEqual([meant, meant])
     })
 
     it.each<[string, (name: string) => Reply | null, string | undefined]>([
       ["it stays", (name) => (name === "Expire" ? refusal("FUNCTIONAL_ERROR") : null), OWN_DATE],
-      ["it can't be read back", (name) => (name === "One" ? down : null), undefined],
+      ["it can't be read before", (name) => (name === "One" ? down : null), undefined],
+      ["it can't be read back", (name) => (name === "One" && on.cti.names().includes("Expire") ? down : null), undefined],
     ])("with a date of the server's own, and %s: says so", async (_, answer, until) => {
       const record = await lose(isDated)
       on.cti.on = answer
       expect(await on.act("check", record)).toBe("undated")
       expect(on.record()[0].items[0]).toMatchObject({ state: "shared" })
       expect(on.record()[0].items[0].until).toBe(until)
+    })
+
+    it.each<[string, (i: FakeIndicator) => void, string, string]>([
+      ["linked something with it", (i) => (i.links = 1), "undated", "shared"],
+      ["changed its text", (i) => (i.description = "Seen by us too"), "undated", "shared"],
+      ["marked it in a second way", (i) => i.objectMarking.push({ standard_id: `marking-definition--${id(5)}` }), "undated", "shared"],
+      ["gave it a date of their own and created it too", (i) => (i.valid_until = "2032-01-01T00:00:00.000Z", i.creators.push({ id: OTHER })), "found_kept", "kept"],
+    ])("with a date of the server's own, and somebody else %s after it was listed: the date stays", async (_, change, outcome, state) => {
+      const record = await lose(isDated)
+      let theirs: FakeIndicator | undefined
+      on.cti.on = (name) => {
+        if (name !== "One" || theirs) return null
+        change(on.cti.find(pub(1)))
+        theirs = structuredClone(on.cti.find(pub(1)))
+        return null
+      }
+      const after = since()
+      expect(await on.act("check", record)).toBe(outcome)
+      expect(after.names()).toEqual(["Rights", "Created", "One"])
+      expect(on.cti.find(pub(1))).toEqual(theirs)
+      expect(on.record()[0].items).toMatchObject([{ state, ref: theirs!.id, until: theirs!.valid_until }])
     })
   })
 
@@ -330,6 +352,36 @@ describe("a removal", () => {
     expect(states()).toEqual({ [pub(1)]: "removed" })
   })
 
+  it.each<[string, (i: FakeIndicator) => void, string]>([
+    ["as it was created", () => {}, "done"], ["with one more", (i) => i.objectMarking.push({ standard_id: `marking-definition--${id(6)}` }), "kept"],
+    ["without the server's own", (i) => i.objectMarking.pop(), "kept"], ["without TLP:AMBER", (i) => i.objectMarking.shift(), "kept"],
+  ])("knows the markings that the server added when it was created: %s", async (_, change, outcome) => {
+    on = await withBoth({ events: [ran(pub(1))] })
+    on.cti.on = (name, { variables }) => {
+      if (name !== "Share") return null
+      const i = on.cti.add(variables.input as Record<string, unknown>)
+      i.objectMarking.push({ standard_id: `marking-definition--${id(5)}` })
+      return json({ data: { indicatorAdd: { ...i, numberOfConnectedElement: 2 } } })
+    }
+    expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, shared: 1 } })
+    change(on.cti.find(pub(1)))
+    on.restart()
+    expect(await on.act("remove", on.record()[0].id)).toBe(outcome)
+    expect(on.cti.there()).toEqual(outcome === "done" ? [] : [pub(1)])
+  })
+
+  it("that isn't done yet counts for OTX too: it isn't offered there, and not shared from an older preview", async () => {
+    on = await withBoth({ events: [ran(pub(1))] })
+    await on.to("opencti")
+    const before = await on.preview()
+    expect(before.rows.map((r) => r.to)).toEqual([["otx"]])
+    on.cti.on = (name) => (name === "Remove" ? down : null)
+    expect(await on.act("remove", on.record()[0].id)).toBe("pending")
+    expect((await on.confirm(before, { to: "otx" })).status).toBe(409)
+    expect(await on.preview()).toMatchObject({ rows: [], left: { removed: 1 } })
+    expect(on.server.created()).toEqual([])
+  })
+
   describe("of what OpenCTI doesn't show any more", () => {
     const start = async () => {
       on = await withBoth({ events: [ran(pub(1))] })
@@ -398,6 +450,34 @@ describe("a removal", () => {
         expect(await on.act("retry", record)).toBe("done")
         expect(states()).toEqual({ [pub(1)]: "removed" })
       }
+    })
+
+    it.each<[string, (ref: string) => void, (name: string) => Reply | null, string]>([
+      ["isn't in our trash", () => {}, () => null, "unseen"],
+      ["is in our trash", (ref) => on.cti.trash.push({ id: id(5), main_entity_id: ref }), () => null, "done"],
+      ["can't be told, for not all of the trash is listed", () => {}, (name) => (name === "Trash" ? json({ data: { deleteOperations: { edges: [], pageInfo: { hasNextPage: true } } } }) : null), "trash"],
+    ])("with a trash, a lost answer alone is no proof: it %s", async (_, change, reply, outcome) => {
+      const { record, ref } = await start()
+      on.cti.on = (name) => (name === "Remove" ? down : null)
+      expect(await on.act("remove", record)).toBe("pending")
+      hide()
+      change(ref)
+      on.cti.on = reply
+      expect(await on.act("retry", record)).toBe(outcome)
+      expect(states()).toEqual({ [pub(1)]: outcome === "done" ? "removed" : outcome })
+      expect(on.cti.trash).toEqual([])
+    })
+
+    it("is removed when OpenCTI said so and emptied its trash, and only that last answer was lost", async () => {
+      const { record } = await start()
+      on.cti.on = (name) => (name === "Empty" ? (on.cti.trash.splice(0), down) : null)
+      expect(await on.act("remove", record)).toBe("pending")
+      on.cti.on = null
+      on.restart()
+      const after = since()
+      expect(await on.act("retry", record)).toBe("done")
+      expect(after.names()).toEqual(["Rights", "Trash"])
+      expect(states()).toEqual({ [pub(1)]: "removed" })
     })
 
     it.each<[string, (name: string) => Reply | null | void, string]>([
@@ -688,7 +768,7 @@ describe("a purge", () => {
       return held
     }
     const holdShare = () => hold("Share", ({ variables }) => ({ indicatorAdd: { ...on.cti.add(variables.input as Record<string, unknown>), numberOfConnectedElement: 1 } }))
-    const holdRights = () => hold("Existing", () => ({ indicators: { edges: [] } }))
+    const holdExisting = () => hold("Existing", () => ({ indicators: { edges: [] } }))
     /** What was in the pulses that are there. */
     const atOtx = () => [...on.server.all.values()].flatMap((p) => p.indicators.map((i) => i.indicator)).sort()
 
@@ -706,6 +786,38 @@ describe("a purge", () => {
       // What was taken back from OTX meanwhile doesn't go to OpenCTI any more.
       expect(await shared).toEqual({ opencti: { ...NONE, shared: 1, left: 1, stopped: "changed" } })
       expect(on.cti.added()).toEqual([pub(1)])
+    })
+
+    it.each([false, true])("what is taken back from OTX while OpenCTI is asked for it isn't created there (OTX is down: %s)", async (isDown) => {
+      on = await withBoth({ events: [ran(pub(1))] })
+      await on.to("otx")
+      const held = holdExisting()
+      const shared = on.to("opencti")
+      await until(() => held.isHere, "the question")
+      if (isDown) on.server.first = down
+      expect((await on.post<{ outcome: string }>({ action: "remove", id: on.ledger()[0].id })).body.outcome).toBe(isDown ? "pending" : "done")
+      held.go()
+      expect(await shared).toEqual({ opencti: { ...NONE, left: 1, stopped: "changed" } })
+      expect([on.cti.added(), on.record()]).toEqual([[], []])
+    })
+
+    it("a removal that finds out during a purge that something stays doesn't hide that from it", async () => {
+      on = await withBoth({ events: TWO })
+      await on.to("opencti")
+      on.cti.find(pub(1)).links = 1
+      const [{ id: record, items }] = on.record()
+      const { n, ref } = items.find((i) => i.value === pub(1))!
+      const held = hold("One", () => ({ indicator: { ...on.cti.find(pub(1)), numberOfConnectedElement: 2 } }))
+      const removed = on.act("remove", record, { n })
+      await until(() => held.isHere, "the removal")
+      const [{ purgeOpencti }, { removePurgedOpencti }, { ownOf }] = await Promise.all([import("@/lib/server/share/opencti-ledger"), import("@/lib/server/share/opencti"), import("@/lib/server/purge-stores")])
+      purgeOpencti(ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+      expect(on.record()[0]).toMatchObject({ purged: 1, pending: [{ ref }], kept: 0 })
+      held.go()
+      expect(await removed).toBe("kept")
+      expect(on.record()[0]).toMatchObject({ pending: [], kept: 1 })
+      expect(await removePurgedOpencti()).toBe("left")
+      expect(await removePurgedOpencti()).toBe("none")
     })
 
     it("a share to both waits for each, and a second one doesn't share anything twice", async () => {
@@ -726,7 +838,7 @@ describe("a purge", () => {
 
     it("a purge during a share to both removes it from both, and nothing of it goes out afterwards", async () => {
       on = await withBoth({ events: TWO })
-      const held = holdRights()
+      const held = holdExisting()
       const shared = on.to("both")
       await until(() => held.isHere, "the request")
       on.saveLists({ ips: [pub(1), pub(2)] })

@@ -10,8 +10,8 @@ import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { writing } from "../shutdown"
 import { candidates, type Candidates } from "./candidates"
 import { gates, type Gates } from "./gates"
-import { addShare, changeShare, itemKey, LedgerError, previews, purges, sending, sharedValues, today } from "./ledger"
-import { checkOpencti, shareToOpencti } from "./opencti"
+import { addShare, changeShare, itemKey, LedgerError, previews, purges, sending, today } from "./ledger"
+import { checkOpencti, isTakenBack, shareToOpencti } from "./opencti"
 import { audit, inTurn, noteRefs, removeNow, ShareError, type ShareProblem } from "./remove"
 import { stixBundle } from "./stix"
 
@@ -192,8 +192,7 @@ async function toOpencti(rows: ShareRow[], now: Gates): Promise<OpenctiShared> {
       events = latest
       found = await candidates(on, {})
     }
-    // OTX has a turn of its own, so it can be taken back there meanwhile.
-    return sharedValues().get(itemKey(row)) !== "removed" && found.rows.some((r) => isSame(row)(r) && r.to.includes("opencti"))
+    return !isTakenBack(row) && found.rows.some((r) => isSame(row)(r) && r.to.includes("opencti"))
   }
   if (!(await isStill(rows[0]))) throw new ShareError("changed")
   return shareToOpencti(rows, now.openctiStamp, found!.from, isStill)

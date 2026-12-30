@@ -323,10 +323,10 @@ async function ask<T extends object>(own: Own | null, kind: "read" | "change" | 
   if (reply.kind === "refused") return isOther ? "down" : "refused"
   return kind !== "read" && (reply.kind === "unavailable" || reply.kind === "off") && reply.sent ? "unsure" : "down"
 }
-/** For a request with a value: checked right before it is sent, and only while the gate has the same stamp. */
-const checked = (value: string, stamp: string, variables: (value: string) => object) => () => {
+/** For a request with a value: checked right before it is sent, and only while the gate has the same stamp. `isOpen`: whether anything else speaks against it by then. */
+const checked = (value: string, stamp: string, variables: (value: string) => object, isOpen = () => true) => () => {
   const now = gate()
-  return now.stamp === stamp && now.pass(value) === value ? variables(value) : null
+  return now.stamp === stamp && now.pass(value) === value && isOpen() ? variables(value) : null
 }
 
 /** An indicator as OpenCTI has it now. Its texts aren't kept. */
@@ -381,13 +381,13 @@ export const findIndicator = (own: Own, value: string, stamp: string) =>
     })
 
 /** Creates one. There is no way to have OpenCTI refuse that when it has one already: then it is that one, with its creators. */
-export const addIndicator = (own: Own, { type, value, until }: { type: IndicatorType; value: string; until?: string }, stamp: string) =>
+export const addIndicator = (own: Own, { type, value, until }: { type: IndicatorType; value: string; until?: string }, stamp: string, isOpen?: () => boolean) =>
   ask(own, "add", `mutation Share($input: IndicatorAddInput!) { indicatorAdd(input: $input) { ${INDICATOR} } }`, checked(value, stamp, (v) => ({
     input: {
       pattern_type: "stix", pattern: patternOf(v), name: v, description: SHARE_TEXT[type], x_opencti_main_observable_type: typeOf(v), createObservables: false,
       valid_from: `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`, ...(until && { valid_until: until }), objectMarking: [MARKINGS.amber],
     },
-  })), (data) => remoteOf(data.indicatorAdd))
+  }), isOpen), (data) => remoteOf(data.indicatorAdd))
 
 /** Sets when it expires: at creation, OpenCTI can put a date of its own in place of the one it was given. */
 export const setExpiry = (own: Own, id: string, until: string) =>

@@ -95,7 +95,7 @@ const d: Record<string, string> = {
   "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，因此已将其移除。可以重新共享。": "Found at OpenCTI, but without a confirmed marking TLP:AMBER, so it was removed. It can be shared again.",
   "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，而且尚未完全移除。请查看各项的状态，并重试移除。":
     "Found at OpenCTI, but without a confirmed marking TLP:AMBER, and not all of it is removed yet. See the state of each item, and retry the removal.",
-  "在 OpenCTI 没有找到。它可能稍后才出现；请在共享 10 分钟之后再查找一次。": "Not found at OpenCTI. It may show up later; look again 10 minutes after sharing.",
+  "就此用户所能看到的范围，在 OpenCTI 没有找到。它可能稍后才出现；请在共享 10 分钟之后再查找一次。": "Not found at OpenCTI, as far as this user can see. It may show up later; look again 10 minutes after sharing.",
   "用于识别其中一些内容的标记已缺失，因此无法查找它们。它们可能仍在 OpenCTI 上。": "The marks to know some of these by are missing, so they can't be looked for. OpenCTI may still have them.",
   "此用户在那段时间内创建的指标太多，无法逐一核对，也没有找到这些内容。请在 OpenCTI 中查看。":
     "This user created too many indicators in that time to compare them all, and these weren't found. Have a look in OpenCTI.",
