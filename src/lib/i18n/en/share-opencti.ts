@@ -109,8 +109,8 @@ const d: Record<string, string> = {
   "OpenCTI 已移除共享的内容。其他人已复制的内容无法收回。": "OpenCTI removed what was shared. Copies that others made can't be taken back.",
   "OpenCTI 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。":
     "OpenCTI hasn't removed what was shared yet; only the IDs needed for that are kept here. Retry on the Share page. Copies that others made can't be taken back.",
-  "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，或仍在服务器的回收站中。":
-    "Some of it stays or may still be at OpenCTI: others have used or changed it, this user can't see it any more, or it is still in the server's trash.",
+  "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，仍在服务器的回收站中，或其共享记录已在此期间删除。":
+    "Some of it stays or may still be at OpenCTI: others have used or changed it, this user can't see it any more, it is still in the server's trash, or the record of the share was deleted meanwhile.",
   "其中有内容需要共享时所用的服务器和用户。请先在配置页设置它们。": "Some of it needs the server and the user it was shared with. Set them on the config page first.",
 }
 

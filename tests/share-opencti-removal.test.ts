@@ -229,6 +229,9 @@ describe("a request that ends without a clear answer", () => {
       ["linked something with it", (i) => (i.links = 1), "undated", "shared"],
       ["changed its text", (i) => (i.description = "Seen by us too"), "undated", "shared"],
       ["marked it in a second way", (i) => i.objectMarking.push({ standard_id: `marking-definition--${id(5)}` }), "undated", "shared"],
+      ["gave it another date", (i) => (i.valid_until = "2032-01-01T00:00:00.000Z"), "undated", "shared"],
+      ["took its date away", (i) => (i.valid_until = null), "undated", "shared"],
+      ["gave it the date it was meant to have", (i) => (i.valid_until = on.record()[0].items[0].ends!), "found", "shared"],
       ["gave it a date of their own and created it too", (i) => (i.valid_until = "2032-01-01T00:00:00.000Z", i.creators.push({ id: OTHER })), "found_kept", "kept"],
     ])("with a date of the server's own, and somebody else %s after it was listed: the date stays", async (_, change, outcome, state) => {
       const record = await lose(isDated)
@@ -243,7 +246,8 @@ describe("a request that ends without a clear answer", () => {
       expect(await on.act("check", record)).toBe(outcome)
       expect(after.names()).toEqual(["Rights", "Created", "One"])
       expect(on.cti.find(pub(1))).toEqual(theirs)
-      expect(on.record()[0].items).toMatchObject([{ state, ref: theirs!.id, until: theirs!.valid_until }])
+      expect(on.record()[0].items).toMatchObject([{ state, ref: theirs!.id }])
+      expect(on.record()[0].items[0].until).toBe(theirs!.valid_until ?? undefined)
     })
   })
 
@@ -455,7 +459,8 @@ describe("a removal", () => {
     it.each<[string, (ref: string) => void, (name: string) => Reply | null, string]>([
       ["isn't in our trash", () => {}, () => null, "unseen"],
       ["is in our trash", (ref) => on.cti.trash.push({ id: id(5), main_entity_id: ref }), () => null, "done"],
-      ["can't be told, for not all of the trash is listed", () => {}, (name) => (name === "Trash" ? json({ data: { deleteOperations: { edges: [], pageInfo: { hasNextPage: true } } } }) : null), "trash"],
+      ["can't be told, for not all of the trash is listed", () => {}, (name) => (name === "Trash" ? json({ data: { deleteOperations: { edges: [], pageInfo: { hasNextPage: true } } } }) : null), "unseen"],
+      ["can't be told without a right to see the trash", () => {}, (name) => (name === "Trash" ? refusal("FORBIDDEN_ACCESS") : null), "unseen"],
     ])("with a trash, a lost answer alone is no proof: it %s", async (_, change, reply, outcome) => {
       const { record, ref } = await start()
       on.cti.on = (name) => (name === "Remove" ? down : null)
@@ -466,6 +471,7 @@ describe("a removal", () => {
       expect(await on.act("retry", record)).toBe(outcome)
       expect(states()).toEqual({ [pub(1)]: outcome === "done" ? "removed" : outcome })
       expect(on.cti.trash).toEqual([])
+      expect(on.audit().map((a) => a.action)).toEqual(outcome === "done" ? ["share", "unshare"] : ["share"])
     })
 
     it("is removed when OpenCTI said so and emptied its trash, and only that last answer was lost", async () => {
@@ -817,6 +823,27 @@ describe("a purge", () => {
       expect(await removed).toBe("kept")
       expect(on.record()[0]).toMatchObject({ pending: [], kept: 1 })
       expect(await removePurgedOpencti()).toBe("left")
+      expect(await removePurgedOpencti()).toBe("none")
+    })
+
+    it.each([false, true])("a purge doesn't say that something was removed when the owner drops its record meanwhile (another record is removed: %s)", async (isMore) => {
+      on = await withBoth({ events: isMore ? TWO : [ran(pub(1))] })
+      createdBut(down)
+      await on.to("opencti")
+      on.cti.on = null
+      if (isMore) await on.to("opencti")
+      const [{ id: record }] = on.record()
+      const [{ purgeOpencti }, { removePurgedOpencti, openctiForget }, { ownOf }] = await Promise.all([import("@/lib/server/share/opencti-ledger"), import("@/lib/server/share/opencti"), import("@/lib/server/purge-stores")])
+      // Without a mark of what was purged, the record can be dropped.
+      const key = on.own.read("shared.key")
+      fs.writeFileSync(on.file("shared.key"), "damaged")
+      purgeOpencti(ownOf({ ips: [pub(1), pub(2)], usernames: [], userAgents: [], strings: [] }))
+      fs.writeFileSync(on.file("shared.key"), key)
+      await openctiForget(record, true)
+      expect(on.record()).toHaveLength(isMore ? 1 : 0)
+      expect(await removePurgedOpencti()).toBe("left")
+      expect(on.record().map((s) => s.pending)).toEqual(isMore ? [[]] : [])
+      expect(on.cti.there()).toEqual([pub(1)])
       expect(await removePurgedOpencti()).toBe("none")
     })
 

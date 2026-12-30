@@ -282,7 +282,7 @@ function PurgeDone({ result }: { result: PurgeResult }) {
       {(opencti === "pending" || opencti === "other_server" || opencti === "left") && (
         <p className="text-destructive">
           {t(opencti === "left"
-            ? "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，或仍在服务器的回收站中。"
+            ? "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，仍在服务器的回收站中，或其共享记录已在此期间删除。"
             : "OpenCTI 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
           {opencti === "other_server" && t("其中有内容需要共享时所用的服务器和用户。请先在配置页设置它们。")}{" "}
           <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
