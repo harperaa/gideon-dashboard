@@ -251,6 +251,7 @@ async function confirmNow(token: unknown, selected: unknown): Promise<PurgeResul
   const purged = sumOf(preview.groups, chosen)
   const log = await purgeAll(pick, preview.logFailed || purged.events > 0)
   await appendAudit(auditFile(), { source: "ui", action: "confirm", identifiers: countIdentifiers(pick), stores: purged, rawLogRequested: log === "requested" })
-  // Last, and whatever comes of it: everything here is gone by now.
-  return { purged, log, shared: await removePurged(), opencti: await removePurgedOpencti() }
+  // Last, and whatever comes of it: everything here is gone by now. Neither waits for the other.
+  const [shared, opencti] = await Promise.all([removePurged(), removePurgedOpencti()])
+  return { purged, log, shared, opencti }
 }

@@ -10,7 +10,7 @@ import {
 import { markOf } from "../otx/store"
 import { LedgerError, valuesOf } from "./ledger"
 import {
-  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, noteStep, readOpencti, sendingTo, type Due, type OpenctiItem, type OpenctiShare,
+  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, noteStep, readOpencti, sendingTo, takeStaying, type Due, type OpenctiItem, type OpenctiShare,
 } from "./opencti-ledger"
 import { audit, compare, inTurn, ShareError } from "./remove"
 import { patternOf } from "./stix"
@@ -239,7 +239,7 @@ async function emptyTrash(own: Own, refs: string[], end: number): Promise<Settle
 
 /** Removes one item, or all of a share. It is noted first, so a request that fails can be made again. */
 export const openctiRemove = (id: unknown, n?: unknown): Promise<OpenctiOutcome> =>
-  inTurn(async () => {
+  inTurn("opencti", async () => {
     const s = find(id)
     const isMeant = (i: OpenctiItem) => i.state === "shared" && i.ref !== null && (n === undefined || i.n === n)
     if (!s.items.some(isMeant)) throw new ShareError("gone")
@@ -248,7 +248,7 @@ export const openctiRemove = (id: unknown, n?: unknown): Promise<OpenctiOutcome>
   })
 
 /** Asks OpenCTI again to remove what it still has to. */
-export const openctiRetry = (id: unknown): Promise<OpenctiOutcome> => inTurn(() => removeNow(find(id).id))
+export const openctiRetry = (id: unknown): Promise<OpenctiOutcome> => inTurn("opencti", () => removeNow(find(id).id))
 
 async function removeNow(id: string): Promise<OpenctiOutcome> {
   const due = find(id).items.filter((i) => i.state === "removing")
@@ -268,7 +268,7 @@ const isUnclear = (s: OpenctiShare) => s.lost.length > 0 || s.items.some((i) => 
  * What others created too isn't ours to remove or to change, but it is there, so that is noted.
  */
 export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
-  inTurn(async () => {
+  inTurn("opencti", async () => {
     const s = find(id)
     if (!isUnclear(s)) throw new ShareError("gone")
     const isHere = () => s.account === accountMark(s.id)
@@ -325,22 +325,32 @@ const isStuck = (s: OpenctiShare) => !sendingTo.has(s.id) && (s.account !== acco
 
 /** Deletes such a record, once the owner was warned that OpenCTI may still have what is in it. */
 export const openctiForget = (id: unknown, anyway: unknown): Promise<void> =>
-  inTurn(async () => {
+  inTurn("opencti", async () => {
     const s = find(id)
     if (anyway !== true || !isStuck(s)) throw new ShareError("gone")
     changeOpencti(s.id, (x) => ({ ...x, items: [], purged: 0 }))
   })
 
 const PURGE_MS = 20_000
-/** After a purge: has OpenCTI remove what was purged here. Whatever it does, the purge is done. */
+/**
+ * After a purge: has OpenCTI remove what was purged here. Whatever it does, the purge is done. It is
+ * told of all that stays there, also of what was known to stay before it was purged.
+ */
 export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
   const owing = () => readOpencti().filter((s) => s.pending.length || s.lost.length)
   const staying = () => readOpencti().reduce((sum, s) => sum + s.trash + s.kept, 0)
-  return inTurn(async () => {
+  const stayed = takeStaying()
+  let before = 0
+  let isOwing = false
+  try {
+    before = staying()
+    isOwing = owing().length > 0
+  } catch {
+    // damaged: see below
+  }
+  return inTurn("opencti", async () => {
     try {
       const all = owing()
-      if (!all.length) return "none"
-      const before = staying()
       const end = Date.now() + PURGE_MS
       let isOther = false
       for (const { id } of all) {
@@ -349,7 +359,9 @@ export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
         if (outcome === "pending" || outcome === "no_right") break
       }
       if (owing().length) return isOther ? "other_server" : "pending"
-      return staying() > before ? "left" : "removed"
+      if (stayed || staying() > before) return "left"
+      // Something else that was in turn first may have done it.
+      return isOwing ? "removed" : "none"
     } catch (e) {
       console.error("share: removing what was purged from OpenCTI:", e instanceof LedgerError ? "the record is damaged" : ((e as NodeJS.ErrnoException).code ?? "error"))
       return "pending"

@@ -198,6 +198,14 @@ export function countOpencti(own: Own, hit: (idents: Ident[]) => void) {
   for (const i of shares.flatMap((s) => s.items)) hit(identsOf(own, i))
 }
 
+/** How many of what was purged here had stayed at OpenCTI before, since `takeStaying` was last called. */
+let staying = 0
+export function takeStaying(): number {
+  const n = staying
+  staying = 0
+  return n
+}
+
 /** As `purgeShared` in ./ledger: the values go, and what OpenCTI still has to remove is kept by its ID, or as a mark. */
 export function purgeOpencti(own: Own) {
   removeUnfinished(ledgerFile())
@@ -210,11 +218,13 @@ export function purgeOpencti(own: Own) {
     return
   }
   let changed = false
+  let stay = 0
   const next = shares.map((s): OpenctiShare => {
     const gone = s.items.filter((i) => identsOf(own, i).length)
     if (!gone.length) return s
     changed = true
     const count = (...states: OpenctiItem["state"][]) => gone.filter((i) => states.includes(i.state)).length
+    stay += count("trash", "kept", "unseen")
     return {
       ...s, items: s.items.filter((i) => !gone.includes(i)), purged: s.purged + gone.length,
       pending: [...s.pending, ...gone.flatMap((i) => (i.ref && (i.state === "shared" || i.state === "removing") ? { ref: i.ref, ...stepsOf(i) } : []))],
@@ -224,4 +234,5 @@ export function purgeOpencti(own: Own) {
     }
   })
   if (changed) write(next)
+  staying += stay
 }

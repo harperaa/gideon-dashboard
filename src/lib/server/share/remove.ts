@@ -22,11 +22,15 @@ export class ShareError extends Error {
 }
 
 // On globalThis, because a purge takes things back too, and route handlers can be bundled separately.
-const g = globalThis as unknown as { __shareTurn?: Promise<unknown> }
-/** One at a time, so that two clicks or two tabs can't share the same thing twice. */
-export function inTurn<T>(work: () => Promise<T>): Promise<T> {
-  const run = writing(() => (g.__shareTurn ?? Promise.resolve()).then(work))
-  g.__shareTurn = run.catch(() => {})
+const g = globalThis as unknown as { __shareTurn?: Partial<Record<ShareService, Promise<unknown>>> }
+/**
+ * One at a time for each service, so that two clicks or two tabs can't share the same thing twice.
+ * A service that is slow doesn't hold up the other. Nothing waits for a turn while it has one.
+ */
+export function inTurn<T>(service: ShareService, work: () => Promise<T>): Promise<T> {
+  const turns = (g.__shareTurn ??= {})
+  const run = writing(() => (turns[service] ?? Promise.resolve()).then(work))
+  turns[service] = run.catch(() => {})
   return run
 }
 
@@ -145,7 +149,7 @@ export async function removeNow(id: string, items: Pick<Item, "type">[]): Promis
 
 /** Removes one item of a pulse, or the whole pulse. It is noted first, so a request that fails can be made again. */
 export const shareRemove = (id: unknown, n?: unknown): Promise<ShareOutcome> =>
-  inTurn(async () => {
+  inTurn("otx", async () => {
     const s = find(id)
     if (!s.pulse) throw new ShareError("open")
     const items = s.items.filter((i) => i.state !== "removed" && (n === undefined || i.n === n))
@@ -156,7 +160,7 @@ export const shareRemove = (id: unknown, n?: unknown): Promise<ShareOutcome> =>
 
 /** Asks OTX again to remove what it still has to. */
 export const shareRetry = (id: unknown): Promise<ShareOutcome> =>
-  inTurn(async () => {
+  inTurn("otx", async () => {
     const s = find(id)
     if (!s.pulse) throw new ShareError("open")
     return removeNow(s.id, s.items.filter((i) => i.state === "removing" || (s.state === "removing" && i.state === "shared")))
@@ -170,7 +174,7 @@ const MAX_CHECKED = 10
  * that could be it are read first, and of several that match none is taken.
  */
 export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
-  inTurn(async () => {
+  inTurn("otx", async () => {
     const s = find(id)
     if (s.state !== "unknown") throw new ShareError("gone")
     if ((await readAccount()) === "down") return "pending"
@@ -222,7 +226,7 @@ export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
  * still have it, which counts only when the pulse can't be found by the record any more.
  */
 export const shareForget = (id: unknown, anyway?: unknown): Promise<void> =>
-  inTurn(async () => {
+  inTurn("otx", async () => {
     const s = find(id)
     if (s.state !== "unknown") throw new ShareError("gone")
     if (isHeld(s) && !(anyway === true && isStuck(s))) throw new ShareError("held")
@@ -243,7 +247,7 @@ export function removePurged(): Promise<PurgeResult["shared"]> {
   } catch {
     // damaged: see below
   }
-  return inTurn(async () => {
+  return inTurn("otx", async () => {
     try {
       const all = due()
       // Something else that was in turn first may have done it.

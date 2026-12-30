@@ -7,9 +7,10 @@ import { maskOut } from "../always-mask"
 import { loadEvents } from "../events"
 import { accountMark, createPulse, readAccount } from "../otx/client"
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
+import { writing } from "../shutdown"
 import { candidates, type Candidates } from "./candidates"
 import { gates, type Gates } from "./gates"
-import { addShare, changeShare, itemKey, LedgerError, previews, purges, sending, today } from "./ledger"
+import { addShare, changeShare, itemKey, LedgerError, previews, purges, sending, sharedValues, today } from "./ledger"
 import { checkOpencti, shareToOpencti } from "./opencti"
 import { audit, inTurn, noteRefs, removeNow, ShareError, type ShareProblem } from "./remove"
 import { stixBundle } from "./stix"
@@ -60,8 +61,12 @@ export interface Confirmed {
   openctiProblem?: ShareProblem
 }
 
-/** Shares the chosen rows of a preview, or gives them as a file. At any doubt, nothing is sent. */
-export const shareConfirm = (body: Confirmation): Promise<Confirmed> => inTurn(() => confirmNow(body))
+/**
+ * Shares the chosen rows of a preview, or gives them as a file. At any doubt, nothing is sent. The
+ * token counts once, before the first wait. With two services, each part waits for its own turn, one
+ * after the other, and looks at everything again then.
+ */
+export const shareConfirm = (body: Confirmation): Promise<Confirmed> => writing(() => confirmNow(body))
 
 const SERVICES: Record<string, { otx: boolean; opencti: boolean }> = {
   otx: { otx: true, opencti: false }, opencti: { otx: false, opencti: true }, both: { otx: true, opencti: true }, stix: { otx: false, opencti: false },
@@ -108,7 +113,7 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
   const out: Confirmed = {}
   if (on.otx) {
     try {
-      out.result = await toOtx(forOtx, pulse!, now)
+      out.result = await inTurn("otx", () => toOtx(forOtx, pulse!, now))
     } catch (e) {
       if (!on.opencti || !(e instanceof ShareError)) throw e
       out.problem = e.problem
@@ -116,7 +121,7 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
   }
   if (on.opencti) {
     try {
-      out.opencti = await toOpencti(forOpencti, now)
+      out.opencti = await inTurn("opencti", () => toOpencti(forOpencti, now))
     } catch (e) {
       if (!on.otx) throw e
       // What came of OTX has to be said all the same.
@@ -187,7 +192,8 @@ async function toOpencti(rows: ShareRow[], now: Gates): Promise<OpenctiShared> {
       events = latest
       found = await candidates(on, {})
     }
-    return found.rows.some((r) => isSame(row)(r) && r.to.includes("opencti"))
+    // OTX has a turn of its own, so it can be taken back there meanwhile.
+    return sharedValues().get(itemKey(row)) !== "removed" && found.rows.some((r) => isSame(row)(r) && r.to.includes("opencti"))
   }
   if (!(await isStill(rows[0]))) throw new ShareError("changed")
   return shareToOpencti(rows, now.openctiStamp, found!.from, isStill)

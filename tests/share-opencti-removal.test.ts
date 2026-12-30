@@ -527,6 +527,27 @@ describe("a purge", () => {
     expect(stored()).not.toContain("203.0.113")
   })
 
+  it.each<[string, () => void, string, object]>([
+    ["others have used it", () => (on.cti.find(pub(1)).links = 1), "kept", { kept: 1, trash: 0 }],
+    ["it is in the trash", () => (on.cti.on = (name) => (name === "Empty" ? refusal("FORBIDDEN_ACCESS") : null)), "trash", { kept: 0, trash: 1 }],
+    ["it can't be seen any more", () => void on.cti.all.delete(on.cti.find(pub(1)).id), "unseen", { kept: 1, trash: 0 }],
+  ])("says so when something is purged that was known to stay there: %s", async (_, change, state, counts) => {
+    on = await withBoth({ events: TWO })
+    await on.to("opencti")
+    change()
+    const [{ id: record, items }] = on.record()
+    expect(await on.act("remove", record, { n: items.find((i) => i.value === pub(1))!.n })).toBe(state)
+    listIp()
+    const after = since()
+    expect(await on.purge()).toMatchObject({ found: 1, opencti: "left" })
+    expect(after.names()).toEqual([]) // there is nothing to ask for
+    expect(on.record()[0]).toMatchObject({ purged: 1, pending: [], ...counts })
+    // The next purge is told of its own only.
+    on.cti.on = null
+    on.saveLists({ ips: [pub(1), pub(2)] })
+    expect(await on.purge()).toMatchObject({ found: 1, opencti: "removed" })
+  })
+
   it("needs the server it was shared with", async () => {
     on = await withBoth({ events: TWO })
     await on.to("opencti")
@@ -643,6 +664,87 @@ describe("a purge", () => {
       expect(await on.act("forget", record)).toBe(404)
       expect(await on.act("forget", record, { anyway: true })).toBe(200)
       expect(on.record()).toEqual([])
+    })
+  })
+
+  describe("and the turns of the two services", () => {
+    /** OpenCTI doesn't answer this request until it is told to. Whether it has come, and what lets it go on. */
+    const hold = (which: string, reply: (asked: Parameters<NonNullable<typeof on.cti.on>>[1]) => object) => {
+      const held = { isHere: false, go: () => {} }
+      on.cti.on = (name, asked) => {
+        if (name !== which || held.isHere) return null
+        held.isHere = true
+        return (req, res) => void (held.go = () => json({ data: reply(asked) })(req, res))
+      }
+      return held
+    }
+    const holdShare = () => hold("Share", ({ variables }) => ({ indicatorAdd: { ...on.cti.add(variables.input as Record<string, unknown>), numberOfConnectedElement: 1 } }))
+    const holdRights = () => hold("Existing", () => ({ indicators: { edges: [] } }))
+    /** What was in the pulses that are there. */
+    const atOtx = () => [...on.server.all.values()].flatMap((p) => p.indicators.map((i) => i.indicator)).sort()
+
+    it("OpenCTI being slow doesn't hold up a removal from OTX", async () => {
+      on = await withBoth({ events: TWO })
+      await on.to("otx")
+      const held = holdShare()
+      let isDone = false
+      const shared = on.to("opencti").finally(() => (isDone = true))
+      await until(() => held.isHere, "the request")
+      expect((await on.post<{ outcome: string }>({ action: "remove", id: on.ledger()[0].id })).body.outcome).toBe("done")
+      expect(atOtx()).toEqual([])
+      expect(isDone).toBe(false)
+      held.go()
+      // What was taken back from OTX meanwhile doesn't go to OpenCTI any more.
+      expect(await shared).toEqual({ opencti: { ...NONE, shared: 1, left: 1, stopped: "changed" } })
+      expect(on.cti.added()).toEqual([pub(1)])
+    })
+
+    it("a share to both waits for each, and a second one doesn't share anything twice", async () => {
+      on = await withBoth({ events: TWO })
+      const held = holdShare()
+      const [a, b] = [await on.preview(), await on.preview()]
+      const first = on.confirm(a, { to: "both" })
+      await until(() => held.isHere, "the request")
+      expect(atOtx()).toEqual([pub(1), pub(2)]) // that part is done
+      const second = on.confirm(b, { to: "both" })
+      await until(() => on.otx.seen.filter((r) => r.url === "/api/v1/users/me").length > 1, "the second share")
+      held.go()
+      expect((await first).body).toEqual({ result: "shared", opencti: { ...NONE, shared: 2 } })
+      expect((await second).body).toMatchObject({ error: expect.any(String) })
+      expect(on.server.created()).toHaveLength(1)
+      expect([on.cti.added(), on.cti.there()]).toEqual([[pub(1), pub(2)], [pub(1), pub(2)]])
+    })
+
+    it("a purge during a share to both removes it from both, and nothing of it goes out afterwards", async () => {
+      on = await withBoth({ events: TWO })
+      const held = holdRights()
+      const shared = on.to("both")
+      await until(() => held.isHere, "the request")
+      on.saveLists({ ips: [pub(1), pub(2)] })
+      const purged = on.purge()
+      await until(() => !atOtx().length, "the removal from OTX") // it doesn't wait for OpenCTI
+      held.go()
+      expect(await shared).toEqual({ result: "shared", opencti: { ...NONE, left: 2, stopped: "changed" } })
+      expect(await purged).toMatchObject({ shared: "removed", opencti: "none" })
+      expect(on.cti.added()).toEqual([])
+      expect(stored()).not.toContain("203.0.113")
+    })
+
+    it("two purges in a row each say what came of theirs", async () => {
+      on = await withBoth({ events: TWO })
+      await on.to("both")
+      const held = hold("Rights", () => ({}))
+      listIp()
+      const first = on.purge()
+      await until(() => held.isHere, "the first purge")
+      await until(() => !atOtx().includes(pub(1)), "the removal from OTX")
+      on.saveLists({ ips: [pub(1), pub(2)] })
+      const { body: p } = await on.own.post<{ token: string; rows: unknown[] }>("/api/purge", { action: "preview" })
+      const second = on.own.post<object>("/api/purge", { action: "confirm", previewToken: p.token, selected: p.rows.map((_, i) => i) })
+      held.go() // without the rights in it
+      expect(await first).toMatchObject({ shared: "removed", opencti: "pending" })
+      expect((await second).body).toMatchObject({ shared: "removed", opencti: "removed" })
+      expect([atOtx(), on.cti.there(), on.cti.trash]).toEqual([[], [], []])
     })
   })
 
