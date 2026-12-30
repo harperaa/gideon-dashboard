@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { plainMasks } from "@/lib/mask-ref"
+import { linkForm, plainMasks } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
 import { CHARS, HOST, LISTS, PLACES, USER, V4, VALUES } from "./hidden-values"
 
@@ -137,6 +137,17 @@ describe("names with accents", () => {
   it("with its marks in another order, or some of them in the letter", () => {
     for (const e of ["\u1ec5", "e\u0302\u0303", "\u00ea\u0303", "\u1ebd\u0302", "e\u0303\u0302", `e${"\u0335".repeat(40)}\u0303\u0302`]) expect(seen(`a nguy${e}n b`), escape(e)).toMatch(/^a …\S+ b$/)
     for (const s of ["\uae40", "\uae30\u11b7", "\u1100\u1175\u11b7"]) expect(seen(`a ${s}\u0301철수 b`), escape(s)).toMatch(/^a …\S+ b$/)
+  })
+  it("the mask itself has none of them, and links with it work", () => {
+    for (const n of all) for (const mark of [...NOISE, "\u{e0105}", "\ufe0f"]) {
+      const text = `${n}${mark} x`
+      const out = lib.maskOut(text)
+      expect(plainMasks(out), JSON.stringify(text)).toMatch(/^(?:…|\*{4}\.com)[^\u0300-\u036f\u{e0100}-\u{e01ef}\ufe0f]* x$/u)
+      expect(lib.resolveText(linkForm(out))).toBe(text)
+    }
+  })
+  it("with a letter behind the marks at its end, as before", () => {
+    for (const n of ["josé.müller", "caseyops", ...HOSTS]) for (const mark of [...NOISE, "\u{e0110}", "\u{e0105}\u0301"]) expect(seen(`a ${n}${mark}x b`), escape(n + mark)).toMatch(/^a (?:…|\*{4}\.com)/)
   })
   it("other names stay", () => {
     for (const n of ["jose.muller", "josè.müller", "jose\u0300.müller", "josé.muller\u0301", "राजश", "राजि\u0301श", "nguyen", "nguye\u0302n", "기철수", "buro.example.com", "caseyópsy", "caseyo\u0301psy"]) same(`a ${n} b`)

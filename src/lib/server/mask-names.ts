@@ -64,16 +64,35 @@ export function withMarks(name: string): string {
   }).join("")
 }
 /** `source`, made with `letters` for the name in it. Only a text with marks is searched with those, which takes longer. */
-function expressions(source: (letters: (name: string) => string) => string): (text: string) => RegExp {
-  const plain = source(literal)
+function expressions(source: (letters: (name: string) => string) => string) {
+  const usual = source(literal)
+  const here = new RegExp(usual, "iuy")
   let marked: string | undefined
-  return (text) => new RegExp(hasHidden(text) ? (marked ??= source(withMarks)) : plain, "giu")
+  return {
+    in: (text: string) => new RegExp(hasHidden(text) ? (marked ??= source(withMarks)) : usual, "giu"),
+    /**
+     * Where the name `m` ends, or -1 where it goes on as another one. With a letter behind its
+     * last marks it is only a name when those are no part of it, for they end a word too.
+     */
+    end(text: string, m: RegExpExecArray, edge?: Edge): number {
+      const to = m.index + m[0].length
+      if (endsAt(text, to, edge)) return to
+      if (!hasHidden(text)) return -1
+      here.lastIndex = m.index
+      const length = here.exec(text)?.[0].length ?? 0
+      return length && m.index + length < to && endsAt(text, m.index + length, edge) ? m.index + length : -1
+    },
+  }
 }
+
+/** What a mask can show the end of: without marks, which could be read as a part of its reference (lib/mask-ref). */
+const plain = (match: string) => match.replace(ON_LETTERS, "")
+const ON_LETTERS = new RegExp(`(?:${GENERAL_MARK}|\\p{Default_Ignorable_Code_Point})+`, "gu")
 
 /** A function that finds `text` anywhere, or, with `whole`, where it is all there is. */
 export function textFinder(text: string, whole = false): Find<AddressSpan> {
   const expression = expressions((letters) => (whole ? `^${letters(text)}$` : letters(text)))
-  return (all) => [...all.matchAll(expression(all))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: m[0] }))
+  return (all) => [...all.matchAll(expression.in(all))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: plain(m[0]) }))
 }
 
 /** A function that finds the username `name` where no letter or digit is directly beside it. */
@@ -81,10 +100,10 @@ export function userFinder(name: string): Find<AddressSpan> {
   const expression = expressions((letters) => letters(name))
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = expression(text)
+    const re = expression.in(text)
     for (let m = re.exec(text); m; m = re.exec(text)) {
-      const to = m.index + m[0].length
-      if (endsAt(text, to, edge) && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: m[0] })
+      const to = expression.end(text, m, edge)
+      if (to >= 0 && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: plain(m[0]) })
       else re.lastIndex = after(text, m.index)
     }
     return out
@@ -125,10 +144,10 @@ export function nameFinder(name: string): Find<AddressSpan> {
 
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = expression(text)
+    const re = expression.in(text)
     for (let m = re.exec(text); m; m = re.exec(text)) {
-      const to = m.index + m[0].length
-      if (!endsAt(text, to, edge) || !startsAt(text, m.index, edge)) {
+      const to = expression.end(text, m, edge)
+      if (to < 0 || !startsAt(text, m.index, edge)) {
         re.lastIndex = after(text, m.index)
         continue
       }
@@ -136,7 +155,7 @@ export function nameFinder(name: string): Find<AddressSpan> {
       // A name found before can be a part of the names below this one.
       while (out.length && out[out.length - 1].from >= from) out.pop()
       if (out.length) from = Math.max(from, out[out.length - 1].to)
-      out.push({ from, to, ip: text.slice(from, to) })
+      out.push({ from, to, ip: plain(text.slice(from, to)) })
     }
     return out
   }
