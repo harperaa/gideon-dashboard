@@ -452,6 +452,11 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - **如何理解**：`0` 表示 OTX 没有记录；`–` 表示尚未查询或没有有效的回答；带有时间的数字是 OTX 没有响应时的上次结果。被遮盖的地址和非公网地址没有数字。「已知误报」和「在白名单中」是 OTX 自己的标记。
   - 自己从这里共享的脉冲不计入数字。OTX 没有列出全部脉冲时，数字显示为「≤」。
   - 页面从不等待查询：查询在后台进行，每分钟最多 30 次，结果保留 24 小时。这个数字不影响分数、判断和告警，分析员也不会收到它。
+- **OpenCTI**（设置服务器之前关闭）：在来源 IP 或捕获文件旁显示你的 OpenCTI 是否认识它，以及相关报告和指标的数量与评分。显示位置与 OTX 数字相同，另外还有「捕获文件」页面和文件的详情面板。两个服务互不依赖。
+  - **设置方法**：与 OTX 一样，遮盖列表必须正常，包括 `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true`。然后在核心配置页面输入服务器的 `https://` 地址和 API 令牌，点击「保存并测试」。测试成功后才开始查询。两者都以 `0600` 权限保存在 `DASHBOARD_DATA_DIR` 中，之后不会再显示，地址也一样。支持 OpenCTI 7.x，针对 7.261229.0 及更新版本编写；版本未经测试时卡片会说明。令牌的角色需要 **Access knowledge** 权限，见[安全指南](docs/SECURITY-DEPLOYMENT.md)。
+  - **发送的内容**：你打开的页面上的公网来源 IP 和文件的 SHA-256。列表中的值、非公网地址、你上传的文件以及列表中的地址也留下过的文件从不发送。只有使用日志文件数据源时才查询文件。
+  - **如何理解**：「无记录」表示 OpenCTI 不认识该值；`–` 表示尚未查询或没有有效的回答。与 OTX 数字一样，它不影响分数、判断和告警，分析员也不会收到它。
+  - 「在 OpenCTI 中打开」经由仪表盘跳转，因此页面上没有服务器地址；打开的页面会显示它。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
 </details>
@@ -601,6 +606,7 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 | 告警历史 | 由仪表盘直接删除：移除匹配的告警分组，分组全部被移除的记录整条删除。规则名称和发送错误中的匹配替换为 `[purged]` |
 | 事件与统计缓存 | 由仪表盘清空 |
 | 来自 AlienVault OTX 的数量和脉冲名称 | 由仪表盘直接删除，不计数。地址加入列表后，即使不清除也会从中移除 |
+| OpenCTI 对地址和文件的了解 | 同上。列表中的地址留下过的文件，其哈希也会移除 |
 | 共享到 AlienVault OTX 的内容 | 由仪表盘直接删除，随后按编号请 OTX 移除。OTX 没有响应时清除仍会完成：只保留编号，可在「共享」页面重试。其他人已复制的内容无法收回 |
 | 事件响应笔记，包括保存的分析员回答 | 由仪表盘直接处理：移除值或保存的 IP 匹配的项和书签。其他位置（其余保存的信息、标题、笔记、评论和回答）中的匹配替换为 `[purged]`。你的评论和清空后的调查会保留。被移除的项和被改动的文字中的高亮会移除；它们不含文字，因此不计数。损坏的笔记本文件副本也会处理 |
 | gideon 的报告，以及其中不含你的地址的分析 | **不清除** |
@@ -685,7 +691,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
 | `DASHBOARD_OWNER_IDENTIFIERS` | 你自己的 IP、CIDR、主机名和用户名，以逗号分隔；在所有视图中遮盖（见「始终遮盖的值」） | — |
 | `DASHBOARD_OWNER_DEFAULTS` | 设为 `false` 时不再遮盖共享地址 100.64.0.0/10 | `true` |
-| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | 正好为 `true` 时，确认传感器的全部公网地址和主机名都已在「始终遮盖的值」中。没有它就不会向 AlienVault OTX 发送任何内容 | — |
+| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | 正好为 `true` 时，确认传感器的全部公网地址和主机名都已在「始终遮盖的值」中。没有它就不会向 AlienVault OTX 或 OpenCTI 发送任何内容 | — |
+| `DASHBOARD_OPENCTI_ALLOWED_PRIVATE_ADDRESSES` | OpenCTI 服务器可以使用的内网地址：私有或共享（`100.64.0.0/10`）地址空间内的地址和范围，以逗号分隔。只要有其他条目，全部无效 | 无 |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）。所在目录必须可写：确认清除的原始日志内容通过其中的 `purge-run.json` 交给宿主机 | — |
 | `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志；还需要下一项设置 | — |
 | `GIDEON_PURGE_TRIGGER_ENABLED` | 设为 `true` 时允许仪表盘写入清除触发文件。仅在宿主机使用 `--confirmed` 运行命令行工具时设置 | `false` |

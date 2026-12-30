@@ -95,7 +95,7 @@ Some sensitive values **do** reach the browser of a logged-in operator:
 | Your own identifiers from `GIDEON_PURGE_FILE` | Core config page |
 | A new canary's value | Once, right after it is created |
 
-The API key for AlienVault OTX is not among them. It is entered on the Core config page and stored in `otx.key` in `DASHBOARD_DATA_DIR`, with mode 0600. After that, the page only says whether there is one. No answer, log line, error or export has any part of it, and it is never written to gideon's `.env`.
+The API key for AlienVault OTX is not among them. It is entered on the Core config page and stored in `otx.key` in `DASHBOARD_DATA_DIR`, with mode 0600. After that, the page only says whether there is one. No answer, log line, error or export has any part of it, and it is never written to gideon's `.env`. The same holds for the OpenCTI token (`opencti.key`) and for the address of that server (`opencti.json`). The address reaches your browser in one way only: when you choose **Open in OpenCTI**, which sends the browser there.
 
 ### What you should configure
 
@@ -141,7 +141,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
 
-**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook. With an OTX key set, `otx.key` (the key), `otx.json` (its state) and `otx-counts.json` (what was looked up) are there too, all with mode 0600. They need no backup: leave them out of it, so that the key isn't in there. `shared.json` (mode 0600) has what you shared to OTX, with OTX's IDs and, for each file, the addresses that left it. When you list one of those later, a purge removes the file's hash too. `shared.key` (mode 0600) belongs to it: a random key for the marks in it that tell which OTX account a pulse was shared with. The account's name or number isn't stored. When a purge takes something out of a share before OTX's ID of it is known, the record also gets one mark of all addresses and hashes that were sent, and one of the name if that was purged, to find the pulse by. The marks are deleted once the pulse is found or the record is deleted. Someone who has both files can test guesses of an address with them, so protect them like the notebook. Do back these two up, always together: without them, the dashboard can't remove anything from OTX, and without `shared.json` it would offer the same things again.
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook. With an OTX key set, `otx.key` (the key), `otx.json` (its state) and `otx-counts.json` (what was looked up) are there too, all with mode 0600. For OpenCTI there are `opencti.key` (the token), `opencti.json` (the server's address and state) and `opencti-known.json` (what was looked up), with the same mode. None of these needs a backup: leave them out of it, so that the key and the token aren't in there. `shared.json` (mode 0600) has what you shared to OTX, with OTX's IDs and, for each file, the addresses that left it. When you list one of those later, a purge removes the file's hash too. `shared.key` (mode 0600) belongs to it: a random key for the marks in it that tell which OTX account a pulse was shared with. The account's name or number isn't stored. When a purge takes something out of a share before OTX's ID of it is known, the record also gets one mark of all addresses and hashes that were sent, and one of the name if that was purged, to find the pulse by. The marks are deleted once the pulse is found or the record is deleted. Someone who has both files can test guesses of an address with them, so protect them like the notebook. Do back these two up, always together: without them, the dashboard can't remove anything from OTX, and without `shared.json` it would offer the same things again.
 
 **Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
 
@@ -152,6 +152,7 @@ Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top
 | LLM API key | Create a new key at the provider, save it on the LLM page (needs `GIDEON_ENV_FILE`) or in gideon's `.env`, restart gideon, then revoke the old key |
 | Alert channels | Create a new webhook or secret at the provider, save it on the Alerts page, then revoke the old one |
 | OTX API key | Get a new key in your OTX account settings, save it with **Replace key** on the Core config page, choose **Test key**, and make sure that OTX no longer accepts the old one. No restart is needed. **Remove key** deletes it with everything that was looked up, and ends all requests at once. The record of what you shared stays, but removing something from OTX needs a key of the same account |
+| OpenCTI token | Generate a new token for the same user in OpenCTI, which shows it only once. Choose **Replace token or server** on the Core config page, leave the address empty, enter the token and choose **Save and test**. Then revoke the old one in OpenCTI. No restart is needed. **Remove server and token** deletes both with everything that was looked up, also when the server is gone |
 
 Variables are read when the process starts, and `docker compose restart` keeps the old ones. Recreate the container.
 
@@ -177,7 +178,7 @@ For all of them except Loki:
 - URLs that contain credentials, a query or a fragment are refused.
 - Logs name the address and the status code, never the token or gideon's error text.
 
-**AlienVault OTX** is the one service on the internet that the dashboard asks about what is in the log, and the only one it can share indicators with. It is off until an API key is set:
+**AlienVault OTX** and **OpenCTI** are the only services that the dashboard asks about what is in the log, and OTX is the only one it can share indicators with. OTX is off until an API key is set:
 
 - Requests go to `https://otx.alienvault.com` only, on port 443 and over IPv4, with the key in the header `X-OTX-API-KEY`. Redirects aren't followed. An answer may take 15 s, with the time for reading it, and have 4 MiB. The dashboard's name, version and address aren't in the request, but OTX sees the public address it comes from, and which account asks.
 - **What is sent to look something up**: the public source IP addresses that a page shows, and the SHA-256 of the files that a preview on the Share page could offer. One goes at a time, and at most 30 a minute. An answer is kept for 24 h, for up to 10,000 addresses and hashes. After an error or without an answer the next try waits 1 minute, then longer, up to an hour. The one with the fewest tries goes first, then the one that has waited longest, and while one that wasn't tried yet waits, the pause is 2 minutes at most. After a 429 it waits as long as OTX asks. A refused key stops all lookups until it is tested or replaced.
@@ -189,12 +190,22 @@ For all of them except Loki:
   - Removing, and looking for a pulse, needs a key of the account it was shared with. OTX is asked whose key it is before each share and removal. With a key of another account nothing changes, and the page says so.
   - A share that ends without a clear answer isn't repeated. The page says so and lets you look for it. Only a pulse with exactly what was sent is taken for it, also after a purge. If there are several, nothing is changed, and you delete the extra ones on the OTX website. An answer that isn't exactly as OTX documents it counts as unclear, never as success.
 - **The STIX 2.1 file** has the same contents and passes the same checks. It is made on the server and goes to your browser only.
-- **What is never sent**: an address that isn't public, or that has an IPv4 address inside an IPv6 one; anything on the list of always masked values or in `GIDEON_PURGE_FILE`; this machine's own addresses; and addresses in the dashboard's environment, LLM settings and alert channels. An address counts however it is written there, for example in a host name such as `ip-192-0-2-1.example.com`, backwards as in reverse DNS, inside an IPv6 address, as a range, or in decimal, octal or hexadecimal numbers. When in doubt it isn't sent, so a few addresses that have nothing to do with yours may show no count. One function checks this right before each request.
+- **What is never sent**: an address that isn't public, or that has an IPv4 address inside an IPv6 one; anything on the list of always masked values or in `GIDEON_PURGE_FILE`; this machine's own addresses; and addresses in the dashboard's environment, LLM settings, alert channels and OpenCTI address. An address counts however it is written there, for example in a host name such as `ip-192-0-2-1.example.com`, backwards as in reverse DNS, inside an IPv6 address, as a range, or in decimal, octal or hexadecimal numbers. When in doubt it isn't sent, so a few addresses that have nothing to do with yours may show no count. One function checks this right before each request.
 - **If the lists aren't in order, nothing is sent**: when a file is damaged, too large, unreadable or gone, or an entry in `DASHBOARD_OWNER_IDENTIFIERS` is invalid, such as an address with a mistake in it. This is checked again before every request. The card on the Core config page says which. After you delete a list on purpose, remove the key and set it again.
 - **Mistyped addresses**: the card warns when an entry looks like an IP address but isn't one, such as `203.0.113.999` or `203.0.113`. Such an entry protects nothing. The card says where it is and how many there are, not what it says. In the environment it also stops all sending.
 - **After a change of a list**, everything that is stored is compared with it again. A page compares what it shows at once, and the rest follows in the background in short steps, so live events and other pages don't wait. A purge finishes the comparison before it says it is done. If it is cut off, the next page after a start compares everything. Reading the lists and writing the stored counts can't be split, which takes well under a tenth of a second for 10,000 entries.
 - **The sensor's own addresses** have to be on the list, because attackers' data can name them. Nothing is sent before the environment has `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` (see below) and the list has at least one public address under **Mask-only IP addresses** or **Hostname**.
 - Logs say that OTX refused the key, or stopped or started answering. They never have the key, an address or the text of an answer.
+
+**OpenCTI** is a server that you choose. It is off until its address and an API token are set, and the first test succeeds:
+
+- Requests are `POST` to `/graphql` at that address, over HTTPS with the usual certificate checks, and nothing turns those off. Redirects aren't followed. Connecting may take 5 s, all of it 15 s, and an answer may have 1 MiB. The token goes only into the `Authorization` header. Another server needs its token entered too, so a stored token never goes to a new address.
+- **The address is checked**, so that it can't point the dashboard at something inside your network. A name is resolved once per request, every address it has must be allowed, and the connection goes to the very address that was checked. Loopback, link-local, metadata, multicast and reserved addresses are always refused. Private and shared (`100.64.0.0/10`) addresses are refused unless `DASHBOARD_OPENCTI_ALLOWED_PRIVATE_ADDRESSES` names them in the server's environment; the browser can't change that. List single addresses rather than ranges.
+- **What is sent**: public source IP addresses and SHA-256 hashes of captured files that a page shows, one at a time and at most 30 a minute. The rules for what is never sent, for lists that aren't in order and for the sensor's own addresses are the same as for OTX, and so is the function that checks them. `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` counts for both. Files that you uploaded, or that a listed address left too, aren't looked up. With Loki no file is, because telling them apart takes the whole log.
+- What was found is kept for 24 h, for up to 10,000 values: whether it is known, three numbers and OpenCTI's ID. No text from OpenCTI is kept or shown.
+- Without an answer the next try waits 1 minute, then longer, up to a day, so a server that is gone for good causes one line in the log and one on the card. A refused token, a missing permission or an unsupported version stops all lookups until a test succeeds.
+- Nothing is written to OpenCTI.
+- **The smallest permissions for the token**: in OpenCTI, under **Settings > Security**, create a role with only **Access knowledge** and **Allow token usage**. Give it to a group whose allowed markings include those of the entries you want to see, for example TLP:AMBER. Create a user for the dashboard alone, preferably a service account, put it in that group, and generate a token for it. What the user may not see is shown as "No record". Give the token an end date: the card says when it expires, if OpenCTI tells.
 
 Files, relative to `GIDEON_DIR` unless noted:
 
@@ -210,7 +221,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
 | `purge-run.json` next to it | Written when a purge of the log is confirmed, with the confirmed identifiers, mode `0600`. The purge command removes them from it when it is done |
 | `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge (the second only with `GIDEON_PURGE_TRIGGER_ENABLED=true`) |
-| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, audit log, OTX key and counts, what was shared |
+| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, audit log, OTX key and counts, OpenCTI address, token and results, what was shared |
 
 **Raw samples:**
 
@@ -234,7 +245,7 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 - Use `https://` for any upstream on another machine.
 - Loki gets no credentials from the dashboard. Keep it on the private network.
 - **Mount the event log read-only.** Run the purge command on the host, not in the dashboard's container.
-- **Before you set an OTX key**, put every public IPv4 and IPv6 address and every host name of the sensor on the list of always masked values, the addresses under **Mask-only IP addresses**. Then set `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` and recreate the container. Only exactly `true` counts. Update the list first whenever the sensor gets a new address.
+- **Before you set an OTX key or an OpenCTI server**, put every public IPv4 and IPv6 address and every host name of the sensor on the list of always masked values, the addresses under **Mask-only IP addresses**. Then set `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` and recreate the container. Only exactly `true` counts. Update the list first whenever the sensor gets a new address.
 - **For static analysis, prefer the analyst API.** It needs no mount and no shared user. If your gideon doesn't offer it, mount the reports directory **read-only** and run the dashboard's container with gideon's UID. Otherwise leave the reports out.
 - **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
 - [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) follows these rules. From gideon it mounts only `configurations/` and `logs/`, both read-only; only the dashboard's own data directory is writable. Saving from the browser, the Infrastructure builder's `specs/`, LLM API keys, restarts and purges are therefore off. The file has a commented-out line for each, so turn on only what you use.
@@ -328,7 +339,7 @@ networks:
 - Attach gideon's container to the `gideon-api` network as well.
 - `GIDEON_DEMO: "false"` keeps an unreadable log from being hidden behind demo data.
 - The memory figures are starting points, not guarantees. Watch real use with `docker stats`.
-- The dashboard can still reach the internet through `edge`, which alert channels, the LLM connection test and AlienVault OTX need. If you use none of them, block outgoing traffic from it at the host's firewall. For OTX alone, allow DNS and TCP port 443 to `otx.alienvault.com`; IPv4 is enough.
+- The dashboard can still reach the internet through `edge`, which alert channels, the LLM connection test, AlienVault OTX and OpenCTI need. If you use none of them, block outgoing traffic from it at the host's firewall. For OTX alone, allow DNS and TCP port 443 to `otx.alienvault.com`; IPv4 is enough. For OpenCTI, allow the port of your server. Until then the test on the Core config page says that it can't be reached.
 
 ## 5. Operator-only features
 
@@ -353,6 +364,8 @@ Limits per minute:
 | Purge: save identifiers | — | 10 |
 | OTX key: set, test or remove | — | 10 |
 | OTX lookups, by the dashboard itself | — | 30 |
+| OpenCTI server: set, test or remove | — | 10 |
+| OpenCTI lookups, by the dashboard itself | — | 30 |
 | Share: preview, confirm, remove, look for | — | 20 |
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
@@ -366,7 +379,7 @@ Limits per minute:
 **Everything from an attacker is untrusted**: user names, passwords, commands, URLs, headers, file names, file types, session IDs, and the strings and indicators in a static analysis.
 
 - The UI renders it as text, never as HTML or Markdown. Many views also make control characters and invisible or direction-changing characters visible.
-- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard. The one exception is AlienVault OTX, and only with a key set: public source IPs are looked up there, the hashes of files only when you make a preview on the Share page, and the panel of such an IP has a link to its page at OTX. Opening it shows your browser's address to OTX.
+- Addresses found in attacker data are never turned into links. Some values, such as an IP, link to a filtered view **inside** the dashboard. The exceptions are AlienVault OTX and OpenCTI, and only once they are set up. Public source IPs are looked up at both. Hashes of captured files are looked up at OpenCTI when a page shows them, and at OTX only when you make a preview on the Share page. The panel of such an IP has a link to its page at both, a file only to OpenCTI. Opening it shows your browser's address to that service.
 - **Text from OTX is untrusted too**: anyone can publish a pulse. At most 10 names of 120 characters are shown per address, as text without links. A name with the key or a listed value in it isn't kept. The counts and names change no score, verdict or alert, and the analyst doesn't get them.
 - **Model output is untrusted too.** The analyst reads attacker input, which can contain instructions meant for it. Its answers and analyses are shown as text, without links.
 - Alert messages for chat services are cut to one line per value and escaped. The generic webhook sends event data as it is.
@@ -426,7 +439,8 @@ Limits per minute:
 - [ ] Secret files have mode 0600, the data directory has 0700, and neither is in Git.
 - [ ] No variable starting with `NEXT_PUBLIC_` holds a secret.
 - [ ] You know how to rotate each secret.
-- [ ] With an OTX key: every address and host name of the sensor is on the list of always masked values, `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` was set after that, and the card on the Core config page lists no problem.
+- [ ] With an OpenCTI server: its token belongs to a user for the dashboard alone, with no more than the permissions listed under **OpenCTI** in section 3.
+- [ ] With an OTX key or an OpenCTI server: every address and host name of the sensor is on the list of always masked values, `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` was set after that, and the card on the Core config page lists no problem.
 
 **gideon**
 

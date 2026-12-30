@@ -23,9 +23,10 @@ export const CONCEPTS: readonly Concept[] = [
       ["攻击者留下的文件成为捕获文件（artifact），存放在隔离区，从不在诱饵中运行。静态分析只读取它；引爆则在沙箱中运行它，并且只在 gideon 一侧配置后才会进行。", "A file the attacker leaves behind becomes an artifact. It is kept in quarantine and never run by the decoy. Static analysis only reads it. Detonation runs it in a sandbox, and only when that is set up on the gideon side."],
       ["如果启用了分析员，它会用语言模型解释会话和文件。仪表盘读取所有这些内容并显示，但不会联系攻击者。", "The analyst, when enabled, has a language model explain sessions and files. The dashboard reads and shows all of this. It never contacts an attacker."],
       ["设置 AlienVault OTX 的 Key 后，仪表盘会在后台向 OTX 查询公网来源 IP，并显示它们出现在多少个脉冲中。文件哈希只在你生成共享预览时查询。你列出的值从不发送。没有 Key 时不查询任何内容。", "With a key for AlienVault OTX, the dashboard looks up public source IPs there in the background and shows how many pulses they are in. File hashes are looked up only when you make a preview for sharing. Values you listed are never sent. Without a key, nothing is looked up."],
+      ["设置 OpenCTI 服务器后，仪表盘也会在那里查询公网来源 IP 和捕获文件的 SHA-256。规则相同：你列出的值从不发送。", "With an OpenCTI server set, the dashboard also looks up public source IPs and the SHA-256 of captured files there. The same rule holds: values you listed are never sent."],
       ["只有在「共享」页面确认后，攻击者的 IP 和文件哈希才会发布到 OTX。这从不自动进行。", "Attackers' IPs and file hashes are published to OTX only when you confirm it on the Share page. That never happens by itself."],
     ],
-    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst", "otx", "share"],
+    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst", "otx", "opencti", "share"],
   },
   {
     id: "stages",

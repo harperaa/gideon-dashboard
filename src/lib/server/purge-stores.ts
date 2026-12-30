@@ -13,6 +13,8 @@ import { HISTORY_FILE_NAME, readHistory, rewriteHistory } from "./alerts/store"
 import { invalidateEventsCache, resolveLogFile } from "./events"
 import { countNotebook, purgeNotebook } from "./notebook/purge"
 import { damagedFiles, NOTEBOOK_FILE } from "./notebook/store"
+import { purgeKnown } from "./opencti/known"
+import { KNOWN_FILE } from "./opencti/store"
 import { purgeCounts } from "./otx/counts"
 import { COUNTS_FILE, LEDGER_FILE } from "./otx/store"
 import { gideonEnv } from "./paths"
@@ -82,6 +84,13 @@ const STORES: Store[] = [
     purge: async (own) => purgeCounts(own),
   },
   {
+    // What OpenCTI knows, by address and by file hash. No records of a visit either.
+    name: "opencti",
+    files: async () => [inDataDir(KNOWN_FILE)],
+    count: async () => {},
+    purge: (own) => purgeKnown(own),
+  },
+  {
     // What was shared to OTX. ./purge has OTX remove it too, once everything here is done.
     name: "shared",
     files: async () => [inDataDir(LEDGER_FILE)],
@@ -129,6 +138,8 @@ export const KEPT_FILES: Record<string, string> = {
   "llm.json": "settings",
   [LIST_FILE]: "the list itself",
   "mask.key": "random, made from nothing",
+  "opencti.json": "the server's address, and which lists were there",
+  "opencti.key": "the API token and nothing else",
   "otx.key": "the API key and nothing else",
   "otx.json": "which lists were there and whether OTX refused the key",
   "purge-audit.log": "holds counts only",

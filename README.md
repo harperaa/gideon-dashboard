@@ -488,6 +488,11 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - **How to read it**: `0` means OTX has no record. `–` means not looked up yet, or no valid answer. A count with an age is the last one, while OTX doesn't answer. Masked and non-public addresses have no count. "Known false positive" and "Whitelisted" are OTX's own marks.
   - Pulses you shared from here aren't counted. When OTX doesn't list them all, the number is shown as "≤".
   - Pages never wait for it: lookups run in the background, at most 30 a minute, and are kept for 24 hours. The counts change no score, verdict or alert, and the analyst doesn't get them.
+- **OpenCTI** (off until you set a server): shows beside a source IP or a captured file whether your OpenCTI knows it, with the number of reports and indicators and its score. It is in the same places as the OTX count, and on the Artifacts page and a file's panel. The two services work without each other.
+  - **Set it up**: the masking list has to be in order as for OTX, `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` included. Then enter the server's `https://` address and an API token on the Core config page and choose **Save and test**. Lookups begin once the test succeeds. Both are stored in `DASHBOARD_DATA_DIR` with mode `0600` and never shown again, the address too. It supports OpenCTI 7.x and is written for 7.261229.0 and later; the card says when a version isn't tested. The token needs a role with **Access knowledge**: see [the security guide](docs/SECURITY-DEPLOYMENT.md).
+  - **What is sent**: the public source IPs and the SHA-256 of the files on the pages you open. Listed values, non-public addresses, files you uploaded and files that a listed address left too are never sent. Files are looked up with the log-file source only.
+  - **How to read it**: "No record" means that OpenCTI doesn't know the value. `–` means not looked up yet, or no valid answer. Like the OTX counts, this changes no score, verdict or alert, and the analyst doesn't get it.
+  - **Open in OpenCTI** goes through the dashboard, so the server's address isn't on the page. The page that opens shows it.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
 </details>
@@ -688,6 +693,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
 | Counts and pulse names from AlienVault OTX | Directly by the dashboard; they are not counted. A listed address is dropped from them even without a purge |
+| What OpenCTI knows about addresses and files | The same. The hash of a file that a listed address left goes too |
 | What was shared to AlienVault OTX | Directly by the dashboard, which then asks OTX to remove it by its ID. If OTX doesn't answer, the purge is done all the same: only the IDs stay, and the Share page can try again. Copies that others made can't be recalled |
 | IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Highlights of removed items and changed texts are removed; they hold no text, so they are not counted. Damaged copies of the notebook file are scrubbed too |
 | gideon's reports, and its analyses that name no address of yours | **Not purged** |
@@ -772,7 +778,8 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `DASHBOARD_OWNER_IDENTIFIERS` | Your own IPs, CIDR ranges, host names and usernames, separated by commas; masked in every view (see "Always masked") | — |
 | `DASHBOARD_OWNER_DEFAULTS` | `false` stops masking the shared address space 100.64.0.0/10 | `true` |
-| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | Exactly `true` confirms that all public addresses and host names of the sensor are on the list of always masked values. Without it, nothing is sent to AlienVault OTX | — |
+| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | Exactly `true` confirms that all public addresses and host names of the sensor are on the list of always masked values. Without it, nothing is sent to AlienVault OTX or OpenCTI | — |
+| `DASHBOARD_OPENCTI_ALLOWED_PRIVATE_ADDRESSES` | Private addresses that the OpenCTI server may have: addresses and ranges inside private or shared (`100.64.0.0/10`) space, separated by commas. With any other entry, none count | none |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)). Its directory must be writable: confirmed purges of the raw log are handed over in `purge-run.json` there | — |
 | `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log; needs the next setting too | — |
 | `GIDEON_PURGE_TRIGGER_ENABLED` | `true` lets the dashboard write the purge trigger. Set it only when the host runs the CLI with `--confirmed` | `false` |

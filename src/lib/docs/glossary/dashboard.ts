@@ -45,6 +45,13 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
     also: "threat intelligence reputation lookup pulse open threat exchange api key",
   },
   {
+    id: "opencti", group: "config", term: ["OpenCTI（报告、指标、评分）", "OpenCTI (reports, indicators, score)"], places: ["core", "sessions", "thread", "profile", "events", "artifacts"],
+    labels: ["OpenCTI", "服务器和令牌", "OpenCTI 版本", "令牌到期", "服务器地址", "API 令牌", "报告 {n}", "指标 {n}", "评分 {n}", "无记录", "在 OpenCTI 中打开"],
+    def: ["OpenCTI 是你自己选择的威胁情报服务器。来源 IP 或文件旁显示它是否认识该值，以及那里有多少份相关报告和指标、评分是多少（0 到 100）。「无记录」表示它不认识该值，– 表示尚未查询或没有有效的回答。被遮盖的值、非公网地址以及你自己上传的文件从不查询。", "OpenCTI is a threat intelligence server of your choice. Beside a source IP or a file you see whether it knows the value, how many reports and indicators it has about it, and its score (0 to 100). “No record” means it doesn't know the value, – not looked up yet or no valid answer. Masked values, non-public addresses and files you uploaded yourself are never looked up."],
+    why: ["它的条目说明别人对此来源的了解。没有记录不代表无害。这些数字不影响关注分数、自动化判断、告警或分析员。", "Its entries say what others know about the source. No record doesn't mean it is harmless. The numbers change no score, automation verdict or alert, and the analyst doesn't get them."],
+    also: "threat intelligence platform cti stix lookup server token filigran",
+  },
+  {
     id: "share", group: "dashboard", term: ["共享到 OTX（脉冲、STIX）", "Share to OTX (pulse, STIX)"], places: ["share", "purge"],
     labels: ["共享", "共享到 OTX", "脉冲名称", "公开共享", "公开", "不公开", "下载 STIX 2.1 文件", "已共享的内容", "已共享", "结果不明", "等待移除", "已移除", "已到期", "有效期至", "{n} 条共享到 OTX 的记录"],
     def: ["把执行过命令或投放过文件的公网 IP，以及这些文件的 SHA-256，作为一个脉冲发布到 OTX，或下载为 STIX 2.1 文件。只有在你检查预览并确认后才会发送，且从不包含你列出的值。每一项都要先在 OTX 核对，因此两者都需要 Key。IP 在 30 天后到期。「结果不明」表示 OTX 没有明确回答，脉冲可能存在，也可能不存在。", "Publishes public IPs that ran a command or dropped a file, and the SHA-256 of those files, as a pulse at OTX, or saves them as a STIX 2.1 file. Nothing is sent before you check a preview and confirm it, and values you listed never are. Everything is checked at OTX first, so both need a key. IPs expire after 30 days. “Outcome unknown” means OTX gave no clear answer, so the pulse may exist or not."],

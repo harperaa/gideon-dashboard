@@ -15,7 +15,9 @@ import { trailOf, trailSummary } from "@/lib/trail"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
+import { KnownLine, useKnown } from "@/components/opencti"
 import { PulseCount, usePulses } from "@/components/otx"
+import type { WithKnown } from "@/lib/opencti"
 import type { WithPulses } from "@/lib/otx"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
@@ -49,8 +51,9 @@ export function SessionPanel({ id }: { id: string }) {
   const locale = useLocale()
   const drill = useDrill()
   const q = useSearchQuery()
-  const { data, error, reload } = useApi<SessionDetail & WithPulses>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
+  const { data, error, reload } = useApi<SessionDetail & WithPulses & WithKnown>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
   const pulses = usePulses(data?.otx)
+  const known = useKnown(data?.opencti)
   // A captured file may be logged after the rest of its session.
   useLiveEvents((e) => {
     if (e.event.ID === id && artifactOf(e.event)) void reload()
@@ -87,6 +90,7 @@ export function SessionPanel({ id }: { id: string }) {
           </Button>
           <AddToInvestigation item={valueItem("ip", data.ip, seen)} />
           <PulseCount pulses={pulses(data.ip)} />
+          <KnownLine known={known(data.ip)} />
           {data.ip && (
             <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(data.ip)} onClick={drill.close} />}>
               <WaypointsIcon /> {t("打开攻击者线索")}

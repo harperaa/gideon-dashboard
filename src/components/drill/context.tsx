@@ -5,11 +5,13 @@ import { AnalysisView, EnrichmentView, SandboxAlerts } from "@/components/analys
 import { ArtifactCard } from "@/components/artifacts"
 import { useT } from "@/components/i18n"
 import { useLiveEvents } from "@/components/live"
+import { KnownSection, useKnown } from "@/components/opencti"
 import { StaticAnalysisView } from "@/components/static-analysis"
 import { ANNOTATION_MSGS, alertsOf, analysisOf, enrichmentOf, type EventContext } from "@/lib/analysis"
 import { REANALYZE_ERRORS } from "@/lib/analyst"
 import { readArtifact, type Artifact } from "@/lib/artifacts"
 import { useApi } from "@/lib/fetcher"
+import type { WithKnown } from "@/lib/opencti"
 import { staticOf, type StoredStatic } from "@/lib/static-analysis"
 import type { GideonEvent } from "@/lib/types"
 import { Section } from "./parts"
@@ -55,7 +57,8 @@ export function AddedContext(props: Props) {
 function Loaded({ query, session, sha256, ip, file, own, ownAlerts }: Props & { query: string }) {
   const t = useT()
   const [wait, setWait] = useState<Wait | null>(null)
-  const { data, error, reload } = useApi<EventContext>(query ? `/api/insights/context?${query}` : null, wait && wait.state !== "expired" ? EVENT_POLL_MS : 0)
+  const { data, error, reload } = useApi<EventContext & WithKnown>(query ? `/api/insights/context?${query}` : null, wait && wait.state !== "expired" ? EVENT_POLL_MS : 0)
+  const known = useKnown(data?.opencti)
   // Closing the panel ends this, and the polling with it.
   const started = wait?.started
   useEffect(() => {
@@ -106,6 +109,7 @@ function Loaded({ query, session, sha256, ip, file, own, ownAlerts }: Props & { 
           )}
         </Section>
       )}
+      {sha256 && <KnownSection known={known(sha256)} />}
       {error && !data && <p className="px-4 py-3 text-xs text-destructive">{t("加载失败：{error}", { error })}</p>}
       {analysis && (
         <Section title={own ? t("更新的分析") : t("分析")}>
