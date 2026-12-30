@@ -16,17 +16,19 @@ import { INDICATOR_TYPES, type OpenctiItem, type OpenctiOutcome, type OpenctiSha
 
 const STATES: Record<OpenctiState, string> = {
   sending: "正在发送", unknown: "结果不明", shared: "已共享", expired: "已到期", removing: "等待移除", removed: "已移除",
-  trash: "已删除，但仍在服务器的回收站中", kept: "保留：他人也在使用，或无法确认由谁创建",
+  trash: "已删除，但仍在服务器的回收站中", kept: "保留：他人已使用或更改，或无法确认由谁创建", unseen: "看不到：可能对此用户隐藏，或已被他人删除",
 }
 const OUTCOMES: Record<OpenctiOutcome, string> = {
   done: "OpenCTI 已移除",
   trash: "OpenCTI 已删除，但无法从它的回收站中清除。内容仍在回收站里，直到服务器自行清空。",
-  kept: "其中有内容他人也在使用，因此没有删除，会留在 OpenCTI 上。",
+  kept: "其中有内容他人已使用或更改，因此没有删除，会留在 OpenCTI 上。",
+  unseen: "OpenCTI 不再向此用户显示其中的一些内容，也无法确认是由这里删除的。它们可能仍在那里。",
   refused: "已请求 OpenCTI 移除，但内容仍在那里。",
   no_right: "此令牌没有删除或查看所需的权限。内容仍在 OpenCTI 上，并标记为等待移除。",
   other_server: "需要共享时所用的服务器和用户：现在设置的不同，或无法确认。内容可能仍在那里。",
   pending: "OpenCTI 没有响应；内容仍标记为等待移除，可以重试。",
   found: "在 OpenCTI 找到了结果不明的条目",
+  found_kept: "在 OpenCTI 找到了结果不明的条目，但其中有内容他人也创建过，因此会留在那里，无法从这里移除。",
   undated: "在 OpenCTI 找到了结果不明的条目，但到期日期与设定的不同，或无法确认。",
   unmarked: "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，因此已将其移除。可以重新共享。",
   unmarked_left: "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，而且尚未完全移除。请查看各项的状态，并重试移除。",
@@ -132,7 +134,7 @@ function Share({ share: s, busy, onAct, onRemove, onForget }: {
       {s.purged > 0 && <p className="text-xs">{t("清除时已从此处删除 {n} 项。", { n: s.purged })} {s.pending > 0 && t("OpenCTI 仍需移除 {n} 项。", { n: s.pending })}</p>}
       {s.unclear > 0 && <p className="text-xs text-destructive">{t("其中 {n} 项不清楚是否在 OpenCTI 上。请在共享 10 分钟之后查找。", { n: s.unclear })}</p>}
       {s.trash > 0 && <p className="text-xs">{t("其中 {n} 项仍在服务器的回收站中。", { n: s.trash })}</p>}
-      {s.kept > 0 && <p className="text-xs">{t("其中 {n} 项他人也在使用，因此保留。", { n: s.kept })}</p>}
+      {s.kept > 0 && <p className="text-xs">{t("其中 {n} 项可能仍在 OpenCTI 上：他人已使用或更改，或此用户已看不到。", { n: s.kept })}</p>}
       {s.items.length > 0 && (
         <ul className="max-h-72 divide-y overflow-auto rounded border text-xs">
           {s.items.map((i) => (

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { id, OTHER, refusal, RIGHTS, SERVER, US, type FakeIndicator } from "./opencti-util"
+import { AMBER, id, OTHER, refusal, RIGHTS, SERVER, US, type FakeIndicator } from "./opencti-util"
 import { endless, json, pub, until, type Reply } from "./otx-util"
 import { NONE, withBoth, type WithBoth } from "./share-opencti-util"
 import { DAY, dropped, hash, ran } from "./share-util"
@@ -163,6 +163,33 @@ describe("a request that ends without a clear answer", () => {
       expect(on.cti.there()).toEqual([pub(1)])
     })
 
+    it("without TLP:AMBER, and somebody marks it before it is removed: it stays there", async () => {
+      const record = await lose(isUnmarked)
+      on.cti.on = (name) => (name === "Remove" ? down : null)
+      expect(await on.act("check", record)).toBe("unmarked_left")
+      on.cti.on = null
+      on.cti.find(pub(1)).objectMarking = [{ standard_id: AMBER }]
+      expect(await on.act("retry", record)).toBe("kept")
+      expect(on.cti.there()).toEqual([pub(1)])
+    })
+
+    it.each<[string, (i: FakeIndicator) => void]>([["as it was sent", () => {}], ["without TLP:AMBER", isUnmarked]])("and others created it too, %s: it is noted, and stays as it is", async (_, change) => {
+      const record = await lose((i) => {
+        change(i)
+        i.creators.push({ id: OTHER })
+      })
+      const theirs = structuredClone(on.cti.find(pub(1)))
+      const after = since()
+      expect(await on.act("check", record)).toBe("found_kept")
+      expect(after.names()).toEqual(["Rights", "Created"])
+      expect([...on.cti.all.values()]).toEqual([theirs])
+      expect(on.record()[0].items).toMatchObject([{ value: pub(1), ref: theirs.id, state: "kept" }])
+      // It is there, so it isn't offered again, however old the record is.
+      on.ageOpencti(11 * MINUTES)
+      expect(await on.act("check", record)).toBe(404)
+      expect((await on.preview()).rows.map((r) => [r.value, r.to])).toEqual([[pub(1), ["otx"]]])
+    })
+
     const OWN_DATE = "2031-01-01T00:00:00.000Z"
     const isDated = (i: FakeIndicator) => void (i.valid_until = OWN_DATE)
 
@@ -190,7 +217,7 @@ describe("a request that ends without a clear answer", () => {
   })
 
   it.each<[string, Partial<FakeIndicator>]>([
-    ["somebody else's",{ creators: [{ id: OTHER }] }], ["one that others created too", { creators: [{ id: US }, { id: OTHER }] }], ["one of another value", { creators: [{ id: US }], pattern: patternOf(pub(99)) }],
+    ["somebody else's", { creators: [{ id: OTHER }] }], ["one of another value", { creators: [{ id: US }], pattern: patternOf(pub(99)) }],
     ["one with more in its pattern", { creators: [{ id: US }], pattern: `${patternOf(pub(1))} OR ${patternOf(pub(99))}` }], ["one of another time", { creators: [{ id: US }], created_at: new Date(Date.now() - 3 * DAY).toISOString() }],
   ])("isn't mixed up with %s", async (_, more) => {
     on = await withBoth({ events: TWO })
@@ -229,7 +256,8 @@ describe("a removal", () => {
 
   it.each<[string, (i: FakeIndicator) => void]>([
     ["created it too", (i) => i.creators.push({ id: OTHER })], ["linked something with it", (i) => (i.links = 1)], ["changed its text", (i) => (i.description = "Seen by us too")], ["changed its name", (i) => (i.name = "Bot 7")],
-    ["changed its pattern", (i) => (i.pattern += " OR [ipv4-addr:value = '203.0.113.99']")],
+    ["changed its pattern", (i) => (i.pattern += " OR [ipv4-addr:value = '203.0.113.99']")], ["marked in another way", (i) => (i.objectMarking = [{ standard_id: `marking-definition--${id(5)}` }])],
+    ["marked in a second way", (i) => i.objectMarking.push({ standard_id: `marking-definition--${id(5)}` })], ["took the marking from", (i) => (i.objectMarking = [])], ["gave a marking without an ID", (i) => (i.objectMarking = [{ standard_id: "x" }])],
   ])("leaves what somebody else %s, and says so", async (_, change) => {
     on = await withBoth({ events: TWO })
     await on.to("opencti")
@@ -291,6 +319,96 @@ describe("a removal", () => {
     expect(await on.act("retry", record)).toBe("done")
     expect([on.cti.there(), on.cti.trash]).toEqual([[], []])
     expect(states()).toEqual({ [pub(1)]: "removed" })
+  })
+
+  describe("of what OpenCTI doesn't show any more", () => {
+    const start = async () => {
+      on = await withBoth({ events: [ran(pub(1))] })
+      await on.to("opencti")
+      const [{ id: record, items: [{ ref }] }] = on.record()
+      return { record, ref: ref! }
+    }
+    /** As if it was hidden from this user, or somebody else had deleted it: to this user both look the same. */
+    const hide = () => on.cti.all.clear()
+
+    it.each<[string, (name: string) => Reply | null]>([
+      ["nothing in our trash", () => null],
+      ["no right to see the trash", (name) => (name === "Trash" ? refusal("FORBIDDEN_ACCESS") : null)],
+      ["not all of the trash is listed", (name) => (name === "Trash" ? json({ data: { deleteOperations: { edges: [], pageInfo: { hasNextPage: true } } } }) : null)],
+    ])("doesn't count as removed, and says so: %s", async (_, reply) => {
+      const { record, ref } = await start()
+      hide()
+      on.cti.on = reply
+      const after = since()
+      expect(await on.act("remove", record)).toBe("unseen")
+      expect(after.names()).toEqual(["Rights", "One", "Trash"])
+      expect((await on.shares())[0].items).toMatchObject([{ state: "unseen", ref }])
+      expect(on.audit().map((a) => a.action)).toEqual(["share"])
+      expect(await on.act("remove", record)).toBe(404)
+      expect((await on.preview()).rows.map((r) => [r.value, r.to])).toEqual([[pub(1), ["otx"]]])
+    })
+
+    it("doesn't count as removed on a server without a trash either", async () => {
+      const { record } = await start()
+      on.cti.hasTrash = false
+      hide()
+      const after = since()
+      expect(await on.act("remove", record)).toBe("unseen")
+      expect(after.names()).toEqual(["Rights", "One"])
+    })
+
+    it("is removed when it lies in our own trash", async () => {
+      const { record, ref } = await start()
+      hide()
+      on.cti.trash.push({ id: id(5), main_entity_id: ref })
+      on.cti.on = (name) => (name === "Trash" ? down : null)
+      expect(await on.act("remove", record)).toBe("pending")
+      expect(states()).toEqual({ [pub(1)]: "removing" })
+      on.cti.on = null
+      expect(await on.act("retry", record)).toBe("done")
+      expect([on.cti.trash, states()]).toEqual([[], { [pub(1)]: "removed" }])
+    })
+
+    it.each([false, true])("is removed when we asked for that and the answer was lost (purged since: %s)", async (isPurged) => {
+      const { record, ref } = await start()
+      on.cti.hasTrash = false
+      on.cti.on = (name) => {
+        if (name !== "Remove") return null
+        expect(on.record()[0].items).toMatchObject([{ ref, asked: true }]) // before it was sent
+        hide()
+        return down
+      }
+      expect(await on.act("remove", record)).toBe("pending")
+      on.cti.on = null
+      on.restart()
+      if (isPurged) {
+        on.saveLists({ ips: [pub(1)] })
+        expect(await on.purge()).toMatchObject({ opencti: "removed" })
+        expect(on.record()[0]).toMatchObject({ purged: 1, pending: [], kept: 0 })
+      } else {
+        expect(await on.act("retry", record)).toBe("done")
+        expect(states()).toEqual({ [pub(1)]: "removed" })
+      }
+    })
+
+    it.each<[string, (name: string) => Reply | null | void, string]>([
+      ["OpenCTI refused that", (name) => (name === "Remove" ? refusal("FUNCTIONAL_ERROR") : null), "refused"],
+      ["the token wasn't allowed to", (name) => (name === "Remove" ? refusal("FORBIDDEN_ACCESS") : null), "no_right"],
+      ["OpenCTI said so, but it was still there", (name) => (name === "Remove" ? json({ data: { indicatorDelete: on.record()[0].items[0].ref } }) : null), "refused"],
+      ["there were too many requests", (name) => (name === "Remove" ? json({}, 429) : null), "pending"],
+      ["that was never sent", (name) => (name === "One" ? fs.writeFileSync(on.file("owner-identifiers.json"), "{") : null), "pending"],
+    ])("doesn't count as removed because we once asked for it: %s", async (_, reply, outcome) => {
+      const { record } = await start()
+      on.cti.on = reply
+      expect(await on.act("remove", record)).toBe(outcome)
+      expect(on.record()[0].items[0]).toMatchObject({ state: "removing" })
+      expect(on.record()[0].items[0]).not.toHaveProperty("asked")
+      on.cti.on = null
+      on.saveLists({})
+      on.restart()
+      hide()
+      expect(await on.act("retry", record)).toBe("unseen")
+    })
   })
 
   it("goes on with the trash when the answer to that was lost", async () => {
@@ -468,6 +586,29 @@ describe("a purge", () => {
       expect(await on.act("check", record)).toBe("found")
       expect([...on.cti.all.keys()]).toEqual([mine.id])
       expect(on.record()[0]).toMatchObject({ purged: 1, pending: [], lost: [] })
+    })
+
+    it("removes it without TLP:AMBER too", async () => {
+      const record = await start(true)
+      on.cti.find(pub(1)).objectMarking = []
+      expect(await on.act("check", record)).toBe("found")
+      expect([on.cti.there(), on.cti.trash]).toEqual([[], []])
+      expect(on.record()[0]).toMatchObject({ purged: 1, pending: [], lost: [], kept: 0 })
+    })
+
+    it.each<[string, (i: FakeIndicator) => void, string]>([
+      ["others created it too", (i) => i.creators.push({ id: OTHER }), "found_kept"],
+      ["others have used it", (i) => (i.links = 1), "kept"],
+    ])("notes that it is there and stays, when %s", async (_, change, outcome) => {
+      const record = await start(true)
+      change(on.cti.find(pub(1)))
+      on.ageOpencti(11 * MINUTES)
+      const after = since()
+      expect(await on.act("check", record)).toBe(outcome)
+      expect(after.names()).not.toContain("Remove")
+      expect(on.cti.there()).toEqual([pub(1)])
+      expect((await on.shares())[0]).toMatchObject({ purged: 1, pending: 0, unclear: 0, kept: 1 })
+      expect(stored()).not.toContain(pub(1))
     })
 
     it("takes nothing else for it when it isn't there", async () => {

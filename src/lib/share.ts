@@ -164,9 +164,10 @@ export interface SharedPulse {
 /**
  * "unknown": the request got no clear answer. "removing": OpenCTI still has to be asked, or didn't
  * answer. "trash": it was deleted, and is still in the server's trash. "kept": somebody else created
- * it too or has used it, so it stays there.
+ * it too or has used it, so it stays there. "unseen": OpenCTI doesn't show it to the token's user, and
+ * it isn't known that we had it deleted: it can be hidden from this user, or somebody else deleted it.
  */
-export const OPENCTI_STATES = ["sending", "unknown", "shared", "expired", "removing", "removed", "trash", "kept"] as const
+export const OPENCTI_STATES = ["sending", "unknown", "shared", "expired", "removing", "removed", "trash", "kept", "unseen"] as const
 export type OpenctiState = (typeof OPENCTI_STATES)[number]
 export interface OpenctiItem {
   n: number
@@ -188,7 +189,7 @@ export interface OpenctiShareView {
   purged: number
   pending: number
   unclear: number
-  /** Of those that were purged here, what stays in the server's trash, or because somebody else uses it. */
+  /** Of those that were purged here, what stays in the server's trash, and what is "kept" or "unseen". */
   trash: number
   kept: number
   /** The server or the token's user isn't the one it was shared with. */
@@ -214,11 +215,12 @@ export interface SharedList {
  * "no_right": the token may not delete. "unlike": for some of it there is no mark to know it by.
  * "too_many": the token's user created more in that time than is looked at. "undated": found, but it
  * doesn't expire on the day it was meant to. "unmarked": found without TLP:AMBER and removed, and
- * "unmarked_left": not all of that is gone yet.
+ * "unmarked_left": not all of that is gone yet. "found_kept": found, but others created it too, so
+ * it stays there.
  */
 export type OpenctiOutcome =
-  | "done" | "trash" | "kept" | "refused" | "no_right" | "other_server" | "pending"
-  | "found" | "undated" | "unmarked" | "unmarked_left" | "absent" | "unlike" | "too_many"
+  | "done" | "trash" | "kept" | "unseen" | "refused" | "no_right" | "other_server" | "pending"
+  | "found" | "found_kept" | "undated" | "unmarked" | "unmarked_left" | "absent" | "unlike" | "too_many"
 
 /**
  * What came of asking OTX to remove or to look for something. "pending": it can be asked again.

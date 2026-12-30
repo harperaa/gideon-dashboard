@@ -331,10 +331,16 @@ export interface Remote {
   isOurs: boolean
   /** Somebody else is among those who created it. */
   isOthers: boolean
+  /** The token's user is among them. */
+  isShared: boolean
+  /** The IDs of its markings, sorted. */
+  marks: string[]
   isAmber: boolean
   /** Nothing was linked with it or added to it, and its texts are ours. OpenCTI also counts links that the token's user may not see. */
   isUnused: boolean
 }
+/** The markings of what is shared, as in `marks`. */
+export const ONLY_AMBER: readonly string[] = [MARKINGS.amber]
 const INDICATOR = "id pattern name description valid_until numberOfConnectedElement creators { id } objectMarking { standard_id }"
 const DESCRIPTIONS: readonly unknown[] = [SHARE_TEXT.ip, SHARE_TEXT.sha256]
 function remoteOf(v: unknown): Remote | null {
@@ -342,15 +348,19 @@ function remoteOf(v: unknown): Remote | null {
   if (!isEntryId(n?.id) || typeof n.pattern !== "string" || !Array.isArray(n.creators) || !Number.isInteger(n.numberOfConnectedElement)) return null
   const user = readSettings()?.sharing?.user
   const creators = n.creators.map((c: { id?: unknown } | null) => c?.id)
-  const markings = Array.isArray(n.objectMarking) ? n.objectMarking.map((m: { standard_id?: unknown } | null) => m?.standard_id) : []
+  // One without a proper ID is like no other, so it counts as one that isn't ours.
+  const marks = Array.isArray(n.objectMarking)
+    ? n.objectMarking.map((m: { standard_id?: unknown } | null) => (typeof m?.standard_id === "string" && /^marking-definition--[0-9a-f-]{36}$/.test(m.standard_id) ? m.standard_id : "?")).sort()
+    : []
   const until = typeof n.valid_until === "string" ? new Date(n.valid_until) : null
   return {
     id: n.id, pattern: n.pattern, until: until && Number.isFinite(until.getTime()) ? until.toISOString() : null,
     isOurs: !!user && creators.length === 1 && creators[0] === user,
     isOthers: creators.some((c) => c !== user),
-    isAmber: markings.includes(MARKINGS.amber),
+    isShared: !!user && creators.includes(user),
+    marks, isAmber: marks.includes(MARKINGS.amber),
     // The markings are links too.
-    isUnused: n.numberOfConnectedElement === markings.length && DESCRIPTIONS.includes(n.description) && n.pattern === patternOf(String(n.name)),
+    isUnused: n.numberOfConnectedElement === marks.length && DESCRIPTIONS.includes(n.description) && n.pattern === patternOf(String(n.name)),
   }
 }
 

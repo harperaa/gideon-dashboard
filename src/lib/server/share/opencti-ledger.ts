@@ -14,12 +14,18 @@ import { patternOf } from "./stix"
 const MAX_FILE_BYTES = 32 * 1024 * 1024
 const ledgerFile = () => inDataDir(OPENCTI_LEDGER_FILE)
 
-const STATES = ["sending", "unknown", "shared", "removing", "removed", "trash", "kept"] as const
-/** What OpenCTI still has to remove. `deleted`: it has done so, but for its trash. */
+const STATES = ["sending", "unknown", "shared", "removing", "removed", "trash", "kept", "unseen"] as const
+/** What OpenCTI still has to remove. */
 export interface Due {
   ref: string
+  /** OpenCTI was asked to delete it, and didn't say that it hasn't. Noted before it is asked. */
+  asked?: true
+  /** It has deleted it, but for its trash. */
   deleted?: true
+  /** The markings it had when it was found without TLP:AMBER. Without this it was TLP:AMBER, and only that. */
+  marks?: string[]
 }
+const stepsOf = ({ asked, deleted, marks }: Omit<Due, "ref">): Omit<Due, "ref"> => ({ ...(asked && { asked }), ...(deleted && { deleted }), ...(marks && { marks }) })
 /** Purged here while OpenCTI's ID of it wasn't known, so OpenCTI may have it. */
 export interface Lost {
   n: number
@@ -48,18 +54,20 @@ export interface OpenctiShare {
   purged: number
   pending: Due[]
   lost: Lost[]
-  /** How many of them stay in its trash, and how many because somebody else uses them. */
+  /** How many of them stay in its trash, and how many because somebody else uses them or they can't be seen any more. */
   trash: number
   kept: number
 }
 
 const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0
-const isDue = (v: unknown): v is Due => isEntryId((v as Due | null)?.ref) && [undefined, true].includes((v as Due).deleted)
+const areSteps = ({ asked, deleted, marks }: Omit<Due, "ref">) =>
+  [asked, deleted].every((v) => v === undefined || v === true) && (marks === undefined || (Array.isArray(marks) && marks.every((m) => typeof m === "string")))
+const isDue = (v: unknown): v is Due => isEntryId((v as Due | null)?.ref) && areSteps(v as Due)
 const isLost = (v: unknown): v is Lost => isCount((v as Lost | null)?.n) && ((v as Lost).mark === null || isMark((v as Lost).mark))
 const isItem = (v: unknown): v is OpenctiItem => {
   const i = v as OpenctiItem | null
   return (
-    isCount(i?.n) && Object.hasOwn(INDICATOR_TYPES, i!.type) && typeof i!.value === "string" && (i!.ref === null || isEntryId(i!.ref)) && [undefined, true].includes(i!.deleted) &&
+    isCount(i?.n) && Object.hasOwn(INDICATOR_TYPES, i!.type) && typeof i!.value === "string" && (i!.ref === null || isEntryId(i!.ref)) && areSteps(i!) &&
     (i!.from === undefined || (Array.isArray(i!.from) && i!.from.every((ip) => typeof ip === "string"))) &&
     [i!.ends, i!.until].every((d) => d === undefined || Number.isFinite(Date.parse(d))) && STATES.includes(i!.state)
   )
@@ -140,21 +148,24 @@ export function noteItem(id: string, n: number, change: Partial<OpenctiItem> | n
     if (!change) return { ...s, lost }
     const { ref } = change
     if (!ref || s.pending.some((d) => d.ref === ref)) return s
-    return change.state === "kept" ? { ...s, lost, kept: s.kept + 1 } : { ...s, lost, pending: [...s.pending, { ref }] }
+    return change.state === "kept" ? { ...s, lost, kept: s.kept + 1 } : { ...s, lost, pending: [...s.pending, { ref, ...stepsOf(change) }] }
   })
 }
 
 /** What has to be removed there, whether its value is still known here or not. */
-export const dueOf = (s: OpenctiShare): Due[] => [...s.items.flatMap((i) => (i.state === "removing" && i.ref ? { ref: i.ref, ...(i.deleted && { deleted: i.deleted }) } : [])), ...s.pending]
+export const dueOf = (s: OpenctiShare): Due[] => [...s.items.flatMap((i) => (i.state === "removing" && i.ref ? { ref: i.ref, ...stepsOf(i) } : [])), ...s.pending]
 
+/** Notes how far the removal of one of them is. */
+export function noteStep(id: string, ref: string, step: Pick<Due, "asked" | "deleted">) {
+  const add = <T extends { ref: string | null }>(all: T[]) => all.map((x) => (x.ref === ref ? { ...x, ...step } : x))
+  changeOpencti(id, (s) => ({ ...s, items: add(s.items), pending: add(s.pending) }))
+}
 /** Notes what became of one of them. */
-export function noteDue(id: string, ref: string, now: "deleted" | "removed" | "trash" | "kept") {
+export function noteDue(id: string, ref: string, now: "removed" | "trash" | "kept" | "unseen") {
   changeOpencti(id, (s) => {
-    const change: Partial<OpenctiItem> = now === "deleted" ? { deleted: true } : { state: now }
-    if (s.items.some((i) => i.ref === ref)) return { ...s, items: s.items.map((i) => (i.ref === ref ? { ...i, ...change } : i)) }
-    if (now === "deleted") return { ...s, pending: s.pending.map((d) => (d.ref === ref ? { ref, deleted: true } : d)) }
+    if (s.items.some((i) => i.ref === ref)) return { ...s, items: s.items.map((i) => (i.ref === ref ? { ...i, state: now } : i)) }
     const pending = s.pending.filter((d) => d.ref !== ref)
-    return { ...s, pending, ...(now !== "removed" && { [now]: s[now] + 1 }) }
+    return { ...s, pending, ...(now === "trash" ? { trash: s.trash + 1 } : now !== "removed" && { kept: s.kept + 1 }) }
   })
 }
 
@@ -206,10 +217,10 @@ export function purgeOpencti(own: Own) {
     const count = (...states: OpenctiItem["state"][]) => gone.filter((i) => states.includes(i.state)).length
     return {
       ...s, items: s.items.filter((i) => !gone.includes(i)), purged: s.purged + gone.length,
-      pending: [...s.pending, ...gone.flatMap((i) => (i.ref && (i.state === "shared" || i.state === "removing") ? { ref: i.ref, ...(i.deleted && { deleted: i.deleted }) } : []))],
+      pending: [...s.pending, ...gone.flatMap((i) => (i.ref && (i.state === "shared" || i.state === "removing") ? { ref: i.ref, ...stepsOf(i) } : []))],
       lost: [...s.lost, ...gone.filter((i) => !i.ref && ["sending", "unknown", "shared", "removing"].includes(i.state)).map((i) => ({ n: i.n, mark: markOrNull("values", s.id, patternOf(i.value)) }))],
       trash: s.trash + count("trash"),
-      kept: s.kept + count("kept"),
+      kept: s.kept + count("kept", "unseen"),
     }
   })
   if (changed) write(next)

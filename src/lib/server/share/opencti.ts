@@ -5,12 +5,12 @@ import { randomUUID } from "node:crypto"
 import type { PurgeResult } from "@/lib/purge/kinds"
 import type { OpenctiOutcome, OpenctiShared, OpenctiStop, SharedList, ShareRow } from "@/lib/share"
 import {
-  accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, readIndicator, readRights, readTrash, setExpiry, type Not, type Own,
+  accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, ONLY_AMBER, readIndicator, readRights, readTrash, setExpiry, type Not, type Own,
 } from "../opencti/client"
 import { markOf } from "../otx/store"
 import { LedgerError, valuesOf } from "./ledger"
 import {
-  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, readOpencti, sendingTo, type Due, type OpenctiItem, type OpenctiShare,
+  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, noteStep, readOpencti, sendingTo, type Due, type OpenctiItem, type OpenctiShare,
 } from "./opencti-ledger"
 import { audit, compare, inTurn, ShareError } from "./remove"
 import { patternOf } from "./stix"
@@ -97,7 +97,7 @@ async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] |
     return "unsure"
   }
   if (!made.isAmber) {
-    noteItem(own.id, n, { ref: made.id, state: "removing" })
+    noteItem(own.id, n, { ref: made.id, state: "removing", marks: made.marks })
     out.failed++
     const outcome = await settleUnmarked(own.id, [n], Date.now() + REMOVE_MS)
     return outcome === "done" || outcome === "trash" ? undefined : "marking"
@@ -138,12 +138,13 @@ function find(id: unknown): OpenctiShare {
 }
 
 /** When several things came of it, the first of these is what the owner hears. */
-const ORDER = ["pending", "no_right", "refused", "kept", "trash", "done"] as const
+const ORDER = ["pending", "no_right", "refused", "unseen", "kept", "trash", "done"] as const
 type Settled = (typeof ORDER)[number]
 
 /**
  * Has OpenCTI remove what is marked for it. Something counts as removed only when it isn't there
- * afterwards. What somebody else has used is left alone, and so is what this token may not delete.
+ * afterwards, and when we had it deleted: OpenCTI says the same of what this user may not see. What
+ * somebody else has used is left alone, and so is what this token may not delete.
  */
 async function settle(id: string, end: number): Promise<Settled | "other_server"> {
   const s = find(id)
@@ -162,9 +163,10 @@ async function settle(id: string, end: number): Promise<Settled | "other_server"
       came.add("pending")
       break
     }
-    const now = await removeOne(s, due)
-    if (now === "deleted" || now === "kept") noteDue(id, due.ref, now)
-    if (now !== "deleted") came.add(now)
+    const now = await removeOne(s, due, rights.hasTrash)
+    if (now === "deleted") noteStep(id, due.ref, { asked: undefined, deleted: true })
+    else came.add(now)
+    if (now === "kept" || now === "unseen") noteDue(id, due.ref, now)
     if (now === "pending" || now === "no_right") break
   }
   const deleted = dueOf(find(id)).flatMap((d) => (d.deleted ? d.ref : []))
@@ -173,18 +175,30 @@ async function settle(id: string, end: number): Promise<Settled | "other_server"
 }
 
 /** Asked right before it is deleted, so that nothing is lost that somebody else did with it since. */
-async function removeOne(own: Own, { ref, deleted }: Due): Promise<"deleted" | Exclude<Settled, "trash" | "done">> {
+async function removeOne(own: Own, { ref, asked, deleted, marks = ONLY_AMBER as string[] }: Due, hasTrash: boolean): Promise<"deleted" | Exclude<Settled, "trash" | "done">> {
   if (deleted) return "deleted"
   const failed = (why: Not) => (why === "forbidden" ? "no_right" : why === "failed" ? "refused" : "pending")
   const before = await readIndicator(own, ref)
   if (typeof before === "string") return failed(before)
-  if (!before.it) return "deleted"
-  if (!before.it.isOurs || !before.it.isUnused) return "kept"
+  if (!before.it) {
+    if (asked) return "deleted"
+    const trash = hasTrash ? await readTrash(own) : null
+    if (trash === "down") return "pending"
+    return trash && typeof trash !== "string" && trash.all.some((e) => e.of === ref) ? "deleted" : "unseen"
+  }
+  const isAsBefore = before.it.marks.join() === marks.join()
+  if (!before.it.isOurs || !before.it.isUnused || !isAsBefore) return "kept"
+  noteStep(own.id, ref, { asked: true })
   const answer = await deleteIndicator(own, ref)
-  if (typeof answer === "string") return failed(answer)
-  const after = await readIndicator(own, ref)
-  if (typeof after === "string") return "pending"
-  return after.it ? "refused" : "deleted"
+  // Without an answer it may be deleted. After any other, it wasn't.
+  if (answer === "unsure") return "pending"
+  if (typeof answer !== "string") {
+    const after = await readIndicator(own, ref)
+    if (typeof after === "string") return "pending"
+    if (!after.it) return "deleted"
+  }
+  noteStep(own.id, ref, { asked: undefined })
+  return typeof answer === "string" ? failed(answer) : "refused"
 }
 
 function noteAll(id: string, refs: string[], now: "removed" | "trash"): Settled {
@@ -251,6 +265,7 @@ const isUnclear = (s: OpenctiShare) => s.lost.length > 0 || s.items.some((i) => 
  * After a request without a clear answer: whether the token's user has created it. Only the time is
  * sent for this. What was purged here since is known by a mark of its own, and then it is removed.
  * What is found has to be as `shareOne` wants it: TLP:AMBER, or it is removed, and with its date.
+ * What others created too isn't ours to remove or to change, but it is there, so that is noted.
  */
 export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
   inTurn(async () => {
@@ -268,19 +283,26 @@ export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
 
     const refs = new Set(readOpencti().flatMap((x) => [...x.items.map((i) => i.ref), ...x.pending.map((d) => d.ref)]))
     let found = false
+    let isKept = false
     const unmarked: number[] = []
     const undated: { n: number; ref: string; ends: string }[] = []
     for (const r of list.all) {
-      if (!r.isOurs || refs.has(r.id)) continue
+      if (!r.isShared || refs.has(r.id)) continue
       // As it is now: it can have been purged since.
       const { items, lost } = find(s.id)
       const item = items.find((i) => i.state === "unknown" && patternOf(i.value) === r.pattern)
       const at = item ?? (lost.length ? lost.find((l) => l.mark === markOf("values", s.id, r.pattern)) : undefined)
       if (!at) continue
+      const until = r.until ?? undefined
+      if (!r.isOurs) {
+        isKept = true
+        noteItem(s.id, at.n, { ref: r.id, state: "kept", until })
+        continue
+      }
       found = true
       if (item && !r.isAmber) unmarked.push(item.n)
       else if (item?.ends && item.ends !== r.until) undated.push({ n: item.n, ref: r.id, ends: item.ends })
-      noteItem(s.id, at.n, { ref: r.id, state: item && !r.isAmber ? "removing" : "shared", until: r.until ?? undefined })
+      noteItem(s.id, at.n, { ref: r.id, until, ...(r.isAmber ? { state: "shared" } : { state: "removing", marks: r.marks }) })
     }
     // It never arrived, so it can be shared again. What has no mark can't be looked for.
     if (list.isComplete && Date.now() - s.at > SETTLED_MS) changeOpencti(s.id, (x) => ({ ...x, lost: x.lost.filter((l) => l.mark === null), items: x.items.filter((i) => i.state !== "unknown") }))
@@ -289,7 +311,11 @@ export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
     const outcome = now && dueOf(now).length ? await settleUnmarked(s.id, unmarked, end) : "done"
     let isUndated = false
     for (const { n, ref, ends } of undated) if (Date.now() > end || !(await putExpiry(s, n, ref, ends)).isSet) isUndated = true
-    if (unmarked.length) return outcome === "done" ? "unmarked" : "unmarked_left"
+    if (unmarked.length && outcome !== "done") return "unmarked_left"
+    if (isKept) return "found_kept"
+    if (unmarked.length) return "unmarked"
+    // Of what was purged here since.
+    if (outcome !== "done") return outcome
     if (found) return isUndated ? "undated" : "found"
     return !list.isComplete ? "too_many" : now?.lost.some((l) => l.mark === null) ? "unlike" : "absent"
   })

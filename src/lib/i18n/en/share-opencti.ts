@@ -64,9 +64,10 @@ const d: Record<string, string> = {
   "OpenCTI 仍需移除 {n} 项。": "OpenCTI still has to remove {n}.",
   "其中 {n} 项不清楚是否在 OpenCTI 上。请在共享 10 分钟之后查找。": "For {n} of them it isn't clear whether OpenCTI has them. Look for them 10 minutes after sharing.",
   "其中 {n} 项仍在服务器的回收站中。": "{n} of them are still in the server's trash.",
-  "其中 {n} 项他人也在使用，因此保留。": "{n} of them stay, because others use them too.",
+  "其中 {n} 项可能仍在 OpenCTI 上：他人已使用或更改，或此用户已看不到。": "{n} of them may still be at OpenCTI: others have used or changed them, or this user can't see them any more.",
   "已删除，但仍在服务器的回收站中": "Deleted, but still in the server's trash",
-  "保留：他人也在使用，或无法确认由谁创建": "Stays there: others use it too, or it isn't clear who created it",
+  "保留：他人已使用或更改，或无法确认由谁创建": "Stays there: others have used or changed it, or it isn't clear who created it",
+  "看不到：可能对此用户隐藏，或已被他人删除": "Can't be seen: it may be hidden from this user, or somebody else deleted it",
   "有效期至 {date}": "valid until {date}",
   "有效期未知": "expiry unknown",
   "全部移除": "Remove all",
@@ -78,12 +79,16 @@ const d: Record<string, string> = {
   "永久移除": "Remove for good",
   "OpenCTI 已移除": "OpenCTI removed it",
   "OpenCTI 已删除，但无法从它的回收站中清除。内容仍在回收站里，直到服务器自行清空。": "OpenCTI deleted it, but it couldn't be cleared from its trash. It stays there until the server empties it.",
-  "其中有内容他人也在使用，因此没有删除，会留在 OpenCTI 上。": "Others use some of it too, so that wasn't deleted and stays at OpenCTI.",
+  "其中有内容他人已使用或更改，因此没有删除，会留在 OpenCTI 上。": "Others have used or changed some of it, so that wasn't deleted and stays at OpenCTI.",
+  "OpenCTI 不再向此用户显示其中的一些内容，也无法确认是由这里删除的。它们可能仍在那里。":
+    "OpenCTI doesn't show some of it to this user any more, and it isn't certain that it was deleted from here. It may still be there.",
   "已请求 OpenCTI 移除，但内容仍在那里。": "OpenCTI was asked to remove it, but it is still there.",
   "此令牌没有删除或查看所需的权限。内容仍在 OpenCTI 上，并标记为等待移除。": "This token isn't allowed to delete or to see what is needed for it. It is still at OpenCTI, marked as waiting for removal.",
   "需要共享时所用的服务器和用户：现在设置的不同，或无法确认。内容可能仍在那里。": "This needs the server and the user it was shared with: another one is set now, or that can't be confirmed. It may still be there.",
   "OpenCTI 没有响应；内容仍标记为等待移除，可以重试。": "OpenCTI didn't answer; it stays marked as waiting for removal, and you can retry.",
   "在 OpenCTI 找到了结果不明的条目": "Found at OpenCTI what had an unclear result",
+  "在 OpenCTI 找到了结果不明的条目，但其中有内容他人也创建过，因此会留在那里，无法从这里移除。":
+    "Found at OpenCTI what had an unclear result, but others created some of it too, so that stays there and can't be removed from here.",
   "在 OpenCTI 找到了结果不明的条目，但到期日期与设定的不同，或无法确认。": "Found at OpenCTI what had an unclear result, but its expiry date isn't the one that was set, or couldn't be confirmed.",
   "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，因此已将其移除。可以重新共享。": "Found at OpenCTI, but without a confirmed marking TLP:AMBER, so it was removed. It can be shared again.",
   "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，而且尚未完全移除。请查看各项的状态，并重试移除。":
@@ -102,7 +107,8 @@ const d: Record<string, string> = {
   "OpenCTI 已移除共享的内容。其他人已复制的内容无法收回。": "OpenCTI removed what was shared. Copies that others made can't be taken back.",
   "OpenCTI 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。":
     "OpenCTI hasn't removed what was shared yet; only the IDs needed for that are kept here. Retry on the Share page. Copies that others made can't be taken back.",
-  "部分内容会留在 OpenCTI 上：他人也在使用，或此令牌不能清空服务器的回收站。": "Some of it stays at OpenCTI: others use it too, or this token can't empty the server's trash.",
+  "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，或仍在服务器的回收站中。":
+    "Some of it stays or may still be at OpenCTI: others have used or changed it, this user can't see it any more, or it is still in the server's trash.",
   "其中有内容需要共享时所用的服务器和用户。请先在配置页设置它们。": "Some of it needs the server and the user it was shared with. Set them on the config page first.",
 }
 
