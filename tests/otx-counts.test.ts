@@ -321,7 +321,7 @@ describe("when OTX doesn't answer", () => {
     await requests(3)
     const all = [pub(1), pub(2), pub(3)]
     expect(waiting()).toMatchObject({ queue: expect.arrayContaining(all), later: expect.arrayContaining(all) })
-    on.counts.purgeCounts((await import("@/lib/server/purge-stores")).ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+    await on.counts.purgeCounts((await import("@/lib/server/purge-stores")).ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
     expect(waiting().queue).not.toContain(pub(1))
     expect(waiting().later).not.toContain(pub(1))
     on.saveLists({ ips: [pub(2)] })
@@ -562,6 +562,42 @@ describe("an address that is listed later", () => {
       expect(fs.existsSync(file)).toBe(false)
       expect(fs.existsSync(left)).toBe(false)
     }
+  })
+
+  /** A full cache with three addresses and a hash that matter, two of them at its end. */
+  const full = async () => {
+    on = await withOtx()
+    const entry: Entry = { at: Date.now(), count: 1, names: [], falsePositive: false, whitelisted: false, flagsKnown: true }
+    const others = Array.from({ length: 5000 }, (_, i) => `2001:db8::${(i + 1).toString(16)}`)
+    fs.writeFileSync(on.file("otx-counts.json"), JSON.stringify({ version: 1, ips: Object.fromEntries([...others, pub(1), pub(2), pub(3), "a".repeat(64)].map((ip) => [ip, entry])) }))
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    return others
+  }
+
+  it("is gone from the file when the purge says so, with all else that the list has by now, and every hash", async () => {
+    const others = await full()
+    on.saveLists({ ips: [pub(1), pub(2)] })
+    expect(Object.keys((await on.counts.knownPulses([pub(1), pub(2), pub(3)]))!)).toEqual([pub(3)]) // the rest goes on in the background
+    expect(Object.keys(saved())).toContain(pub(2))
+    await purge() // of address 1 alone
+    expect(Object.keys(saved())).toEqual([...others, pub(3)])
+  })
+
+  it("is compared again from the start when a stop came in between", async () => {
+    const others = await full()
+    on.saveLists({ ips: [pub(1), pub(2)] })
+    await on.counts.knownPulses([pub(3)])
+    expect(Object.keys(saved())).toContain(pub(1))
+    // Without a chance to save: a crash.
+    const before = fs.readFileSync(on.file("otx-counts.json"), "utf8")
+    on.counts.forgetCounts()
+    fs.writeFileSync(on.file("otx-counts.json"), before)
+    vi.resetModules()
+    const again = await import("@/lib/server/otx/counts")
+    await again.knownPulses([pub(3)])
+    await until(() => !Object.keys(saved()).some((ip) => [pub(1), pub(2)].includes(ip)), "the comparison")
+    expect(Object.keys(saved())).toEqual([...others, pub(3), "a".repeat(64)])
+    again.forgetCounts()
   })
 
   it("isn't said to be purged when the file could not be written", async () => {

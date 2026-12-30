@@ -4,6 +4,7 @@
 // The numbers are for people to look at. They are added to the answers of a few routes, and
 // nothing that scores, judges, alerts or asks a model may use them (tests/otx-separate.test.ts).
 import fs from "node:fs"
+import net from "node:net"
 import type { OtxStatus, Pulses, PulsesByIp } from "@/lib/otx"
 import { clipText } from "@/lib/mask-ref"
 import { formsForMasking } from "@/lib/purge/hidden-chars"
@@ -28,8 +29,8 @@ const RETRY_MS = HOUR
 /** The longest wait after requests without an answer, while there is an address that wasn't tried yet. */
 const MAX_REST_MS = 2 * MINUTE
 const SAVE_MS = 10_000
-/** So many entries are compared with a changed list at once, which takes some hundredths of a second. */
-const SWEEP_PART = 200
+/** Entries are compared with a changed list for so long at a time. In between, everything else has its turn. */
+const SLICE_MS = 20
 const SWEEP_GAP_MS = 50
 const MAX_ENTRIES = 10_000
 const MAX_QUEUE = 1000
@@ -182,15 +183,22 @@ function sweep(s: State, now: Gate) {
   clearTimeout(s.sweepTimer)
   sweepPart(s, now, [...s.queue, ...s.entries.keys()], 0)
 }
-function sweepPart(s: State, now: Gate, ips: string[], from: number) {
-  const to = from + SWEEP_PART
-  let dropped = false
-  for (const ip of ips.slice(from, to)) {
-    if (now.pass(ip) !== null) continue
-    leaveQueue(s, ip)
-    if (s.entries.delete(ip)) dropped = true
+/** Drops those for which `isOut`, from the one at `from` on and for SLICE_MS. Gives where it got to. */
+function slice(s: State, ips: string[], from: number, isOut: (ip: string) => boolean): number {
+  const end = performance.now() + SLICE_MS
+  let at = from
+  for (; at < ips.length && (at === from || performance.now() < end); at++) {
+    if (!isOut(ips[at])) continue
+    leaveQueue(s, ips[at])
+    s.entries.delete(ips[at])
   }
+  return at
+}
+function sweepPart(s: State, now: Gate, ips: string[], from: number) {
+  const { size } = s.entries
+  const to = slice(s, ips, from, (ip) => now.pass(ip) === null)
   const isLast = to >= ips.length
+  const dropped = s.entries.size < size
   if (dropped && isLast) save(s)
   else if (dropped) saveSoon(s)
   if (isLast) return
@@ -408,14 +416,26 @@ export function entryOf(body: Record<string, unknown> | null, at: number, own: O
 // ---- Removing ----
 
 /**
- * Deletes what a purge is about. A listed address is dropped anyway; a name in a pulse isn't. The
+ * Deletes what a purge is about, and all else that the list has by now: it is done when this is,
+ * and not in the background. Nor does a hash stay, for nothing here says who left the file. The
  * file is always replaced, for it can have something that isn't in memory: one that is damaged or
  * too large isn't read. Throws when that fails, so that the purge doesn't say it is done.
  */
-export function purgeCounts({ text }: Own) {
+export async function purgeCounts({ text }: Own) {
   const s = state()
-  for (const [ip, { names }] of s.entries) if ([ip, ...names].some(text.match)) s.entries.delete(ip)
-  setQueue(s, [...s.queue].filter((ip) => !text.match(ip)))
+  // Until this is through: should it be cut off, the next page compares everything.
+  s.stamp = ""
+  const ips = [...s.queue, ...s.entries.keys()]
+  let now = gate()
+  for (let at = 0; at < ips.length; ) {
+    const isUnusable = now.problems.length > 0 // then nothing gets through, which says nothing
+    at = slice(s, ips, at, (ip) => !net.isIP(ip) || [ip, ...(s.entries.get(ip)?.names ?? [])].some(text.match) || (!isUnusable && now.pass(ip) === null))
+    await new Promise((next) => setImmediate(next))
+    const { stamp } = now
+    now = gate()
+    if (now.stamp !== stamp) at = 0
+  }
+  if (!now.problems.length) s.stamp = now.stamp
   deleteFile(s)
   if (s.entries.size) write(s)
 }
