@@ -86,6 +86,7 @@ describe("listed values", () => {
     ["a part of a hash with dashes, as a username", { lists: { usernames: [HASH.slice(0, 16).match(/../g)!.join("-")] } }, HASH],
     ["a hash between Hangul fillers", { purge: `strings:\n  - "a\u3164${HASH}\u3164b"\n` }, HASH],
     ["a hash as a username", { lists: { usernames: [HASH] } }, HASH],
+    ["a hash in full-width characters", { purge: `strings:\n  - "${[...HASH].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join("")}"\n` }, HASH],
     ["an address in the dashboard's environment", { env: { DASHBOARD_PUBLIC_URL: `https://${pub(9)}:3000` } }, pub(9)],
     ["an IPv6 address in a URL of the environment", { env: { GIDEON_CANARY_URL: `http://[${URL6}]:2117` } }, URL6],
     ["a private address", {}, "10.1.2.3"],
@@ -126,6 +127,8 @@ describe("listed values", () => {
     ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"], ["marks on the digits", "203\u0301.0.1\u03351\u20dd3.9"],
     ["Hangul fillers", "203.0\u3164.113.\uffa09"], ["words with Hangul fillers for blanks", "7\u3164203.0.113.9\u31647"], ["control characters", "203.0\u0085.113\ufffd.9"],
     ["dashes, with one character inside and another before a digit", "203-0\u00ad-113-9\u31647"], ["the same within a number", "7\u3164203-0-11\u00ad3-9\u31647"], ["bytes in the same way", "7\u3164cb-0\u00ad0-71-09\u31647"], ["one number in the same way", "7\u3164cb\u00ad007109\u31647"], ["a range in the same way", "7\u3164203.0\u00ad.113.0/28\u31647"],
+    ["an escape character before a digit, and another character inside", "7\x1b203.0.\u00ad113.1 - 203.0.113.30\x1b7"], ["the same with a colour", "7\x1b[31m203.0.\u00ad28937\x1b[31m7"], ["colours", "203\x1b[31m.0.11\x1b[0m3.9"],
+    ["full-width characters", "\uff12\uff10\uff13\uff0e\uff10\uff0e\uff11\uff11\uff13\uff0e\uff19"], ["digits in circles", "\u2461\u24ea\u2462.\u24ea.\u2460\u2460\u2462.\u2468"], ["middle dots", "203\u00b70\u00b7113\u00b79"], ["full-width characters with one that doesn't show", "\uff12\uff10\uff13.0.\u200b\uff11\uff11\uff13.\uff19"],
     ["a range", "203.0.113.0/28"], ["a range with blanks", "203.0.113.0 / 28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a range of the last number", "203.0.113.1-20"], ["the same in words", "203.0.113.1 to 20"], ["ranges of more numbers", "203.0.110-113.1-20"],
     ["a netmask", "203.0.113.0/255.255.255.240"], ["a netmask after a blank", "203.0.113.0 netmask 255.255.255.240"], ["a wildcard", "203.0.113.0 0.0.0.15"], ["octal parts of a range", "0313.0.0161.0/28"],
     ["the beginning, with dashes", "203-0-113-"], ["the beginning, with dots", "at 203.0.113. and more"], ["three numbers of four", "203.0.113"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
@@ -165,7 +168,8 @@ describe("listed values", () => {
       }
       await on.close()
     }
-    expect(checked).toBeGreaterThanOrEqual(3)
+    // Most categories refuse an escape character.
+    expect(checked).toBeGreaterThanOrEqual(text.includes("\x1b") ? 1 : 3)
   })
 
   it.each(["2001:db8:5::cb00:7109", "2001:db8:cb00:7109::1", "2001:db8:5::203:0:113:9"])("an IPv6 address that has a listed IPv4 address in it never leaves: %s", async (value) => {

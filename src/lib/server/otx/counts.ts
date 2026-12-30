@@ -7,7 +7,7 @@ import fs from "node:fs"
 import net from "node:net"
 import type { OtxStatus, Pulses, PulsesByIp } from "@/lib/otx"
 import { clipText } from "@/lib/mask-ref"
-import { formsForMasking } from "@/lib/purge/hidden-chars"
+import { formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 import { maskOut } from "../always-mask"
 import { loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
@@ -393,7 +393,8 @@ const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.
  */
 function nameOf(name: unknown): string {
   if (typeof name !== "string" || name.length > MAX_RAW_NAME || hiddenInWord(name) || readings(name).some(hasKey)) return ""
-  const start = (formsForMasking(name)[0]?.text ?? name).slice(0, MAX_RAW_NAME)
+  // The first form is the name without what can't be seen. Where all of it can be, a form only has other characters, such as "1" for a full-width one.
+  const start = ((hasHidden(name) ? formsForMasking(name)[0]?.text : undefined) ?? name).slice(0, MAX_RAW_NAME)
   return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
 }
 
