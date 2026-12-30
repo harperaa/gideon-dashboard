@@ -465,16 +465,28 @@ describe("odd answers", () => {
   const name = (text: string) => on.counts.entryOf({ pulse_info: { count: 1, pulses: [{ name: text }] } }, 1).names
   it("names are cut however they are written", async () => {
     on = await withOtx()
-    const [long] = name(`\u{e0110}a${" \u{e0100}b".repeat(100_000)}\u{e0100}`)
+    const [long] = name(`\u{e0110}a${" \u{e0100}b".repeat(400)}\u{e0100}`)
     expect(long.length).toBeLessThanOrEqual(121)
     expect(long).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
     expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
-    // Of the processor, for this machine may have a lot else to do.
-    expect(await cpu(async () => {
-      for (const part of [" \u200bb", "b\u0301", "b\u3164 ", " \u0085b"]) expect(name(part.repeat(1_000_000))[0].length, part).toBeLessThanOrEqual(121)
-      for (const nothing of ["\u0335", "\u3164", "\u200b"]) expect(name(nothing.repeat(1_000_000))).toEqual([])
-    })).toBeLessThan(10_000)
-  }, 60_000)
+    for (const part of [" \u200bb", "b\u0301", "b\u3164 ", " \u0085b"]) {
+      const [cut] = name(part.repeat(2000 / part.length))
+      expect(cut.length, part).toBeGreaterThan(100)
+      expect(cut.length, part).toBeLessThanOrEqual(121)
+    }
+    for (const nothing of ["\u0335", "\u3164", "\u200b"]) expect(name(nothing.repeat(2000))).toEqual([])
+    expect(name("y".repeat(2000))[0]).toMatch(/^y{100}/)
+    expect(name("y".repeat(2001))).toEqual([])
+  })
+
+  it("names that are too long are not even read, for some of them would take the square of their length", async () => {
+    on = await withOtx()
+    // Marks of two kinds in turn, which have to be put in order. It ends at the first size that takes too long.
+    for (const length of [2000, 20_000, 200_000, 4_000_000]) {
+      // Of the processor, for this machine may have a lot else to do.
+      expect(await cpu(async () => void on.counts.entryOf(pulses(10, Array<string>(10).fill(`a${"\u0301\u0316".repeat(length / 2 - 1)}`)), 1)), `${length}`).toBeLessThan(500)
+    }
+  })
 
   it("names with a listed value in them are not kept", async () => {
     const mine = pub(9)
@@ -597,6 +609,26 @@ describe("an address that is listed later", () => {
     expect(Object.keys(saved())).toContain(pub(2))
     await purge() // of address 1 alone
     expect(Object.keys(saved())).toEqual([...others, pub(3)])
+  })
+
+  it("doesn't come back when the key is removed during a purge", async () => {
+    await full()
+    const file = on.file("otx-counts.json")
+    const purged = purge()
+    on.counts.forgetCounts()
+    expect(fs.existsSync(file)).toBe(false)
+    await purged
+    expect(fs.existsSync(file)).toBe(false)
+
+    // Nor is anything skipped that is there by then.
+    await full()
+    const text = fs.readFileSync(on.file("otx-counts.json"), "utf8")
+    const again = purge()
+    on.counts.forgetCounts()
+    fs.writeFileSync(on.file("otx-counts.json"), text)
+    await again
+    expect(Object.keys(saved())).toContain(pub(2))
+    expect(Object.keys(saved())).not.toContain(pub(1))
   })
 
   it("is compared again from the start when a stop came in between", async () => {

@@ -4,8 +4,8 @@
 import path from "node:path"
 import fs from "node:fs"
 import { dataDir, distinct, type Ident } from "@/lib/purge/core"
-import { INDICATOR_TYPES, isTlp, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
-import { isPulseId, LEDGER_FILE, markOf, readFile } from "../otx/store"
+import { INDICATOR_TYPES, isTlp, SHARE_TEXT, type IndicatorType, type ShareRow, type Tlp } from "@/lib/share"
+import { allOf, isPulseId, LEDGER_FILE, markOf, readFile } from "../otx/store"
 import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 
@@ -57,6 +57,12 @@ export interface Share {
    * a mark of that name, to find the pulse by. Null when none could be made.
    */
   purgedName?: string | null
+  /**
+   * Something was purged from `items` before the ID of the pulse was known. This is a mark of all
+   * that was sent (`allOf`), to find the pulse by. Null when none could be made: then none is taken
+   * for ours. It goes as soon as the ID is known.
+   */
+  purgedValues?: string | null
   /** The service was asked for it under the same account, well after the share, and doesn't have it. */
   absent?: true
 }
@@ -81,7 +87,7 @@ const isMark = (v: unknown) => typeof v === "string" && /^[\w-]{43}$/.test(v)
 const isShare = (v: unknown): v is Share => {
   const s = v as Share | null
   return (
-    (s?.account === undefined || isMark(s.account)) && (s?.purgedName === undefined || s.purgedName === null || isMark(s.purgedName)) &&
+    (s?.account === undefined || isMark(s.account)) && [s?.purgedName, s?.purgedValues].every((m) => m === undefined || m === null || isMark(m)) &&
     (s?.lost === undefined || (Number.isSafeInteger(s.lost) && s.lost >= 0)) && [undefined, true].includes(s?.otherAccount) && [undefined, true].includes(s?.absent) &&
     typeof s?.id === "string" && s.service === "otx" && (s.pulse === null || isPulseId(s.pulse)) && typeof s.name === "string" && typeof s.public === "boolean" && isTlp(s.tlp) &&
     Number.isFinite(s.at) && ["sending", "unknown", "shared", "removing", "removed"].includes(s.state) && Array.isArray(s.items) && s.items.every(isItem) &&
@@ -93,9 +99,11 @@ const isShare = (v: unknown): v is Share => {
 export class LedgerError extends Error {}
 
 // On globalThis, because route handlers can be bundled separately.
-const g = globalThis as unknown as { __sharing?: Set<string> }
+const g = globalThis as unknown as { __sharing?: Set<string>; __sharePreviews?: Map<string, { rows: ShareRow[]; expiresAt: number }> }
 /** The records whose request is on its way in this process. */
 export const sending = (g.__sharing ??= new Set())
+/** By token. Kept until they expire, so that a second click hears that the first one counted, or until a purge. */
+export const previews: NonNullable<typeof g.__sharePreviews> = (g.__sharePreviews ??= new Map())
 
 /** Throws LedgerError. */
 export function readLedger(): Share[] {
@@ -199,13 +207,15 @@ export function countShared(own: Own, hit: (idents: Ident[]) => void) {
 }
 
 /** A purge isn't held up when the key for the marks is damaged. */
-function nameMark(s: Share): string | null {
+function markOrNull(...of: Parameters<typeof markOf>): string | null {
   try {
-    return markOf("name", s.id, s.name)
+    return markOf(...of)
   } catch {
     return null
   }
 }
+/** The first purge makes it, for a later one doesn't have all values any more. */
+export const valuesMark = (s: Share): string | null | undefined => (s.purgedValues === undefined && s.purged > 0 ? null : s.purgedValues)
 
 /**
  * Deletes what a purge is about from the file. What the service still has of it, or may have, is
@@ -214,6 +224,7 @@ function nameMark(s: Share): string | null {
  * can't wait or fail for that.
  */
 export function purgeShared(own: Own) {
+  previews.clear()
   removeUnfinished(ledgerFile())
   let shares: Share[]
   try {
@@ -234,10 +245,14 @@ export function purgeShared(own: Own) {
     const out = { ...s, items, purged: s.purged + gone.length, name: named ? SHARE_TEXT.name : s.name }
     if (s.state === "removed") return out
     const refs = there.flatMap((i) => i.ref ?? [])
+    if (gone.length && !s.pulse) {
+      const before = valuesMark(s)
+      out.purgedValues = before === undefined ? markOrNull("values", s.id, allOf(s.items.map((i) => i.value))) : before
+    }
     return {
       ...out, pending: [...s.pending, ...refs], lost: (s.lost ?? 0) + there.length - refs.length, absent: undefined,
       // A name can't be removed alone.
-      ...(named && (s.pulse ? { state: "removing" as const } : { purgedName: nameMark(s) })),
+      ...(named && (s.pulse ? { state: "removing" as const } : { purgedName: s.purgedName === undefined ? markOrNull("name", s.id, s.name) : s.purgedName })),
     }
   })
   if (changed) write(next)

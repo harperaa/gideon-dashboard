@@ -39,7 +39,7 @@ const MAX_NAMES = 10
 const MAX_NAME_LENGTH = 120
 /** For all names of an address, as they are in the file. With MAX_ENTRIES of them it has to stay below MAX_FILE_BYTES. */
 const MAX_NAMES_BYTES = 2500
-/** How much of a name is looked at: enough to recognise a value that begins in what is shown. */
+/** A longer name isn't looked at. It is far more than is shown, so that a value that begins there is recognised. */
 const MAX_RAW_NAME = 2000
 /** More than there can be. */
 const MAX_COUNT = 1_000_000
@@ -388,10 +388,11 @@ const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.
 /**
  * A name as it is kept, or "". Anyone can choose one, so it is looked at without the characters
  * that can't be seen, and before it is cut: neither the key nor a listed value may be in it.
- * With such a character inside a word it isn't kept at all.
+ * With such a character inside a word it isn't kept at all. Nor is one that is too long, before
+ * anything reads it: some of that takes the square of its length.
  */
 function nameOf(name: unknown): string {
-  if (typeof name !== "string" || hiddenInWord(name) || readings(name).some(hasKey)) return ""
+  if (typeof name !== "string" || name.length > MAX_RAW_NAME || hiddenInWord(name) || readings(name).some(hasKey)) return ""
   const start = (formsForMasking(name)[0]?.text ?? name).slice(0, MAX_RAW_NAME)
   return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
 }
@@ -436,7 +437,8 @@ export function entryOf(body: Record<string, unknown> | null, at: number, own: O
  * file is always replaced, for it can have something that isn't in memory: one that is damaged or
  * too large isn't read. Throws when that fails, so that the purge doesn't say it is done.
  */
-export async function purgeCounts({ text }: Own) {
+export async function purgeCounts(own: Own): Promise<void> {
+  const { text } = own
   const s = state()
   // Until this is through: should it be cut off, the next page compares everything.
   s.stamp = ""
@@ -450,6 +452,8 @@ export async function purgeCounts({ text }: Own) {
     now = gate()
     if (now.stamp !== stamp) at = 0
   }
+  // The key was removed meanwhile, and all of this with it. What there is by now is gone through instead.
+  if (g.__otxCounts !== s) return purgeCounts(own)
   if (!now.problems.length) s.stamp = now.stamp
   deleteFile(s)
   if (s.entries.size) write(s)

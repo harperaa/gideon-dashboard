@@ -25,6 +25,7 @@ const OUTCOMES: Record<ShareOutcome, string> = {
   there: "已请求 OTX 移除此脉冲，但它仍在那里。请稍后重试。",
   found: "在 OTX 找到了此脉冲",
   unlike: "OTX 上有同名的脉冲，但其内容与发送的不符，因此没有更改任何内容。请在 OTX 网站上查看。",
+  several: "OTX 上有多个与此共享完全相同的脉冲，因此没有更改任何内容。请在 OTX 网站上删除多余的脉冲，只保留一个，然后再次查找。",
   absent: "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。",
 }
 

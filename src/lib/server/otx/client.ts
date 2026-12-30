@@ -20,7 +20,7 @@ import { onStop } from "../shutdown"
 import { looksBroken } from "./broken-address"
 import { mentionedIn, mentionsAny, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { checkReadable, deleteKey, isPulseId, listFile, markOf, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { checkReadable, commonForm, deleteKey, isPulseId, listFile, markOf, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -465,9 +465,6 @@ async function listOf(path: string, own?: OwnPulse, until?: number): Promise<Rec
   }
   return null
 }
-
-/** OTX may write an address in another way than it got it. */
-const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
 
 /** What is in a pulse of ours, by OTX's own IDs. */
 export async function pulseContents(own: OwnPulse, until?: number): Promise<Map<number, string> | "gone" | "down" | null> {

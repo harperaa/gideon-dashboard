@@ -137,7 +137,7 @@ export async function withOtx({ events, env = {}, lists = {}, purge = "ips:\n  -
   const saveLists = (l: Partial<typeof LISTS>) => fs.writeFileSync(file("owner-identifiers.json"), JSON.stringify({ ...LISTS, ...l }))
   saveLists(lists)
   fs.writeFileSync(file("own.purge.yaml"), purge)
-  for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
+  for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__sharePreviews", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
   const client = await import("@/lib/server/otx/client")
   const counts = await import("@/lib/server/otx/counts")
   if (key !== null) client.setKey(key)

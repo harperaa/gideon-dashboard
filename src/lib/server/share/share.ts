@@ -7,7 +7,7 @@ import { maskOut } from "../always-mask"
 import { accountMark, createPulse, gate, readAccount, type Gate } from "../otx/client"
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { candidates } from "./candidates"
-import { addShare, changeShare, itemKey, sending, today } from "./ledger"
+import { addShare, changeShare, itemKey, previews, sending, today } from "./ledger"
 import { audit, inTurn, noteRefs, removeNow, ShareError } from "./remove"
 import { stixBundle } from "./stix"
 
@@ -25,8 +25,6 @@ export class ShareTokenError extends Error {
 const secret = randomBytes(32)
 /** What a token is for: these rows, and the masking list as it was. Signed, for the list has short values in it. */
 const markOf = ({ stamp }: Gate, rows: ShareRow[]) => createHmac("sha256", secret).update(JSON.stringify([stamp, rows])).digest("base64url")
-/** Kept until they expire, so that a second click hears that the first one counted. */
-const previews = new Map<string, { rows: ShareRow[]; expiresAt: number }>()
 
 export async function sharePreview(): Promise<SharePreview> {
   const now = gate({ keyless: true })
@@ -101,7 +99,7 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
     }
     const unsure = typeof made === "string"
     // Its name may have been purged meanwhile. The purge waits for its turn, and removes it then.
-    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: made.asAsked && s.purgedName === undefined ? "shared" : "removing", pulse: made.id, purgedName: undefined }))
+    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: made.asAsked && s.purgedName === undefined ? "shared" : "removing", pulse: made.id, purgedName: undefined, purgedValues: undefined }))
     await audit(unsure ? "share_unknown" : "share", rows)
     if (unsure) return { result: "unknown" }
     if (!made.asAsked) {

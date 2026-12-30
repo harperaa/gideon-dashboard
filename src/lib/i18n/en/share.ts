@@ -93,6 +93,8 @@ const d: Record<string, string> = {
   "在 OTX 找到了此脉冲": "Found the pulse at OTX",
   "OTX 上有同名的脉冲，但其内容与发送的不符，因此没有更改任何内容。请在 OTX 网站上查看。":
     "OTX has a pulse with this name, but not with what was sent in it, so nothing was changed. Have a look on the OTX website.",
+  "OTX 上有多个与此共享完全相同的脉冲，因此没有更改任何内容。请在 OTX 网站上删除多余的脉冲，只保留一个，然后再次查找。":
+    "OTX has several pulses that are exactly like this share, so nothing was changed. Delete the extra ones on the OTX website, keep one, then look for it again.",
   "名称已被清除，因此找到后须移除整个脉冲。": "Its name was purged, so the whole pulse has to go once it is found.",
   "确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。": "This record can be deleted once it is certain that OTX doesn't have it. Look for it 10 minutes after the share or later.",
   "没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除": "Nothing was sent: OTX doesn't say which account the key belongs to, so it could not be removed for certain later",

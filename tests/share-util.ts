@@ -51,7 +51,7 @@ export async function withShare({ clear = [pub(1), pub(2)], events = [ran(pub(1)
     /** The dashboard starts again: only the files are left. */
     restart: () => {
       vi.resetModules()
-      for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
+      for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__sharePreviews", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
     },
     /** As if everything had been shared so long ago. */
     age: (ms: number) => {

@@ -116,5 +116,6 @@ export interface SharedList {
  * What came of asking OTX to remove or to look for something. "pending": it can be asked again.
  * "other_key": see `otherKey`. "refused": it still has single ones after it was asked to remove
  * them. "there": the same of a whole pulse. "unlike": there is one of that name, with something else in it.
+ * "several": more than one is just like it.
  */
-export type ShareOutcome = "done" | "pending" | "other_key" | "refused" | "there" | "found" | "unlike" | "absent"
+export type ShareOutcome = "done" | "pending" | "other_key" | "refused" | "there" | "found" | "unlike" | "several" | "absent"

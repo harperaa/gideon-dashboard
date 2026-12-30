@@ -4,10 +4,10 @@ import { appendAudit, auditFile, type AuditRecord } from "@/lib/purge/core"
 import type { PurgeResult } from "@/lib/purge/kinds"
 import type { SharedList, ShareOutcome } from "@/lib/share"
 import { accountMark, deletePulse, gate, pulseContents, pulsePage, pulsesNamed, readAccount, removeIndicators, type Gate, type NoChange } from "../otx/client"
-import { markOf } from "../otx/store"
+import { allOf, markOf } from "../otx/store"
 import { writing } from "../shutdown"
 import { slices } from "../slices"
-import { changeShare, isExpired, isOwing, isWholeDue, LedgerError, owedOf, readLedger, valuesOf, type Item, type Share } from "./ledger"
+import { changeShare, isExpired, isOwing, isWholeDue, LedgerError, owedOf, readLedger, valuesMark, valuesOf, type Item, type Share } from "./ledger"
 
 /** Why nothing was sent, or, for "gone", "open" and "held", why nothing is done. */
 export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "withdrawn" | "altered" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
@@ -80,7 +80,7 @@ export async function noteRefs(id: string) {
 }
 
 const allGone = (id: string) => {
-  changeShare(id, (s) => ({ ...s, state: "removed", pending: [], lost: undefined, purgedName: undefined, items: s.items.map((i): Item => ({ ...i, state: "removed" })) }))
+  changeShare(id, (s) => ({ ...s, state: "removed", pending: [], lost: undefined, purgedName: undefined, purgedValues: undefined, items: s.items.map((i): Item => ({ ...i, state: "removed" })) }))
   return "done" as const
 }
 
@@ -164,7 +164,8 @@ const MAX_CHECKED = 10
 
 /**
  * After a request without a clear answer: whether the account has a pulse with that name, and in it
- * just what was sent. Only then it is taken for ours: things are removed from it later on.
+ * just what was sent. Only then it is taken for ours: things are removed from it later on. So all
+ * that could be it are read first, and of several that match none is taken.
  */
 export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
   inTurn(async () => {
@@ -177,14 +178,29 @@ export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
     if (!Array.isArray(named)) return "pending"
     const taken = new Set(readLedger().flatMap((x) => x.pulse ?? []))
     const open = named.filter((p) => !taken.has(p.id))
-    for (const { id: pulse } of open.filter((p) => p.public === s.public && p.tlp === s.tlp).slice(0, MAX_CHECKED)) {
+    // Whatever was said before, there may be one now.
+    if (open.length && s.absent) changeShare(s.id, (x) => ({ ...x, absent: undefined }))
+    const like = open.filter((p) => p.public === s.public && p.tlp === s.tlp)
+    if (like.length > MAX_CHECKED) return "pending"
+    const read: { pulse: string; contents: Map<number, string> }[] = []
+    for (const { id: pulse } of like) {
       const contents = await pulseContents({ id: s.id, account: s.account, pulse })
       if (contents === "gone") continue
-      if (!(contents instanceof Map)) return "pending"
+      // As in `learn`, an empty list says nothing.
+      if (!(contents instanceof Map) || !contents.size) return "pending"
+      read.push({ pulse, contents })
+    }
+    const mark = valuesMark(s)
+    const sent = allOf(s.items.map((i) => i.value))
+    const isSent = (all: string) => (mark === undefined ? all === sent : mark !== null && markOf("values", s.id, all) === mark)
+    const [ours, ...more] = read.filter(({ contents }) => isSent(allOf(contents.values())))
+    if (more.length) return "several"
+    if (ours) {
+      const { pulse, contents } = ours
       const values = new Set(contents.values())
-      // Purged ones are known by their number alone.
-      if (!s.items.length || contents.size !== s.items.length + (s.lost ?? 0) || !s.items.every((i) => values.has(i.value))) continue
-      changeShare(s.id, (x) => ({ ...x, state: x.purgedName === undefined ? "shared" : "removing", pulse, purgedName: undefined, absent: undefined }))
+      // OTX may not list all of a new one yet, so this can be the same once more.
+      if (!isSettled(s) && read.some((r) => r !== ours && [...r.contents.values()].every((v) => values.has(v)))) return "pending"
+      changeShare(s.id, (x) => ({ ...x, state: x.purgedName === undefined ? "shared" : "removing", pulse, purgedName: undefined, purgedValues: undefined, absent: undefined }))
       learn(s.id, contents)
       if (isOwing(find(s.id))) await settle(s.id)
       return "found"
