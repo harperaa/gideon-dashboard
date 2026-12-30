@@ -25,11 +25,18 @@ const GAP_MS = 2000
 /** A count is asked for again after this, and an answer without a valid one after RETRY_MS. */
 const FRESH_MS = 24 * HOUR
 const RETRY_MS = HOUR
+/** The longest wait after requests without an answer, while there is an address that wasn't tried yet. */
+const MAX_REST_MS = 2 * MINUTE
 const SAVE_MS = 10_000
+/** So many entries are compared with a changed list at once, which takes some hundredths of a second. */
+const SWEEP_PART = 200
+const SWEEP_GAP_MS = 50
 const MAX_ENTRIES = 10_000
 const MAX_QUEUE = 1000
 const MAX_NAMES = 10
 const MAX_NAME_LENGTH = 120
+/** For all names of an address, as they are in the file. With MAX_ENTRIES of them it has to stay below MAX_FILE_BYTES. */
+const MAX_NAMES_BYTES = 2500
 /** How much of a name is looked at: enough to recognise a value that begins in what is shown. */
 const MAX_RAW_NAME = 2000
 /** More than there can be. */
@@ -63,8 +70,12 @@ interface State {
   busy: boolean
   timer?: ReturnType<typeof setTimeout>
   saveTimer?: ReturnType<typeof setTimeout>
-  /** No request before this. */
+  sweepTimer?: ReturnType<typeof setTimeout>
+  /** No request before this: what OTX asked for, and the rate. */
   nextAt: number
+  /** After a request without an answer: when it ended, and how long to wait for the next one. See readyAt. */
+  failedAt: number
+  restMs: number
   /** Requests in a row that got no answer, and those that were told to wait. */
   failures: number
   limits: number
@@ -79,7 +90,7 @@ function state(): State {
   const file = countsFile()
   if (g.__otxCounts?.file !== file) {
     if (g.__otxCounts) clearTimers(g.__otxCounts)
-    g.__otxCounts = { file, entries: load(file), queue: new Set(), later: new Map(), stamp: "", busy: false, nextAt: 0, failures: 0, limits: 0, down: false }
+    g.__otxCounts = { file, entries: load(file), queue: new Set(), later: new Map(), stamp: "", busy: false, nextAt: 0, failedAt: 0, restMs: 0, failures: 0, limits: 0, down: false }
   }
   return g.__otxCounts
 }
@@ -123,6 +134,7 @@ function saveSoon(s: State) {
 function clearTimers(s: State) {
   clearTimeout(s.timer)
   clearTimeout(s.saveTimer)
+  clearTimeout(s.sweepTimer)
   s.timer = undefined
   s.saveTimer = undefined
 }
@@ -159,14 +171,35 @@ function view(e: Entry | undefined, now: number): Pulses {
   }
 }
 
-/** Drops what may no longer be asked: the masking list or this machine's own addresses changed since the entry was made. */
-function sweep(s: State, { stamp, pass }: Gate) {
-  if (s.stamp === stamp) return
-  s.stamp = stamp
-  setQueue(s, [...s.queue].filter((ip) => pass(ip) !== null))
+/**
+ * Drops what may no longer be asked: the masking list or this machine's own addresses changed since
+ * the entry was made. No page waits for all of them: `read` and `lookupIp` compare each address
+ * themselves, so the rest of a long list is done in the background, a few at a time.
+ */
+function sweep(s: State, now: Gate) {
+  if (s.stamp === now.stamp) return
+  s.stamp = now.stamp
+  clearTimeout(s.sweepTimer)
+  sweepPart(s, now, [...s.queue, ...s.entries.keys()], 0)
+}
+function sweepPart(s: State, now: Gate, ips: string[], from: number) {
+  const to = from + SWEEP_PART
   let dropped = false
-  for (const ip of s.entries.keys()) if (pass(ip) === null) dropped = s.entries.delete(ip)
-  if (dropped) save(s)
+  for (const ip of ips.slice(from, to)) {
+    if (now.pass(ip) !== null) continue
+    leaveQueue(s, ip)
+    if (s.entries.delete(ip)) dropped = true
+  }
+  const isLast = to >= ips.length
+  if (dropped && isLast) save(s)
+  else if (dropped) saveSoon(s)
+  if (isLast) return
+  s.sweepTimer = setTimeout(() => {
+    const next = gate()
+    // While something is wrong with the lists nothing gets through, which says nothing about an entry.
+    if (next.stamp === s.stamp && next.set && !next.problems.length) sweepPart(s, next, ips, to)
+    else s.stamp = "" // the next page starts over
+  }, SWEEP_GAP_MS).unref()
 }
 
 /** What is known of these addresses, or undefined while OTX is off. */
@@ -231,8 +264,9 @@ export function checkedFlags(ips: string[], enqueue: boolean): { flags: Map<stri
 }
 
 export function queueStatus(): Pick<OtxStatus, "down" | "retryAt"> {
-  const { down, nextAt } = state()
-  return { down, retryAt: nextAt > Date.now() + GAP_MS ? nextAt : null }
+  const s = state()
+  const at = readyAt(s)
+  return { down: s.down, retryAt: at > Date.now() + GAP_MS ? at : null }
 }
 
 // ---- Looking up ----
@@ -246,15 +280,32 @@ function schedule(s: State) {
   s.timer = setTimeout(() => {
     s.timer = undefined
     void step(s)
-  }, Math.max(0, s.nextAt - Date.now(), first - Date.now())).unref()
+  }, Math.max(0, readyAt(s) - Date.now(), first - Date.now())).unref()
 }
 
 /** 1, 2, 4 … minutes, up to an hour. */
 const backOff = (tries: number) => Math.min(HOUR, MINUTE * 2 ** (tries - 1))
 
+/**
+ * When the next request may be made. OTX can be down, or need too long for one address alone.
+ * Only another address tells which, so one that wasn't tried yet doesn't wait for long.
+ */
+function readyAt(s: State): number {
+  const isUntried = [...s.queue].some((ip) => !s.later.has(ip))
+  return Math.max(s.nextAt, s.failedAt + (isUntried ? Math.min(s.restMs, MAX_REST_MS) : s.restMs))
+}
+
+/** The one with the fewest tries, and of those the first: one that never gets an answer can't hold up the others. */
+function nextOf(s: State, now: number): string | undefined {
+  const tries = (ip: string) => s.later.get(ip)?.tries ?? 0
+  let next: string | undefined
+  for (const ip of s.queue) if ((s.later.get(ip)?.at ?? 0) <= now && (next === undefined || tries(ip) < tries(next))) next = ip
+  return next
+}
+
 async function step(s: State) {
   const now = Date.now()
-  const ip = [...s.queue].find((q) => (s.later.get(q)?.at ?? 0) <= now)
+  const ip = nextOf(s, now)
   if (ip === undefined) return schedule(s)
   s.busy = true
   s.nextAt = now + GAP_MS
@@ -283,13 +334,10 @@ function finish(s: State, ip: string, found: Lookup) {
   if (found.kind === "unavailable") {
     s.down = true
     if (!down) console.warn("otx: no answer; the last counts stay")
-    // OTX can be down, or need too long for this address alone. The next request is about
-    // another one, so that one address can't hold up the others.
     s.failures = found.answered ? 0 : s.failures + 1
-    s.nextAt = now + backOff(Math.max(1, s.failures))
+    s.failedAt = now
+    s.restMs = backOff(Math.max(1, s.failures))
     const tries = (s.later.get(ip)?.tries ?? 0) + 1
-    s.queue.delete(ip)
-    s.queue.add(ip) // at the end
     s.later.set(ip, { tries, at: now + backOff(tries) })
     return
   }
@@ -299,7 +347,7 @@ function finish(s: State, ip: string, found: Lookup) {
     return
   }
   if (down) console.warn("otx: answers again")
-  Object.assign(s, { failures: 0, limits: 0, down: false })
+  Object.assign(s, { restMs: 0, failures: 0, limits: 0, down: false })
   // It may have been listed while it was on its way.
   if (gate().pass(ip) === null) return void (s.entries.delete(ip) && save(s))
   s.entries.delete(ip) // the newest are last
@@ -338,11 +386,12 @@ export function entryOf(body: Record<string, unknown> | null, at: number, own: O
   const listed = new Set(pulses?.map(idOf))
   const count = total === null ? null : Math.max(0, total - [...own.ids].filter((id) => listed.has(id)).length)
   const hidden = total !== null && pulses!.length < total && own.holding.some((id) => !listed.has(id))
+  let room = MAX_NAMES_BYTES
   const names = (count === null ? [] : pulses!)
     .filter((p) => !own.ids.has(idOf(p) as string))
     .slice(0, MAX_NAMES)
     .map((p) => nameOf(asObject(p)?.name))
-    .filter((name) => name.trim())
+    .filter((name) => name.trim() && (room -= Buffer.byteLength(JSON.stringify(name)) + 1) >= 0)
   const validation = Array.isArray(body?.validation) ? body.validation.map((v) => asObject(v)?.source) : null
   const falsePositives = Array.isArray(body?.false_positive) ? body.false_positive : null
   return {
@@ -387,7 +436,7 @@ export function forgetCounts() {
 /** After the key was tested or replaced: what waited goes on at once. */
 export function resumeCounts() {
   const s = state()
-  Object.assign(s, { failures: 0, limits: 0, down: false, nextAt: Math.min(s.nextAt, Date.now() + GAP_MS) })
+  Object.assign(s, { restMs: 0, failures: 0, limits: 0, down: false, nextAt: Math.min(s.nextAt, Date.now() + GAP_MS) })
   s.later.clear()
   clearTimeout(s.timer)
   s.timer = undefined

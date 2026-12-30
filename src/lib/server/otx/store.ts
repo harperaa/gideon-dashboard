@@ -1,7 +1,7 @@
 // The files of the OTX integration in the data directory, all 0600.
 import fs from "node:fs"
 import path from "node:path"
-import { dataDir } from "@/lib/purge/core"
+import { dataDir, LIST_FILE } from "@/lib/purge/core"
 import { removeUnfinished, writePrivate } from "../private-file"
 
 /** The API key and nothing else. It is read by ./client only. */
@@ -24,6 +24,21 @@ export function readFile(file: string): string | null {
     throw e
   }
 }
+
+/** Throws when there is such a file and it can't be read. */
+export function checkReadable(file: string) {
+  try {
+    const fd = fs.openSync(file, "r")
+    try {
+      fs.readSync(fd, Buffer.alloc(1))
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
+  }
+}
+export const listFile = () => inDataDir(LIST_FILE)
 
 // ---- The key ----
 

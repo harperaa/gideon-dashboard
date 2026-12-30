@@ -35,7 +35,8 @@ const d: Record<string, string> = {
   "遮盖列表文件不见了。": "The file with the masking list is gone.",
   "清除标识符文件已损坏、过大或无法读取。": "The file with the purge identifiers is damaged, too large or can't be read.",
   "清除标识符文件不见了。": "The file with the purge identifiers is gone.",
-  "服务器环境变量中的遮盖列表有无效的条目。": "The masking list in the server's environment has an invalid entry.",
+  "服务器环境变量中的遮盖列表有无效的条目：它不是有效的 IP 地址、网段、主机名或用户名。含空格或特殊字符的用户名请改为加入「始终遮盖的值」。":
+    "The masking list in the server's environment has an invalid entry: it is no valid IP address, range, host name or username. Put a username with spaces or special characters on the list of always masked values instead.",
   "以前在服务器环境变量中设置过遮盖列表，现在没有了。": "The server's environment had a masking list before, and now it has none.",
   "仪表盘自身的配置（LLM 或通知渠道）无法读取，因此无法排除其中的地址。":
     "The dashboard's own settings (LLM or notification channels) can't be read, so the addresses in them can't be excluded.",

@@ -9,7 +9,7 @@ import net from "node:net"
 import os from "node:os"
 import { Readable } from "node:stream"
 import type { OtxProblem, OtxTest } from "@/lib/otx"
-import { DEFAULT_IPS, isIp } from "@/lib/purge/core"
+import { DEFAULT_IPS, isIp, isIpOrRange } from "@/lib/purge/core"
 import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { NAME_LENGTH, PUBLIC_TLPS, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
 import { listSources, maskOut, resolveText, type ListSources } from "../always-mask"
@@ -19,7 +19,7 @@ import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
 import { mentionedIn, mentionsAny, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { deleteKey, isPulseId, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { checkReadable, deleteKey, isPulseId, listFile, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -90,28 +90,53 @@ function isListed(value: string, list: ListSources): boolean {
   }
   // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
   if (maskOut(value) !== value) return true
-  const texts = readingsOf([...list.purge.strings, ...list.purge.userAgents])
-  return texts.some((t) => has(value, t) || has(t, value)) || listedNames(list).some((n) => has(n, value))
+  const { texts, names, whole } = textsOf(list)
+  const v = value.toLowerCase()
+  if (texts.some((t) => v.includes(t.trim()) || t.includes(v)) || names.some((n) => n.includes(v))) return true
+  return !net.isIP(value) && whole.some((t) => t.includes(v) || (/^[0-9a-f]{8,}$/.test(t) && v.includes(t)))
 }
 
-const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
-/**
- * Each entry in every way it can be read. With different characters that don't show, only the
- * letters and digits alone are sure to have the value. An entry of nothing but those has an empty
- * reading, which would be in every value.
- */
-const readingsOf = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim())
-const listedNames = (list: ListSources) => readingsOf([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
+interface Texts {
+  stamp: string
+  /** What is a part of a value, or has one in it, in small letters. */
+  texts: string[]
+  /** What can have a value in it. */
+  names: string[]
+  /** Both without separators, for a hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one. */
+  whole: string[]
+}
+let lastTexts: Texts | undefined
+/** All that is listed besides addresses. Read once for each state of the lists: thousands of values can be compared in a row. */
+function textsOf(list: ListSources): Texts {
+  if (lastTexts?.stamp === list.stamp) return lastTexts
+  // With different characters that don't show, only the letters and digits alone are sure to have
+  // the value. An entry of nothing but those has an empty reading, which is in every value.
+  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
+  const texts = read([...list.purge.strings, ...list.purge.userAgents])
+  const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
+  const whole = [...texts, ...names].map((t) => t.replace(/0x|\\x/g, " ").replace(/[^\p{L}\p{N}]+/gu, ""))
+  return (lastTexts = { stamp: list.stamp, texts, names, whole })
+}
+
+/** Entries in the environment are told apart by their form alone, so one with a mistake in it passes for a name. */
+function hasBrokenEntry(raw: string): boolean {
+  return raw.split(",").map((s) => s.trim()).filter(Boolean).some((entry) => {
+    if (isIpOrRange(entry)) return false // ./always-mask checks these
+    // Digits and dots alone, or hexadecimal with colons, are meant as an address.
+    if (/^[\d/]*\.[\d./]*$/.test(entry) || /^[\da-f:./%]*:[\da-f:./%]*$/i.test(entry)) return true
+    return !/^[\p{L}\p{M}\p{N}_.@\\+$-]+$/u.test(entry)
+  })
+}
 
 /** A mask, with or without its reference, or a line break and the like. */
 const NOT_IN_NAME = /[\p{C}\p{Zl}\p{Zp}]|\*{2}|…|•{2}/u
 
 /** Plain words only: no address, hash or key, nothing that doesn't show, and nothing that is masked, or would be. */
 function isNeutral(name: string, list: ListSources): boolean {
-  const names = listedNames(list).filter((n) => n.trim().length >= 3)
+  const listed = textsOf(list).names.map((n) => n.trim()).filter((n) => n.length >= 3)
   return [name, name.normalize("NFKC")].every((n) =>
     n === n.trim() && n.length >= NAME_LENGTH.min && n.length <= NAME_LENGTH.max && !NOT_IN_NAME.test(n) && !hasHidden(n) && resolveText(n) === n && !isListed(n, list) &&
-    !names.some((listed) => has(n, listed)) && !mentionsAny(n) && !/[0-9a-f]{32}/i.test(n) && !hasKey(n))
+    !listed.some((l) => n.toLowerCase().includes(l)) && !mentionsAny(n) && !/[0-9a-f]{32}/i.test(n) && !hasKey(n))
 }
 
 /** The masking list has to be in order, with the sensor's own addresses on it. */
@@ -119,7 +144,7 @@ function listProblems(list: ListSources, seen: Settings["seen"] | undefined, exa
   const out: OtxProblem[] = []
   if (list.problems.file) out.push("file_bad")
   if (list.problems.purge) out.push("purge_bad")
-  if (list.env.bad) out.push("env_bad")
+  if (list.env.bad || hasBrokenEntry(process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "")) out.push("env_bad")
   if (seen?.env && !list.there.env) out.push("env_missing")
   if (seen?.file && !list.there.file) out.push("file_missing")
   // One that is set has to be there, whether it was before or not.
@@ -154,6 +179,9 @@ export function gate({ keyless = false } = {}): Gate {
     if (!s && key) throw new Error("missing")
     return s ?? { seen: { env: false, file: false, purge: false }, paused: false }
   }) : null
+  // Each time: ../always-mask doesn't read a file again that looks the same from outside.
+  attempt(problems, "file_bad", () => checkReadable(listFile()))
+  attempt(problems, "purge_bad", () => checkReadable(gideonEnv("PURGE_FILE") ?? ""))
   const list = attempt(problems, "file_bad", listSources)
   if (list) {
     problems.push(...listProblems(list, settings?.seen, to?.standIn ?? false))
@@ -173,7 +201,7 @@ export function gate({ keyless = false } = {}): Gate {
     pass(value) {
       if (problems.length || !to || !list || !own) return null
       const v = /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : publicIp(value, to.standIn)
-      return v === null || (net.isIP(v) && own.has(v)) || isListed(value, list) || isListed(v, list) ? null : v
+      return v === null || (net.isIP(v) && own.has(v)) || isListed(v, list) || (value !== v && isListed(value, list)) ? null : v
     },
   }
 }
