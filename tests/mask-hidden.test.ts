@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import YAML from "yaml"
 import { hasRef, linkForm, plainMasks, refParts, withRef } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
 import { ALL_CHARS, CHARS, FILLERS, HOST, LISTS, PLACES, readable, readAs, USER, V4, V6, VALUES, visible } from "./hidden-values"
@@ -382,6 +383,30 @@ describe("a mask with something beside it", () => {
       const [user, ip] = [lib.maskOut("al"), lib.maskOut(V4)]
       expect(unmaskYaml(`user: ${user}\nhost: "${user}"\n# of ${ip}\nlist:\n  - ${user}\n  - x\n`)).toBe(`user: al\nhost: "al"\n# of ${V4}\nlist:\n  - al\n  - x\n`)
       for (const text of [`user: x ${user}\n`, `# ${user}\nuser: x\n`]) expect(() => unmaskYaml(text)).toThrow(StaleMask)
+    })
+
+    it("is resolved exactly or refused in YAML that another tool broke within it", async () => {
+      const { unmaskYaml, StaleMask } = await import("@/lib/server/mask")
+      const refused: string[] = []
+      for (const value of ["al", V4, "caseyops"]) {
+        const chars = [...lib.maskOut(value)]
+        for (let i = 1; i < chars.length; i++) {
+          const [a, b] = [chars.slice(0, i).join(""), chars.slice(i).join("")]
+          for (const text of [`user: "${a}\\\n  ${b}"\n`, `user: ${a}\n  ${b}\n`, `user: "${a}\r\n  ${b}"\r\n`, `user: "${a}\n\n  \\${b}"\n`, `user: >-\n  ${a}\n  ${b}\n`]) {
+            let out: string
+            try {
+              out = unmaskYaml(text)
+            } catch (e) {
+              expect(e).toBeInstanceOf(StaleMask)
+              refused.push(text)
+              continue
+            }
+            expect(out, JSON.stringify(text)).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
+            expect((YAML.parse(out) as { user: string }).user, JSON.stringify(text)).toBe(value)
+          }
+        }
+      }
+      expect(refused.length).toBeGreaterThan(0)
     })
 
     it("is sent to the analyst as it is seen", async () => {

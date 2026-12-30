@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf, type Edge } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type Identifiers, type MaskLists,
@@ -424,7 +424,16 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     for (const span of coded) found.push(span)
     return found
   }
-  mask((part, edge) => findBase64(part, locate, BASE64_MASK, edge), itself)
+  mask((part, edge) => {
+    const spans = findBase64(part, locate, BASE64_MASK, edge)
+    if (!spans.length) return spans
+    // Of a value directly beside it, some letters or digits were taken for base64, and the rest would stay. It can start or end anywhere in there.
+    const within = new Uint8Array(part.length + 1)
+    for (const { from, to } of spans) within.fill(1, from, to)
+    const isCut = ({ from, to }: AddressSpan) => within.subarray(from, to).includes(1)
+    const near: Edge = (at, side) => within[at] === 1 || within[at - 1] === 1 || (edge?.(at, side) ?? false)
+    return list.all.reduce((all, find) => beside(all, find(part, near).filter(isCut)), spans)
+  }, itself)
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
     const found = list.all.reduce((all, find) => beside(all, find(part)), spans)
