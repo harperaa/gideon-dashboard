@@ -5,7 +5,7 @@ import path from "node:path"
 import fs from "node:fs"
 import { dataDir, distinct, type Ident } from "@/lib/purge/core"
 import { INDICATOR_TYPES, isTlp, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
-import { isPulseId, LEDGER_FILE, readFile } from "../otx/store"
+import { isPulseId, LEDGER_FILE, markOf, readFile } from "../otx/store"
 import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 
@@ -29,10 +29,13 @@ export interface Share {
   service: "otx"
   /** The service's ID. Null while it isn't known whether there is one. */
   pulse: string | null
-  /** A mark of the key it was shared with, for telling whether that is still the one (`keyMark` in ../otx/client). */
-  by: string
-  /** The same mark of another key that the service said it isn't there to. */
-  missed?: string
+  /**
+   * A mark of the account it was shared with (`accountMark` in ../otx/client). Only to that one
+   * does the service say what is there and what isn't. Without it, that can't be told.
+   */
+  account?: string
+  /** The last time, it couldn't be asked with a key of that account. */
+  otherAccount?: true
   name: string
   public: boolean
   tlp: Tlp
@@ -47,7 +50,23 @@ export interface Share {
   purged: number
   /** The IDs of those that the service still has to remove. */
   pending: number[]
+  /** How many more of them it may have, under IDs that aren't known yet. */
+  lost?: number
+  /**
+   * The name was purged before the ID of the pulse was known, so the whole of it has to go. This is
+   * a mark of that name, to find the pulse by. Null when none could be made.
+   */
+  purgedName?: string | null
+  /** The service was asked for it under the same account, well after the share, and doesn't have it. */
+  absent?: true
 }
+
+/** Without the ID of the pulse this is only noted; ./remove acts on it once there is one. */
+export const isWholeDue = (s: Share) => s.state === "removing" || (s.state !== "removed" && s.purgedName !== undefined)
+/** How many single ones of what was purged here the service still has to remove. */
+export const owedOf = (s: Share) => s.pending.length + (s.lost ?? 0)
+/** The service still has something that was purged here, or may have. */
+export const isOwing = (s: Share) => s.state !== "removed" && (isWholeDue(s) || owedOf(s) > 0)
 
 const isRef = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0
 const isItem = (v: unknown): v is Item => {
@@ -62,7 +81,8 @@ const isMark = (v: unknown) => typeof v === "string" && /^[\w-]{43}$/.test(v)
 const isShare = (v: unknown): v is Share => {
   const s = v as Share | null
   return (
-    isMark(s?.by) && (s!.missed === undefined || isMark(s!.missed)) &&
+    (s?.account === undefined || isMark(s.account)) && (s?.purgedName === undefined || s.purgedName === null || isMark(s.purgedName)) &&
+    (s?.lost === undefined || (Number.isSafeInteger(s.lost) && s.lost >= 0)) && [undefined, true].includes(s?.otherAccount) && [undefined, true].includes(s?.absent) &&
     typeof s?.id === "string" && s.service === "otx" && (s.pulse === null || isPulseId(s.pulse)) && typeof s.name === "string" && typeof s.public === "boolean" && isTlp(s.tlp) &&
     Number.isFinite(s.at) && ["sending", "unknown", "shared", "removing", "removed"].includes(s.state) && Array.isArray(s.items) && s.items.every(isItem) &&
     Number.isSafeInteger(s.purged) && Array.isArray(s.pending) && s.pending.every(isRef)
@@ -110,7 +130,7 @@ export function changeShare(id: string, change: (s: Share) => Share | null): Sha
 }
 
 /** Notes a share before it is sent. */
-export function addShare(share: Pick<Share, "id" | "by" | "name" | "public" | "tlp">, items: Pick<Item, "type" | "value" | "until" | "from">[]): Share {
+export function addShare(share: Pick<Share, "id" | "account" | "name" | "public" | "tlp">, items: Pick<Item, "type" | "value" | "until" | "from">[]): Share {
   const s: Share = {
     service: "otx", pulse: null, ...share, at: Date.now(), state: "sending", purged: 0, pending: [],
     items: items.map((i, n): Item => ({ ...i, n, ref: null, state: "shared" })),
@@ -178,9 +198,20 @@ export function countShared(own: Own, hit: (idents: Ident[]) => void) {
   }
 }
 
+/** A purge isn't held up when the key for the marks is damaged. */
+function nameMark(s: Share): string | null {
+  try {
+    return markOf("name", s.id, s.name)
+  } catch {
+    return null
+  }
+}
+
 /**
- * Deletes what a purge is about from the file. What the service still has of it is noted by ID,
- * for ./remove to have it removed there. Nothing is asked here, so this can't wait or fail for that.
+ * Deletes what a purge is about from the file. What the service still has of it, or may have, is
+ * noted without its value, for ./remove to have it removed there: by ID, or as a number of them
+ * while the answer with the IDs is still on its way or never came. Nothing is asked here, so this
+ * can't wait or fail for that.
  */
 export function purgeShared(own: Own) {
   removeUnfinished(ledgerFile())
@@ -201,10 +232,13 @@ export function purgeShared(own: Own) {
     const items = s.items.filter((i) => !gone.includes(i))
     const there = gone.filter((i) => i.state !== "removed")
     const out = { ...s, items, purged: s.purged + gone.length, name: named ? SHARE_TEXT.name : s.name }
-    if (!s.pulse || s.state === "removed") return out
-    // Without an ID only the whole can be removed, and a name can't be removed alone.
-    const whole = named || there.some((i) => i.ref === null)
-    return { ...out, state: whole ? "removing" : s.state, pending: [...s.pending, ...there.flatMap((i) => i.ref ?? [])] }
+    if (s.state === "removed") return out
+    const refs = there.flatMap((i) => i.ref ?? [])
+    return {
+      ...out, pending: [...s.pending, ...refs], lost: (s.lost ?? 0) + there.length - refs.length, absent: undefined,
+      // A name can't be removed alone.
+      ...(named && (s.pulse ? { state: "removing" as const } : { purgedName: nameMark(s) })),
+    }
   })
   if (changed) write(next)
 }

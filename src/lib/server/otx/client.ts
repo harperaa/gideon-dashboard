@@ -2,7 +2,7 @@
 // every value that a request carries goes through `pass` right before it is sent: a value of
 // the operator, or one that might be, never gets out. tests/otx-client.test.ts checks that
 // nothing else in the code names the host or reads the key.
-import { createHash, createHmac } from "node:crypto"
+import { createHash } from "node:crypto"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
@@ -19,7 +19,7 @@ import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
 import { mentionedIn, mentionsAny, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { checkReadable, deleteKey, isPulseId, listFile, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { checkReadable, deleteKey, isPulseId, listFile, markOf, ownUrls,readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -230,18 +230,20 @@ type Reply =
  * the same turn of the event loop. This uses node:https and not fetch, because fetch can't be told
  * to use IPv4 only: where IPv6 leads nowhere it may give up before it gets to an address that works.
  * A redirect is never followed. `change`: it changes something at OTX, so its end matters.
- * `foreign`: it is about something of another account, so a 403 says nothing about the key.
+ * `until`: when whoever asked stops waiting, if that is sooner than it would be given up.
  */
-async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; body?: object }, foreign = false): Promise<Reply> {
+async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; body?: object }, until = Infinity): Promise<Reply> {
   const to = base()
   const key = readKey()
   if (!to || !key) return { kind: "off" }
+  const time = Math.min(change ? CHANGE_TIMEOUT_MS : TIMEOUT_MS, until - Date.now())
+  if (time <= 0) return { kind: "unavailable", answered: false }
   const stop = new AbortController()
   let late = false
   const timer = setTimeout(() => {
     late = true
     stop.abort()
-  }, change ? CHANGE_TIMEOUT_MS : TIMEOUT_MS)
+  }, time)
   running.add(stop)
   const body = change?.body && Buffer.from(JSON.stringify(change.body))
   let connected = false
@@ -274,7 +276,7 @@ async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; b
     // Replaced or removed meanwhile. What was changed is changed all the same.
     if (!change && readKey() !== key) return { kind: "off" }
     if (status === 429) return { kind: "limited", retryAfterMs: parseRetryAfter(res.headers["retry-after"], Date.now(), MAX_WAIT_MS) }
-    if (status === 401 || (status === 403 && !foreign)) {
+    if (status === 401 || status === 403) {
       setPaused(true)
       console.warn("otx: the API key was refused; nothing more is asked until it is tested or replaced")
       return { kind: "rejected" }
@@ -356,46 +358,69 @@ export async function createPulse({ name, public: open, tlp, items }: NewPulse):
 export interface OwnPulse {
   /** Of the record. */
   id: string
-  /** `keyMark` of the key that it was shared with. */
-  by: string
+  /** `accountMark` of the account that it was shared with. */
+  account?: string
   pulse: string | null
 }
+
+/** Whose key it is. Only for the key that OTX said it about. */
+let account: { key: string; id: number } | null = null
 /**
- * Tells whether the key is the same as before, and nothing else about it. Each record has a mark
- * of its own, so they don't say either which ones belong together.
+ * Asks OTX whose key is set, which `accountMark` goes by from then on. OTX doesn't show a pulse
+ * that isn't public to other accounts, so what it says about one of ours counts only when it says
+ * it to the same account. A new key of that account is as good as the one before.
  */
-export function keyMark(id: string): string | null {
+export async function readAccount(until?: number): Promise<"known" | "unknown" | "down"> {
   const key = readKey()
-  return key && createHmac("sha256", key).update(`share ${id}`).digest("base64url")
+  const reply = await ask("/api/v1/users/me", undefined, undefined, until)
+  account = null
+  if (isDown(reply)) return "down"
+  const id = reply.kind === "answer" && reply.status === 200 ? reply.body?.user_id : null
+  if (!key || typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return "unknown"
+  account = { key, id }
+  return "known"
+}
+/** Null while it isn't known whose the key is that is set now. */
+export function accountMark(record: string): string | null {
+  if (!account || account.key !== readKey()) return null
+  try {
+    return markOf("account", record, String(account.id))
+  } catch {
+    return null
+  }
 }
 
-/**
- * OTX doesn't have it. "other_key": that is what it says to a key that isn't the one it was shared
- * with. OTX doesn't show a pulse that isn't public to other accounts, so it may well be there.
- */
-export type Missing = "gone" | "other_key"
+/** OTX can't be asked now, for this or for anything else. */
+const isDown = (reply: Reply) => reply.kind !== "answer" && !(reply.kind === "unavailable" && reply.answered)
 
 /** Runs only when requests are allowed at all, though these have no value in them. `own`: what it is about. */
-async function ask(path: string, change?: Parameters<typeof send>[1], own?: OwnPulse): Promise<Reply | { kind: Missing }> {
+async function ask(path: string, own?: OwnPulse, change?: Parameters<typeof send>[1], until?: number): Promise<Reply> {
   const { set, paused, problems } = gate()
   if (!set || paused || problems.length) return { kind: "off" }
-  const same = !own || own.by === keyMark(own.id)
-  const reply = await send(path, change, !same)
-  if (own && reply.kind === "answer" && (reply.status === 404 || (!same && reply.status === 403))) return { kind: same ? "gone" : "other_key" }
-  return reply
+  // The key was replaced since `readAccount`.
+  if (own && (!own.account || own.account !== accountMark(own.id))) return { kind: "off" }
+  return send(path, change, until)
 }
 
 const PAGE_SIZE = 100
-const MAX_PAGES = 20
-/** All that a list at OTX has, or null. Its `next` is a URL, and is never followed: only whether there is one counts. */
-async function listOf(path: string, own?: OwnPulse): Promise<Record<string, unknown>[] | Missing | null> {
+/** Twice what a share can have. */
+const MAX_PAGES = 10
+/**
+ * All that a list at OTX has. "gone": there is no such list. Null when that can't be told from the
+ * answer: something may be missing from it then. Its `next` is a URL, and is never followed: only
+ * whether there is one counts.
+ */
+async function listOf(path: string, own?: OwnPulse, until?: number): Promise<Record<string, unknown>[] | "gone" | "down" | null> {
   const out: Record<string, unknown>[] = []
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const reply = await ask(`${path}?limit=${PAGE_SIZE}&page=${page}`, undefined, own)
-    if ((reply.kind === "gone" || reply.kind === "other_key") && page === 1) return reply.kind
+    const reply = await ask(`${path}?limit=${PAGE_SIZE}&page=${page}`, own, undefined, until)
+    if (isDown(reply)) return "down"
+    if (reply.kind === "answer" && reply.status === 404 && page === 1) return "gone"
     if (reply.kind !== "answer" || reply.status !== 200 || !Array.isArray(reply.body?.results)) return null
-    out.push(...reply.body.results.filter((r) => typeof r === "object" && r !== null))
-    if (!reply.body.next) return out
+    const { results, next, count } = reply.body
+    if (!results.every((r) => typeof r === "object" && r !== null)) return null
+    out.push(...results)
+    if (!next) return typeof count === "number" && count > out.length ? null : out
   }
   return null
 }
@@ -403,33 +428,41 @@ async function listOf(path: string, own?: OwnPulse): Promise<Record<string, unkn
 /** OTX may write an address in another way than it got it. */
 const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
 
-/** The indicators of a pulse of ours by their value, with OTX's own IDs of them. */
-export async function pulseContents(own: OwnPulse): Promise<Map<string, number> | Missing | null> {
-  const list = isPulseId(own.pulse) ? await listOf(`/api/v1/pulses/${own.pulse}/indicators`, own) : null
+/** What is in a pulse of ours, by OTX's own IDs. */
+export async function pulseContents(own: OwnPulse, until?: number): Promise<Map<number, string> | "gone" | "down" | null> {
+  const list = isPulseId(own.pulse) ? await listOf(`/api/v1/pulses/${own.pulse}/indicators`, own, until) : null
   if (!Array.isArray(list)) return list
-  return new Map(list.flatMap(({ id, indicator }) => (typeof indicator === "string" && Number.isSafeInteger(id) && (id as number) > 0 ? [[commonForm(indicator), id as number]] : [])))
+  const out = new Map<number, string>()
+  for (const { id, indicator } of list) {
+    if (typeof indicator !== "string" || !Number.isSafeInteger(id) || (id as number) <= 0) return null
+    out.set(id as number, commonForm(indicator))
+  }
+  return out
 }
 
-/** The IDs of our pulses with this name. The name isn't sent. */
-export async function pulsesNamed(name: string): Promise<string[] | null> {
+/** The IDs of our pulses whose name `is` the one. The name isn't sent. */
+export async function pulsesNamed(is: (name: string) => boolean): Promise<string[] | "down" | null> {
   const list = await listOf("/api/v1/pulses/my")
-  return Array.isArray(list) ? list.filter((p) => p.name === name).flatMap((p) => (isPulseId(p.id) ? p.id : [])) : null
+  if (!Array.isArray(list)) return list === "down" ? list : null
+  const out: string[] = []
+  for (const { id, name } of list) {
+    if (!isPulseId(id) || typeof name !== "string") return null
+    if (is(name)) out.push(id)
+  }
+  return out
 }
 
-/** Changes a pulse of ours. */
-async function changePulse(own: OwnPulse, path: string, change: Parameters<typeof send>[1]): Promise<"done" | Missing | NoChange> {
-  if (!isPulseId(own.pulse)) return "invalid"
-  const reply = await ask(`/api/v1/pulses/${own.pulse}${path}`, change, own)
-  if (reply.kind === "gone" || reply.kind === "other_key") return reply.kind
-  return reply.kind !== "answer" ? noChange(reply) : reply.status < 300 ? "done" : "invalid"
+/** Asks OTX to change a pulse of ours. Whether it did only `pulseContents` can tell, whatever it answers. */
+async function changePulse(own: OwnPulse, path: string, change: Parameters<typeof send>[1], until?: number): Promise<"asked" | "down"> {
+  return isPulseId(own.pulse) && isDown(await ask(`/api/v1/pulses/${own.pulse}${path}`, own, change, until)) ? "down" : "asked"
 }
 
 /** By OTX's IDs of them, never by value: one can be of the owner by now. */
-export const removeIndicators = (own: OwnPulse, refs: number[]) =>
-  changePulse(own, "", { method: "PATCH", body: { indicators: { remove: refs.map((id) => ({ id })) } } })
+export const removeIndicators = (own: OwnPulse, refs: number[], until?: number) =>
+  changePulse(own, "", { method: "PATCH", body: { indicators: { remove: refs.map((id) => ({ id })) } } }, until)
 
 /** OTX has this as a GET request. */
-export const deletePulse = (own: OwnPulse) => changePulse(own, "/delete", { method: "GET" })
+export const deletePulse = (own: OwnPulse, until?: number) => changePulse(own, "/delete", { method: "GET" }, until)
 
 export const pulsePage = (pulse: string | null) => (isPulseId(pulse) ? `${OTX}/pulse/${pulse}` : undefined)
 

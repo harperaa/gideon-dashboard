@@ -132,6 +132,7 @@ export const KEPT_FILES: Record<string, string> = {
   "otx.key": "the API key and nothing else",
   "otx.json": "which lists were there and whether OTX refused the key",
   "purge-audit.log": "holds counts only",
+  "shared.key": "random, made from nothing",
   [RUN_FILE]: "here if GIDEON_PURGE_FILE is; the command line tool empties it",
 }
 /** The files that the stores purge. */

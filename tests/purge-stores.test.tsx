@@ -336,6 +336,8 @@ describe("the data directory", () => {
     const entry = { at: Date.now(), count: 1, falsePositive: false, whitelisted: false, flagsKnown: true }
     fs.writeFileSync(path.join(data, "otx-counts.json"), JSON.stringify({ version: 1, ips: { [IP]: { ...entry, names: [] }, [B]: { ...entry, names: [`Seen with ${IP}`] } } }))
     counts.queueStatus() // reads it
+    const share = { id: "s", service: "otx", pulse: null, name: `Seen with ${IP}`, public: false, tlp: "amber", at: 1, state: "unknown", items: [{ n: 0, type: "ip", value: IP, ref: null, state: "shared" }], purged: 0, pending: [] }
+    fs.writeFileSync(path.join(data, "shared.json"), JSON.stringify({ version: 1, shares: [share] }))
     const p = await preview()
     expect((await confirm(p, [...p.rows.keys()])).status).toBe(200)
 

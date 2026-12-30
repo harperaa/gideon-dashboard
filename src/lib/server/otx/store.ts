@@ -1,4 +1,5 @@
 // The files of the OTX integration in the data directory, all 0600.
+import { createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { dataDir, LIST_FILE } from "@/lib/purge/core"
@@ -11,6 +12,8 @@ const SETTINGS_FILE = "otx.json"
 export const COUNTS_FILE = "otx-counts.json"
 /** What was shared (../share/ledger). A purge store too. */
 export const LEDGER_FILE = "shared.json"
+/** For the marks in that record. Random, and made with the first of them. */
+export const MARKS_KEY_FILE = "shared.key"
 
 const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
 export const countsFile = () => inDataDir(COUNTS_FILE)
@@ -89,7 +92,20 @@ export function deleteKey() {
 
 /** When the server starts, before anything here writes. A key that a crash left behind must not outlive its removal. */
 export function cleanUp() {
-  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE, LEDGER_FILE]) removeUnfinished(inDataDir(name))
+  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE, LEDGER_FILE, MARKS_KEY_FILE]) removeUnfinished(inDataDir(name))
+}
+
+/**
+ * A keyed hash that tells whether `text` is the same as before, and nothing else about it. Each
+ * `record` has marks of its own, so they don't say which ones belong together either. Throws when
+ * the file is damaged: with another key, nothing would ever be the same again.
+ */
+export function markOf(purpose: "account" | "name", record: string, text: string): string {
+  const file = inDataDir(MARKS_KEY_FILE)
+  let key = readFile(file)
+  if (key === null) writePrivate(file, (key = randomBytes(32).toString("hex")))
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("not a key")
+  return createHmac("sha256", Buffer.from(key, "hex")).update([purpose, record, text].join("\0")).digest("base64url")
 }
 
 // ---- The dashboard's own addresses ----

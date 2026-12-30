@@ -3,7 +3,7 @@
 // in ../otx/client, which looks at each value once more.
 import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { isTlp, PUBLIC_TLPS, type SharePreview, type ShareRow } from "@/lib/share"
-import { createPulse, gate, keyMark, type Gate } from "../otx/client"
+import { accountMark, createPulse, gate, readAccount, type Gate } from "../otx/client"
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { candidates } from "./candidates"
 import { addShare, changeShare, itemKey, sending, today } from "./ledger"
@@ -67,6 +67,11 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
   const problem = verifyToken(token, markOf(now, preview?.rows ?? []))
   if (problem) throw new ShareTokenError(problem)
   const rows = (selected as number[]).map((i) => preview!.rows[i])
+  // Without knowing whose key it is, what is shared could never be taken back for certain.
+  if (to === "otx") {
+    const known = await readAccount()
+    if (known !== "known") throw new ShareError(known === "down" ? "unavailable" : "account")
+  }
   // Something new in the log, a share from another tab or an answer of OTX can speak against one by now.
   const found = await candidates(now, false)
   const still = new Map(found.rows.map((r) => [itemKey(r), r.until]))
@@ -82,9 +87,9 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
     return { bundle }
   }
   const id = randomUUID()
-  const by = keyMark(id)
-  if (!by) throw new ShareError("off")
-  addShare({ id, by, name, public: open, tlp }, rows.map((r) => (r.type === "sha256" ? { ...r, from: found.from.get(r.value) } : r)))
+  const account = accountMark(id)
+  if (!account) throw new ShareError("account") // or the key was replaced just now
+  addShare({ id, account, name, public: open, tlp }, rows.map((r) => (r.type === "sha256" ? { ...r, from: found.from.get(r.value) } : r)))
   try {
     const made = await createPulse({ name, public: open, tlp, items: rows })
     if (typeof made === "string" && made !== "unsure") {
@@ -92,7 +97,8 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
       throw new ShareError(made)
     }
     const unsure = typeof made === "string"
-    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: "shared", pulse: made.id }))
+    // Its name may have been purged meanwhile. The purge waits for its turn, and removes it then.
+    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: s.purgedName === undefined ? "shared" : "removing", pulse: made.id, purgedName: undefined }))
     await audit(unsure ? "share_unknown" : "share", rows)
     if (unsure) return { result: "unknown" }
   } finally {

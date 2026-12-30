@@ -85,10 +85,18 @@ const d: Record<string, string> = {
   "其中的内容之后不会再提供共享。其他人已复制的内容无法收回。": "What is in it won't be offered for sharing again. Copies that others made can't be recalled.",
   "OTX 已移除": "OTX removed it",
   "OTX 目前无法处理；内容仍标记为等待移除，可以重试。": "OTX can't do it at the moment. It stays marked for removal, and you can try again.",
-  "用现在的 Key 在 OTX 找不到此内容，但共享时用的是另一个 Key，因此它可能仍在 OTX 上。请设置同一 OTX 账户的 Key，然后重试。":
-    "OTX doesn't find this with the key that is set now. It was shared with another key, so it may still be there. Set a key of the same OTX account, then try again.",
-  "OTX 不能单独移除此项。可以移除整个脉冲。": "OTX can't remove this item alone. You can remove the whole pulse.",
+  "需要共享时所用 OTX 账户的 Key：现在的 Key 不属于该账户，或无法确认。内容可能仍在 OTX 上。请在配置页设置该账户的 Key，然后重试。":
+    "This needs a key of the OTX account it was shared with. The key that is set isn't one, or OTX doesn't say so. What was shared may still be there. Set a key of that account on the Config page, then try again.",
+  "已请求 OTX 单独移除，但内容仍在其中。可以重试，或移除整个脉冲。": "OTX was asked to remove this alone, but still has it. Try again, or remove the whole pulse.",
+  "已请求 OTX 移除此脉冲，但它仍在那里。请稍后重试。": "OTX was asked to remove the pulse, but still has it. Try again later.",
   "在 OTX 找到了此脉冲": "Found the pulse at OTX",
+  "OTX 上有同名的脉冲，但其内容与发送的不符，因此没有更改任何内容。请在 OTX 网站上查看。":
+    "OTX has a pulse with this name, but not with what was sent in it, so nothing was changed. Have a look on the OTX website.",
+  "名称已被清除，因此找到后须移除整个脉冲。": "Its name was purged, so the whole pulse has to go once it is found.",
+  "确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。": "This record can be deleted once it is certain that OTX doesn't have it. Look for it 10 minutes after the share or later.",
+  "没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除": "Nothing was sent: OTX doesn't say which account the key belongs to, so it could not be removed for certain later",
+  "其中有内容已被清除，但 OTX 上可能仍有。请在共享 10 分钟之后用同一 OTX 账户的 Key 查找；确认没有之后才能删除此记录":
+    "Something in it was purged, and OTX may still have it. Look for it with a key of the same OTX account, 10 minutes after the share or later. The record can be deleted once OTX doesn't have it",
   "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。":
     "The pulse isn't at OTX. It may show up later: look again, or make sure on the OTX website and then delete this record.",
 
@@ -97,6 +105,7 @@ const d: Record<string, string> = {
   "其中有内容已共享到 OTX。确认后，仪表盘会先在此处删除，再请 OTX 移除；其他人已复制的内容无法收回。":
     "Some of this was shared to OTX. Once you confirm, it is deleted here first, and then OTX is asked to remove it. Copies that others made can't be recalled.",
   "OTX 已移除共享的内容。其他人已复制的内容无法收回。": "OTX removed what was shared. Copies that others made can't be recalled.",
+  "其中有内容需要共享时所用 OTX 账户的 Key。请先在配置页设置它。": "Some of it needs a key of the OTX account it was shared with. Set that on the Config page first.",
   "OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。":
     "OTX has not removed what was shared yet. Only the IDs for removing it are kept here. Try again on the “Share” page. Copies that others made can't be recalled.",
 }

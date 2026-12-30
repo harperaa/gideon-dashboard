@@ -27,6 +27,8 @@ const ERRORS: Record<ShareProblem, [string, number]> = {
   invalid: ["OTX 没有接受此内容", 502],
   gone: ["此记录已不存在或已处理，请刷新", 404],
   open: ["尚不清楚 OTX 是否收到了此内容，请先在 OTX 中查找", 409],
+  account: ["没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除", 502],
+  held: ["其中有内容已被清除，但 OTX 上可能仍有。请在共享 10 分钟之后用同一 OTX 账户的 Key 查找；确认没有之后才能删除此记录", 409],
 }
 
 /**

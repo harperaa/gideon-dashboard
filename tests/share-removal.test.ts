@@ -82,7 +82,7 @@ describe("a request that ends without a clear answer", () => {
     for (const end of ["time", "stop"]) {
       on = await withShare()
       const p = await on.preview()
-      on.server.first = () => endless
+      on.server.first = (req) => (req.url === "/api/v1/users/me" ? null : endless)
       if (end === "time") fakeClock()
       let result: unknown
       void on.confirm(p).then((r) => (result = r.body))
@@ -101,8 +101,6 @@ describe("a request that ends without a clear answer", () => {
 
   it("can be dropped when OTX doesn't have it, and then be shared", async () => {
     on = await withShare()
-    // A pulse with the same name and something else in it is not it.
-    on.server.create(JSON.stringify({ name: "Hostile activity indicators", public: false, TLP: "amber", description: "", indicators: [{ indicator: pub(99), type: "IPv4", description: "" }] }))
     on.server.first = (req) => (req.url === "/api/v1/pulses/create" ? json({}, 503) : null)
     await on.share()
     on.server.first = () => down
@@ -114,6 +112,24 @@ describe("a request that ends without a clear answer", () => {
     expect(await act("forget", id)).toBe(200)
     expect(on.ledger()).toEqual([])
     expect((await on.share()).body).toEqual({ result: "shared" })
+  })
+
+  it.each<[string, string[]]>([
+    ["something else", [pub(99)]],
+    ["one of ours and something else", [pub(1), pub(98), pub(99)]],
+    ["all of ours and more", [pub(1), pub(2), hash("a"), pub(99)]],
+    ["only a part of ours", [pub(1), pub(2)]],
+  ])("isn't mixed up with another pulse of that name, with %s in it", async (_, values) => {
+    on = await withShare()
+    on.server.first = (req) => (req.url === "/api/v1/pulses/create" ? json({}, 503) : null)
+    await on.share()
+    on.server.first = null
+    on.server.create(JSON.stringify({ name: "Hostile activity indicators", public: false, TLP: "amber", description: "", indicators: values.map((indicator) => ({ indicator, type: "IPv4", description: "" })) }))
+    const { id } = await first()
+    expect(await act("check", id)).toBe("unlike")
+    expect(on.ledger()).toMatchObject([{ state: "unknown", pulse: null }])
+    expect(inPulse()).toEqual(values.toSorted())
+    expect(on.server.changes().map((r) => r.url)).toEqual(["/api/v1/pulses/create"])
   })
 
   it("is one that was on its way when the dashboard stopped", async () => {
@@ -159,7 +175,8 @@ describe("removing", () => {
     const after = since()
     expect(await act("remove", s.id, s.n(pub(1)))).toBe("done")
     expect(inPulse()).toEqual([pub(2), hash("a")].sort())
-    const [patch] = after()
+    const [who, patch, look] = after()
+    expect([who.url, look.url]).toEqual(["/api/v1/users/me", expect.stringContaining("/indicators?")])
     const { ref } = on.ledger()[0].items.find((i) => i.value === pub(1))!
     expect([patch.method, patch.url, JSON.parse(patch.body)]).toEqual(["PATCH", `/api/v1/pulses/${on.ledger()[0].pulse}`, { indicators: { remove: [{ id: ref }] } }])
     expect(states()).toEqual({ [pub(1)]: "removed", [pub(2)]: "shared", [hash("a")]: "shared" })
@@ -170,7 +187,8 @@ describe("removing", () => {
     expect(await act("remove", s.id, s.n(pub(2)))).toBe("done")
     expect(await act("remove", s.id, s.n(hash("a")))).toBe("done")
     expect(on.server.all.size).toBe(0)
-    expect(on.otx.seen.at(-1)).toMatchObject({ method: "GET", url: `/api/v1/pulses/${on.ledger()[0].pulse}/delete` })
+    expect(on.otx.seen.at(-2)).toMatchObject({ method: "GET", url: `/api/v1/pulses/${on.ledger()[0].pulse}/delete` })
+    expect(on.otx.seen.at(-1)!.url).toContain("/indicators?") // whether it is really gone
     expect(on.ledger()[0].state).toBe("removed")
     expect(textOf(after())).not.toMatch(/203\.0\.113|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/)
     expect(on.audit().slice(1)).toMatchObject([{ action: "unshare", stores: { ip: 1, sha256: 0 } }, { action: "unshare", stores: { ip: 1, sha256: 0 } }, { action: "unshare", stores: { ip: 0, sha256: 1 } }])
@@ -204,21 +222,57 @@ describe("removing", () => {
     expect(textOf(after())).not.toContain("203.0.113")
   })
 
-  it("has a listed value go with its pulse when OTX can't remove it alone, and asks for that otherwise", async () => {
+  it.each<[string, Reply]>([["says yes and does nothing", json({ revision: 2 })], ["says no", json({ detail: "no" }, 400)], ["fails", json({}, 500)], ["doesn't know it", json({}, 404)]])(
+    "leaves it to the owner to have the whole pulse go when OTX, asked for a single one, %s", async (_, answer) => {
+      on = await withShare()
+      await on.share()
+      const s = await first()
+      on.server.first = (req) => (req.method === "PATCH" ? answer : null)
+      expect(await act("remove", s.id, s.n(pub(2)))).toBe("refused")
+      on.saveLists({ ips: [pub(2)] })
+      expect(await act("retry", s.id)).toBe("refused")
+      expect(on.server.all.size).toBe(1)
+      expect(states()[pub(2)]).toBe("removing")
+      expect((await first()).state).toBe("shared") // so that this is still offered
+      const after = since()
+      expect(await act("remove", s.id)).toBe("done")
+      expect(on.server.all.size).toBe(0)
+      expect(textOf(after())).not.toContain("203.0.113")
+    })
+
+  /** The rest of it answers, but what is in a pulse can't be read. */
+  const unreadable: [string, Reply][] = [
+    ["an error", json({}, 503)], ["an empty list", json({ count: 0, next: null, results: [] })], ["a web page", json("<html>")], ["another shape", json({ results: "x" })],
+    ["entries of another shape", json({ results: [{ id: "x" }] })], ["fewer than it counts", json({ count: 3, next: null, results: [{ id: 999, indicator: pub(77) }] })],
+  ]
+  it.each(unreadable)("isn't taken for done when the list afterwards is %s", async (_, answer) => {
     on = await withShare()
     await on.share()
     const s = await first()
-    // It says yes, and does nothing.
-    on.server.first = (req) => (req.method === "PATCH" ? json({ revision: 2 }) : null)
-    expect(await act("remove", s.id, s.n(pub(2)))).toBe("refused")
-    expect(on.server.all.size).toBe(1)
-    expect(states()[pub(2)]).toBe("removing")
-    on.saveLists({ ips: [pub(2)] })
-    const after = since()
+    const refs = Object.fromEntries(on.ledger()[0].items.map((i) => [i.value, i.ref]))
+    // It says yes to everything, and does nothing.
+    on.server.first = (req) => (req.url!.includes("/indicators") ? answer : req.method === "PATCH" || req.url!.endsWith("/delete") ? json({ status: "success" }) : null)
+    expect(await act("remove", s.id, s.n(pub(1)))).toBe("pending")
+    expect(on.ledger()[0].items.find((i) => i.value === pub(1))).toMatchObject({ state: "removing", ref: refs[pub(1)] })
+    expect(await act("remove", s.id)).toBe("pending")
+    expect(await first()).toMatchObject({ state: "removing" })
+    expect(on.audit()).toHaveLength(1)
+    on.server.first = null
     expect(await act("retry", s.id)).toBe("done")
     expect(on.server.all.size).toBe(0)
-    expect(textOf(after())).not.toContain("203.0.113")
   })
+
+  it.each<[string, Reply]>([["success", json({ status: "success" })], ["an error in a good answer", json({ error: "no" })], ["a web page", json("<html>")], ["an error", json({}, 500)]])(
+    "isn't done for a whole pulse that is still there after %s", async (_, answer) => {
+      on = await withShare()
+      await on.share()
+      const s = await first()
+      on.server.first = (req) => (req.url!.endsWith("/delete") ? answer : null)
+      expect(await act("remove", s.id)).toBe("there")
+      expect(await first()).toMatchObject({ state: "removing", items: [{ state: "shared" }, { state: "shared" }, { state: "shared" }] })
+      on.server.first = null
+      expect(await act("retry", s.id)).toBe("done")
+    })
 
   it("stays marked while OTX is down, and can be tried again", async () => {
     on = await withShare()
@@ -258,6 +312,96 @@ describe("removing", () => {
     expect(after()).toEqual([])
     on.saveLists({})
     expect(await act("retry", s.id)).toBe("done")
+  })
+})
+
+describe("a key of another account", () => {
+  /** OTX, where key "b…" belongs to somebody else, who doesn't see our pulses. `me` answers for that key. */
+  const other = (me: Reply = json({ username: "somebody", user_id: 2 })) => (req: import("node:http").IncomingMessage) =>
+    !String(req.headers["x-otx-api-key"]).startsWith("b") ? null
+      : req.url === "/api/v1/users/me" ? me
+        : req.url!.startsWith("/api/v1/pulses/my") ? json({ count: 0, next: null, results: [] })
+          : json({ detail: "Not found." }, 404)
+  const NEW_KEY = "b-example-key-of-another"
+
+  it.each<[string, Reply | undefined]>([
+    ["isn't the same", undefined], ["isn't given", json({ username: "x" })], ["is no number", json({ user_id: "1" })], ["is odd", json({ user_id: -1 })], ["is on a web page", json("<html>")], ["is an error", json({}, 500)],
+  ])("removes nothing and takes nothing for removed when its ID %s", async (_, me) => {
+    on = await withShare()
+    await on.share()
+    const s = await first()
+    const before = on.ledger()[0].items
+    on.client.setKey(NEW_KEY)
+    on.server.first = other(me)
+    const after = since()
+    expect(await act("remove", s.id, s.n(pub(1)))).toBe("other_key")
+    expect(states()).toEqual({ [pub(1)]: "removing", [pub(2)]: "shared", [hash("a")]: "shared" })
+    expect(await act("remove", s.id)).toBe("other_key")
+    expect(await first()).toMatchObject({ state: "removing", otherKey: true })
+    expect(on.ledger()[0].items.map((i) => i.ref)).toEqual(before.map((i) => i.ref))
+    expect(after().map((r) => r.url)).toEqual(["/api/v1/users/me", "/api/v1/users/me"]) // nothing about the pulse
+    expect(on.server.all.size).toBe(1)
+    expect(on.audit()).toHaveLength(1)
+
+    // Another key of the same account is as good as the first, also after a restart.
+    on.client.setKey("a-new-key-of-the-same-one")
+    on.restart()
+    expect(await act("retry", s.id)).toBe("done")
+    expect(on.server.all.size).toBe(0)
+    expect(await first()).not.toHaveProperty("otherKey")
+  })
+
+  it("can't say that an unclear one isn't there", async () => {
+    on = await withShare()
+    on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), down) : null)
+    await on.share()
+    const s = await first()
+    on.client.setKey(NEW_KEY)
+    on.server.first = other()
+    const after = since()
+    expect(await act("check", s.id)).toBe("other_key")
+    expect(after()).toHaveLength(1)
+    expect(await first()).toMatchObject({ state: "unknown", otherKey: true })
+    on.client.setKey("a-new-key-of-the-same-one")
+    on.server.first = null
+    expect(await act("check", s.id)).toBe("found")
+  })
+
+  it("counts for a record that doesn't say whose it is", async () => {
+    on = await withShare()
+    await on.share()
+    const [{ account, ...older }] = on.ledger()
+    expect(account).toMatch(/^[\w-]{43}$/)
+    fs.writeFileSync(on.file("shared.json"), JSON.stringify({ version: 1, shares: [older] }))
+    const s = await first()
+    on.server.all.clear()
+    expect(await act("remove", s.id)).toBe("other_key")
+    expect((await first()).state).toBe("removing")
+  })
+
+  it("isn't used for sharing while OTX doesn't say whose it is", async () => {
+    on = await withShare()
+    for (const me of [json({ username: "x" }), down]) {
+      on.server.first = (req) => (req.url === "/api/v1/users/me" ? me : null)
+      expect((await on.share()).status).toBe(502)
+    }
+    expect(on.server.created()).toEqual([])
+    expect(fs.existsSync(on.file("shared.json"))).toBe(false)
+    on.server.first = null
+    expect((await on.share()).body).toEqual({ result: "shared" })
+  })
+
+  it("leaves no trace of the key or the account in the record", async () => {
+    on = await withShare()
+    on.server.first = (req) => (req.url === "/api/v1/users/me" ? json({ username: "example-user", user_id: 987654321 }) : null)
+    await on.share()
+    expect(on.own.read("shared.json")).not.toMatch(/987654321|example-user|example-key/)
+    expect(fs.statSync(on.file("shared.key")).mode & 0o777).toBe(0o600)
+    // With that file damaged, nothing can be told either.
+    fs.writeFileSync(on.file("shared.key"), "x")
+    const s = await first()
+    expect(await act("remove", s.id)).toBe("other_key")
+    expect(on.own.read("shared.key")).toBe("x")
   })
 })
 
@@ -338,22 +482,214 @@ describe("a purge", () => {
     expect(await purge()).toMatchObject({ found: 0, shared: "none" })
   })
 
-  it("has the whole pulse go when the IDs aren't known or can't be used", async () => {
+  it("doesn't have the whole pulse go when the IDs aren't known or can't be used: it stays pending", async () => {
     on = await withShare()
     on.server.first = (req) => (req.url!.includes("/indicators") ? json({}, 500) : null)
     await on.share()
     on.saveLists({ ips: [pub(1)] })
-    expect(await purge()).toMatchObject({ found: 2, shared: "removed" })
-    expect(on.server.all.size).toBe(0)
-    expect(on.ledger()[0]).toMatchObject({ state: "removed", purged: 2 })
+    expect(await purge()).toMatchObject({ found: 2, shared: "pending" })
+    expect(on.server.all.size).toBe(1)
+    const s = await first()
+    expect(s).toMatchObject({ state: "shared", purged: 2, pending: 2 })
+    expect(await act("retry", s.id)).toBe("pending")
+    on.server.first = null
+    expect(await act("retry", s.id)).toBe("done")
+    expect(inPulse()).toEqual([pub(2)])
     await on.close()
 
     on = await withShare()
     await on.share()
     on.server.first = (req) => (req.method === "PATCH" ? json({ detail: "no" }, 400) : null)
     on.saveLists({ ips: [pub(1)] })
-    expect(await purge()).toMatchObject({ found: 2, shared: "removed" })
+    expect(await purge()).toMatchObject({ found: 2, shared: "pending" })
+    expect(on.server.all.size).toBe(1)
+    const { id } = await first()
+    expect(await act("retry", id)).toBe("refused")
+    expect(await act("remove", id)).toBe("done") // the owner's choice
     expect(on.server.all.size).toBe(0)
+  })
+
+  it.each<[string, Reply | null]>([["can be read", null], ["is an error", json({}, 503)], ["is empty", json({ count: 0, next: null, results: [] })]])(
+    "during a share, before OTX's answer: when the list of IDs %s", async (_, list) => {
+      on = await withShare()
+      let answer = () => {}
+      const held: Reply = (_req, res) => void (answer = () => json({ id: [...on.server.all.keys()][0] }, 201)(_req, res))
+      on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), held) : req.url!.includes("/indicators") ? list : null)
+      const p = await on.preview()
+      const shared = on.confirm(p)
+      await until(() => on.server.all.size > 0, "the pulse")
+      on.saveLists({ ips: [pub(1)] })
+      const purged = purge()
+      await until(() => !on.own.read("shared.json").includes(pub(1)), "the purge of the record")
+      expect((await first())).toMatchObject({ state: "sending", purged: 2, pending: 2 })
+      answer()
+      expect((await shared).body).toEqual({ result: "shared" })
+      const r = await purged
+      if (!list) {
+        expect(r).toMatchObject({ found: 2, shared: "removed" })
+        expect(inPulse()).toEqual([pub(2)])
+        return
+      }
+      expect(r).toMatchObject({ found: 2, shared: "pending" })
+      expect(on.server.all.size).toBe(1)
+      on.restart()
+      const s = await first()
+      expect(s).toMatchObject({ state: "shared", purged: 2, pending: 2 })
+      expect(await act("retry", s.id)).toBe("pending")
+      expect(await purge().then(() => first())).toMatchObject({ pending: 2 })
+      on.server.first = null
+      const after = since()
+      expect(await act("retry", s.id)).toBe("done")
+      expect(inPulse()).toEqual([pub(2)])
+      expect((await first()).pending).toBe(0)
+      expect(textOf(after())).not.toContain("203.0.113")
+    })
+
+  it("waits until OTX lists all of a new pulse, and doesn't touch what somebody added to it", async () => {
+    on = await withShare()
+    on.server.first = (req) => (req.url!.includes("/indicators") ? json({}, 503) : null)
+    await on.share()
+    on.saveLists({ ips: [pub(1)] })
+    await purge()
+    const [pulse] = on.server.all.values()
+    // Only a part of it is listed yet.
+    on.server.first = (req) => (req.url!.includes("/indicators") ? json({ count: 1, next: null, results: pulse.indicators.filter((i) => i.indicator === pub(2)) }) : null)
+    const { id } = await first()
+    expect(await act("retry", id)).toBe("pending")
+    expect((await first()).pending).toBe(2)
+    on.age(11 * 60_000)
+    expect(await act("retry", id)).toBe("done") // by now that is all there is
+    expect((await first()).pending).toBe(0)
+    await on.close()
+
+    on = await withShare()
+    on.server.first = (req) => (req.url!.includes("/indicators") ? json({}, 503) : null)
+    await on.share()
+    on.saveLists({ ips: [pub(1)] })
+    await purge()
+    on.server.first = null
+    const [mixed] = on.server.all.values()
+    mixed.indicators.push({ id: 5000, indicator: pub(77), type: "IPv4", description: "" })
+    on.age(11 * 60_000)
+    const s = await first()
+    expect(await act("retry", s.id)).toBe("refused") // which of them it was can't be told
+    expect(inPulse()).toHaveLength(4)
+    expect((await first()).pending).toBe(2)
+  })
+
+  describe("of a name", () => {
+    const NAME = "Bots of the night train"
+    const list = () => fs.writeFileSync(on.file("own.purge.yaml"), "strings:\n  - night train\n")
+
+    it.each([false, true])("while its share is unclear: the pulse is still found, and goes as a whole (restarts: %s)", async (restarts) => {
+      on = await withShare()
+      const pause = () => restarts && on.restart()
+      const p = await on.preview()
+      on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), down) : null)
+      await on.confirm(p, { choice: { name: NAME, tlp: "amber", public: false } })
+      on.server.first = null
+      pause()
+      list()
+      expect(await purge()).toMatchObject({ found: 1, shared: "pending" })
+      expect(stored()).not.toContain("night train")
+      pause()
+      const s = await first()
+      expect(s).toMatchObject({ state: "unknown", name: "Hostile activity indicators", whole: true, held: true })
+      expect(await act("forget", s.id)).toBe(409)
+      expect(await act("check", s.id)).toBe("found")
+      expect(on.server.all.size).toBe(0)
+      expect(await first()).toMatchObject({ state: "removed", pending: 0 })
+      expect(await first()).not.toHaveProperty("whole")
+    })
+
+    it("while its share is on its way: it is deleted once there is an ID", async () => {
+      on = await withShare()
+      let answer = () => {}
+      const held: Reply = (_req, res) => void (answer = () => json({ id: [...on.server.all.keys()][0] }, 201)(_req, res))
+      on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), held) : null)
+      const p = await on.preview()
+      const shared = on.confirm(p, { choice: { name: NAME, tlp: "amber", public: false } })
+      await until(() => on.server.all.size > 0, "the pulse")
+      list()
+      const purged = purge()
+      await until(() => !on.own.read("shared.json").includes(NAME), "the purge of the record")
+      answer()
+      await shared
+      expect(await purged).toMatchObject({ found: 1, shared: "removed" })
+      expect(on.server.all.size).toBe(0)
+      expect((await first()).state).toBe("removed")
+    })
+  })
+
+  it("keeps the record of an unclear share until the same account says that there is none", async () => {
+    on = await withShare()
+    on.server.first = (req) => (req.url === "/api/v1/pulses/create" ? down : null)
+    await on.share()
+    on.saveLists({ ips: [pub(1)] })
+    expect(await purge()).toMatchObject({ shared: "pending" })
+    const { id } = await first()
+    expect(await act("forget", id)).toBe(409)
+    // Right after the share it may just not be listed yet.
+    expect(await act("check", id)).toBe("absent")
+    expect(await act("forget", id)).toBe(409)
+    on.age(11 * 60_000)
+    expect(await act("check", id)).toBe("absent")
+    expect(await first()).not.toHaveProperty("held")
+    expect(await act("forget", id)).toBe(200)
+    expect(on.ledger()).toEqual([])
+  })
+
+  it("says that a key of the account is needed, and goes on with the other pulses", async () => {
+    on = await withShare()
+    await on.share()
+    on.client.setKey("b-example-key-of-another")
+    const mine: Reply = json({ user_id: 2 })
+    on.server.first = (req) => (req.url === "/api/v1/users/me" ? mine : null)
+    // The other account has one with the same address.
+    const [share] = on.ledger()
+    const { markOf } = await import("@/lib/server/otx/store")
+    const pulse = on.server.create(JSON.stringify({ name: "Other", public: false, TLP: "amber", description: "", indicators: [pub(1), pub(3)].map((indicator) => ({ indicator, type: "IPv4", description: "" })) }))
+    const second = { ...share, id: "second", account: markOf("account", "second", "2"), pulse: pulse.id, items: pulse.indicators.map((i, n) => ({ n, type: "ip", value: i.indicator, ref: i.id, state: "shared" })) }
+    fs.writeFileSync(on.file("shared.json"), JSON.stringify({ version: 1, shares: [share, second] }))
+    on.saveLists({ ips: [pub(1)] })
+    expect(await purge()).toMatchObject({ shared: "other_key" })
+    expect(on.ledger().map((s) => s.pending.length)).toEqual([2, 0])
+    expect(on.server.all.get(pulse.id)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
+    expect(on.server.all.get(share.pulse!)!.indicators).toHaveLength(3)
+  })
+
+  it("goes on with the next pulse when OTX keeps one, and stops at its deadline", async () => {
+    on = await withShare()
+    await on.share()
+    const [share] = on.ledger()
+    const { markOf } = await import("@/lib/server/otx/store")
+    const pulse = on.server.create(JSON.stringify({ name: "Next", public: false, TLP: "amber", description: "", indicators: [pub(1), pub(3)].map((indicator) => ({ indicator, type: "IPv4", description: "" })) }))
+    const second = { ...share, id: "second", account: markOf("account", "second", "1"), pulse: pulse.id, items: pulse.indicators.map((i, n) => ({ n, type: "ip", value: i.indicator, ref: i.id, state: "shared" })) }
+    const both = JSON.stringify({ version: 1, shares: [share, second] })
+    fs.writeFileSync(on.file("shared.json"), both)
+    on.saveLists({ ips: [pub(1)] })
+    on.server.first = (req) => (req.method === "PATCH" && req.url!.includes(share.pulse!) ? json({ detail: "no" }, 400) : null)
+    expect(await purge()).toMatchObject({ shared: "pending" })
+    expect(on.ledger().map((s) => s.pending.length)).toEqual([2, 0])
+    expect(on.server.all.get(pulse.id)!.indicators.map((i) => i.indicator)).toEqual([pub(3)])
+
+    // OTX begins every answer and doesn't end it.
+    fs.writeFileSync(on.file("shared.json"), both)
+    on.server.first = (req) => (req.method === "PATCH" ? endless : null)
+    const { removePurged } = await import("@/lib/server/share/remove")
+    const { purgeShared } = await import("@/lib/server/share/ledger")
+    const { ownOf } = await import("@/lib/server/purge-stores")
+    const { loadPurgeList } = await import("@/lib/purge/core")
+    purgeShared(ownOf((await loadPurgeList(on.file("own.purge.yaml"))).ids))
+    fakeClock()
+    let result: unknown
+    void removePurged().then((r) => (result = r))
+    const seen = on.otx.seen.length
+    await until(() => on.otx.seen.length > seen + 1, "the request")
+    await vi.advanceTimersByTimeAsync(20_100)
+    await until(() => result !== undefined, "the end of the purge")
+    expect(result).toBe("pending")
+    vi.useRealTimers()
   })
 
   it("covers a share without a clear answer: what is found later is removed", async () => {

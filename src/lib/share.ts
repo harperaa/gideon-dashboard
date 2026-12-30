@@ -97,8 +97,12 @@ export interface SharedPulse {
   /** Removed here by a purge; `pending` of them still have to be removed at OTX. */
   purged: number
   pending: number
-  /** OTX said that it isn't there, but to another key than it was shared with: it may belong to another account. */
+  /** The key that was set the last time isn't known to be one of the account it was shared with. */
   otherKey?: true
+  /** Its name was purged, so the whole pulse has to go once it is found. */
+  whole?: true
+  /** Something in it was purged, and OTX hasn't said yet that it isn't there: the record can't be deleted. */
+  held?: true
 }
 /** GET /api/share */
 export interface SharedList {
@@ -107,5 +111,9 @@ export interface SharedList {
   damaged: boolean
 }
 
-/** What came of asking OTX to remove or to look for something. "pending": it can be asked again. "other_key": see `otherKey`. */
-export type ShareOutcome = "done" | "pending" | "other_key" | "refused" | "found" | "absent"
+/**
+ * What came of asking OTX to remove or to look for something. "pending": it can be asked again.
+ * "other_key": see `otherKey`. "refused": it still has single ones after it was asked to remove
+ * them. "there": the same of a whole pulse. "unlike": there is one of that name, with something else in it.
+ */
+export type ShareOutcome = "done" | "pending" | "other_key" | "refused" | "there" | "found" | "unlike" | "absent"

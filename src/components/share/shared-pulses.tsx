@@ -20,9 +20,11 @@ const ITEM_STATES: Record<SharedItem["state"], string> = { shared: "已共享", 
 const OUTCOMES: Record<ShareOutcome, string> = {
   done: "OTX 已移除",
   pending: "OTX 目前无法处理；内容仍标记为等待移除，可以重试。",
-  other_key: "用现在的 Key 在 OTX 找不到此内容，但共享时用的是另一个 Key，因此它可能仍在 OTX 上。请设置同一 OTX 账户的 Key，然后重试。",
-  refused: "OTX 不能单独移除此项。可以移除整个脉冲。",
+  other_key: "需要共享时所用 OTX 账户的 Key：现在的 Key 不属于该账户，或无法确认。内容可能仍在 OTX 上。请在配置页设置该账户的 Key，然后重试。",
+  refused: "已请求 OTX 单独移除，但内容仍在其中。可以重试，或移除整个脉冲。",
+  there: "已请求 OTX 移除此脉冲，但它仍在那里。请稍后重试。",
   found: "在 OTX 找到了此脉冲",
+  unlike: "OTX 上有同名的脉冲，但其内容与发送的不符，因此没有更改任何内容。请在 OTX 网站上查看。",
   absent: "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。",
 }
 
@@ -102,6 +104,8 @@ function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: 
       </div>
       {p.state === "unknown" && <p role="status" className="text-xs">{t("请求结束时没有明确的回答，因此不清楚 OTX 上是否有此脉冲。不会自动重试。")}</p>}
       {p.purged > 0 && <p className="text-xs">{t("清除时已从此处删除 {n} 项。", { n: p.purged })} {p.pending > 0 && t("OTX 仍需移除 {n} 项。", { n: p.pending })}</p>}
+      {p.whole && <p role="status" className="text-xs">{t("名称已被清除，因此找到后须移除整个脉冲。")}</p>}
+      {p.held && <p className="text-xs">{t("确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。")}</p>}
       {p.otherKey && <p role="status" className="text-xs text-destructive">{t(OUTCOMES.other_key)}</p>}
       {p.items.length > 0 && (
         <details>
@@ -125,7 +129,7 @@ function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: 
         {there && waiting && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "retry", id: p.id })}>{t("重试移除")}</Button>}
         {p.state === "shared" && <Button size="sm" variant="outline" disabled={busy} onClick={onRemove}>{t("移除脉冲")}</Button>}
         {p.state === "unknown" && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "check", id: p.id })}>{t("在 OTX 中查找")}</Button>}
-        {p.state === "unknown" && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "forget", id: p.id })}>{t("删除此记录")}</Button>}
+        {p.state === "unknown" && !p.held && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "forget", id: p.id })}>{t("删除此记录")}</Button>}
       </div>
     </section>
   )

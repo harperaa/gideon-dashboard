@@ -274,7 +274,7 @@ function PurgeDone({ result }: { result: PurgeResult }) {
       {(shared === "pending" || shared === "other_key") && (
         <p className="text-destructive">
           {t("OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
-          {shared === "other_key" && t("其中有内容是用另一个 Key 共享的，用现在的 Key 在 OTX 找不到。请先设置同一 OTX 账户的 Key。")}{" "}
+          {shared === "other_key" && t("其中有内容需要共享时所用 OTX 账户的 Key。请先在配置页设置它。")}{" "}
           <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
         </p>
       )}

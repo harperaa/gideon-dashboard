@@ -1,4 +1,5 @@
 import fs from "node:fs"
+import { vi } from "vitest"
 import type { SharedList, SharePreview, ShareRow } from "@/lib/share"
 import type { GideonEvent } from "@/lib/types"
 import { pub, pulseServer, withOtx } from "./otx-util"
@@ -42,6 +43,17 @@ export async function withShare({ clear = [pub(1), pub(2)], events = [ran(pub(1)
     share: async () => {
       const p = await preview()
       return post({ action: "confirm", token: p.token, selected: p.rows.map((_, i) => i), choice: CHOICE, to: "otx" })
+    },
+    /** The dashboard starts again: only the files are left. */
+    restart: () => {
+      vi.resetModules()
+      for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
+    },
+    /** As if everything had been shared so long ago. */
+    age: (ms: number) => {
+      const all = JSON.parse(on.own.read("shared.json")) as { shares: { at: number }[] }
+      for (const s of all.shares) s.at -= ms
+      fs.writeFileSync(on.file("shared.json"), JSON.stringify(all))
     },
     list: () => on.own.get<SharedList>("/api/share"),
     ledger: () => (JSON.parse(on.own.read("shared.json")) as { shares: import("@/lib/server/share/ledger").Share[] }).shares,
