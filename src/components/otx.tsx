@@ -8,7 +8,7 @@ import { Printable } from "@/components/printable"
 import { Badge } from "@/components/ui/badge"
 import { useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
-import type { Pulses, PulsesByIp, WithPulses } from "@/lib/otx"
+import { pulsesFor, type Pulses, type PulsesByIp, type WithPulses } from "@/lib/otx"
 
 const WAIT_MS = 10_000
 /** In one request, so that its URL doesn't get too long. The rest has its turn when the page loads again. */
@@ -16,14 +16,15 @@ const MAX_IPS = 100
 const isMissing = (p: Pulses | undefined) => !!p && p.count === null && p.at === undefined
 
 /** The counts that came with a page, and those that were looked up since. The page doesn't wait for them. */
-export function usePulses(given: PulsesByIp | undefined, detail = false): PulsesByIp {
+export function usePulses(given: PulsesByIp | undefined, detail = false): (ip: string) => Pulses | undefined {
   const missing = Object.keys(given ?? {}).filter((ip) => isMissing(given![ip])).slice(0, MAX_IPS)
   const url = missing.length ? `/api/otx/counts?${new URLSearchParams({ ips: missing.join(","), ...(detail && { detail: "1" }) })}` : null
   const [doneFor, setDoneFor] = useState<string | null>(null)
   const { data } = useApi<WithPulses>(url, doneFor === url ? 0 : WAIT_MS)
   const found = data?.otx
-  if (url && found && doneFor !== url && missing.every((ip) => found[ip] && !isMissing(found[ip]))) setDoneFor(url)
-  return { ...given, ...Object.fromEntries(missing.flatMap((ip) => (found?.[ip] ? [[ip, found[ip]]] : []))) }
+  const isDone = (p: Pulses | undefined) => !!p && !isMissing(p)
+  if (url && found && doneFor !== url && missing.every((ip) => isDone(pulsesFor(found, ip)))) setDoneFor(url)
+  return (ip) => (missing.includes(ip) && pulsesFor(found, ip)) || pulsesFor(given, ip)
 }
 
 function useTexts(p: Pulses) {

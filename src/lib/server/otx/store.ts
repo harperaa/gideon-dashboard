@@ -2,7 +2,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { dataDir } from "@/lib/purge/core"
-import { writePrivate } from "../private-file"
+import { removeUnfinished, writePrivate } from "../private-file"
 
 /** The API key and nothing else. It is read by ./client only. */
 export const KEY_FILE = "otx.key"
@@ -57,11 +57,20 @@ export const writeSettings = ({ seen, paused }: Settings) => writePrivate(inData
 
 /** The settings go first: a key without them is not used. */
 export function saveKey(key: string, settings: Settings) {
+  removeUnfinished(inDataDir(KEY_FILE))
   writeSettings(settings)
   writePrivate(inDataDir(KEY_FILE), key)
 }
 export function deleteKey() {
-  for (const name of [KEY_FILE, SETTINGS_FILE]) fs.rmSync(inDataDir(name), { force: true })
+  for (const name of [KEY_FILE, SETTINGS_FILE]) {
+    removeUnfinished(inDataDir(name))
+    fs.rmSync(inDataDir(name), { force: true })
+  }
+}
+
+/** When the server starts, before anything here writes. A key that a crash left behind must not outlive its removal. */
+export function cleanUp() {
+  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE]) removeUnfinished(inDataDir(name))
 }
 
 // ---- The dashboard's own addresses ----

@@ -6,13 +6,15 @@
 import fs from "node:fs"
 import type { OtxStatus, Pulses, PulsesByIp } from "@/lib/otx"
 import { clipText } from "@/lib/mask-ref"
+import { maskOut } from "../always-mask"
 import { loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
-import { writePrivate } from "../private-file"
+import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 import { isStopping, onStop } from "../shutdown"
 import { gate, hasKey, lookupIp, pageOf, type Gate, type Lookup } from "./client"
 import { countsFile, readFile } from "./store"
+import { visible } from "./visible"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -26,6 +28,8 @@ const MAX_ENTRIES = 10_000
 const MAX_QUEUE = 1000
 const MAX_NAMES = 10
 const MAX_NAME_LENGTH = 120
+/** How much of a name is looked at: enough to recognise a value that begins in what is shown. */
+const MAX_RAW_NAME = 2000
 /** More than there can be. */
 const MAX_COUNT = 1_000_000
 /** Larger than MAX_ENTRIES of them. */
@@ -49,8 +53,8 @@ interface State {
   /** Addresses to look up, the next one first. */
   queue: Set<string>
   /** Those of them that got no answer or an error, and when to try again. */
-  later:Map<string, { tries: number; at: number }>
-  /** The masking list the entries were last compared with. */
+  later: Map<string, { tries: number; at: number }>
+  /** What the entries were last compared with: see Gate. */
   stamp: string
   busy: boolean
   timer?: ReturnType<typeof setTimeout>
@@ -97,11 +101,14 @@ function load(file: string): Map<string, Entry> {
   }
 }
 
-function save(s: State) {
+function write(s: State) {
   clearTimeout(s.saveTimer)
   s.saveTimer = undefined
+  writePrivate(s.file, JSON.stringify({ version: 1, ips: Object.fromEntries(s.entries) }))
+}
+function save(s: State) {
   try {
-    writePrivate(s.file, JSON.stringify({ version: 1, ips: Object.fromEntries(s.entries) }))
+    write(s)
   } catch (e) {
     console.error("otx: the counts could not be saved:", (e as NodeJS.ErrnoException).code ?? "error")
   }
@@ -147,7 +154,7 @@ function view(e: Entry | undefined, now: number): Pulses {
   }
 }
 
-/** Drops what the masking list has now: it could have changed since the entry was made. */
+/** Drops what may no longer be asked: the masking list or this machine's own addresses changed since the entry was made. */
 function sweep(s: State, { stamp, pass }: Gate) {
   if (s.stamp === stamp) return
   s.stamp = stamp
@@ -164,14 +171,13 @@ function read(ips: string[], detail: boolean, enqueue: boolean): PulsesByIp | un
   const s = state()
   sweep(s, now)
   const time = Date.now()
-  const out: PulsesByIp = {}
+  const out = new Map<string, Pulses>()
   const due: string[] = []
   for (const raw of new Set(ips)) {
     const ip = now.pass(raw)
     if (ip === null) continue
     const entry = s.entries.get(ip)
-    out[raw] = view(entry, time)
-    if (detail) Object.assign(out[raw], { names: entry?.names ?? [], page: pageOf(ip, now) })
+    out.set(raw, { ...view(entry, time), ...(detail && { names: entry?.names ?? [], page: pageOf(ip, now) }) })
     if (isDue(entry, time)) due.push(ip)
   }
   if (enqueue && due.length && !now.paused && !isStopping()) {
@@ -179,7 +185,7 @@ function read(ips: string[], detail: boolean, enqueue: boolean): PulsesByIp | un
     setQueue(s, [...new Set([...due, ...s.queue])].slice(0, MAX_QUEUE))
     schedule(s)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /** A page is shown with or without this. */
@@ -249,7 +255,7 @@ function finish(s: State, ip: string, found: Lookup) {
   if (found.kind === "rejected") return
   if (found.kind === "limited") {
     s.limits++
-    s.nextAt = now + (found.retryAfterMs ?? backOff(s.limits))
+    s.nextAt = now + Math.max(GAP_MS, found.retryAfterMs ?? backOff(s.limits))
     return
   }
   if (found.kind === "unavailable") {
@@ -286,6 +292,18 @@ function finish(s: State, ip: string, found: Lookup) {
 const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_COUNT
 const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
+/**
+ * A name as it is kept, or "". Anyone can choose one, so it is looked at without the characters
+ * that can't be seen, and before it is cut: neither the key nor a listed value may be in it.
+ */
+function nameOf(name: unknown): string {
+  if (typeof name !== "string") return ""
+  const shown = visible(name)
+  if (hasKey(name) || hasKey(shown)) return ""
+  const start = shown.slice(0, MAX_RAW_NAME)
+  return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
+}
+
 /** Reads an answer that can have anything in it. Only a valid number is a count; everything else is unknown, and never 0. */
 export function entryOf(body: Record<string, unknown> | null, at: number): Entry {
   const info = asObject(body?.pulse_info)
@@ -294,8 +312,8 @@ export function entryOf(body: Record<string, unknown> | null, at: number): Entry
   const count = isCount(info?.count) && pulses && pulses.length <= info.count ? info.count : null
   const names = (count === null ? [] : pulses!)
     .slice(0, MAX_NAMES)
-    .map((p) => clipText(asObject(p)?.name, MAX_NAME_LENGTH))
-    .filter((name) => name.trim() && !hasKey(name))
+    .map((p) => nameOf(asObject(p)?.name))
+    .filter((name) => name.trim())
   const validation = Array.isArray(body?.validation) ? body.validation.map((v) => asObject(v)?.source) : null
   const falsePositives = Array.isArray(body?.false_positive) ? body.false_positive : null
   return {
@@ -310,13 +328,21 @@ export function entryOf(body: Record<string, unknown> | null, at: number): Entry
 
 // ---- Removing ----
 
-/** Deletes what a purge is about. A listed address is dropped anyway; a name in a pulse isn't. */
+/**
+ * Deletes what a purge is about. A listed address is dropped anyway; a name in a pulse isn't. The
+ * file is always replaced, for it can have something that isn't in memory: one that is damaged or
+ * too large isn't read. Throws when that fails, so that the purge doesn't say it is done.
+ */
 export function purgeCounts({ text }: Own) {
   const s = state()
-  let changed = false
-  for (const [ip, { names }] of s.entries) if ([ip, ...names].some(text.match)) changed = s.entries.delete(ip)
+  for (const [ip, { names }] of s.entries) if ([ip, ...names].some(text.match)) s.entries.delete(ip)
   setQueue(s, [...s.queue].filter((ip) => !text.match(ip)))
-  if (changed || s.saveTimer) save(s)
+  deleteFile(s)
+  if (s.entries.size) write(s)
+}
+function deleteFile(s: State) {
+  removeUnfinished(s.file)
+  fs.rmSync(s.file, { force: true, recursive: true })
 }
 
 /** After the key was removed. */
@@ -325,7 +351,7 @@ export function forgetCounts() {
   clearTimers(s)
   setQueue(s, []) // a request that is on its way must not bring the next one
   g.__otxCounts = undefined
-  fs.rmSync(s.file, { force: true })
+  deleteFile(s)
 }
 
 /** After the key was tested or replaced: what waited goes on at once. */

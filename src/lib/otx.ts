@@ -49,6 +49,8 @@ export interface Pulses {
 }
 /** By address. One that is masked or not public is not in it. */
 export type PulsesByIp = Record<string, Pulses>
+/** The one way to look a count up: a source in the log can be any text, "constructor" too. */
+export const pulsesFor = (all: PulsesByIp | undefined, ip: string): Pulses | undefined => (all && Object.hasOwn(all, ip) ? all[ip] : undefined)
 /** What some routes add to their answers. Without it, OTX is off or can't be asked. */
 export interface WithPulses {
   otx?: PulsesByIp

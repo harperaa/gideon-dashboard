@@ -2,20 +2,23 @@
 // every value that a request carries goes through `pass` right before it is sent: a value of
 // the operator, or one that might be, never gets out. tests/otx-client.test.ts checks that
 // nothing else in the code names the host or reads the key.
+import { createHash } from "node:crypto"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
 import os from "node:os"
 import { Readable } from "node:stream"
 import type { OtxProblem, OtxTest } from "@/lib/otx"
-import { findV4, findV6, isIp } from "@/lib/purge/core"
+import { DEFAULT_IPS, isIp } from "@/lib/purge/core"
 import { listSources, maskOut, type ListSources } from "../always-mask"
 import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
 import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
+import { mentionedIn } from "./mentions"
 import { publicIp } from "./public-ip"
 import { deleteKey, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { visible } from "./visible"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -43,7 +46,7 @@ export interface Gate {
   /** Why nothing may be sent. */
   problems: OtxProblem[]
   paused: boolean
-  /** Changes with the masking list. */
+  /** Changes with the masking list and with this machine's own addresses. */
   stamp: string
   /**
    * The value as it may be sent, or null. Only a public IP address or a SHA-256 hash that is on
@@ -52,32 +55,38 @@ export interface Gate {
   pass: (value: string) => string | null
 }
 
-/** The addresses in a text, in their common spelling. */
-function addressesIn(text: string): Set<string> {
-  const out = new Set<string>()
-  const add = (ip: string) => {
-    out.add(canonical(ip))
-    return false
-  }
-  findV4(text, add)
-  findV6(text, add)
-  return out
+interface Mentions {
+  /** Changes with the texts. */
+  stamp: string
+  has: (ip: string) => boolean
 }
-const canonical = (ip: string) => (net.isIPv6(ip) ? new net.SocketAddress({ address: ip, family: "ipv6" }).address : ip)
+/** Reading the texts takes a moment, and they are the same most of the time. */
+function remembered() {
+  let last: Mentions | undefined
+  return (stamp: string, texts: () => string[], min?: Parameters<typeof mentionedIn>[1]) => (last = last?.stamp === stamp ? last : { stamp, has: mentionedIn(texts(), min) })
+}
+const mentionedByOwn = remembered()
+const mentionedByList = remembered()
 
 /** This machine's addresses, and those in its environment and in the dashboard's own settings. */
-function ownAddresses(): Set<string> {
+function ownAddresses(): Mentions {
   const interfaces = Object.values(os.networkInterfaces()).flatMap((list) => list?.map((a) => a.address) ?? [])
-  return addressesIn([...interfaces, ...Object.values(process.env), ownUrls()].join("\n"))
+  const texts = [...interfaces, ...Object.values(process.env).map(String), ownUrls()]
+  // A setting such as 0.0.0.0/0 is no range of the owner's.
+  return mentionedByOwn(createHash("sha256").update(texts.join("\n")).digest("hex"), () => texts, { ipv4: 16, ipv6: 32 })
 }
 
 /** Whether a listed value has something to do with this one. Too much is harmless here, too little isn't. */
 function isListed(value: string, list: ListSources): boolean {
-  if (net.isIP(value) && list.addresses.has(value)) return true
+  if (net.isIP(value)) {
+    if (list.addresses.has(value)) return true
+    const entries = () => [...DEFAULT_IPS, ...[list.env, list.file, list.purge].flatMap((l) => Object.values(l).flat().map(String))]
+    if (mentionedByList(list.stamp, entries).has(value)) return true
+  }
   // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
   if (maskOut(value) !== value) return true
-  const texts = [...list.purge.strings, ...list.purge.userAgents]
-  const names = [list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames)
+  const texts = [...list.purge.strings, ...list.purge.userAgents].map(visible)
+  const names = [list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames).map(visible)
   const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
   return texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))
 }
@@ -133,11 +142,11 @@ export function gate(): Gate {
     set: key !== null,
     problems: [...new Set(problems)],
     paused: settings?.paused ?? false,
-    stamp: list?.stamp ?? "",
+    stamp: `${list?.stamp}\n${own?.stamp}`,
     pass(value) {
       if (problems.length || !to || !list || !own) return null
       const v = /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : publicIp(value, to.standIn)
-      return v === null || own.has(v) || isListed(value, list) || isListed(v, list) ? null : v
+      return v === null || (net.isIP(v) && own.has(v)) || isListed(value, list) || isListed(v, list) ? null : v
     },
   }
 }
@@ -188,6 +197,8 @@ async function send(path: string): Promise<Reply> {
       }
       const req = (to.standIn ? http : https).request(`${to.url}${path}`, options, resolve)
       req.on("error", reject)
+      // An answer that switches protocols (101) ends the request without an error and without an answer.
+      req.on("close", () => reject(new Error("closed")))
       req.end()
     })
     res.on("error", () => {}) // the reader below hears of it

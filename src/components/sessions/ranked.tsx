@@ -197,7 +197,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                     </Link>
                     <AddToInvestigation item={valueItem("ip", r.ip, { time: new Date(r.end).toISOString() })} className="ml-1" />
                     {!isSession(r) && r.geo && <> <CountryTag code={r.geo.country} title={r.geo.countryName} /></>}
-                    {pulses[r.ip] && <span className="block"><PulseCount pulses={pulses[r.ip]} /></span>}
+                    {pulses(r.ip) && <span className="block"><PulseCount pulses={pulses(r.ip)} /></span>}
                     {!isSession(r) && r.gate && <span className="mt-1 block"><StrongBadge /></span>}
                   </TableCell>
                 )}

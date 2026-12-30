@@ -94,7 +94,7 @@ export function ThreadView({ filter, onZoom, off }: {
             <h2 className="font-mono text-lg font-semibold break-all"><Printable text={data.ip} /></h2>
             <AddToInvestigation item={valueItem("ip", data.ip, { time: new Date(totals.end).toISOString() })} />
           </div>
-          <PulseCount pulses={pulses[data.ip]} />
+          <PulseCount pulses={pulses(data.ip)} />
           <ScoreBar score={data.score} />
           <ScoreHelp totals={totals} />
           <StageTrack mask={totals.mask} />

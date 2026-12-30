@@ -86,7 +86,7 @@ export function SessionPanel({ id }: { id: string }) {
             <UserSearchIcon /> <span className="font-mono">{data.ip}</span>
           </Button>
           <AddToInvestigation item={valueItem("ip", data.ip, seen)} />
-          <PulseCount pulses={pulses[data.ip]} />
+          <PulseCount pulses={pulses(data.ip)} />
           {data.ip && (
             <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(data.ip)} onClick={drill.close} />}>
               <WaypointsIcon /> {t("打开攻击者线索")}

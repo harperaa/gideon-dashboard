@@ -352,7 +352,7 @@ function EventsView() {
                         "–"
                       )}
                       <AddToInvestigation item={valueItem("ip", e.SourceIp, seenIn(e))} className="ml-1" />
-                      {pulses[e.SourceIp] && <span className="block"><PulseCount pulses={pulses[e.SourceIp]} /></span>}
+                      {pulses(e.SourceIp) && <span className="block"><PulseCount pulses={pulses(e.SourceIp)} /></span>}
                       {enrichment && <EnrichmentLine enrichment={enrichment} />}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">

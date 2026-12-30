@@ -100,7 +100,7 @@ export function IpPanel({ ip }: { ip: string }) {
       </div>
 
       <AddedContext ip={ip} />
-      <PulseSection pulses={pulses[data.ip]} />
+      <PulseSection pulses={pulses(data.ip)} />
 
       {data.daily.length > 1 && (
         <Section title={t("每日活动")}>

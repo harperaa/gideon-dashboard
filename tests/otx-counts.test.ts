@@ -254,7 +254,7 @@ describe("when OTX doesn't answer", () => {
   })
 
   it.each([
-    ["seconds", "300", 5 * MINUTE], ["no number", "soon", MINUTE], ["nothing", undefined, MINUTE], ["more than a day", "9999999", 24 * HOUR],
+    ["seconds", "300", 5 * MINUTE], ["none at all", "0", 2000], ["no number", "soon", MINUTE], ["nothing", undefined, MINUTE], ["more than a day", "9999999", 24 * HOUR],
   ])("waits as long as a 429 says: %s", async (_, header, wait) => {
     on = await withOtx()
     fakeClock()
@@ -366,6 +366,21 @@ describe("odd answers", () => {
     expect(Math.max(...kept.map((n) => n.length))).toBeLessThanOrEqual(121)
     expect(kept.join()).not.toContain(KEY)
   })
+
+  it("names are cut however they are written, and have no listed value and no part of the key in them", async () => {
+    const mine = pub(9)
+    on = await withOtx({ lists: { ips: [mine], hostnames: ["unlisted-lab.example"] } })
+    const { maskOut } = await import("@/lib/server/always-mask")
+    const hide = (text: string) => [...text].join("\u{e0100}")
+    const name = (text: string) => on.counts.entryOf({ pulse_info: { count: 1, pulses: [{ name: text }] } }, 1).names
+    const [long] = name(`a\u{e0110}${"\u{e0100}b".repeat(100_000)}\u{e0100}`)
+    expect(long.length).toBeLessThanOrEqual(121)
+    expect(long).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
+    for (const text of [mine, `from ${mine} port`, hide(mine), `\u{e0110}${hide(`from ${mine}`)}`, "at unlisted-lab.example", `${"x".repeat(115)} ${mine}`]) expect(name(text), text).toEqual([])
+    expect(name(maskOut(mine)).join()).not.toMatch(/[\u{e0100}-\u{e01ef}]/u) // no reference
+    for (const text of [`${"x".repeat(110)}${KEY}`, hide(KEY), `\u{e0110}${hide(KEY)}`]) expect(name(text)).toEqual([])
+    expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
+  })
 })
 
 describe("an address that is listed later", () => {
@@ -389,6 +404,46 @@ describe("an address that is listed later", () => {
     expect(Object.keys(saved())).toEqual([pub(2)])
     on.saveLists({})
     expect(await known(pub(1))).toEqual({ count: null })
+  })
+
+  it("is dropped too when it becomes one of the dashboard's own", async () => {
+    await lookedUp()
+    fs.writeFileSync(on.file("llm.json"), JSON.stringify({ global: { host: `http://${pub(1)}:11434` } }))
+    await known(pub(2))
+    expect(Object.keys(saved())).toEqual([pub(2)])
+    fs.writeFileSync(on.file("alerts.json"), JSON.stringify({ channels: [{ url: `https://${pub(2)}/hook` }] }))
+    await known(pub(3))
+    expect(saved()).toEqual({})
+  })
+
+  const PICKED = { ips: [pub(1)], usernames: [], userAgents: [], strings: [] }
+  const purge = async () => on.counts.purgeCounts((await import("@/lib/server/purge-stores")).ownOf(PICKED))
+  it("is purged from a file that can't be read, and from what a crash left behind", async () => {
+    on = await withOtx()
+    const file = on.file("otx-counts.json")
+    const left = on.file("otx-counts.json.0123456789ab.tmp")
+    for (const content of [`{"ips":{"${pub(1)}":`, `{"ips":{"${pub(1)}":{"at":1}}}`, `"${pub(1)}${" ".repeat(33 * 1024 * 1024)}"`]) {
+      Reflect.deleteProperty(globalThis, "__otxCounts")
+      fs.writeFileSync(file, content)
+      fs.writeFileSync(left, pub(1))
+      await purge()
+      expect(fs.existsSync(file)).toBe(false)
+      expect(fs.existsSync(left)).toBe(false)
+    }
+  })
+
+  it("isn't said to be purged when the file could not be written", async () => {
+    await lookedUp()
+    vi.useRealTimers()
+    fs.chmodSync(on.own.dir, 0o500)
+    try {
+      await expect(purge()).rejects.toThrow()
+    } finally {
+      fs.chmodSync(on.own.dir, 0o700)
+    }
+    expect(fs.readFileSync(on.file("otx-counts.json"), "utf8")).toContain(pub(1))
+    await purge() // the next try does it
+    expect(Object.keys(saved())).toEqual([pub(2)])
   })
 
   it("is not looked up when it was waiting, and its answer is dropped when it was on its way", async () => {
@@ -415,11 +470,33 @@ describe("an address that is listed later", () => {
     type Preview = import("@/lib/purge/kinds").PurgePreview
     const { body } = await on.own.post<Preview>("/api/purge", { action: "preview" })
     expect((await on.own.post("/api/purge", { action: "confirm", previewToken: body.token, selected: [...body.rows.keys()] })).status).toBe(200)
-    expect(fs.readFileSync(on.file("otx-counts.json"), "utf8")).not.toContain("203.0.113")
+    expect(fs.existsSync(on.file("otx-counts.json"))).toBe(false) // both were in it, and nothing else
   })
 })
 
 describe("the routes", () => {
+  it("leave a mask out, whatever is written after it", async () => {
+    on = await withOtx({ lists: { ips: [pub(9)] } })
+    const { maskOut } = await import("@/lib/server/always-mask")
+    const { linkForm } = await import("@/lib/mask-ref")
+    const mask = maskOut(pub(9))
+    const link = linkForm(`${mask}0`)
+    expect(link).toMatch(/^m:.*;0$/)
+    for (const ip of [link, `${linkForm(mask)};1`, `${mask}2`, linkForm(mask)]) {
+      const { otx } = await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${encodeURIComponent(`${ip},${pub(77)}`)}`)
+      expect(otx, ip).toEqual({ [pub(77)]: { count: null } })
+    }
+    expect(on.own.sent.join("\n")).not.toMatch(/203\.0\.113\.9/)
+  })
+
+  it("give what is a name of a property elsewhere as nothing", async () => {
+    on = await withOtx()
+    for (const ip of ["constructor", "__proto__", "toString"]) expect((await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${ip}`)).otx).toEqual({})
+    const { pulsesFor } = await import("@/lib/otx")
+    for (const ip of ["constructor", "__proto__", "toString"]) expect(pulsesFor({}, ip)).toBeUndefined()
+    expect(pulsesFor(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
+  })
+
   it("give the counts of the addresses they show, with names and a link for one", async () => {
     const at = Date.now() - 9000
     on = await withOtx({ events: [ev({ DateTime: iso(at), ID: "s-1", SourceIp: pub(1), Command: "id" }), ev({ DateTime: iso(at), ID: "s-2", SourceIp: "198.51.100.20", Command: "id" })] })

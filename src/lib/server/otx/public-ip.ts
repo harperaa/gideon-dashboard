@@ -35,12 +35,16 @@ const special6 = blocks("ipv6", [
 const example4 = blocks("ipv4", ["203.0.113.0/24"])
 const example6 = blocks("ipv6", ["2001:db8::/32"])
 
-/** ISATAP: an IPv4 address in the last 32 bits, after 0000:5efe or 0200:5efe. */
-function isIsatap(ip: string): boolean {
-  const [head, tail] = ip.split("::").map((part) => part.split(":").filter(Boolean))
+/** The 16 bytes of an IPv6 address without a zone. */
+export function bytesOf(ip: string): number[] {
+  const hex = ip.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_, a, b, c, d) => `${(a * 256 + Number(b)).toString(16)}:${(c * 256 + Number(d)).toString(16)}`)
+  const [head, tail] = hex.split("::").map((part) => part.split(":").filter(Boolean))
   const groups = tail ? [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail] : head
-  return /^(?:0|200)$/.test(groups[4]) && groups[5] === "5efe"
+  return groups.flatMap((group) => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255])
 }
+
+/** ISATAP: an IPv4 address in the last 32 bits, after 0000:5efe or 0200:5efe. */
+const isIsatap = (ip: string) => /^[02],0,94,254$/.test(bytesOf(ip).slice(8, 12).join())
 
 /**
  * The address in its common spelling, or null when it is not public, or no address. One that has

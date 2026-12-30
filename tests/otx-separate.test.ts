@@ -80,6 +80,8 @@ it("is used by the routes that show it, the purge and the key's card only", () =
   const files = (fs.readdirSync("src", { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("lib/server/otx/"))
   const users = files.filter((f) => /from "[^"]*\/otx\/[\w-]+"|import\("[^"]*\/otx\//.test(fs.readFileSync(path.join("src", f), "utf8"))).sort()
   expect(users).toEqual([
-    "app/api/config/otx/route.ts", "app/api/events/route.ts", "app/api/insights/ip/route.ts", "app/api/insights/session/route.ts", "app/api/otx/counts/route.ts", "app/api/threads/attacker/route.ts", "app/api/threads/route.ts", "lib/server/purge-stores.ts",
+    "app/api/config/otx/route.ts", "app/api/events/route.ts", "app/api/insights/ip/route.ts", "app/api/insights/session/route.ts", "app/api/otx/counts/route.ts", "app/api/threads/attacker/route.ts", "app/api/threads/route.ts",
+    "instrumentation.ts", // deletes temp files at start
+    "lib/server/purge-stores.ts",
   ])
 })

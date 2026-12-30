@@ -111,6 +111,14 @@ describe("on the pages", () => {
     expect(asked.filter((a) => a.includes("/api/otx/"))).toEqual([])
   })
 
+  it.each(pages.slice(0, 3).flatMap((page) => [KEY, null].map((key) => [...page, key] as const)))("%s: a source that is a name of a property elsewhere breaks nothing (%#)", async (_, url, load, key) => {
+    const odd = ["constructor", "__proto__", "toString"].map((SourceIp, i) => ev({ DateTime: iso(at + i * 1000), ID: `odd-${i}`, SourceIp, User: "root", Command: "id" }))
+    await start({ key, events: [...EVENTS, ...odd] })
+    await show(url, load)
+    await waitFor(() => expect(text()).toContain("constructor"), SLOW)
+    expect(counts()).toHaveLength(key ? 1 : 0)
+  })
+
   it("the panel of an address: names as plain text, and one link", async () => {
     await start()
     on.otx.reply = json(pulses(40, HOSTILE))

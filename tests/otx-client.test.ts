@@ -99,6 +99,63 @@ describe("listed values", () => {
     expect(on.otx.asked()).toEqual([pub(77)])
   })
 
+  // The same address in every way a list can have it, and in every category of the lists.
+  const MINE6 = "2001:db8:7::9"
+  const FULL6 = "2001-0db8-0007-0000-0000-0000-0000-0009"
+  const NOTATIONS: [string, string][] = [
+    ["dashes", "ip-203-0-113-9.example.net"], ["underscores", "ip_203_0_113_9.example.net"], ["reverse DNS", "9.113.0.203.in-addr.arpa"], ["dashes, backwards", "9-113-0-203.static.example.net"],
+    ["leading zeros", "203.000.113.009"], ["zeros without dots", "h203000113009.example.net"], ["hexadecimal", "ip-cb007109.example.net"], ["one number", "3405803785"],
+    ["6to4", "2002:cb00:7109::1"], ["NAT64", "64:ff9b::cb00:7109"], ["mapped", "::ffff:cb00:7109"], ["IPv4-compatible", "::cb00:7109"], ["inside a global IPv6 address", "2001:db8:5::cb00:7109"], ["decimal in an IPv6 address", "2001:db8:5::203:0:113:9"],
+  ]
+  const IN_TEXT: [string, string][] = [
+    ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"],
+    ["a range", "203.0.113.0/28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
+  ]
+  const NOTATIONS6: [string, string][] = [
+    ["dashes in full", `${FULL6}.example.net`], ["dashes, shortened", "ip-2001-db8-7--9.example.net"], ["no separators", "h20010db8000700000000000000000009"],
+    ["reverse DNS", `${FULL6.replaceAll("-", "").split("").reverse().join(".")}.ip6.arpa`], ["a zone of reverse DNS", `${"20010db80007".split("").reverse().join(".")}.ip6.arpa`],
+  ]
+  const as = (text: string): [string, Parameters<typeof withOtx>[0]][] => [
+    ["a host name", { lists: { hostnames: [text] } }], ["a username", { lists: { usernames: [text] } }], ["the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: `${pub(191)},${text}` } }],
+    ["a purge string", { purge: `strings:\n  - "${text}"\n` }], ["a purge username", { purge: `usernames:\n  - "${text}"\n` }], ["a purge user agent", { purge: `userAgents:\n  - "${text}"\n` }],
+  ]
+  it.each([
+    ...NOTATIONS.map(([name, text]) => [name, text, pub(9)] as const), ...IN_TEXT.map(([name, text]) => [name, text, pub(9)] as const), ...NOTATIONS6.map(([name, text]) => [`IPv6: ${name}`, text, MINE6] as const),
+  ])("a list has the address in another notation: %s", async (_, text, value) => {
+    let checked = 0
+    for (const [where, options] of as(text)) {
+      on = await withOtx(options)
+      // Not every category takes every text; one that is refused can't be on a list.
+      if (!on.client.gate().problems.length) {
+        checked++
+        expect(await on.client.lookupIp(value), where).toEqual({ kind: "refused" })
+        expect(on.otx.seen, where).toEqual([])
+        for (const other of ["2001:db8:77::1", ...(/\*|^113\./.test(text) ? [] : [pub(77)])]) expect(on.client.gate().pass(other), where).toBe(other)
+      }
+      await on.close()
+    }
+    expect(checked).toBeGreaterThanOrEqual(3)
+  })
+
+  it.each(["2001:db8:5::cb00:7109", "2001:db8:cb00:7109::1", "2001:db8:5::203:0:113:9"])("an IPv6 address that has a listed IPv4 address in it never leaves: %s", async (value) => {
+    for (const ip of [pub(9), "203.0.113.8/30"]) {
+      on = await withOtx({ lists: { ips: [ip] } })
+      expect(await on.client.lookupIp(value), ip).toEqual({ kind: "refused" })
+      expect(await on.client.lookupIp("2001:db8:5::77")).toMatchObject({ kind: "answer" })
+      expect(on.otx.asked()).toEqual(["2001:db8:5::77"])
+      await on.close()
+    }
+  })
+
+  it("this machine's own addresses are compared in the same way", async () => {
+    on = await withOtx({ env: { DASHBOARD_PUBLIC_URL: "https://ip-203-0-113-42.example.net", EXAMPLE_ANY: "0.0.0.0/0" } })
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({ en0: [{ address: "2002:cb00:7129::1", family: "IPv6" }] } as never)
+    fs.writeFileSync(on.file("llm.json"), JSON.stringify({ global: { host: "http://43.113.0.203.in-addr.arpa:11434" } }))
+    for (const ip of [pub(41), pub(42), pub(43), "2001:db8::cb00:712a"]) expect(await on.client.lookupIp(ip), ip).toEqual({ kind: "refused" })
+    expect(on.otx.seen).toEqual([])
+    expect(await on.client.lookupIp(pub(77))).toMatchObject({ kind: "answer" })
+  })
+
   it("nor do this machine's addresses and those in the dashboard's settings", async () => {
     on = await withOtx()
     vi.spyOn(os, "networkInterfaces").mockReturnValue({ en0: [{ address: pub(41), family: "IPv4" }, { address: "2001:db8::41", family: "IPv6" }] } as never)
@@ -248,6 +305,21 @@ describe("the key", () => {
     expect(fs.existsSync(on.file("otx.key"))).toBe(false)
   })
 
+  it("leaves nothing of a write that a crash cut off: when it is set, removed, and when the server starts", async () => {
+    on = await withOtx({ key: null })
+    const left = on.file("otx.key.0123456789ab.tmp")
+    const others = [on.file("otx.key.notes.tmp"), on.file("alerts.json.0123456789ab.tmp")]
+    for (const f of others) fs.writeFileSync(f, "x")
+    const { cleanUp } = await import("@/lib/server/otx/store")
+    for (const work of [() => on.client.setKey("another-example-key"), () => on.client.removeKey(), cleanUp]) {
+      fs.writeFileSync(left, KEY)
+      work()
+      expect(fs.existsSync(left)).toBe(false)
+    }
+    for (const f of others) expect(fs.existsSync(f)).toBe(true)
+    expect(fs.readFileSync("src/instrumentation.ts", "utf8")).toMatch(/otx\/store"\)[^]*cleanUp\(\)/)
+  })
+
   it("is changed by the dashboard's own pages only", async () => {
     on = await withOtx()
     const { POST } = await import("@/app/api/config/otx/route")
@@ -325,6 +397,17 @@ describe("requests", () => {
     await vi.advanceTimersByTimeAsync(100)
     await until(() => result !== undefined, "the end of the request")
     expect(result).toEqual({ kind: "unavailable", answered: false })
+  })
+
+  it("end when the answer switches protocols", async () => {
+    on = await withOtx()
+    on.otx.reply = (req) => void req.socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+    let result: unknown
+    void on.client.lookupIp(pub(77)).then((r) => (result = r))
+    await until(() => result !== undefined, "the end of the request")
+    expect(result).toEqual({ kind: "unavailable", answered: false })
+    on.otx.reply = json({ username: "example-user" })
+    expect(await on.client.testKey()).toBe("ok")
   })
 
   it("take no more than 4 MiB, and nothing that is no JSON object", async () => {
