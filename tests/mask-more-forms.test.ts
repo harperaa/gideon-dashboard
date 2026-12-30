@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { plainMasks } from "@/lib/mask-ref"
+import { plainMasks, refParts } from "@/lib/mask-ref"
 import { buildMatcher, buildTextMatcher, type Identifiers } from "@/lib/purge/core"
 import { setup, type Own } from "./always-mask-fixture"
 import { A, ev, http, iso } from "./thread-events"
@@ -40,7 +40,7 @@ const DIGITS = "20010db8000000000000000000000010"
 const RANGE_DIGITS = "20010db8000500000000000000000007"
 const reversed = (s: string) => [...s].reverse().join("")
 
-const V4_FORMS = ["192_0_2_10", "192(.)0(.)2(.)10", "192{.}0{.}2{.}10", "192[dot]0[dot]2[dot]10", "192(dot)0(dot)2(dot)10", "192{DOT}0{DOT}2{DOT}10", "192(.)0[.]2.10", "10_2_0_192", "c000020a", "C000020A", "0xc000020a"]
+const V4_FORMS = ["192_0_2_10", "192(.)0(.)2(.)10", "192{.}0{.}2{.}10", "192[dot]0[dot]2[dot]10", "192(dot)0(dot)2(dot)10", "192{DOT}0{DOT}2{DOT}10", "192(.)0[.]2.10", "10_2_0_192", "c000020a", "C000020A", "0xc000020a", "0a0200c0", "0A0200C0", "0x0a0200c0", "0xa0200c0"]
 const V4_RANGE = ["198_51_100_7", "198(.)51(.)100(.)7", "198[dot]51[dot]100[dot]7", "7.100.51.198", "7-100-51-198", "7_100_51_198", "0xc6336407"]
 const V6_FORMS = ["2001-db8--10", "2001-0db8-0000-0000-0000-0000-0000-0010", "2001-DB8-0-0-0-0-0-10", [...DIGITS].join("."), [...reversed(DIGITS)].join("."), [...reversed(DIGITS)].join("-"), DIGITS, DIGITS.toUpperCase()]
 const V6_RANGE = ["2001-db8-5--7", "2001-db8-5-0-0-0-0-7", [...RANGE_DIGITS].join("."), [...reversed(RANGE_DIGITS)].join("."), RANGE_DIGITS]
@@ -48,13 +48,46 @@ const ALL = [...V4_FORMS, ...V4_RANGE, ...V6_FORMS, ...V6_RANGE]
 
 describe("an address", () => {
   it.each(ALL)("%s", (form) => {
-    for (const [before, after] of [["", ""], ["at ", " now"], ["ip=", "&b=1"], ["http://", "/a"], ["(", ")"], ["\"", "\","], ["%2F", "%20"], ["\\x0a", "\\n"], ["", ". Then"], ["这是", "，"], ["\x1b[31m", "\x1b[0m"]]) {
+    for (const [before, after] of [["", ""], ["at ", " now"], ["ip=", "&b=1"], ["http://", "/a"], ["(", ")"], ["\"", "\","], ["%2F", "%20"], ["%20", "%20"], ["\\x20", ""], ["\\x0a", "\\n"], ["", ". Then"], ["这是", "，"], ["\x1b[31m", "\x1b[0m"]]) {
       const text = seen(before + form + after)
       expect(text, before + form + after).toMatch(/\*{3}\.\*{3}\.\*{3}\.\d+|\*{4}:…:\w+/)
       expect(text.startsWith(before) && text.endsWith(after), text).toBe(true)
     }
-    // Encoded, and with something in it that doesn't show. The digits of an escape can be masked with the first number.
-    for (const text of [`%20${form}`,encodeURIComponent(form), [...form].map((c) => `%${c.charCodeAt(0).toString(16)}`).join(""), `${form.slice(0, 3)}\u200b${form.slice(3)}`, `x=${b64(`echo ${form} and more`)}`]) expect(seen(`a ${text} b`), text).toMatch(/\*{3}/)
+    // Encoded, and with something in it that doesn't show.
+    for (const text of [encodeURIComponent(form), [...form].map((c) => `%${c.charCodeAt(0).toString(16)}`).join(""), `${form.slice(0, 3)}\u200b${form.slice(3)}`, `x=${b64(`echo ${form} and more`)}`]) expect(seen(`a ${text} b`), text).toMatch(/\*{3}/)
+  })
+  it("right behind an escape: the mask is for that address, without the digits of the escape", () => {
+    /** What each mask links to. */
+    const linked = (text: string) => refParts(lib.maskOut(text)).filter((p) => p.id).map((p) => lib.resolveText(p.text))
+    for (const escape of ["%20", "%2520", "\\x20", "\\u0020", "%5Cx20", "%0a", "\\n"]) for (const form of ["7.100.51.198", "7-100-51-198", "7_100_51_198"]) {
+      expect(seen(`a${escape}${form} b`), escape + form).toBe(`a${escape}***.***.***.7 b`)
+      expect(linked(`a${escape}${form} b`), escape + form).toEqual([form])
+    }
+    // One listed by itself comes before one of a range, and without an escape the number is what it looks like.
+    list({ ips: ["198.51.100.0/24", "198.51.100.7"] })
+    expect(seen("%207.100.51.198")).toBe("%20***.***.***.7")
+    for (const before of ["", "%", "x", "=", "20%"]) expect(seen(`${before} 207.100.51.198`), before).toBe(`${before} ***.***.***.207`)
+    // Only one of the two readings is listed.
+    list({ ips: ["198.51.100.207"] })
+    expect(seen("%207.100.51.198")).toBe("%***.***.***.207")
+  })
+  it("behind another number that would make one of a range with it", () => {
+    list({ ips: ["100.64.0.0/10", "198.51.100.0/24", "10.0.0.0/8"] })
+    for (const s of ["_", "-", ".", "(.)", "[.]", "[dot]", "(dot)", "{.}", "%2E", "%2D"]) for (const [v, end] of [["100.64.0.1", "1"], ["198.51.100.2", "2"]]) for (const n of ["100", "1.100", "100.100", "192.0.2.100"]) {
+      // Nothing of the address is left, and the mask shows its end.
+      expect(seen(`at ${n}${s}${v} now`), n + s + v).toMatch(new RegExp(`\\*{3}\\.\\*{3}\\.\\*{3}\\.${end} now$`))
+    }
+    // Two of them are still two, and what is behind one is not a part of it.
+    for (const [text, out] of [["10.0.0.10-10.0.0.11", "***.***.***.10-***.***.***.11"], ["100.64.0.100_100.64.0.1", "***.***.***.100_***.***.***.1"], ["10.0.10.5-12-30", "***.***.***.5-12-30"], ["10.0.0.10-12-30-05", "***.***.***.10-12-30-05"], ["10.0.0.10.443", "***.***.***.10.443"]]) expect(seen(text)).toBe(out)
+  })
+  it("in hex with the bytes in reverse, only when it is listed by itself", () => {
+    expect(seen("id 0a0200c0, 0x0a0200c0")).toBe("id ***.***.***.10, ***.***.***.10")
+    // 198.51.100.7 of the range, another address, longer ones and an ID.
+    for (const text of ["076433c6", "0x076433c6", "0x76433c6", "0b0200c0", "0x0b0200c0", "a0a0200c0", "0a0200c0f", "0x0a0200c01", "0a0200c0-1234-4abc-8def-0123456789ab", "x0a0200c0", "deadbeef0a0200c0"]) same(text)
+    // As a date it stays, but not with 0x.
+    list({ ips: ["48.18.38.32"] })
+    same("backup-20261230.tar")
+    expect(seen("0x20261230")).toBe("***.***.***.32")
   })
   it("in the name of a host", () => {
     for (const [text, out] of [
@@ -201,7 +234,7 @@ it("long texts of parts of these take time in proportion", () => {
     lib.maskOut(text)
     return performance.now() - started
   }
-  for (const part of ["1.", "1-", "1_", "a-", "a--", "0-", "-", "--1", "1.0.", "[dot]", "1[dot]", "(.)", "1(.)", "{", "192_0_2_", "c000020a", "c000020a ", DIGITS, `${DIGITS} `, "2.0.0.1.0.d.b.8.", "2001-db8-", "2001-db8--", "caseyop", "caseyops", "用户casey", "casey用", "0xc", "20261230"]) {
+  for (const part of ["1.", "1-", "1_", "a-", "a--", "0-", "-", "--1", "1.0.", "[dot]", "1[dot]", "(.)", "1(.)", "{", "192_0_2_", "c000020a", "c000020a ", DIGITS, `${DIGITS} `, "2.0.0.1.0.d.b.8.", "2001-db8-", "2001-db8--", "caseyop", "caseyops", "用户casey", "casey用", "0xc", "20261230", "0a0200c0 ", "198.51.100.", "198_51.100.7_", "198.198.51.100.7.", "%207.100.51.198"]) {
     const of = (n: number) => `${part.repeat(Math.ceil(n / part.length))}g`
     ms(of(20_000))
     expect(ms(of(200_000)), part).toBeLessThan(Math.max(ms(of(25_000)), 5) * 30)

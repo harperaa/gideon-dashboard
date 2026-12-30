@@ -13,7 +13,8 @@
 // - as programs also take one: as a single number, with hex or octal numbers, or with fewer than
 //   four. A number that could be any other counts only for an address that is listed by itself, and
 //   one with 0x also for a range of at most 65,536.
-// - as eight hex digits alone, when it is listed by itself.
+// - as eight hex digits alone, when it is listed by itself. Then also with its bytes in reverse, alone
+//   and with 0x.
 // - within an IPv6 address that is made from it: 6to4, NAT64 and IPv4-compatible.
 // - for IPv6: with dashes, digit by digit forwards and reversed, as before ip6.arpa, and as 32
 //   digits alone, for a range only when that is a /48 or smaller.
@@ -42,6 +43,13 @@ export interface AddressList {
 
 const numberOf = (ip: string) => ip.split(".").reduce((n, octet) => n * 256 + Number(octet), 0)
 const dotted = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".")
+/** The number with its four bytes in reverse, as programs that take it from memory print it. */
+const swapped = (n: number) => (((n & 255) << 24) | ((n & 0xff00) << 8) | ((n >>> 8) & 0xff00) | (n >>> 24)) >>> 0
+/** The listed address that a hex number is: `isListed` says it for one in the usual order, and reversed it has to be listed by itself. */
+function hexAddress(n: number, isListed: (n: number) => boolean, list: AddressList): string | null {
+  if (isListed(n)) return dotted(n)
+  return list.numbers.has(swapped(n)) ? dotted(swapped(n)) : null
+}
 /** The eight groups of a valid IPv6 address. */
 function groupsOf(ip: string): number[] {
   const [bare] = ip.split("%")
@@ -191,7 +199,7 @@ const isOctet = (s: string) => Number(s) <= 255
 /** `anywhere` finds the next one, `here` only one at `lastIndex`. */
 function v4(separator: string, flags = "") {
   const source = `(\\d+)${separator}(\\d{1,3})${separator}(\\d{1,3})${separator}(\\d+)`
-  return { anywhere: new RegExp(`(?<!\\d)${source}`, `g${flags}`), here: new RegExp(source, `y${flags}`) }
+  return { anywhere: new RegExp(`(?<!\\d)${source}`, `g${flags}`), here: new RegExp(source, `y${flags}`), between: new RegExp(`${separator}(?=\\d)`, `y${flags}`) }
 }
 const V4 = v4(`(?:${SIMPLE_DOT}|[_-]|${ENCODED}2[Dd])`)
 const RARE_V4 = v4(`(?:${DOT}|${DASH}|_)`, "i")
@@ -236,7 +244,8 @@ function fromNumbers(source: string, separator: RegExp, list: AddressList): stri
   }
   // Four numbers in hex or octal are an address, whatever it is.
   if (parts.length === 4) return list.has(dotted(n)) ? dotted(n) : null
-  return (parts.length === 1 && isHex ? list.hasNarrow(n) : list.numbers.has(n)) ? dotted(n) : null
+  if (parts.length === 1 && isHex) return hexAddress(n, list.hasNarrow, list)
+  return list.numbers.has(n) ? dotted(n) : null
 }
 
 function findNumbers(text: string, isRare: boolean, list: AddressList): AddressSpan[] {
@@ -306,7 +315,7 @@ function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, ed
   const read = (from: number, i: number, sum: number, ends: number[]) => {
     const isZero = text.charCodeAt(from) === 48
     const isHex = isZero && (text.charCodeAt(from + 1) | 32) === X && digitOf(text.charCodeAt(from + 2)) < 16
-    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : i === 0 && isHex ? list.hasNarrow(n) : list.numbers.has(n))
+    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : i === 0 && isHex ? hexAddress(n, list.hasNarrow, list) !== null : list.numbers.has(n))
     const base = isHex ? 16 : isZero ? 8 : 10
     const first = isHex ? from + 2 : from
     const max = first + (isHex ? MAX_HEX : MAX_DIGITS)
@@ -365,8 +374,8 @@ export function findMaskedV4(text: string, list: AddressList, edge?: Edge): Addr
   if (text.length < 7) return []
   const isRare = RARE.test(text)
   const found = both(both(findDotted(text, isRare, list, edge), findNumbers(text, isRare, list)), findHexDigits(text, 8, (digits) => {
-    const n = parseInt(digits, 16)
-    return list.numbers.has(n) && !DATE.test(digits) ? dotted(n) : null
+    const ip = hexAddress(parseInt(digits, 16), (n) => list.numbers.has(n), list)
+    return ip !== null && !DATE.test(digits) ? ip : null
   }, edge))
   return edge ? both(found, findNumbersAtEdges(text, isRare, list, edge)) : found
 }
@@ -415,14 +424,40 @@ function both(found: AddressSpan[], more: AddressSpan[]): AddressSpan[] {
 
 function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
-  const { anywhere, here } = isRare ? RARE_V4 : V4
+  const { anywhere, here, between } = isRare ? RARE_V4 : V4
+  /** Where the number behind the separator at `at` starts, or -1. */
+  const behindSeparator = (at: number) => {
+    between.lastIndex = at
+    return between.test(text) ? between.lastIndex : -1
+  }
+  const startsOf = (m: RegExpExecArray) => {
+    const b = behindSeparator(m.index + m[1].length)
+    const c = behindSeparator(b + m[2].length)
+    return [m.index, b, c, behindSeparator(c + m[3].length)]
+  }
+  const isEven = (m: RegExpExecArray) => {
+    const at = startsOf(m)
+    const [one, two, three] = [1, 2, 3].map((i) => text.slice(at[i - 1] + m[i].length, at[i]))
+    return one === two && two === three
+  }
+  const isListedAt = (at: number) => {
+    here.lastIndex = at
+    const m = here.exec(text)
+    return m !== null && read(m) !== null
+  }
   const read = (m: RegExpExecArray): AddressSpan | null => {
     const [all, first, b, c, last] = m
     const before = text.slice(Math.max(0, m.index - MAX_ESCAPE), m.index)
     const lastAt = m.index + all.length - last.length
     const tails = ends(last, isOctet, 3, behind(lastAt, edge))
     if (!tails.length) return null
+    /**
+     * One of a range in reverse. Its first number is the one that the mask shows, and in a range each
+     * one counts, so the digits of an escape must not be in it: %207.100.51.198 is %20 and 7.
+     */
+    let inRange: AddressSpan | null = null
     for (const at of starts(first, before, isOctet, 3, behind(m.index, edge))) {
+      if (inRange && !(at > 0 && ESCAPE.test(before + first.slice(0, at)))) continue
       for (const n of tails) {
         const octets = [first.slice(at), b, c, last.slice(0, n)].map(Number)
         const span = { from: m.index + at, to: lastAt + n }
@@ -430,10 +465,13 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
         if (list.has(ip)) return { ...span, ip }
         const reversed = octets.reverse().join(".")
         if (list.hasExact(reversed)) return { ...span, ip: reversed }
-        if (n === last.length && (list.hasNarrow(numberOf(reversed)) || (list.has(reversed) && ARPA.test(text.slice(span.to, span.to + ARPA_LENGTH))))) return { ...span, ip: reversed }
+        if (n === last.length && (list.hasNarrow(numberOf(reversed)) || (list.has(reversed) && ARPA.test(text.slice(span.to, span.to + ARPA_LENGTH))))) {
+          inRange = { ...span, ip: reversed }
+          break
+        }
       }
     }
-    return null
+    return inRange
   }
   let at = 0
   /**
@@ -441,23 +479,33 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
    * a run of digits, at each of them, for the one could as well be shorter, and else at an edge.
    */
   let places: number[] = []
+  /**
+   * The second and the third number of one with another number behind it, when none starts there: in
+   * 100_100.64.0.1 the first four numbers can be one of a range, and the last four as well. Those
+   * count when they have the same separator throughout, and both have one mask.
+   */
+  let later: number[] = []
   for (;;) {
     const place = places.shift()
-    const re: RegExp = place === undefined ? anywhere : here
-    re.lastIndex = place ?? at
+    const other = place === undefined ? later.shift() : undefined
+    const start = place ?? other
+    const re: RegExp = start === undefined ? anywhere : here
+    re.lastIndex = start ?? at
     const m = re.exec(text)
     if (!m) {
-      if (place === undefined) return out
+      if (start === undefined) return out
       continue
     }
-    const span = read(m)
-    if (span) {
+    const span = other === undefined || isEven(m) ? read(m) : null
+    if (span && (other === undefined || span.to > at)) {
       add(out, span)
       at = span.to
       const isGlued = /\d/.test(text[at] ?? "")
       places = []
       for (let i = m.index + m[0].length - m[4].length + 1; i <= at; i++) if (isGlued || (i < at && edge?.(i, "start"))) places.push(i)
-    } else if (place === undefined) at = m.index + m[1].length // It can start at a later number: "1.2.100.64.0.1".
+      const next = behindSeparator(at)
+      later = next < 0 || isListedAt(next) ? [] : startsOf(m).slice(1, 3)
+    } else if (start === undefined) at = m.index + m[1].length // It can start at a later number: "1.2.100.64.0.1".
   }
 }
 
