@@ -11,8 +11,9 @@ import { createCipheriv, createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
-import { aroundRefs, linkForm, mapStrings, refParts, replaceRefs, withRef } from "@/lib/mask-ref"
+import { linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
+import { findPlain, hasHidden, plainForms } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type MaskLists,
@@ -73,8 +74,10 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const addresses = addressList(ips)
   const canaryIds = canaryIdFinder(ips, lists.hostnames.filter((h) => !isIp(h)))
   const words: (Word & { text: string; host?: boolean })[] = []
+  // Accents in one way, as the forms of a text have them that are searched (lib/purge/hidden-chars).
+  const each = (list: string[]) => new Set(list.map((s) => s.normalize("NFC")))
   // With the names below it: they lead to the same owner.
-  for (const h of new Set(lists.hostnames.filter((h) => !isIp(h)))) {
+  for (const h of each(lists.hostnames.filter((h) => !isIp(h)))) {
     const labels = h.toLowerCase().split(".")
     const last = labels[labels.length - 1]
     words.push({
@@ -86,11 +89,11 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     })
   }
   // One or two letters are in too many words, so those only count as a whole value.
-  for (const u of new Set(lists.usernames)) {
+  for (const u of each(lists.usernames)) {
     const find = finder([...u].length < 3 ? `^${escape(u)}$` : `${escape(u)}(?![\\p{L}\\p{N}])`)
     words.push({ text: u, needle: u.toLowerCase(), find: (text) => find(text).filter((s) => !isGlued(text, s.from)), mask: tail })
   }
-  for (const s of texts) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
+  for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
   const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length)
   const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
@@ -102,7 +105,8 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
   })
   const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
-  return { addresses, canaryIds, first, words: others, all: [...inWords(first), ...inAddresses, ...inWords(others)], clean: new Set() }
+  const all = [...inWords(first), ...inAddresses, ...inWords(others)].map((find): Finder => (text) => findPlain(text, find))
+  return { addresses, canaryIds, first, words: others, all, clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -212,6 +216,12 @@ function crypt(key: Buffer, check: Buffer, data: Buffer): Buffer {
 
 const MAX_KNOWN = 20_000
 const known = new Map<string, string>()
+/**
+ * Masks with their references that were made here, each with its value. Only these are left
+ * alone when a text is masked again: a text from outside can have the characters of a
+ * reference in it, or a real one with other text in place of its mask.
+ */
+const made = new Map<string, string>()
 
 function reference(value: string, mask: string): string {
   const key = maskKey()
@@ -224,8 +234,9 @@ function reference(value: string, mask: string): string {
     text.copy(data)
     const check = hmac(key, "check", text).subarray(0, CHECK)
     out = withRef(mask, Buffer.concat([check, crypt(key, check, data)]))
-    if (known.size >= MAX_KNOWN) known.clear()
+    if (known.size >= MAX_KNOWN) for (const cache of [known, made]) cache.clear()
     known.set(name, out)
+    made.set(out, value)
   }
   return out
 }
@@ -241,25 +252,48 @@ function valueOf(id: Uint8Array): string | null {
 
 // ---- Masking ----
 
-/** The text with a reference in place of each address that was found. */
-function maskSpans(text: string, spans: AddressSpan[], mask: (ip: string) => string): string {
-  let out = ""
-  let done = 0
-  for (const { from, to, ip } of spans) {
-    out += text.slice(done, from) + reference(text.slice(from, to), mask(ip))
-    done = to
-  }
-  return done ? out + text.slice(done) : text
+/** A part of a text: a mask that was made here, with its value, or what is still to be looked at. */
+interface Part {
+  text: string
+  value?: string
 }
 
-function maskWords(text: string, words: Word[]): string {
-  if (!words.length) return text
-  const lower = text.toLowerCase()
-  let out = text
-  for (const { needle, find, mask } of words) {
-    if (lower.includes(needle)) out = aroundRefs(out, (part) => maskSpans(part, find(part), mask))
+/** The text in parts. What only looks like a mask is text like any other. */
+function partsOf(text: string): Part[] {
+  const out: Part[] = []
+  let open = ""
+  for (const { text: part, id } of refParts(text)) {
+    const value = id && made.get(part)
+    if (value === undefined) open += part
+    else {
+      out.push({ text: open }, { text: part, value })
+      open = ""
+    }
   }
-  return out
+  return [...out, { text: open }]
+}
+
+/** The parts with a mask in place of each value that `find` finds, in the text as it is and without what shows as nothing. */
+function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): Part[] {
+  return parts.flatMap((part) => {
+    const spans = part.value === undefined ? findPlain(part.text, find) : []
+    if (!spans.length) return part
+    const out: Part[] = []
+    let done = 0
+    for (const { from, to, ip } of spans) {
+      const value = part.text.slice(from, to)
+      out.push({ text: part.text.slice(done, from) }, { text: reference(value, mask(ip)), value })
+      done = to
+    }
+    return [...out, { text: part.text.slice(done) }]
+  })
+}
+
+function maskWords(parts: Part[], text: string, words: Word[]): Part[] {
+  if (!words.length) return parts
+  const lower = [text, ...plainForms(text).map((f) => f.text)].join("\n").toLowerCase()
+  for (const { needle, find, mask } of words) if (lower.includes(needle)) parts = maskParts(parts, find, mask)
+  return parts
 }
 
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)$/
@@ -270,23 +304,29 @@ const BAIT = /bait-/i
 const BASE64_MASK = "***"
 const itself = (mask: string) => mask
 /** `words`: also the names, not only the addresses. */
-function maskText(text: string, list: Compiled, words = true): string {
-  if (text.length < 2 || TIME.test(text) || HASH.test(text)) return text
+function maskedParts(text: string, list: Compiled, words = true): Part[] {
+  let out = partsOf(text)
+  if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
-  let out = BAIT.test(text) ? aroundRefs(text, (part) => maskSpans(part, list.canaryIds(part), itself)) : text
+  if (BAIT.test(text) || hasHidden(text)) out = maskParts(out, list.canaryIds, itself)
   // With the names in any case: what is encoded is no word of the dashboard.
+  const inCoded = (part: string) => findPlain(part, (form) => findCoded(form, list.all))
   const locate = (decoded: string) => {
     const found: AddressSpan[] = []
     for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findCoded(decoded, list.all)) found.push(span)
+    for (const span of inCoded(decoded)) found.push(span)
     return found
   }
-  out = aroundRefs(out, (part) => maskSpans(part, findBase64(part, locate, BASE64_MASK), itself))
-  out = aroundRefs(out, (part) => maskSpans(part, findCoded(part, list.all), itself))
-  if (words) out = maskWords(out, list.first)
-  out = aroundRefs(out, (part) => maskSpans(part, findMaskedV6(part, list.addresses), v6Mask))
-  out = aroundRefs(out, (part) => maskSpans(part, findMaskedV4(part, list.addresses), v4Mask))
-  return words ? maskWords(out, list.words) : out
+  out = maskParts(out, (part) => findBase64(part, locate, BASE64_MASK), itself)
+  out = maskParts(out, inCoded, itself)
+  if (words) out = maskWords(out, text, list.first)
+  out = maskParts(out, (part) => findMaskedV6(part, list.addresses), v6Mask)
+  out = maskParts(out, (part) => findMaskedV4(part, list.addresses), v4Mask)
+  return words ? maskWords(out, text, list.words) : out
+}
+function maskText(text: string, list: Compiled, words = true): string {
+  const parts = maskedParts(text, list, words)
+  return parts.length > 1 ? parts.map((p) => p.text).join("") : text
 }
 
 /**
@@ -301,16 +341,17 @@ export function cutText(text: string, max: number): string | null {
   // A value in base64 can have several lines, each with a mask of its own. Then none of them is kept.
   let first = 0
   let last = -1
-  const parts = refParts(maskText(text, list))
+  const parts = maskedParts(text, list).filter((p) => p.text)
+  const isMask = (part: Part | undefined) => part?.value !== undefined
   for (const [i, part] of parts.entries()) {
-    if (part.id) {
+    if (isMask(part)) {
       if (last < 0 || !isLineGap(parts.slice(last + 1, i).map((p) => p.text).join(""))) first = out.length
       last = i
     }
-    const real = [...(part.id ? (valueOf(part.id) ?? "") : part.text)]
+    const real = [...(part.value ?? part.text)]
     if (real.length > room) {
-      if (part.id) return out.slice(0, first)
-      return parts[i + 1]?.id && last === i - 1 && last >= 0 && isLineGap(part.text) ? out.slice(0, first) : out + real.slice(0, room).join("")
+      if (isMask(part)) return out.slice(0, first)
+      return isMask(parts[i + 1]) && last === i - 1 && last >= 0 && isLineGap(part.text) ? out.slice(0, first) : out + real.slice(0, room).join("")
     }
     out += real.join("")
     room -= real.length
@@ -325,10 +366,10 @@ export function cutText(text: string, max: number): string | null {
 export function maskedPart(text: string, from = 0, to = text.length): string {
   let out = ""
   let at = 0
-  for (const part of refParts(maskText(text, sources().compiled))) {
+  for (const part of maskedParts(text, sources().compiled)) {
     if (at >= to) break
-    const end = at + (part.id ? (valueOf(part.id) ?? part.text) : part.text).length
-    if (end > from) out += part.id ? part.text : part.text.slice(Math.max(0, from - at), to - at)
+    const end = at + (part.value ?? part.text).length
+    if (end > from) out += part.value === undefined ? part.text.slice(Math.max(0, from - at), to - at) : part.text
     at = end
   }
   return out
@@ -340,17 +381,25 @@ export function maskedPart(text: string, from = 0, to = text.length): string {
  */
 export function wholeWords(text: string, max: number): string {
   if ([...text].length < max) return text
-  // A listed text can have spaces and other characters that end a word.
-  const lower = text.toLowerCase()
-  let end = text.length
-  for (const { needle } of [...sources().compiled.first, ...sources().compiled.words]) {
-    for (let n = Math.min(needle.length, lower.length); n > 0; n--) {
-      if (!lower.endsWith(needle.slice(0, n))) continue
-      end = Math.min(end, text.length - n)
-      break
+  const { first, words } = sources().compiled
+  const endOf = (text: string) => {
+    // A listed text can have spaces and other characters that end a word.
+    const lower = text.toLowerCase()
+    let end = text.length
+    for (const { needle } of [...first, ...words]) {
+      for (let n = Math.min(needle.length, lower.length); n > 0; n--) {
+        if (!lower.endsWith(needle.slice(0, n))) continue
+        end = Math.min(end, text.length - n)
+        break
+      }
     }
+    return wordEnd(text.slice(0, end))
   }
-  return text.slice(0, wordEnd(text.slice(0, end)))
+  // The word can have characters in it that show as nothing. What is in front of it stays.
+  return text.slice(0, Math.min(endOf(text), ...plainForms(text).map((f) => {
+    const end = endOf(f.text)
+    return end < f.text.length ? f.start(end) : text.length
+  })))
 }
 
 /**
@@ -406,11 +455,56 @@ export function maskOut<T>(value: T): T {
   return walk(value, "") as T
 }
 
-/** The text with the real values in place of the masks that came from here. */
-export const resolveText = (text: string): string => {
-  const resolve = (part: string) => replaceRefs(part, valueOf)
-  return inPair(text, resolve) ?? resolve(text)
+/** Where a text can still be read when it is shown, in order. */
+function readableIn(text: string, list: Compiled): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = []
+  let at = 0
+  for (const part of maskedParts(text, list)) {
+    const from = at
+    at += (part.value ?? part.text).length
+    if (part.value === undefined && at > from) out.push({ from, to: at })
+  }
+  return out
 }
+
+/**
+ * The text with the values that the masks stand for. A mask with something beside it that would
+ * leave its value readable stays as it is: 192.0.2.10 is listed, and with a 0 after it, it is
+ * another address, which nothing masks.
+ */
+function resolve(text: string): string {
+  const parts: (Part & { stays?: boolean })[] = valueParts(text, valueOf)
+  if (parts.length === 1) return parts[0].value ?? text
+  if (!parts.some((p) => p.value !== undefined)) return text
+  const list = sources().compiled
+  /** Masked in any text, or only as it was here: such as a username of two letters, or a part of an ID. */
+  const isListed = (value: string) => readableIn(` ${value} `, list).every((r) => r.to <= 1 || r.from > value.length) || list.canaryIds(`prompt-bait-x-${value}`).length > 0
+  // Twice, for without the ones that stay, others can have something else beside them.
+  for (let round = 0; round < 2; round++) {
+    const real = (p: (typeof parts)[number]) => (p.stays ? p.text : (p.value ?? p.text))
+    const out = parts.map(real).join("")
+    const open = readableIn(out, list)
+    let good = true
+    let next = 0
+    let at = 0
+    for (const part of parts) {
+      const end = at + real(part).length
+      if (part.value !== undefined && !part.stays) {
+        while (next < open.length && open[next].to <= at) next++
+        if (open[next]?.from < end && isListed(part.value)) {
+          part.stays = true
+          good = false
+        }
+      }
+      at = end
+    }
+    if (good) return out
+  }
+  return text
+}
+
+/** The text with the real values in place of the masks that came from here. */
+export const resolveText = (text: string): string => inPair(text, resolve) ?? resolve(text)
 /** The same for every string of a JSON value. */
 export const resolveTree = <T>(value: T): T => mapStrings(value, resolveText)
 

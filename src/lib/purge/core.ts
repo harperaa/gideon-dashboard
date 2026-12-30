@@ -16,6 +16,7 @@ import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createGunzip, createGzip } from "node:zlib"
 import YAML from "yaml"
+import { findPlain, sameText } from "./hidden-chars.ts"
 
 export const CATEGORIES = ["ips", "usernames", "userAgents", "strings"] as const
 export type Category = (typeof CATEGORIES)[number]
@@ -482,27 +483,45 @@ export interface OwnText {
 
 const LETTER = /[\p{L}\p{N}]/u
 
+/** The value as it is listed, and with its accents composed, as `sameText` has them. */
+const spellings = (value: string) => [...new Set([value, value.normalize("NFC")])]
+/** The texts, and what they say without characters that show as nothing. */
+const asRead = (texts: string[]) =>
+  texts.flatMap((t) => {
+    const same = sameText(t)
+    return same ? [t, same.text] : [t]
+  })
+
 export function buildTextMatcher(ids: Identifiers): OwnText {
   const ipOf = ipFinder(ids.ips)
-  const spans = (text: string) => {
+  const spans = (raw: string) => {
     const out: { from: number; to: number; ident: Ident }[] = []
     if (ids.ips.length) {
       for (const find of [findV4, findV6]) {
-        for (const { from, to, ip } of find(text, (v) => ipOf(v) !== null)) out.push({ from, to, ident: { type: "ips", value: ipOf(ip)! } })
+        // A digit with a mark on it is still that digit.
+        for (const { from, to, ip } of findPlain(raw, (text) => find(text, (v) => ipOf(v) !== null))) out.push({ from, to, ident: { type: "ips", value: ipOf(ip)! } })
       }
     }
-    const search = (type: Category, value: string, fits: (from: number, to: number) => boolean = () => true) => {
-      for (let from = text.indexOf(value); from !== -1; from = text.indexOf(value, from + 1)) {
-        if (fits(from, from + value.length)) out.push({ from, to: from + value.length, ident: { type, value } })
+    // An accent makes another name of it, so for these it stays.
+    const same = sameText(raw)
+    for (const form of same ? [null, same] : [null]) {
+      const text = form?.text ?? raw
+      const search = (type: Category, value: string, fits: (from: number, to: number) => boolean = () => true) => {
+        for (const v of spellings(value)) {
+          for (let from = text.indexOf(v); from !== -1; from = text.indexOf(v, from + 1)) {
+            const to = from + v.length
+            if (fits(from, to)) out.push({ from: form ? form.start(from) : from, to: form ? form.end(to) : to, ident: { type, value } })
+          }
+        }
       }
+      for (const u of ids.usernames) {
+        // One or two letters are in too many words, so those only count as the whole text.
+        if ([...u].length < 3) {
+          if (spellings(u).includes(text)) search("usernames", u)
+        } else search("usernames", u, (from, to) => !LETTER.test(text[from - 1] ?? "") && !LETTER.test(text[to] ?? ""))
+      }
+      for (const c of ["userAgents", "strings"] as const) for (const s of ids[c]) search(c, s)
     }
-    for (const u of ids.usernames) {
-      // One or two letters are in too many words, so those only count as the whole text.
-      if ([...u].length < 3) {
-        if (text === u) search("usernames", u)
-      } else search("usernames", u, (from, to) => !LETTER.test(text[from - 1] ?? "") && !LETTER.test(text[to] ?? ""))
-    }
-    for (const c of ["userAgents", "strings"] as const) for (const s of ids[c]) search(c, s)
     return out.sort((a, b) => a.from - b.from || b.to - a.to)
   }
   return {
@@ -598,14 +617,18 @@ export interface Matcher {
 
 export function buildMatcher(ids: Identifiers): Matcher {
   const ipOf = ipFinder(ids.ips)
-  const usernames = new Set(ids.usernames)
+  /** By each spelling, the value as it is listed. */
+  const usernames = new Map(ids.usernames.flatMap((u) => spellings(u).map((s) => [s, u])))
+  const listed = (["userAgents", "strings"] as const).map((type) => [type, ids[type].map((value) => ({ value, as: spellings(value) }))] as const)
+  const valuesOf = new Map<Category, { value: string; as: string[] }[]>(listed)
 
   const matcher: Matcher = {
     match: (ev) => [...new Set(matcher.identify(ev).map((i) => i.type))],
     identify(ev) {
       const hits: Ident[] = []
-      const search = (type: Category, texts: string[]) => {
-        for (const value of ids[type]) if (texts.some((t) => t.includes(value))) hits.push({ type, value })
+      const search = (type: Category, given: string[]) => {
+        const texts = asRead(given)
+        for (const { value, as } of valuesOf.get(type)!) if (texts.some((t) => as.some((v) => t.includes(v)))) hits.push({ type, value })
       }
       if (ids.ips.length) {
         for (const raw of [str(ev.SourceIp), str(ev.RemoteAddr)]) {
@@ -613,7 +636,8 @@ export function buildMatcher(ids: Identifiers): Matcher {
           if (value) hits.push({ type: "ips", value })
         }
       }
-      if (usernames.has(str(ev.User))) hits.push({ type: "usernames", value: str(ev.User) })
+      const user = asRead([str(ev.User)]).find((name) => usernames.has(name))
+      if (user !== undefined) hits.push({ type: "usernames", value: usernames.get(user)! })
       if (ids.userAgents.length) search("userAgents", [str(ev.UserAgent), ...headerValues(ev, "user-agent")])
       if (ids.strings.length) {
         search("strings", [
