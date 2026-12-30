@@ -56,7 +56,8 @@ export class LiveUpstream {
   private listeners = new Set<LiveListener>()
   private st: LiveStatus = { state: "connecting" }
   private running = false
-  private abort: AbortController | null = null
+  /** Closes the current connection. */
+  private close: (() => void) | null = null
   private wake: (() => void) | null = null
   private idleTimer: ReturnType<typeof setTimeout> | undefined
   private failures = 0
@@ -113,7 +114,7 @@ export class LiveUpstream {
     this.idleTimer = undefined
     if (!this.running) return
     this.running = false
-    this.abort?.abort()
+    this.close?.()
     this.wake?.()
     this.st = { state: "connecting" }
   }
@@ -224,13 +225,21 @@ export class LiveUpstream {
 
   private async connect(c: LiveConfig, gen: number): Promise<Outcome> {
     const ac = new AbortController()
-    this.abort = ac
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    // The abort alone is not enough: once the answer is there, Node 22's fetch can lose the
+    // signal to a garbage collection, and the connection would keep its slot at gideon.
+    // Cancelling ends a waiting read() at once, so nothing waits for the cancel itself.
+    const close = () => {
+      ac.abort()
+      void reader?.cancel().catch(() => {})
+    }
+    this.close = close
     this.attempts++
     // A connection that goes quiet for heartbeatMs (no events, no keepalives) is dropped.
     let hb: ReturnType<typeof setTimeout> | undefined
     const arm = () => {
       clearTimeout(hb)
-      hb = setTimeout(() => ac.abort(), this.o.heartbeatMs)
+      hb = setTimeout(close, this.o.heartbeatMs)
     }
     arm()
     try {
@@ -257,20 +266,20 @@ export class LiveUpstream {
         return { kind: "misconfigured", status }
       }
 
+      reader = res.body.getReader()
       if (!this.live(gen)) return { kind: "error" }
       const opened = Date.now()
       this.setStatus({ state: "connected" })
       this.o.log(`live events: connected to ${c.label}`)
-      const reader = res.body.getReader()
       const decoder = new TextDecoder()
       const parser = new SseParser()
       let discarded = 0
       try {
         for (;;) {
           const { done, value } = await reader.read()
-          if (done) break
+          if (done || !this.live(gen)) break
           arm()
-          for (const m of parser.push(decoder.decode(value, { stream: true }))) this.onMessage(m)
+          for (const m of parser.push(decoder.decode(value, { stream: true }))) this.onMessage(m, gen)
           // Events the parser threw away for size count as dropped too.
           this.dropped += parser.discarded - discarded
           discarded = parser.discarded
@@ -281,12 +290,12 @@ export class LiveUpstream {
       return { kind: "ended", openMs: Date.now() - opened }
     } finally {
       clearTimeout(hb)
-      ac.abort()
-      if (this.abort === ac) this.abort = null
+      close()
+      if (this.close === close) this.close = null
     }
   }
 
-  private onMessage(m: SseMessage) {
+  private onMessage(m: SseMessage, gen: number) {
     const parsed = parseLiveData(m.data)
     if (!parsed || this.pending >= MAX_PENDING) {
       this.dropped++
@@ -297,7 +306,7 @@ export class LiveUpstream {
     this.chain = this.chain.then(async () => {
       try {
         const e = this.o.prepare ? await this.o.prepare(parsed) : parsed
-        if (!e) return
+        if (!e || !this.live(gen)) return
         for (const l of this.listeners) {
           try {
             l.event(e)
