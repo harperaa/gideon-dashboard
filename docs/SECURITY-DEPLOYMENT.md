@@ -95,6 +95,8 @@ Some sensitive values **do** reach the browser of a logged-in operator:
 | Your own identifiers from `GIDEON_PURGE_FILE` | Core config page |
 | A new canary's value | Once, right after it is created |
 
+The API key for AlienVault OTX is not among them. It is entered on the Core config page and stored in `otx.key` in `DASHBOARD_DATA_DIR`, with mode 0600. After that, the page only says whether there is one. No answer, log line, error or export has any part of it, and it is never written to gideon's `.env`.
+
 ### What you should configure
 
 **Use long random values**, a different one for each secret:
@@ -139,7 +141,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
 
-**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook.
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook. With an OTX key set, `otx.key` (the key), `otx.json` (its state) and `otx-counts.json` (what was looked up) are there too, all with mode 0600. They need no backup: leave them out of it, so that the key isn't in there.
 
 **Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
 
@@ -149,6 +151,7 @@ Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top
 | gideon tokens | Change the token in gideon and in `.env`, restart gideon, then recreate the dashboard. The feature fails in between |
 | LLM API key | Create a new key at the provider, save it on the LLM page (needs `GIDEON_ENV_FILE`) or in gideon's `.env`, restart gideon, then revoke the old key |
 | Alert channels | Create a new webhook or secret at the provider, save it on the Alerts page, then revoke the old one |
+| OTX API key | Get a new key in your OTX account settings, save it with **Replace key** on the Core config page, choose **Test key**, and make sure that OTX no longer accepts the old one. No restart is needed. **Remove key** deletes it with everything that was looked up, and ends all requests at once |
 
 Variables are read when the process starts, and `docker compose restart` keeps the old ones. Recreate the container.
 
@@ -174,6 +177,15 @@ For all of them except Loki:
 - URLs that contain credentials, a query or a fragment are refused.
 - Logs name the address and the status code, never the token or gideon's error text.
 
+**AlienVault OTX** is the one service on the internet that the dashboard asks about what is in the log. It is off until an API key is set:
+
+- Requests go to `https://otx.alienvault.com` only, on port 443 and over IPv4, with the key in the header `X-OTX-API-KEY`. Redirects aren't followed. An answer may take 15 s, with the time for reading it, and have 4 MiB. The dashboard's name, version and address aren't in the request, but OTX sees the public address it comes from, and which account asks.
+- **What is sent**: the public source IP addresses that a page shows, one at a time and at most 30 a minute. A count is kept for 24 h, for up to 10,000 addresses. After an error or without an answer the next try waits 1 minute, then longer, up to an hour. The address with the fewest tries goes first, and while one that wasn't tried yet waits, the pause is 2 minutes at most. After a 429 it waits as long as OTX asks. A refused key stops all lookups until it is tested or replaced.
+- **What is never sent**: an address that isn't public, or that has an IPv4 address inside an IPv6 one; anything on the list of always masked values or in `GIDEON_PURGE_FILE`; this machine's own addresses; and addresses in the dashboard's environment, LLM settings and alert channels. An address counts however it is written there, for example in a host name such as `ip-192-0-2-1.example.com`, backwards as in reverse DNS, inside an IPv6 address, as a range, or in decimal, octal or hexadecimal numbers. When in doubt it isn't sent, so a few addresses that have nothing to do with yours may show no count. One function checks this right before each request.
+- **If the lists aren't in order, nothing is sent**: when a file is damaged, too large, unreadable or gone, or an entry in `DASHBOARD_OWNER_IDENTIFIERS` is invalid, such as an address with a mistake in it. This is checked again before every request. The card on the Core config page says which. After you delete a list on purpose, remove the key and set it again.
+- **The sensor's own addresses** have to be on the list, because attackers' data can name them. Nothing is sent before the environment has `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` (see below) and the list has at least one public address under **Mask-only IP addresses** or **Hostname**.
+- Logs say that OTX refused the key, or stopped or started answering. They never have the key, an address or the text of an answer.
+
 Files, relative to `GIDEON_DIR` unless noted:
 
 | Path | Access |
@@ -188,7 +200,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
 | `purge-run.json` next to it | Written when a purge of the log is confirmed, with the confirmed identifiers, mode `0600`. The purge command removes them from it when it is done |
 | `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge (the second only with `GIDEON_PURGE_TRIGGER_ENABLED=true`) |
-| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log |
+| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log, OTX key and counts |
 
 **Raw samples:**
 
@@ -212,6 +224,7 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 - Use `https://` for any upstream on another machine.
 - Loki gets no credentials from the dashboard. Keep it on the private network.
 - **Mount the event log read-only.** Run the purge command on the host, not in the dashboard's container.
+- **Before you set an OTX key**, put every public IPv4 and IPv6 address and every host name of the sensor on the list of always masked values, the addresses under **Mask-only IP addresses**. Then set `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` and recreate the container. Only exactly `true` counts. Update the list first whenever the sensor gets a new address.
 - **For static analysis, prefer the analyst API.** It needs no mount and no shared user. If your gideon doesn't offer it, mount the reports directory **read-only** and run the dashboard's container with gideon's UID. Otherwise leave the reports out.
 - **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
 - [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) follows these rules. From gideon it mounts only `configurations/` and `logs/`, both read-only; only the dashboard's own data directory is writable. Saving from the browser, the Infrastructure builder's `specs/`, LLM API keys, restarts and purges are therefore off. The file has a commented-out line for each, so turn on only what you use.
@@ -305,7 +318,7 @@ networks:
 - Attach gideon's container to the `gideon-api` network as well.
 - `GIDEON_DEMO: "false"` keeps an unreadable log from being hidden behind demo data.
 - The memory figures are starting points, not guarantees. Watch real use with `docker stats`.
-- The dashboard can still reach the internet through `edge`, which alert channels and the LLM connection test need. If you use neither, block outgoing traffic from it at the host's firewall.
+- The dashboard can still reach the internet through `edge`, which alert channels, the LLM connection test and AlienVault OTX need. If you use none of them, block outgoing traffic from it at the host's firewall. For OTX alone, allow DNS and TCP port 443 to `otx.alienvault.com`; IPv4 is enough.
 
 ## 5. Operator-only features
 
@@ -328,6 +341,8 @@ Limits per minute:
 | Purge: number on the button | 30 | 90 |
 | Purge: preview or confirm | — | 5 |
 | Purge: save identifiers | — | 10 |
+| OTX key: set, test or remove | — | 10 |
+| OTX lookups, by the dashboard itself | — | 30 |
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
 - Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
@@ -340,7 +355,8 @@ Limits per minute:
 **Everything from an attacker is untrusted**: user names, passwords, commands, URLs, headers, file names, file types, session IDs, and the strings and indicators in a static analysis.
 
 - The UI renders it as text, never as HTML or Markdown. Many views also make control characters and invisible or direction-changing characters visible.
-- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard.
+- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard. The one exception is AlienVault OTX, and only with a key set: public source IPs are looked up there, and the panel of such an IP has a link to its page at OTX. Opening it shows your browser's address to OTX.
+- **Text from OTX is untrusted too**: anyone can publish a pulse. At most 10 names of 120 characters are shown per address, as text without links. A name with the key or a listed value in it isn't kept. The counts and names change no score, verdict or alert, and the analyst doesn't get them.
 - **Model output is untrusted too.** The analyst reads attacker input, which can contain instructions meant for it. Its answers and analyses are shown as text, without links.
 - Alert messages for chat services are cut to one line per value and escaped. The generic webhook sends event data as it is.
 
@@ -398,6 +414,7 @@ Limits per minute:
 - [ ] Secret files have mode 0600, the data directory has 0700, and neither is in Git.
 - [ ] No variable starting with `NEXT_PUBLIC_` holds a secret.
 - [ ] You know how to rotate each secret.
+- [ ] With an OTX key: every address and host name of the sensor is on the list of always masked values, `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` was set after that, and the card on the Core config page lists no problem.
 
 **gideon**
 

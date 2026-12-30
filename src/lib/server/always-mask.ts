@@ -16,7 +16,7 @@ import { isPageChoice } from "@/lib/page-choices"
 import { findAsciiForMasking, findForMasking, formsForMasking, hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
-  type AddressSpan, type MaskLists,
+  type AddressSpan, type Identifiers, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
@@ -25,6 +25,7 @@ import { wordEnd } from "./mask-cut"
 import { findBase64, findCoded, isLineGap, type Finder } from "./mask-encoded"
 import { nameFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
+import { writePrivate } from "./private-file"
 
 const KEY_FILE = "mask.key"
 const MAX_LIST_BYTES = 256 * 1024
@@ -60,8 +61,10 @@ interface Sources {
   compiled: Compiled
   env: MaskLists & { bad: number }
   file: MaskLists
-  /** How many values the purge file adds. */
-  purge: number
+  /** What the purge file adds. */
+  purge: Identifiers
+  /** Which sources there are. A file that can't be used is there. */
+  there: Record<"env" | "file" | "purge", boolean>
   /** Why the list file or the purge file could not be used. */
   problems: { file?: unknown; purge?: unknown }
 }
@@ -144,8 +147,10 @@ function sources(): Sources {
   if (current?.key === key) return current.sources
 
   const problems: Sources["problems"] = {}
+  const there = { env: !!env?.trim(), file: false, purge: false }
   const read = <T>(which: "file" | "purge", file: string | undefined, parse: (text: string) => T, last: T | undefined, empty: T): T => {
     if (!file || !fs.existsSync(file)) return empty
+    there[which] = true
     try {
       if (fs.statSync(file).size > MAX_LIST_BYTES) throw new PurgeFileError("too_large")
       return parse(fs.readFileSync(file, "utf8"))
@@ -174,11 +179,26 @@ function sources(): Sources {
     },
     [...texts, ...own.userAgents],
   )
-  const result = { compiled, env: fromVar, file, purge: Object.values(own).flat().length, problems }
+  const result = { compiled, env: fromVar, file, purge: own, there, problems }
   current = { key, sources: result }
   return result
 }
 let lastGood: { file?: MaskLists; purge?: ReturnType<typeof parseIdentifiers> } = {}
+
+/**
+ * The same sources for ./otx/client, which sends values away. Masking goes on with what it has
+ * when a source is missing or broken; there, that has to stop everything.
+ */
+export interface ListSources extends Pick<Sources, "env" | "file" | "purge" | "there" | "problems"> {
+  /** Every listed address and range, also those that are only masked and those among the host names. */
+  addresses: AddressList
+  /** Changes with every source. */
+  stamp: string
+}
+export function listSources(): ListSources {
+  const { compiled, ...rest } = sources()
+  return { ...rest, addresses: compiled.addresses, stamp: current!.key }
+}
 
 // ---- References ----
 
@@ -575,7 +595,7 @@ export function readLists(): ListView {
   const s = sources()
   return {
     lists: s.file,
-    others: { env: LISTS.reduce((n, k) => n + s.env[k].length, 0), purge: s.purge },
+    others: { env: LISTS.reduce((n, k) => n + s.env[k].length, 0), purge: Object.values(s.purge).flat().length },
     defaults: process.env.DASHBOARD_OWNER_DEFAULTS !== "false",
     problem: s.problems.file ?? s.problems.purge ?? null,
   }
@@ -588,23 +608,7 @@ export function saveLists(input: unknown): ListView {
   // written only when it has entries, and without any, going back to one stays safe.
   const text = JSON.stringify({ version: 1, ...lists, ...(maskOnlyIps.length ? { maskOnlyIps } : {}) }, null, 2)
   if (Buffer.byteLength(text) > MAX_LIST_BYTES) throw new PurgeFileError("too_large")
-  fs.mkdirSync(/*turbopackIgnore: true*/ dataDir(), { recursive: true })
-  const file = inDataDir(LIST_FILE)
-  const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`
-  try {
-    const fd = fs.openSync(tmp, "wx", 0o600)
-    try {
-      fs.writeFileSync(fd, text)
-      fs.fchmodSync(fd, 0o600) // regardless of umask
-      fs.fsyncSync(fd)
-    } finally {
-      fs.closeSync(fd)
-    }
-    fs.renameSync(tmp, file)
-  } catch (e) {
-    fs.rmSync(tmp, { force: true })
-    throw e
-  }
+  writePrivate(inDataDir(LIST_FILE), text)
   current = null
   return readLists()
 }

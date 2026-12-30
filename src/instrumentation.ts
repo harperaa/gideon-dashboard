@@ -9,6 +9,13 @@ export async function register() {
     const { loginWarnings } = await import("./lib/server/login")
     for (const w of loginWarnings()) console.warn(`[login] ${w}`)
 
+    const { cleanUp } = await import("./lib/server/otx/store")
+    try {
+      cleanUp()
+    } catch (e) {
+      console.error("otx: temp files could not be deleted:", (e as NodeJS.ErrnoException).code ?? "error")
+    }
+
     const { startAlertEngine } = await import("./lib/server/alerts/engine")
     await startAlertEngine()
     const { startStatsWarmer } = await import("./lib/server/stats-cache")

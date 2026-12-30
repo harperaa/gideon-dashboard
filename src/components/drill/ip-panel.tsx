@@ -11,6 +11,8 @@ import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import type { ItemType } from "@/lib/notebook/types"
+import { PulseSection, usePulses } from "@/components/otx"
+import type { WithPulses } from "@/lib/otx"
 import { Printable } from "@/components/printable"
 import { ReplayIcon } from "./replay-icon"
 import { KindLabel, ProtocolBadge } from "@/components/protocol-badge"
@@ -39,7 +41,8 @@ export function IpPanel({ ip }: { ip: string }) {
   const locale = useLocale()
   const drill = useDrill()
   const q = useSearchQuery()
-  const { data, error } = useApi<IpProfile>(withSearch(`/api/insights/ip?${new URLSearchParams({ ip })}`, q))
+  const { data, error } = useApi<IpProfile & WithPulses>(withSearch(`/api/insights/ip?${new URLSearchParams({ ip })}`, q))
+  const pulses = usePulses(data?.otx, true)
   const dt = useMemo(() => dateTime(locale), [locale])
   const day = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }), [locale])
   const href = (p: Record<string, string>) => eventsHref({ ip, ...p, range: "all" })
@@ -97,6 +100,7 @@ export function IpPanel({ ip }: { ip: string }) {
       </div>
 
       <AddedContext ip={ip} />
+      <PulseSection pulses={pulses(data.ip)} />
 
       {data.daily.length > 1 && (
         <Section title={t("每日活动")}>

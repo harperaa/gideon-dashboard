@@ -476,6 +476,11 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - **Characters that don't show**: a listed value is masked as a whole when it has zero-width characters, soft hyphens, direction marks, variation selectors, control characters, invisible fillers, accents or strokes on its letters and the like in it, encoded or not. Only a mask that this dashboard made counts as one; text that merely looks like a mask is treated as text. An accent on a listed name in ASCII letters is ignored when it is a character of its own, so `maria` can also mask a name like "maría".
   - **How it works**: the server replaces the values in everything it sends, in one place, so new views are covered too. With each mask goes an encrypted reference that only the server can read; in links it looks like `m:Zk3…`. Filters, links and bookmarks therefore still work, and you can still search for the real value: the search box sends it to the server and puts the reference in the address. The key is `mask.key` in `DASHBOARD_DATA_DIR`; without that file, old links and bookmarks with a masked value stop working, and nothing else is lost.
   - **Not covered**: the country and network of a listed public address, a value you type into the browser's address bar until the page loads, and files on the server, such as gideon's log, the alert history and the notebook, which hold the real values. Masking deletes nothing; for that, see [Purging your own test data](#purging-your-own-test-data).
+- **AlienVault OTX** (off until you set an API key): shows beside a source IP how many OTX pulses it is in, on Events, Sessions, the attacker thread and the session and IP panels. The IP panel also has some of the pulses' names and a link to the IP's page at OTX.
+  - **Set it up**: put every public address and host name of the sensor on the list of always masked values, the addresses under **Mask-only IP addresses**. Set `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` in the server's environment, and enter the key on the Core config page. It is stored in `DASHBOARD_DATA_DIR` with mode `0600` and never shown again. **Test key** sends nothing but the key.
+  - **What is sent**: the public source IPs on the pages you open, and nothing else from the log. Listed values, non-public addresses and the server's own addresses are never sent. If a list is damaged or gone, nothing is sent at all, and the card says why.
+  - **How to read it**: `0` means OTX has no record. `–` means not looked up yet, or no valid answer. A count with an age is the last one, while OTX doesn't answer. Masked and non-public addresses have no count. "Known false positive" and "Whitelisted" are OTX's own marks.
+  - Pages never wait for it: lookups run in the background, at most 30 a minute, and are kept for 24 hours. The counts change no score, verdict or alert, and the analyst doesn't get them.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
 </details>
@@ -675,6 +680,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | Captured files | **Not purged:** they stay in gideon's quarantine, and the button and popup say how many. They leave the Artifacts page with the events that captured them |
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
+| Counts and pulse names from AlienVault OTX | Directly by the dashboard; they are not counted. A listed address is dropped from them even without a purge |
 | IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Highlights of removed items and changed texts are removed; they hold no text, so they are not counted. Damaged copies of the notebook file are scrubbed too |
 | gideon's reports, and its analyses that name no address of yours | **Not purged** |
 | Alert rules | **Not purged.** They are configuration |
@@ -758,6 +764,7 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | `GIDEON_RESTART_TRIGGER` | Trigger file that "apply & restart" writes | — |
 | `DASHBOARD_OWNER_IDENTIFIERS` | Your own IPs, CIDR ranges, host names and usernames, separated by commas; masked in every view (see "Always masked") | — |
 | `DASHBOARD_OWNER_DEFAULTS` | `false` stops masking the shared address space 100.64.0.0/10 | `true` |
+| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | Exactly `true` confirms that all public addresses and host names of the sensor are on the list of always masked values. Without it, nothing is sent to AlienVault OTX | — |
 | `GIDEON_PURGE_FILE` | Identifiers YAML for "purge own test data" (see [`purge.example.yaml`](purge.example.yaml)). Its directory must be writable: confirmed purges of the raw log are handed over in `purge-run.json` there | — |
 | `GIDEON_PURGE_TRIGGER` | Trigger file written on confirm so the host purges the raw log; needs the next setting too | — |
 | `GIDEON_PURGE_TRIGGER_ENABLED` | `true` lets the dashboard write the purge trigger. Set it only when the host runs the CLI with `--confirmed` | `false` |
