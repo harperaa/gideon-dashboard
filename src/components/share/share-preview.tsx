@@ -106,7 +106,7 @@ function LeftOutList({ preview: { left, more, lookups } }: { preview: SharePrevi
         </>
       )}
       {more > 0 && <p>{t("还有 {n} 项可在下次共享。", { n: more })}</p>}
-      {lookups > 0 && <p role="status">{t("正在 OTX 查询 {n} 个地址；稍后重新预览即可看到结果。", { n: lookups })}</p>}
+      {lookups > 0 && <p role="status">{t("正在 OTX 查询 {n} 项；稍后重新预览即可看到结果。", { n: lookups })}</p>}
     </div>
   )
 }
@@ -135,7 +135,7 @@ function Offer({ preview, chosen, onChoose, choice, onChoice, busy, onShare, onS
     <>
       {preview.key !== "set" && (
         <p role="status" className="text-sm">
-          {t(preview.key === "none" ? "未设置 OTX Key：无法共享，IP 地址也无法核对，只能下载文件哈希。" : "OTX 拒绝了此 Key，查询已暂停。请测试或替换 Key。")}{" "}
+          {t(preview.key === "none" ? "未设置 OTX Key：共享和下载都需要它，因为每一项都要先在 OTX 核对。" : "OTX 拒绝了此 Key，查询已暂停。请测试或替换 Key。")}{" "}
           <Link href="/settings" className="underline underline-offset-4">{t("核心配置")}</Link>
         </p>
       )}

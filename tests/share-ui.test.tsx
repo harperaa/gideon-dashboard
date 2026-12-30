@@ -127,13 +127,12 @@ it("says so when OTX gave no clear answer, and looks for it", async () => {
 })
 
 it("says why it can't share", async () => {
-  await start({ key: null, clear: [] })
+  await start({ key: null })
   await page()
   await click("Preview")
-  await waitFor(() => expect(text()).toContain("No OTX key is set"), SLOW)
-  await click("Select all")
-  expect(await button("Share 1 to OTX")).toHaveProperty("disabled", true)
-  expect((await button("Download STIX 2.1 file")).disabled).toBe(false)
+  await waitFor(() => expect(text()).toContain("No OTX key is set. Sharing and downloading need one"), SLOW)
+  expect(text()).toContain("3 left out:")
+  expect(screen.queryAllByRole("checkbox")).toEqual([])
 
   on.saveLists({ maskOnlyIps: [] })
   await click("New preview")

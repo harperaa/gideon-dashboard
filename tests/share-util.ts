@@ -21,14 +21,18 @@ export const dropped = (ip: string, sha: string, file: object = {}, ago = 3 * DA
 
 export const CHOICE = { name: "Hostile activity indicators", tlp: "amber", public: false }
 
-export async function withShare({ clear = [pub(1), pub(2)], events = [ran(pub(1)), ran(pub(2)), dropped(pub(1), hash("a"))], ...options }: Parameters<typeof withOtx>[0] & {
-  /** Addresses that OTX was asked about an hour ago, and has nothing against. */
+const hashesOf = (events: GideonEvent[]) => events.flatMap((e) => (e as { Artifact?: { SHA256: string } }).Artifact?.SHA256.toLowerCase() ?? [])
+
+export async function withShare({ clear = [pub(1), pub(2)], events = [ran(pub(1)), ran(pub(2)), dropped(pub(1), hash("a"))], clearHashes = hashesOf(events), ...options }: Parameters<typeof withOtx>[0] & {
+  /** Addresses and hashes that OTX was asked about an hour ago, and has nothing against. */
   clear?: string[]
+  clearHashes?: string[]
 } = {}) {
   const on = await withOtx({ events, ...options })
   const server = pulseServer(on.otx)
+  /** Besides the hashes. */
   const cache = (ips: Record<string, object>) => {
-    fs.writeFileSync(on.file("otx-counts.json"), JSON.stringify({ version: 1, ips }))
+    fs.writeFileSync(on.file("otx-counts.json"), JSON.stringify({ version: 1, ips: { ...Object.fromEntries(clearHashes.map((h) => [h, entry()])), ...ips } }))
     Reflect.deleteProperty(globalThis, "__otxCounts")
   }
   const entry = (more: object = {}) => ({ at: Date.now() - HOUR, count: 0, names: [], falsePositive: false, whitelisted: false, flagsKnown: true, ...more })

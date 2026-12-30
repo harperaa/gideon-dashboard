@@ -66,7 +66,7 @@ export interface Candidates {
   /** By hash: the addresses that left the file. They are for the record only. */
   from: Map<string, string[]>
   left: Partial<Record<LeftOut, number>>
-  /** Addresses that are being looked up. */
+  /** Addresses and hashes that are being looked up. */
   lookups: number
   noLog: boolean
 }
@@ -91,8 +91,7 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
   }
   for (const e of events) {
     if (isAnnotation(e)) continue
-    const at = Date.parse(e.DateTime)
-    if (!Number.isFinite(at)) continue
+    const at = Date.parse(e.DateTime) // without a valid time, it still says whose file it is
     const ip = ipOf(e)
     const file = artifactOf(e)
     if (file) {
@@ -119,7 +118,8 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
   const left: Candidates["left"] = {}
   const leave = (why: LeftOut) => void (left[why] = (left[why] ?? 0) + 1)
   const known = sharedValues()
-  const rows: (ShareRow & { last: number })[] = []
+  /** What only OTX can still have something against. */
+  const open: (ShareRow & { last: number })[] = []
   const from: Candidates["from"] = new Map()
 
   // Files.
@@ -139,14 +139,13 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
     else if (now - hostile[0] < MIN_AGE_MS) leave("recent")
     else if (shared) leave(shared)
     else {
-      rows.push({ type: "sha256", value: sha, last: hostile.at(-1)! })
+      open.push({ type: "sha256", value: sha, last: hostile.at(-1)! })
       from.set(sha, sources)
     }
   }
 
-  // Addresses. Only those that nothing else is against are looked up.
+  // Addresses.
   const until = today(now + IP_DAYS * DAY)
-  const open: { ip: string; last: number }[] = []
   for (const [ip, { first, last }] of ips) {
     const shared = known.get(itemKey({ type: "ip", value: ip }))
     if (mine.has(ip)) leave("listed")
@@ -154,16 +153,17 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
     else if (now - first < MIN_AGE_MS) leave("recent")
     else if (now - last > IP_DAYS * DAY) leave("old")
     else if (shared) leave(shared)
-    else open.push({ ip, last })
-  }
-  open.sort((a, b) => b.last - a.last)
-  const { flags, waiting } = checkedFlags(open.map((o) => o.ip), enqueue)
-  for (const { ip, last } of open) {
-    const flag = flags.get(ip) ?? "unchecked"
-    if (flag === "clear") rows.push({ type: "ip", value: ip, until, last })
-    else leave(flag)
+    else open.push({ type: "ip", value: ip, until, last })
   }
 
-  rows.sort((a, b) => b.last - a.last)
-  return { rows: rows.map(({ type, value, until: end }) => ({ type, value, ...(end && { until: end }) })), from, left, lookups: waiting, noLog: false }
+  // Only now, so that nothing is looked up that can't be shared anyway.
+  open.sort((a, b) => b.last - a.last)
+  const { flags, waiting } = checkedFlags(open.map((o) => o.value), enqueue)
+  const rows: ShareRow[] = []
+  for (const { type, value, until: end } of open) {
+    const flag = flags.get(value) ?? "unchecked"
+    if (flag === "clear") rows.push({ type, value, ...(end && { until: end }) })
+    else leave(flag)
+  }
+  return { rows, from, left, lookups: waiting, noLog: false }
 }

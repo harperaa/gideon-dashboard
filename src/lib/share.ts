@@ -61,7 +61,7 @@ export interface SharePreview {
   /** Could be shared as well, but more than one share can have. */
   more: number
   left: Partial<Record<LeftOut, number>>
-  /** Addresses that are being looked up at OTX. */
+  /** Addresses and hashes that are being looked up at OTX. */
   lookups: number
 }
 

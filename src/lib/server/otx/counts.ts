@@ -15,7 +15,7 @@ import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 import { ownPulses, type OwnPulses } from "../share/ledger"
 import { isStopping, onStop } from "../shutdown"
-import { gate, hasKey, lookupIp, pageOf, type Gate, type Lookup } from "./client"
+import { gate, hasKey, lookupFile, lookupIp, pageOf, type Gate, type Lookup } from "./client"
 import { hiddenInWord, readings } from "./mentions"
 import { countsFile, readFile } from "./store"
 
@@ -255,12 +255,14 @@ export const pulsesOf = (ips: string[], { detail = false } = {}) =>
 export const knownPulses = (ips: string[], { detail = false } = {}) => orNothing(async () => read(ips, detail, false))
 
 /**
- * Whether OTX has something against sharing these addresses, by its last valid answer. One without
- * an answer from the last 24 hours, or whose answer can't be read, is "unchecked", and looked up
- * with `enqueue`. `waiting`: how many of them are in the queue.
+ * Whether OTX has something against sharing these addresses and hashes, by its last valid answer.
+ * One without an answer from the last 24 hours, or whose answer can't be read, is "unchecked", and
+ * looked up with `enqueue`. `waiting`: how many of them are in the queue. This is the only place
+ * that has a hash looked up.
  */
-export function checkedFlags(ips: string[], enqueue: boolean): { flags: Map<string, "clear" | "flagged" | "unchecked">; waiting: number } {
-  read(ips, false, enqueue)
+export function checkedFlags(values: string[], enqueue: boolean): { flags: Map<string, "clear" | "flagged" | "unchecked">; waiting: number } {
+  // Without a key nothing counts, whatever is still there.
+  if (!read(values, false, enqueue)) return { flags: new Map(), waiting: 0 }
   const s = state()
   const now = Date.now()
   const flag = (e: Entry | undefined) => {
@@ -268,7 +270,7 @@ export function checkedFlags(ips: string[], enqueue: boolean): { flags: Map<stri
     if (e.falsePositive || e.whitelisted) return "flagged"
     return e.flagsKnown && e.count !== null ? "clear" : "unchecked"
   }
-  return { flags: new Map(ips.map((ip) => [ip, flag(s.entries.get(ip))])), waiting: ips.filter((ip) => s.queue.has(ip)).length }
+  return { flags: new Map(values.map((v) => [v, flag(s.entries.get(v))])), waiting: values.filter((v) => s.queue.has(v)).length }
 }
 
 export function queueStatus(): Pick<OtxStatus, "down" | "retryAt"> {
@@ -318,7 +320,7 @@ async function step(s: State) {
   s.busy = true
   s.nextAt = now + GAP_MS
   try {
-    finish(s, ip, await lookupIp(ip))
+    finish(s, ip, await (net.isIP(ip) ? lookupIp(ip) : lookupFile(ip)))
   } catch {
     leaveQueue(s, ip) // nothing of it is logged: the reason can have the address in it
   } finally {

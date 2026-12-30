@@ -3,7 +3,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SharePreview } from "@/lib/share"
 import type { GideonEvent } from "@/lib/types"
-import { json, KEY, LISTS, pub, SENSOR, until } from "./otx-util"
+import { json, KEY, LISTS, pub, pulses, SENSOR, until, type Reply } from "./otx-util"
 import { CHOICE, DAY, dropped, hash, HOUR, ran, withShare, type WithShare } from "./share-util"
 import { ev, http, iso } from "./thread-events"
 
@@ -306,7 +306,7 @@ describe("the token", () => {
   })
 
   it("is for its own preview only, and can't be made up", async () => {
-    on = await withShare()
+    on = await withShare({ clearHashes: [hash("a"), hash("9")] })
     const a = await on.preview()
     fs.appendFileSync(on.file("events.log"), JSON.stringify({ msg: "New Event", event: dropped(pub(2), hash("9")) }) + "\n")
     const b = await on.preview()
@@ -457,6 +457,33 @@ describe("what is offered", () => {
     expect([pub(6), pub(7)]).toContain(on.otx.asked()[0])
   })
 
+  it("needs that for a hash too, which is looked up only when nothing else is against it", async () => {
+    const files = ["1", "2", "3", "4"].map((c) => dropped(pub(1), hash(c)))
+    on = await withShare({
+      events: [...files, dropped(pub(1), hash("5"), {}, HOUR), dropped(pub(1), hash("6"), { Truncated: true }), dropped(pub(1), hash("b")), dropped(pub(50), hash("7"))], clearHashes: [],
+      lists: { ips: [pub(50)] }, purge: `strings:\n  - ${hash("B")}\n`,
+    })
+    on.cache({ [pub(1)]: on.entry(), [hash("1")]: on.entry(), [hash("2")]: on.entry({ falsePositive: true }), [hash("3")]: on.entry({ whitelisted: true }) })
+    const p = await on.preview()
+    expect(on.values(p.rows)).toEqual([pub(1), hash("1")].sort())
+    expect(p).toMatchObject({ left: { flagged: 2, unchecked: 1, recent: 1, incomplete: 1, listed: 3 }, lookups: 1 })
+    await until(() => on.otx.seen.length > 0, "a lookup")
+    expect(on.otx.seen.map((r) => r.url)).toEqual([`/api/v1/indicators/file/${hash("4")}/general`])
+    await until(() => on.counts.checkedFlags([hash("4")], false).flags.get(hash("4")) === "clear", "the answer")
+    expect(on.values((await on.preview()).rows)).toContain(hash("4"))
+  })
+
+  it.each<[string, Reply]>([
+    ["no lists of flags", json({ pulse_info: { count: 0, pulses: [] } })], ["no count", json(pulses(0, [], { pulse_info: {} }))], ["no such file", json({}, 404)], ["a web page", json("<html>")], ["another shape", json([])],
+  ])("isn't a hash when OTX's answer about it has %s", async (_, answer) => {
+    on = await withShare({ events: [dropped(pub(1), hash("4"))], clearHashes: [] })
+    on.server.first = (req) => (req.url!.includes("/file/") ? answer : null)
+    await on.preview()
+    const cached = () => fs.existsSync(on.file("otx-counts.json")) && on.counts.checkedFlags([hash("4")], false).waiting === 0
+    await until(() => on.otx.seen.length > 0 && cached(), "the answer")
+    expect(await on.preview()).toMatchObject({ rows: [{ value: pub(1) }], left: { unchecked: 1 } })
+  })
+
   it("is nothing of the demo", async () => {
     on = await withShare({ env: { GIDEON_DEMO: "true", GIDEON_LOG_FILE: "/nonexistent/events.log" } })
     expect(await on.preview()).toMatchObject({ noLog: true, rows: [] })
@@ -498,12 +525,11 @@ describe("the STIX file", () => {
       expect(on.audit()).toEqual([])
     })
 
-  it("has only hashes without a key, for addresses can't be checked", async () => {
-    on = await withShare({ key: null, clear: [] })
+  it("has nothing without a key, for nothing can be checked", async () => {
+    on = await withShare({ key: null })
     const p = await on.preview()
-    expect(p).toMatchObject({ key: "none", rows: [{ type: "sha256", value: hash("a") }], left: { unchecked: 2 }, lookups: 0 })
-    expect((await on.confirm(p)).status).toBe(409)
-    expect((await on.confirm(p, { to: "stix", choice: { ...CHOICE, tlp: "white", public: false } })).body.bundle!.objects).toHaveLength(2)
+    expect(p).toMatchObject({ key: "none", rows: [], left: { unchecked: 3 }, lookups: 0 })
+    for (const to of ["otx", "stix"]) expect((await on.confirm(p, { selected: [0], to })).status).toBeGreaterThanOrEqual(400)
     expect(on.otx.seen).toEqual([])
   })
 })

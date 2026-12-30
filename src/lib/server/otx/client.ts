@@ -309,6 +309,15 @@ export async function lookupIp(ip: string): Promise<Lookup> {
   return send(`/api/v1/indicators/${net.isIPv4(value) ? "IPv4" : "IPv6"}/${value}/general`)
 }
 
+/** What OTX has about a file with this SHA-256, unchecked. Only asked before it is shared: OTX learns from it that somebody has the file. */
+export async function lookupFile(sha256: string): Promise<Lookup> {
+  const { set, paused, pass } = gate()
+  if (!set || paused) return { kind: "off" }
+  const value = pass(sha256)
+  if (value === null || net.isIP(value)) return { kind: "refused" }
+  return send(`/api/v1/indicators/file/${value}/general`)
+}
+
 /** The page about an IP address at OTX, for a link. */
 export function pageOf(ip: string, { pass }: Pick<Gate, "pass">): string | undefined {
   const value = pass(ip)
