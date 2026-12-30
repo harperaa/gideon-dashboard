@@ -3,6 +3,8 @@
 
 /** One piece, in both ways to write a backslash. */
 export const PIECES = ["0\\0\u001b[1db:%%⑩.2001:db8001::20011\u001b=E2=8\\x1b[m ", "0\\\\0\u001b[1db:%%⑩.2001:db8001::20011\u001b=E2=8\\\\x1b[m "]
+/** A short text of such parts: 60 characters. */
+export const HEADER = "&a\u001b%0cas8%03&#8:&#\u001b\u001b\u001b[0m\u001b[0m\u200b＆＼203.3：：：\\03%2531%\u0345%2531%253\u200b\u001b"
 export const VALUES = ["203.0.113.9", "192.0.2.10", "100.64.0.1", "198.51.100.2", "2001:db8::10", "2001:db8:5::7", "host.example.com", "face.example.com", "nasbox", "caseyops", "casey", "bob"]
 const PARTS = [
   "0", "1", "7", "a", "x", "db", ".", ":", "::", "-", "_", " ", "/", "@", "=", "%", "\\", "&", ";", "\n", "\u001b", "\u001b[31m", "\u001b[0m", "\u001b[1", "\u200b", "\u00ad", "\u0001", "\0", "\u3164", "\ufe0f", "\u0301", "\ufffd", "⑩", "１", "．", "：", "ａ", "录", "é",

@@ -40,7 +40,7 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   {
     id: "otx", group: "config", term: ["AlienVault OTX（脉冲数）", "AlienVault OTX (pulse count)"], places: ["core", "sessions", "thread", "profile", "events"],
     labels: ["AlienVault OTX", "OTX API Key", "OTX 脉冲", "已知误报", "在白名单中", "在 OTX 中打开"],
-    def: ["OTX 是公开的威胁情报社区，其中的一份报告称为脉冲（pulse）。来源 IP 旁的数字是包含它的脉冲数：0 表示没有记录，– 表示尚未查询或没有有效的回答。「已知误报」和「在白名单中」是 OTX 自己的标记。被遮盖的地址和非公网地址从不查询，也不显示数字。", "OTX is a public community for threat intelligence, and a report in it is called a pulse. The number beside a source IP is how many pulses it is in: 0 means no record, – not looked up yet or no valid answer. “Known false positive” and “Whitelisted” are OTX's own marks. Masked and non-public addresses are never looked up and have no number."],
+    def: ["OTX 是公开的威胁情报社区，其中的一份报告称为脉冲（pulse）。来源 IP 旁的数字是包含它的脉冲数：0 表示没有记录，– 表示尚未查询或没有有效的回答。点击数字会在新标签页中打开该 IP 的 OTX 页面。「已知误报」和「在白名单中」是 OTX 自己的标记。被遮盖的地址和非公网地址从不查询，也不显示数字。", "OTX is a public community for threat intelligence, and a report in it is called a pulse. The number beside a source IP is how many pulses it is in: 0 means no record, – not looked up yet or no valid answer. It is a link to the IP's page at OTX, in a new tab. “Known false positive” and “Whitelisted” are OTX's own marks. Masked and non-public addresses are never looked up and have no number."],
     why: ["很多脉冲说明别人也见过此 IP；0 不代表它无害。任何人都可以发布脉冲，因此这个数字不影响关注分数、自动化判断、告警或分析员。", "Many pulses mean others have seen this IP too. 0 doesn't mean it is harmless. Anyone can publish a pulse, so the number changes no score, automation verdict or alert, and the analyst doesn't get it."],
     also: "threat intelligence reputation lookup pulse open threat exchange api key",
   },
@@ -209,8 +209,8 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   // ---- The dashboard itself ----
   {
     id: "overview", group: "dashboard", term: ["概览页面", "Overview"], places: ["overview"],
-    labels: ["概览", "监控", "对比上一周期：{n}"],
-    def: ["所选范围的总数、排行和图表，并与之前同样长的时期比较。", "Totals, top lists and charts for the selected range, compared with the equally long period before it."],
+    labels: ["概览", "监控", "对比上一周期：{n}", "上一周期的数据未全部加载，因此无法比较"],
+    def: ["所选范围的总数、排行和图表，并与之前同样长的时期比较。时间范围只覆盖已加载的事件；之前的时期没有全部加载时，显示短横线而不是变化。", "Totals, top lists and charts for the selected range, compared with the equally long period before it. A range covers only the events that are loaded. When the period before it isn't fully loaded, a dash takes the place of the change."],
     why: ["用它发现变化，而不是得出结论。突然的高峰是打开「攻击会话」页面的理由。", "Use it to notice change, not to draw conclusions. A sudden peak is a reason to open Sessions."],
     also: "kpi dashboard start",
   },
@@ -223,8 +223,8 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   },
   {
     id: "activity-heatmap", group: "dashboard", term: ["每小时活动热力图", "Activity heatmap"], places: ["overview"],
-    labels: ["活动热力图", "更少", "更多"],
-    def: ["最近 7 天每小时的事件数，颜色越深越多，使用你的本地时间。", "Events in each hour of the last 7 days, darker for more, in your local time."],
+    labels: ["活动热力图", "更少", "更多", "未加载数据"],
+    def: ["最近 7 天每小时的事件数，颜色越深越多，使用你的本地时间。只覆盖已加载的事件：带斜线的小时早于其中最旧的事件，所以那时发生了什么并不清楚；最旧事件所在的那一小时仅部分加载。已轮转的日志文件不会显示。", "Events in each hour of the last 7 days, darker for more, in your local time. It covers only the events that are loaded: hatched hours are before the oldest of them, so what happened then isn't known, and the hour of the oldest one is only partly loaded. Rotated log files aren't shown."],
     why: ["每天同一小时的深色格是定时任务。只在工作时间出现的活动可能是人。", "A dark cell at the same hour each day is a scheduled job. Activity only in office hours may be people."],
     also: "hour week",
   },

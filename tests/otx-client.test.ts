@@ -336,6 +336,47 @@ describe("lists that are not in order", () => {
     expect(await on.config()).toMatchObject({ problems: [], broken: { env: 0 } })
   })
 
+  describe("an entry that only writes a listed address in another way", () => {
+    const yaml = (key: string, entries: string[]) => `${key}:\n${entries.map((e) => `  - ${JSON.stringify(e)}\n`).join("")}`
+    const OTHERS = ["203.0.113.009", "ip-203.0.113.9", "me@203.0.113.9", "203.0.113.9:33", "(203.0.113.9):2222", "203.0.113.9:22", "203.0.113.9:24", "(203.0.113.9):022", "203.0.113.9:0","(203.0.113.9)", "203[.]0[.]113[.]9", "203.0.113.9.", "0xcb.0.0x71.9", "203.0.113.9\u200b", "2001:db8::9."]
+    /** Where the two addresses can be listed. */
+    const places: [string, { lists?: object; purge?: string; env?: Record<string, string> }][] = [
+      ["the addresses", { lists: { ips: ["203.0.113.9", "2001:DB8:0::9"] } }], ["the addresses that are only masked", { lists: { maskOnlyIps: ["203.0.113.7", "203.0.113.9", "2001:db8::9"] } }],
+      ["the host names", { lists: { hostnames: ["203.0.113.9"], ips: ["2001:db8::9"] } }], ["the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.9,2001:db8::9" } }],
+    ]
+
+    it.each(places)("isn't counted when that is among %s", async (_, { lists, env }) => {
+      on = await withOtx({ lists: { ...lists, usernames: OTHERS }, env, purge: yaml("strings", OTHERS) })
+      expect(await on.config()).toMatchObject({ problems: [], broken: { env: 0, file: 0, purge: 0 } })
+      expect(on.client.gate().pass("203.0.113.9")).toBeNull()
+      expect(on.client.gate().pass(pub(77))).toBe(pub(77))
+      expect(on.own.sent.join("\n")).not.toMatch(/203\.|2001:db8/i)
+    })
+
+    it.each(["ips", "strings"])("isn't counted when that is among the purge file's %s", async (key) => {
+      const listed = ["203.0.113.9", "2001:db8::9"]
+      on = await withOtx({ lists: { usernames: OTHERS }, purge: key === "ips" ? yaml("ips", listed) + yaml("strings", OTHERS) : yaml("strings", [...listed, ...OTHERS]) })
+      expect(await on.config()).toMatchObject({ problems: [], broken: { env: 0, file: 0, purge: 0 } })
+    })
+
+    it("is counted when that isn't listed, or only in a range", async () => {
+      on = await withOtx({ lists: { ips: ["203.0.113.0/28", "2001:db8::/64"], usernames: OTHERS }, purge: yaml("strings", OTHERS) })
+      expect(await on.config()).toMatchObject({ problems: [], broken: { file: OTHERS.length, purge: OTHERS.length } })
+    })
+
+    it("is counted when it could name another one, has a mistake in it or names more", async () => {
+      const wrong = ["203.0.113.999", "203.0.113", "203.0.113.", "203.O.113.9", "203.0.113.9l", "l203.0.113.9", "203.0.113.09x", "203.0.113.9-20", "203.0.113.9*", "203.0.113.010", "203.0.113.9.1", "1.203.0.113.9", "203.0.113.0:24", "(203.0.113.0):024", "203.0.113.0:25", "203.0.113.16:28", "203.0.113.9:32", "2001:db8:::9", "2001:db8::9::", "2001:db8:0:0:0:0:0:0:9"]
+      on = await withOtx({ lists: { ips: ["203.0.113.0", "203.0.113.16", "203.0.113.9", "203.0.113.10", "203.0.0.113", "2001:db8::9"], usernames: wrong }, purge: yaml("strings", wrong) })
+      expect(await on.config()).toMatchObject({ problems: [], broken: { file: wrong.length, purge: wrong.length } })
+    })
+
+    it("still counts in the environment, where it blocks everything", async () => {
+      on = await withOtx({ lists: { ips: ["203.0.113.9"] }, env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.9,203.0.113.009" } })
+      expect(await on.config()).toMatchObject({ problems: ["env_bad"], broken: { env: 1, file: 0, purge: 0 } })
+      expect(on.client.gate().pass(pub(77))).toBeNull()
+    })
+  })
+
   it("no list at all: nothing is sent, and the shared range is no entry", async () => {
     on = await withOtx({ key: null, env: { DASHBOARD_OWNER_IDENTIFIERS: "", GIDEON_PURGE_FILE: "" } })
     fs.rmSync(on.file("owner-identifiers.json"))

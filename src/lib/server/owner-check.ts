@@ -10,7 +10,7 @@ import { DEFAULT_IPS, isIp, isIpOrRange, LIST_FILE } from "@/lib/purge/core"
 import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { listSources, maskOut, type ListSources } from "./always-mask"
 import { looksBroken } from "./otx/broken-address"
-import { mentionedIn, readings } from "./otx/mentions"
+import { mentionedIn, namedWhole, plainAddress, readings } from "./otx/mentions"
 import { publicIp } from "./otx/public-ip"
 import { gideonEnv } from "./paths"
 import { inDataDir, readFile } from "./private-file"
@@ -105,11 +105,22 @@ function hasBrokenEntry(): boolean {
 }
 const envEntries = () => (process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "").split(",").map((s) => s.trim()).filter(Boolean)
 
-/** How many entries look like a mistyped address, by source. Those among the addresses can't: a file with a wrong one there isn't used at all. */
+/**
+ * How many entries look like a mistyped address, by source. Those among the addresses can't: a file
+ * with a wrong one there isn't used at all. One that only writes a listed address in another way
+ * isn't mistyped. In the environment it counts all the same, for there it stops everything (see
+ * `hasBrokenEntry`), and the card has to say why. This is for the card alone: `pass` doesn't use it.
+ */
 export function brokenEntries(): BrokenEntries {
-  const { file, purge } = listSources()
-  const count = (entries: string[]) => entries.filter(looksBroken).length
-  return { env: count(envEntries()), file: count([...file.hostnames, ...file.usernames]), purge: count([...purge.usernames, ...purge.strings]) }
+  const { env, file, purge } = listSources()
+  // Each is masked as an address, whichever of these it is on. A range isn't the address itself.
+  const listed = new Set([env, file].flatMap((l) => [...l.ips, ...l.maskOnlyIps, ...l.hostnames]).concat(purge.ips, purge.strings).flatMap((e) => plainAddress(e.trim()) ?? []))
+  const isListedToo = (entry: string) => {
+    const named = namedWhole(entry)
+    return named.length > 0 && named.every((ip) => listed.has(ip))
+  }
+  const count = (entries: string[]) => entries.filter((e) => looksBroken(e) && !isListedToo(e)).length
+  return { env: envEntries().filter(looksBroken).length, file: count([...file.hostnames, ...file.usernames]), purge: count([...purge.usernames, ...purge.strings]) }
 }
 
 /** The masking list has to be in order, with the sensor's own addresses on it. */

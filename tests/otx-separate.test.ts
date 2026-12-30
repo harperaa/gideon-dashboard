@@ -14,9 +14,12 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 let on: WithOtx
 beforeEach(() => {
   for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
+  // Two answers are compared, and a minute that begins in between is one more in a histogram. The timers go on.
+  vi.useFakeTimers({ toFake: ["Date"] })
 })
 afterEach(async () => {
   await on?.close()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 

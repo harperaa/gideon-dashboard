@@ -251,7 +251,12 @@ export type TotalsKey = "events" | "uniqueIps" | "sessions" | "credentials" | "c
 
 /** Overview extras computed from the log file; absent with the Loki source. */
 export interface StatsExtra {
-  prevTotals: Record<TotalsKey, number>
+  /** Time (ms) of the oldest loaded event, whatever the range or search. Nothing is known about the time before it. Null without events. */
+  dataFrom: number | null
+  /** Whether loaded events reach back to the start of the selected range. */
+  rangeLoaded: boolean
+  /** Of the equally long period before the range. Null unless all of it is loaded. */
+  prevTotals: Record<TotalsKey, number> | null
   /** One value per timeline bucket, for KPI sparklines. */
   spark: Record<TotalsKey, number[]>
   statuses: Counted[]

@@ -22,7 +22,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, isLineGap, UNKNOWN_MASK, type Finder, type Listed, type Locate } from "./mask-encoded"
+import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -392,8 +392,8 @@ const BASE64_MASK = "***"
 const itself = (mask: string) => mask
 /** Every address has these, and every name and text but for `hasOdd`. */
 const THREE = /[ -~]{3}/
-/** `words`: also the names, not only the addresses. */
-function maskedParts(text: string, list: Compiled, words = true): Part[] {
+/** `words`: also the names, not only the addresses. `reserve`: of the record that the text is in, or else it has one to itself. */
+function maskedParts(text: string, list: Compiled, words = true, reserve?: Reserve): Part[] {
   let out = partsOf(text)
   if (text.length < 2 || TIME.test(text)) return out
   // Nothing listed is written so, but for an IPv6 address without its colons.
@@ -411,7 +411,7 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
-  const inCodes = codedFinder(list.listed, text.length, list.hasBlank)
+  const inCodes = codedFinder(list.listed, text.length, list.hasBlank, reserve)
   // With the names in any case: what is encoded is no word of the dashboard.
   const locate: Locate = (decoded, edge) => {
     const found: AddressSpan[] = []
@@ -443,8 +443,8 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   if (words) maskWords(list.words)
   return out
 }
-function maskText(text: string, list: Compiled, words = true): string {
-  const parts = maskedParts(text, list, words)
+function maskText(text: string, list: Compiled, words: boolean, reserve: Reserve): string {
+  const parts = maskedParts(text, list, words, reserve)
   return parts.length > 1 ? parts.map((p) => p.text).join("") : text
 }
 
@@ -480,12 +480,13 @@ export function cutText(text: string, max: number): string | null {
 
 /**
  * The part of a text from `from` to `to`, masked. Of a listed value that is only partly in it,
- * at its start or its end, the whole mask is there. To be shortened with clipText.
+ * at its start or its end, the whole mask is there. To be shortened with clipText. `reserve`: the
+ * one for all texts of the same record (newReserve).
  */
-export function maskedPart(text: string, from = 0, to = text.length): string {
+export function maskedPart(text: string, reserve: Reserve, from = 0, to = text.length): string {
   let out = ""
   let at = 0
-  for (const part of maskedParts(text, sources().compiled)) {
+  for (const part of maskedParts(text, sources().compiled, true, reserve)) {
     if (at >= to) break
     const end = at + (part.value ?? part.text).length
     if (end > from) out += part.value === undefined ? part.text.slice(Math.max(0, from - at), to - at) : part.text
@@ -568,26 +569,31 @@ function inPair(text: string, fn: (part: string) => string): string | null {
   return JSON.stringify(pair) === m[2] ? (m[1] ?? "") + JSON.stringify(pair.map(fn)) : null
 }
 
-/** A JSON value with everything on the list masked, in keys as well. */
+/**
+ * A JSON value with everything on the list masked, in keys as well. Each object in a list is a
+ * record with a reserve of its own for the search in encoded texts, so that one that somebody made
+ * to take long has no effect on what is shown of the others. Only what all of them take together
+ * has a limit too, and then more of the rest is masked, never less.
+ */
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
-  const maskValue = (text: string, words: boolean) => maskText(inPair(text, (part) => maskText(part, list)) ?? text, list, words)
+  const maskValue = (text: string, words: boolean, reserve: Reserve) => maskText(inPair(text, (part) => maskText(part, list, true, reserve)) ?? text, list, words, reserve)
   // A key that could be the name of a field is one, unless a client chose it: no other record here is keyed by username.
-  const maskField = (k: string, foreign: boolean) => {
+  const maskField = (k: string, foreign: boolean, reserve: Reserve) => {
     const clean = foreign ? list.cleanNames : list.clean
     if (clean.has(k)) return k
-    const out = maskValue(k, foreign || !FIELD_NAME.test(k))
+    const out = maskValue(k, foreign || !FIELD_NAME.test(k), reserve)
     if (out === k && k.length <= MAX_CLEAN_LENGTH && clean.size < MAX_CLEAN) clean.add(k)
     return out
   }
-  const walk = (v: unknown, field: string, foreign: boolean): unknown => {
-    if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v))
-    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign))
+  const walk = (v: unknown, field: string, foreign: boolean, reserve: Reserve): unknown => {
+    if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v), reserve)
+    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign, x && typeof x === "object" ? newReserve(reserve.all) : reserve))
     if (!v || typeof v !== "object") return v
-    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, foreign)
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, foreign), walk(x, k, foreign || isForeign(field, k))]))
+    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, foreign, reserve)
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, foreign, reserve), walk(x, k, foreign || isForeign(field, k), reserve)]))
   }
-  return walk(value, "", false) as T
+  return walk(value, "", false, newReserve()) as T
 }
 
 /** Where a text can still be read when it is shown, in order. */

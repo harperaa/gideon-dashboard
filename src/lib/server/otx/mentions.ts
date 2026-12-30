@@ -193,6 +193,40 @@ function asPrograms(text: string): number | null {
   return numbers.reduce((sum, n, i) => sum + n * 256 ** (3 - i), last)
 }
 
+const OPEN = "[\"'`<({[]*"
+const CLOSE = "[\"'`>)}\\]]*"
+const NUMBER = "(?:0x[0-9a-f]{1,8}|\\d{1,11})"
+const PORT = "(?::(\\d{1,5}))?"
+/** The port can be meant as a prefix, 192.0.2.0:24 for 192.0.2.0/24: the address is the first one of that range. */
+const isRange = (ip: string, port: number) => port <= 32 && ip.split(".").reduce((n, octet) => n * 256 + Number(octet), 0) % 2 ** (32 - port) === 0
+/** One address and nothing else, but for a word before it (`ip-192.0.2.1`), quotes or brackets, a port and a full stop. */
+const WHOLE = new RegExp(`^(?:\\p{L}+[ :=@_-] ?)?${OPEN}(${NUMBER}(?:\\.${NUMBER}){3})${CLOSE}${PORT}${CLOSE}\\.?$`, "iu")
+/** The address in its one spelling, with ::ffff:192.0.2.1 as IPv4. Null when it is none, or a range. */
+export function plainAddress(text: string): string | null {
+  const ip = net.isIP(text) ? canonical(text) : ""
+  return (/^::ffff:([\d.]+)$/.exec(ip)?.[1] ?? ip) || null
+}
+/**
+ * Every address that an entry can name when it is read whole. Unlike the search below, this must not
+ * find too much: a part of an address, one with a mistake in it and a range name none.
+ */
+export function namedWhole(entry: string): string[] {
+  return readings(entry).flatMap((form) => {
+    const text = form.normalize("NFKC").trim().replace(/[[(]\.[\])]/g, ".")
+    const v6 = plainAddress(text.replace(/\.$/, ""))
+    if (v6) return v6
+    const [, address, port] = WHOLE.exec(text) ?? []
+    if (!address) return []
+    // With zeros before a number, people and programs can mean different ones.
+    const numbers = address.split(".").map(Number)
+    const n = asPrograms(address)
+    return [
+      ...(/^[\d.]+$/.test(address) && numbers.every((x) => x <= 255) ? [numbers.join(".")] : []),
+      ...(n === null ? [] : [[n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".")]),
+    ].filter((ip) => port === undefined || !isRange(ip, Number(port)))
+  })
+}
+
 const ALL_HEADS = new Uint8Array(0x10000).fill(1)
 /** Every reading of the text as an address, forwards and backwards. */
 function addressesIn(text: string, loose: boolean, found: Found) {

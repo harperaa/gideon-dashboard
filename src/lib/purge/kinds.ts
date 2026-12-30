@@ -54,7 +54,8 @@ export interface PurgeResult {
   shared: "none" | "removed" | "pending" | "other_key"
   /**
    * The same for OpenCTI. "left": some of it stays there, because somebody else uses it or because
-   * the token may not empty the server's trash, or it can't be seen any more. "other_server": it was shared with another server or user.
+   * the token may not empty the server's trash, or may still be there: it can't be seen any more, or
+   * the owner dropped the record of it meanwhile. "other_server": it was shared with another server or user.
    */
   opencti: "none" | "removed" | "pending" | "left" | "other_server"
 }

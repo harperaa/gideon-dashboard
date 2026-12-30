@@ -47,9 +47,10 @@ export interface Pulses {
   atMost?: true
   falsePositive?: true
   whitelisted?: true
-  /** For one address only: some names, which anyone can choose, and the address's page at OTX. */
-  names?: string[]
+  /** The address's page at OTX. Only the server makes this link, for an address that may be sent there. */
   page?: string
+  /** For one address only: some names, which anyone can choose. */
+  names?: string[]
 }
 /** By address. One that is masked or not public is not in it. */
 export type PulsesByIp = Record<string, Pulses>
