@@ -5,7 +5,7 @@
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
-import { findForMasking, hasHidden } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
 export type Finder = (text: string) => AddressSpan[]
@@ -96,7 +96,7 @@ export function findCoded(raw: string, finders: Finder[], level = 1): AddressSpa
   const { text, at } = decode(raw)
   let out: AddressSpan[] = []
   // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
-  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findForMasking(t,(form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
+  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findAsciiForMasking(t, (form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
   for (const find of [...finders, ...within]) {
     const more = find(text)
     if (!more.length) continue
@@ -224,33 +224,35 @@ function mixedParts(s: string, phase: number): Range[] {
   let at = 0
   let bits = 0
   let value = 0
-  const end = () => {
-    if (controls && shown >= MIN_TEXT) {
-      if (out === NOWHERE) out = []
-      out.push([start, at])
-    }
-    shown = controls = more = 0
-  }
-  for (let i = phase; i < s.length; i++) {
-    value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
-    bits += 6
-    if (bits < 8) continue
-    bits -= 8
-    const b = (value >> bits) & 0xff
-    if (more && (b & 0xc0) === 0x80) more--
-    else {
-      const kind = more ? 0 : KIND[b]
-      if (kind === SHOWN) shown++
-      else if (kind === CONTROL) controls++
-      else if (kind >= 4) more = kind - 3
-      else if (kind !== NUL) {
-        end()
-        start = at + 1
+  // The last turn is for the end of the last part.
+  for (let i = phase; i <= s.length; i++) {
+    let kind = 0
+    if (i < s.length) {
+      value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
+      bits += 6
+      if (bits < 8) continue
+      bits -= 8
+      const b = (value >> bits) & 0xff
+      if (!more) kind = KIND[b]
+      else if ((b & 0xc0) === 0x80) {
+        more--
+        at++
+        continue
       }
+    }
+    if (kind === SHOWN) shown++
+    else if (kind === CONTROL) controls++
+    else if (kind >= 4) more = kind - 3
+    else if (kind !== NUL) {
+      if (controls && shown >= MIN_TEXT) {
+        if (out === NOWHERE) out = []
+        out.push([start, at])
+      }
+      shown = controls = more = 0
+      start = at + 1
     }
     at++
   }
-  end()
   return out
 }
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
@@ -568,7 +570,7 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
   if (raw.length < MIN_RUN) return NONE
   const inside: Locate = level < LEVELS ? (text) => {
     const found = locate(text)
-    const deeper = findForMasking(text,(form) => findBase64(form, locate, mask, level + 1))
+    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
   const alone = inLines(raw, inside, mask)

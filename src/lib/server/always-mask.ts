@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findForMasking, formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type MaskLists,
@@ -36,6 +36,8 @@ const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(
 interface Word {
   /** Lowercase: a text without it is not searched with `find`. */
   needle: string
+  /** The same for a text that has characters which don't show (lettersOf). */
+  letters: string
   find: (text: string) => AddressSpan[]
   mask: (match: string) => string
 }
@@ -46,6 +48,8 @@ interface Compiled {
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
+  /** Whether any of them is not in ASCII. */
+  accents: boolean
   /** All of these, for a text without references. */
   all: Finder[]
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
@@ -73,7 +77,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const ips = [...lists.ips, ...lists.maskOnlyIps, ...lists.hostnames.filter(isIp)]
   const addresses = addressList(ips)
   const canaryIds = canaryIdFinder(ips, lists.hostnames.filter((h) => !isIp(h)))
-  const words: (Word & { text: string; host?: boolean })[] = []
+  const words: (Omit<Word, "letters"> & { text: string; host?: boolean })[] = []
   // Accents in one way, as the forms of a text have them that are searched (lib/purge/hidden-chars).
   const each = (list: string[]) => new Set(list.map((s) => s.normalize("NFC")))
   // With the names below it: they lead to the same owner.
@@ -95,18 +99,31 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
-  const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length)
+  const accents = words.some((w) => /[^\x00-\x7f]/.test(w.needle))
+  const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length).map((w) => ({ ...w, letters: lettersOf(w.needle, accents) }))
   const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
   const first = sorted.filter(hasAddress)
   const others = sorted.filter((w) => !hasAddress(w))
   const masked = (find: Finder, mask: (value: string) => string): Finder => (text) => find(text).map((s) => ({ ...s, ip: mask(s.ip) }))
-  const inWords = (list: Word[]) => list.map(({ needle, find, mask }) => {
+  // Each text is given to all of them.
+  let last = { text: "", hidden: false, letters: "" }
+  const lettersIn = (text: string) => {
+    if (last.text !== text) {
+      const hidden = hasHidden(text)
+      last = { text, hidden, letters: hidden ? lettersOf(text, accents) : text.toLowerCase() }
+    }
+    return last
+  }
+  const inWords = (list: Word[]) => list.map(({ needle, letters, find, mask }): Finder => {
     const all = masked(find, mask)
-    return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
+    return (text) => {
+      const found = lettersIn(text)
+      return !found.letters.includes(found.hidden ? letters : needle) ? [] : found.hidden ? findForMasking(text, all) : all(text)
+    }
   })
-  const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
-  const all = [...inWords(first), ...inAddresses, ...inWords(others)].map((find): Finder => (text) => findForMasking(text, find))
-  return { addresses, canaryIds, first, words: others, all, clean: new Set() }
+  const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)].map((find): Finder => (text) => findAsciiForMasking(text, find))
+  const all = [...inWords(first), ...inAddresses, ...inWords(others)]
+  return { addresses, canaryIds, first, words: others, accents, all, clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -310,14 +327,14 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
   // In the text as it is, and without what shows as nothing. Nearly every text has none of that, which is settled once.
   const hidden = hasHidden(text)
-  const mask = (find: Finder, by: (ip: string) => string) => {
-    out = maskParts(out, hidden ? (part) => findForMasking(part, find) : find, by)
+  const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
+    out = maskParts(out, hidden ? (part) => inForms(part, find) : find, by)
   }
   let lower: string | undefined
   const maskWords = (words: Word[]) => {
     if (!words.length) return
-    lower ??= (hidden ? [text, ...formsForMasking(text).map((f) => f.text)].join("\n") : text).toLowerCase()
-    for (const word of words) if (lower.includes(word.needle)) mask(word.find, word.mask)
+    lower ??= hidden ? lettersOf(text, list.accents) : text.toLowerCase()
+    for (const word of words) if (lower.includes(hidden ? word.letters : word.needle)) mask(word.find, word.mask, findForMasking)
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
@@ -325,7 +342,7 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   const locate = (decoded: string) => {
     const found: AddressSpan[] = []
     for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findForMasking(decoded,(form) => findCoded(form, list.all))) found.push(span)
+    for (const span of findAsciiForMasking(decoded, (form) => findCoded(form, list.all))) found.push(span)
     return found
   }
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)
