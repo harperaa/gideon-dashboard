@@ -52,6 +52,9 @@ describe("a request that ends without a clear answer", () => {
     ["no ID", () => json({ name: "x" }, 201)],
     ["an ID of another shape", () => json({ id: "../../x" }, 201)],
     ["no JSON", () => json("<html>", 200)],
+    ["another status", (id) => json({ id, name: "Hostile activity indicators", public: false, TLP: "amber" }, 200)],
+    ["another name", (id) => json({ id, name: "Other", public: false, TLP: "amber" }, 201)],
+    ["a refusal that says nothing about what was done", () => json({}, 408)],
   ])("%s: is noted as unknown, isn't made again, and can be looked for", async (_, answer) => {
     on = await withShare()
     // OTX has created it all the same.
@@ -130,6 +133,23 @@ describe("a request that ends without a clear answer", () => {
     expect(on.ledger()).toMatchObject([{ state: "unknown", pulse: null }])
     expect(inPulse()).toEqual(values.toSorted())
     expect(on.server.changes().map((r) => r.url)).toEqual(["/api/v1/pulses/create"])
+  })
+
+  it.each<[string, object]>([["another visibility", { public: true }], ["another marking", { TLP: "green" }]])("isn't taken for ours with %s", async (_, more) => {
+    on = await withShare()
+    on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (Object.assign(on.server.create(body), more), down) : null)
+    await on.share()
+    on.server.first = null
+    expect(await act("check", (await first()).id)).toBe("unlike")
+  })
+
+  it.each<[string, unknown]>([
+    ["no number of all", { next: null, results: [] }], ["more than it lists", { count: 2, next: null, results: [] }], ["no word on a next page", { count: 0, results: [] }], ["an entry of another shape", { count: 1, next: null, results: [{ id: "x", name: "y" }] }], ["no list", {}],
+  ])("isn't said to be absent when OTX's list has %s", async (_, list) => {
+    on = await withShare()
+    on.server.first = (req) => (req.url === "/api/v1/pulses/create" ? down : req.url!.startsWith("/api/v1/pulses/my") ? json(list) : null)
+    await on.share()
+    expect(await act("check", (await first()).id)).toBe("pending")
   })
 
   it("is one that was on its way when the dashboard stopped", async () => {
@@ -513,7 +533,7 @@ describe("a purge", () => {
     "during a share, before OTX's answer: when the list of IDs %s", async (_, list) => {
       on = await withShare()
       let answer = () => {}
-      const held: Reply = (_req, res) => void (answer = () => json({ id: [...on.server.all.keys()][0] }, 201)(_req, res))
+      const held: Reply = (_req, res) => void (answer = () => json([...on.server.all.values()][0], 201)(_req, res))
       on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), held) : req.url!.includes("/indicators") ? list : null)
       const p = await on.preview()
       const shared = on.confirm(p)
@@ -605,7 +625,7 @@ describe("a purge", () => {
     it("while its share is on its way: it is deleted once there is an ID", async () => {
       on = await withShare()
       let answer = () => {}
-      const held: Reply = (_req, res) => void (answer = () => json({ id: [...on.server.all.keys()][0] }, 201)(_req, res))
+      const held: Reply = (_req, res) => void (answer = () => json([...on.server.all.values()][0], 201)(_req, res))
       on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), held) : null)
       const p = await on.preview()
       const shared = on.confirm(p, { choice: { name: NAME, tlp: "amber", public: false } })

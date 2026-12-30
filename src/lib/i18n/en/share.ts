@@ -96,6 +96,9 @@ const d: Record<string, string> = {
   "名称已被清除，因此找到后须移除整个脉冲。": "Its name was purged, so the whole pulse has to go once it is found.",
   "确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。": "This record can be deleted once it is certain that OTX doesn't have it. Look for it 10 minutes after the share or later.",
   "没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除": "Nothing was sent: OTX doesn't say which account the key belongs to, so it could not be removed for certain later",
+  "OTX 创建的脉冲与所选的公开设置或 TLP 标记不符，因此已被移除。在此期间可能已有人看到它": "OTX made the pulse with another visibility or TLP marking than you chose, so it was removed again. Somebody may have seen it in between",
+  "OTX 创建的脉冲与所选的公开设置或 TLP 标记不符，而且 OTX 尚未移除它。请在「已共享的内容」中重试移除":
+    "OTX made the pulse with another visibility or TLP marking than you chose, and hasn't removed it yet. Try the removal again under “What was shared”",
   "没有生成文件：遮盖列表中的值也出现在文件的固定文字中（例如 TLP 标记），遮盖会损坏文件。请选择其他标记，或更改该条目":
     "No file was made: a value on the masking list is also in the file's fixed texts, such as the TLP marking, and masking it would break the file. Choose another marking, or change that entry",
   "其中有内容已被清除，但 OTX 上可能仍有。请在共享 10 分钟之后用同一 OTX 账户的 Key 查找；确认没有之后才能删除此记录":

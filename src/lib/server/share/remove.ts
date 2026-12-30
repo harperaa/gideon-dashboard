@@ -9,7 +9,7 @@ import { writing } from "../shutdown"
 import { changeShare, isExpired, isListed, isOwing, isWholeDue, LedgerError, owedOf, readLedger, type Item, type Share } from "./ledger"
 
 /** Why nothing was sent, or, for "gone", "open" and "held", why nothing is done. */
-export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
+export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "withdrawn" | "altered" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
 export class ShareError extends Error {
   problem: ShareProblem
   constructor(problem: ShareProblem) {
@@ -132,8 +132,8 @@ async function settle(id: string, until?: number): Promise<Settled> {
   return (await look()) ?? "there"
 }
 
-/** Asks OTX to remove what is marked, for the owner. */
-async function removeNow(id: string, items: Item[]): Promise<ShareOutcome> {
+/** Asks OTX to remove what is marked, for the owner. Only in turn. */
+export async function removeNow(id: string, items: Pick<Item, "type">[]): Promise<ShareOutcome> {
   if ((await readAccount()) === "down") return "pending"
   const result = outcomeOf(await settle(id))
   if (result === "done") await audit("unshare", items)
@@ -175,8 +175,8 @@ export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
     const named = await pulsesNamed((name) => (purgedName === undefined ? name === s.name : purgedName !== null && markOf("name", s.id, name) === purgedName))
     if (!Array.isArray(named)) return "pending"
     const taken = new Set(readLedger().flatMap((x) => x.pulse ?? []))
-    const open = named.filter((p) => !taken.has(p))
-    for (const pulse of open.slice(0, MAX_CHECKED)) {
+    const open = named.filter((p) => !taken.has(p.id))
+    for (const { id: pulse } of open.filter((p) => p.public === s.public && p.tlp === s.tlp).slice(0, MAX_CHECKED)) {
       const contents = await pulseContents({ id: s.id, account: s.account, pulse })
       if (contents === "gone") continue
       if (!(contents instanceof Map)) return "pending"

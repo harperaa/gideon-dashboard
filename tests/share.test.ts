@@ -534,6 +534,39 @@ describe("the STIX file", () => {
   })
 })
 
+describe("a pulse that OTX made with another visibility or marking", () => {
+  it.each<[string, object]>([["public", { public: true }], ["without a visibility", { public: undefined }], ["a number for it", { public: 0 }], ["another marking", { TLP: "white" }], ["no marking", { TLP: "" }]])(
+    "is removed again at once: %s", async (_, more) => {
+      on = await withShare()
+      on.server.first = (req, body) => {
+        if (req.url !== "/api/v1/pulses/create") return null
+        const { id, name, public: open, TLP } = on.server.create(body)
+        return json({ id, name, public: open, TLP, ...more }, 201)
+      }
+      const r = await on.share()
+      expect(r).toEqual({ status: 502, body: { error: expect.stringMatching(/removed again/) } })
+      expect(on.server.all.size).toBe(0)
+      expect(on.ledger()).toEqual([])
+      expect(on.audit().map((a) => a.action)).toEqual(["share", "unshare"])
+      on.server.first = null
+      expect((await on.share()).body).toEqual({ result: "shared" })
+    })
+
+  it("stays marked for removal when that fails", async () => {
+    on = await withShare()
+    on.server.first = (req, body) => {
+      if (req.url!.endsWith("/delete")) return json({}, 500)
+      return req.url === "/api/v1/pulses/create" ? json({ ...on.server.create(body), public: true }, 201) : null
+    }
+    expect(await on.share()).toEqual({ status: 502, body: { error: expect.stringMatching(/hasn't removed it yet/) } })
+    const [{ id, state }] = (await on.list()).pulses
+    expect(state).toBe("removing")
+    on.server.first = null
+    expect((await on.post({ action: "retry", id })).body).toEqual({ outcome: "done" })
+    expect(on.server.all.size).toBe(0)
+  })
+})
+
 it("keeps the key and OTX's own words out of answers, files and logs", async () => {
   on = await withShare()
   const words = "Words that only OTX says"

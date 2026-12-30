@@ -337,10 +337,16 @@ export type NoChange = "blocked" | "off" | "rejected" | "limited" | "unavailable
 
 const noChange = (reply: Exclude<Reply, { kind: "answer" }>): NoChange => (reply.kind === "unavailable" && reply.unsure ? "unsure" : reply.kind)
 
+/** With these, a server says that it didn't do what it was asked for. */
+const REFUSALS = [400, 404, 405, 413, 415, 422]
+
 const typeOf = (v: string) => (net.isIPv4(v) ? "IPv4" : net.isIPv6(v) ? "IPv6" : "FileHash-SHA256")
 
-/** Creates a pulse, or sends nothing at all when a single value or the name may not go out. */
-export async function createPulse({ name, public: open, tlp, items }: NewPulse): Promise<{ id: string } | NoChange> {
+/**
+ * Creates a pulse, or sends nothing at all when a single value or the name may not go out.
+ * `asAsked`: OTX says that it has the visibility and the marking that were asked for.
+ */
+export async function createPulse({ name, public: open, tlp, items }: NewPulse): Promise<{ id: string; asAsked: boolean } | NoChange> {
   const { set, paused, pass, passName } = gate()
   if (!set || paused) return "off"
   if (!items.length || !passName(name) || (open && !PUBLIC_TLPS.includes(tlp))) return "blocked"
@@ -358,9 +364,10 @@ export async function createPulse({ name, public: open, tlp, items }: NewPulse):
     },
   })
   if (reply.kind !== "answer") return noChange(reply)
-  if (reply.status >= 400) return "invalid"
-  // It took it, but under which ID isn't known.
-  return isPulseId(reply.body?.id) ? { id: reply.body.id } : "unsure"
+  if (REFUSALS.includes(reply.status)) return "invalid"
+  // Anything else but the documented answer leaves open what it did.
+  if (reply.status !== 201 || !isPulseId(reply.body?.id) || reply.body.name !== name) return "unsure"
+  return { id: reply.body.id, asAsked: reply.body.public === open && reply.body.TLP === tlp }
 }
 
 /** A pulse of ours, by the record of it. */
@@ -384,7 +391,7 @@ export async function readAccount(until?: number): Promise<"known" | "unknown" |
   const reply = await ask("/api/v1/users/me", undefined, undefined, until)
   account = null
   if (isDown(reply)) return "down"
-  const id = reply.kind === "answer" && reply.status === 200 ? reply.body?.user_id : null
+  const id = reply.kind === "answer" && reply.status === 200 && typeof reply.body?.username === "string" ? reply.body.user_id : null
   if (!key || typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return "unknown"
   account = { key, id }
   return "known"
@@ -427,9 +434,9 @@ async function listOf(path: string, own?: OwnPulse, until?: number): Promise<Rec
     if (reply.kind === "answer" && reply.status === 404 && page === 1) return "gone"
     if (reply.kind !== "answer" || reply.status !== 200 || !Array.isArray(reply.body?.results)) return null
     const { results, next, count } = reply.body
-    if (!results.every((r) => typeof r === "object" && r !== null)) return null
+    if (!results.every((r) => typeof r === "object" && r !== null) || (next !== null && typeof next !== "string")) return null
     out.push(...results)
-    if (!next) return typeof count === "number" && count > out.length ? null : out
+    if (next === null) return count === out.length ? out : null
   }
   return null
 }
@@ -449,14 +456,15 @@ export async function pulseContents(own: OwnPulse, until?: number): Promise<Map<
   return out
 }
 
-/** The IDs of our pulses whose name `is` the one. The name isn't sent. */
-export async function pulsesNamed(is: (name: string) => boolean): Promise<string[] | "down" | null> {
+/** Our pulses whose name `is` the one. The name isn't sent. */
+export async function pulsesNamed(is: (name: string) => boolean): Promise<{ id: string; public: boolean; tlp: string }[] | "down" | null> {
   const list = await listOf("/api/v1/pulses/my")
   if (!Array.isArray(list)) return list === "down" ? list : null
-  const out: string[] = []
-  for (const { id, name } of list) {
-    if (!isPulseId(id) || typeof name !== "string") return null
-    if (is(name)) out.push(id)
+  const out: { id: string; public: boolean; tlp: string }[] = []
+  for (const { id, name, public: open, TLP } of list) {
+    // Here, `public` can be a number.
+    if (!isPulseId(id) || typeof name !== "string" || ![true, false, 0, 1].includes(open as boolean) || typeof TLP !== "string") return null
+    if (is(name)) out.push({ id, public: !!open, tlp: TLP })
   }
   return out
 }

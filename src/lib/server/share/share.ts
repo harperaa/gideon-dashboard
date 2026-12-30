@@ -8,7 +8,7 @@ import { accountMark, createPulse, gate, readAccount, type Gate } from "../otx/c
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { candidates } from "./candidates"
 import { addShare, changeShare, itemKey, sending, today } from "./ledger"
-import { audit, inTurn, noteRefs, ShareError } from "./remove"
+import { audit, inTurn, noteRefs, removeNow, ShareError } from "./remove"
 import { stixBundle } from "./stix"
 
 /** As many as one can look through. */
@@ -101,9 +101,15 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
     }
     const unsure = typeof made === "string"
     // Its name may have been purged meanwhile. The purge waits for its turn, and removes it then.
-    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: s.purgedName === undefined ? "shared" : "removing", pulse: made.id, purgedName: undefined }))
+    changeShare(id, (s) => (unsure ? { ...s, state: "unknown" } : { ...s, state: made.asAsked && s.purgedName === undefined ? "shared" : "removing", pulse: made.id, purgedName: undefined }))
     await audit(unsure ? "share_unknown" : "share", rows)
     if (unsure) return { result: "unknown" }
+    if (!made.asAsked) {
+      // More people may see it than the owner chose, so it doesn't stay.
+      if ((await removeNow(id, rows)) !== "done") throw new ShareError("altered")
+      changeShare(id, () => null)
+      throw new ShareError("withdrawn")
+    }
   } finally {
     // Should the record not have been changed, it says "unknown" from now on.
     sending.delete(id)

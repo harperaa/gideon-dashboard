@@ -103,7 +103,7 @@ export function pulseServer(otx: StandIn) {
         const { indicators, ...p } = it.create(body)
         return json({ ...p, indicators: indicators.map(({ indicator, type }) => ({ indicator, type })) }, 201)
       }
-      if (url.pathname === "/api/v1/pulses/my") return page([...all.values()].map(({ id: i, name, indicators }) => ({ id: i, name, indicator_count: indicators.length })))
+      if (url.pathname === "/api/v1/pulses/my") return page([...all.values()].map(({ id: i, name, public: open, TLP, indicators }) => ({ id: i, name, public: open ? 1 : 0, TLP, indicator_count: indicators.length })))
       if (!id) return lookup
       const pulse = all.get(id)
       if (!pulse) return json({ detail: "Not found." }, 404)
