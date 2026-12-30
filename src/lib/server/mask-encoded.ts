@@ -676,7 +676,13 @@ function* joinedRuns(raw: string): Generator<Joined> {
 function isNoText(raw: string, [a, b]: Range, [c, d]: Range): boolean {
   const text = raw.slice(a, b) + raw.slice(c, d)
   if (text.includes("%")) return false
-  for (let phase = 0; phase < 4; phase++) if (mayRead(text, phase) || mixedParts(text, phase, false).length) return false
+  // Each piece was looked at by itself, so of the parts of other data only one that goes over from the first to the second says more.
+  // By itself the second is read in whole groups, for which up to three of its characters are left out: a part that starts there counts too.
+  // And the letter of an escaped break is before it then, which only this keeps out of the mask.
+  const hasLetter = IN_PIECE[raw.charCodeAt(c - 1)] === 1
+  const goesOver = (phase: number) =>
+    mixedParts(text, phase, false).some(([from, to]) => hasLetter || (phase + Math.floor((from * 8) / 6) < b - a + 3 && phase + Math.ceil((to * 8) / 6) > b - a))
+  for (let phase = 0; phase < 4; phase++) if (mayRead(text, phase) || goesOver(phase)) return false
   return true
 }
 

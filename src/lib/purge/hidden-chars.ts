@@ -220,9 +220,11 @@ function kindsOf(code: number): number {
  */
 const isInValue = (text: string, kind: number, next: number) =>
   (kind & LETTER) !== 0 || ((kind & POINT) !== 0 && next < text.length && !(kindsOf(text.codePointAt(next)!) & ENDS))
-/** The kinds of all characters of the text, LETTER also for a POINT that a value can have. */
+/** The kinds of all characters of the text, LETTER also for a POINT that a value can have. None when only ENDS is among them. */
 function kindsIn(text: string): number {
   let all = 0
+  // Most texts are without all of them once the colours are left out.
+  if (!MAYBE.test(text)) return all
   for (let i = 0; i < text.length; ) {
     // Most characters are these, and they are of no kind.
     const unit = text.charCodeAt(i)
@@ -449,7 +451,8 @@ function asciiForms(text: string): PlainForm[] {
   if (known.ascii) return known.ascii
   const words = asciiWordsOf(text, "addresses")
   const part = words?.text ?? text
-  const kinds = kindsIn(part)
+  // Those of the words are among them. With more kinds than there are, a form is there twice, and then left out.
+  const kinds = (known.kinds ??= kindsIn(text))
   const forms = distinct(part, readingsOf(part, kinds).map((f) => (kinds & MARK ? within(f, replaced(f.text, ON_ASCII, nothing)) : f)))
   return (known.ascii = words ? forms.map((f) => within(words, f)) : forms)
 }
@@ -500,8 +503,9 @@ export function formsForMasking(text: string): readonly PlainForm[] {
  * another form, for names without a blank in them. In the rest they are as they are.
  */
 export function lettersOf(text: string, accents: boolean, words = false): string {
+  const hasAlike = hasKind(text, LETTER)
   if (words) text = (accents ? wordsOf(text) : asciiWordsOf(text, "names"))?.text ?? text
-  if (MAYBE.test(text) && kindsIn(text) & LETTER) text = inAscii(text).text
+  if (hasAlike) text = inAscii(text).text
   const letters = (s: string) => {
     const bare = s.toLowerCase().replace(LEFT_OUT, "")
     // Only now, when no letter has more marks than its own: to put a long run of them in order takes the square of its length.

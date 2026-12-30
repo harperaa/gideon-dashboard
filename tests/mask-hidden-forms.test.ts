@@ -68,6 +68,17 @@ describe("in base64", () => {
     const text = b64([..."caseyops"].join("\u200b"))
     expect(unmasked({ lines: `${text.slice(0, 16)}\n${text.slice(16)}` })).toEqual([])
   })
+  it("of two lines, wherever the first one ends", () => {
+    const texts: Record<string, string> = {}
+    for (const v of [V4, "caseyops"]) for (const c of ["\u{e0101}", "\x01"]) for (let n = 0; n < 6; n++) {
+      const text = b64(raw(...Array<number>(n).fill(0xff), [...v].join(c), 0xff, 0xff))
+      for (let end = 1; end < text.length; end++) texts[`${v} ${escape(c)} ${n} ${end}`] = `${text.slice(0, end)}\n${text.slice(end)}`
+    }
+    expect(unmasked(texts)).toEqual([])
+  })
+  it("the letter of an escaped line break stays", () => {
+    expect(seen(`x=cZ\\n${b64([..."caseyops"].join("\u200b"))}`)).toBe("x=cZ\\n***")
+  })
   it("a value with a control character in it, behind another one", () => {
     expect(unmasked({ v4: `x=${b64(`5\x01${inside(V4, "\x02")}\x015 and`)}`, user: `x=${b64(`x\x01${inside(USER, "\x02")}\x01x and`)}` })).toEqual([])
   })
