@@ -6,7 +6,7 @@ import { useLocale, useT } from "@/components/i18n"
 import { LlmTag } from "@/components/protocol-badge"
 import { useSearchQuery } from "@/components/search"
 import { compact, delta } from "@/lib/format"
-import { loadedPart } from "@/lib/loaded"
+import { unknownPoints } from "@/lib/loaded"
 import type { Stats, TotalsKey } from "@/lib/types"
 import { cn } from "cn"
 
@@ -49,8 +49,7 @@ export function KpiCards({ stats }: { stats: Stats }) {
   const q = useSearchQuery()
   const extra = stats.extra
   const noChange = t("上一周期的数据未全部加载，因此无法比较")
-  /** Points of the timeline, and so of the sparklines, that nothing is known about. */
-  const unknown = stats.timeline.filter((r, i, all) => loadedPart(Number(r.t), Number(all[i + 1]?.t ?? Infinity), extra?.dataFrom) === "none").length
+  const unknown = unknownPoints(stats.timeline, extra?.dataFrom)
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {ITEMS.map((i) => {
