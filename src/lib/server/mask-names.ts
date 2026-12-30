@@ -9,6 +9,7 @@
 // Each place where the name itself stands is looked at once, and what is around it only up
 // to a fixed length, so the time grows with the length of the text and no faster.
 import type { AddressSpan } from "@/lib/purge/core"
+import type { Edge, Find } from "@/lib/purge/hidden-chars"
 import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL } from "./mask-addresses"
 
 const MAX_LABELS = 8
@@ -23,25 +24,44 @@ const LABEL_BEFORE = new RegExp(`[\\p{L}\\p{N}_-]{1,${MAX_LABEL + 1}}$`, "u")
 const ESCAPE_HEAD = /^(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:25){0,3}[0-9a-f]{2})/i
 
 /** Whether a letter or digit stands directly before `at`, and isn't the end of an escape. */
-export function isGlued(text: string, at: number): boolean {
+function isGlued(text: string, at: number, edge?: Edge): boolean {
   const before = (length: number) => text.slice(Math.max(0, at - length), at)
-  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL))
+  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
 }
+const LETTER_AFTER = /^[\p{L}\p{N}]/u
+const endsAt = (text: string, at: number, edge?: Edge) => !LETTER_AFTER.test(text.slice(at, at + 2)) || edge?.(at, "end") === true
+/** Where to go on after a match at `at` that is none. In the middle of a character it would be found again. */
+const after = (text: string, at: number) => at + (text.codePointAt(at)! > 0xffff ? 2 : 1)
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
 
+/** A function that finds the username `name` where no letter or digit is directly beside it. */
+export function userFinder(name: string): Find<AddressSpan> {
+  const source = literal(name)
+  return (text, edge) => {
+    const out: AddressSpan[] = []
+    const re = new RegExp(source, "giu")
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      const to = m.index + m[0].length
+      if (endsAt(text, to, edge) && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: m[0] })
+      else re.lastIndex = after(text, m.index)
+    }
+    return out
+  }
+}
+
 /** A function that finds `name` in a text, in order. `ip` of a span is the text found. */
-export function nameFinder(name: string): (text: string) => AddressSpan[] {
+export function nameFinder(name: string): Find<AddressSpan> {
   const labels = name.split(".")
   const source = labels.map(literal).join(DOT)
 
   /** Whether the name that starts at `from` is not the end of a longer one. */
-  const startsAt = (text: string, from: number): boolean => {
-    if (text[from - 1] !== "-") return !isGlued(text, from)
+  const startsAt = (text: string, from: number, edge?: Edge): boolean => {
+    if (text[from - 1] !== "-") return !isGlued(text, from, edge)
     if (labels.length > 2) return true
     let at = from
-    while (text[at - 1] === "-") at--
-    return !isGlued(text, at)
+    for (; text[at - 1] === "-"; at--) if (edge?.(at, "start")) return true
+    return !isGlued(text, at, edge)
   }
 
   /** Where the names below the one at `from` start. */
@@ -62,15 +82,15 @@ export function nameFinder(name: string): (text: string) => AddressSpan[] {
     return from
   }
 
-  return (text) => {
+  return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = new RegExp(`${source}(?![\\p{L}\\p{N}])`, "giu")
+    const re = new RegExp(source, "giu")
     for (let m = re.exec(text); m; m = re.exec(text)) {
-      if (!startsAt(text, m.index)) {
-        re.lastIndex = m.index + 1
+      const to = m.index + m[0].length
+      if (!endsAt(text, to, edge) || !startsAt(text, m.index, edge)) {
+        re.lastIndex = after(text, m.index)
         continue
       }
-      const to = m.index + m[0].length
       let from = withLabels(text, m.index)
       // A name found before can be a part of the names below this one.
       while (out.length && out[out.length - 1].from >= from) out.pop()

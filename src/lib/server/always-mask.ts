@@ -23,7 +23,7 @@ import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mas
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
 import { findBase64, findCoded, isLineGap, type Finder } from "./mask-encoded"
-import { isGlued, nameFinder } from "./mask-names"
+import { nameFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
 const KEY_FILE = "mask.key"
@@ -38,13 +38,13 @@ interface Word {
   needle: string
   /** The same for a text that has characters which don't show (lettersOf). */
   letters: string
-  find: (text: string) => AddressSpan[]
+  find: Finder
   mask: (match: string) => string
 }
 interface Compiled {
   addresses: AddressList
   /** In the IDs of canaries, where a value has dashes only and can be cut. `ip` is the mask. */
-  canaryIds: (text: string) => AddressSpan[]
+  canaryIds: Finder
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
@@ -94,8 +94,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   // One or two letters are in too many words, so those only count as a whole value.
   for (const u of each(lists.usernames)) {
-    const find = finder([...u].length < 3 ? `^${escape(u)}$` : `${escape(u)}(?![\\p{L}\\p{N}])`)
-    words.push({ text: u, needle: u.toLowerCase(), find: (text) => find(text).filter((s) => !isGlued(text, s.from)), mask: tail })
+    words.push({ text: u, needle: u.toLowerCase(), find: [...u].length < 3 ? finder(`^${escape(u)}$`) : userFinder(u), mask: tail })
   }
   for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
@@ -104,7 +103,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const hasAddress = (w: { text: string }) => findMaskedV6(w.text, addresses).length > 0 || findMaskedV4(w.text, addresses).length > 0
   const first = sorted.filter(hasAddress)
   const others = sorted.filter((w) => !hasAddress(w))
-  const masked = (find: Finder, mask: (value: string) => string): Finder => (text) => find(text).map((s) => ({ ...s, ip: mask(s.ip) }))
+  const masked = (find: Finder, mask: (value: string) => string): Finder => (text, edge) => find(text, edge).map((s) => ({ ...s, ip: mask(s.ip) }))
   // Each text is given to all of them.
   let last = { text: "", hidden: false, letters: "" }
   const lettersIn = (text: string) => {
@@ -116,12 +115,12 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   const inWords = (list: Word[]) => list.map(({ needle, letters, find, mask }): Finder => {
     const all = masked(find, mask)
-    return (text) => {
+    return (text, edge) => {
       const found = lettersIn(text)
-      return !found.letters.includes(found.hidden ? letters : needle) ? [] : found.hidden ? findForMasking(text, all) : all(text)
+      return !found.letters.includes(found.hidden ? letters : needle) ? [] : found.hidden ? findForMasking(text, all, edge) : all(text, edge)
     }
   })
-  const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)].map((find): Finder => (text) => findAsciiForMasking(text, find))
+  const inAddresses = [masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask)].map((find): Finder => (text, edge) => findAsciiForMasking(text, find, edge))
   const all = [...inWords(first), ...inAddresses, ...inWords(others)]
   return { addresses, canaryIds, first, words: others, accents, all, clean: new Set() }
 }
@@ -342,14 +341,14 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   const locate = (decoded: string) => {
     const found: AddressSpan[] = []
     for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findAsciiForMasking(decoded, (form) => findCoded(form, list.all))) found.push(span)
+    for (const span of findAsciiForMasking(decoded, (form, edge) => findCoded(form, list.all, edge))) found.push(span)
     return found
   }
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)
-  mask((part) => findCoded(part, list.all), itself)
+  mask((part, edge) => findCoded(part, list.all, edge), itself)
   if (words) maskWords(list.first)
-  mask((part) => findMaskedV6(part, list.addresses), v6Mask)
-  mask((part) => findMaskedV4(part, list.addresses), v4Mask)
+  mask((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask)
+  mask((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask)
   if (words) maskWords(list.words)
   return out
 }
@@ -411,8 +410,8 @@ export function maskedPart(text: string, from = 0, to = text.length): string {
 export function wholeWords(text: string, max: number): string {
   if ([...text].length < max) return text
   const { first, words } = sources().compiled
-  const endOf = (text: string) => {
-    // A listed text can have spaces and other characters that end a word.
+  /** Without the start of a listed text at its end, which can have spaces and other characters that end a word. */
+  const withoutStart = (text: string) => {
     const lower = text.toLowerCase()
     let end = text.length
     for (const { needle } of [...first, ...words]) {
@@ -422,7 +421,16 @@ export function wholeWords(text: string, max: number): string {
         break
       }
     }
-    return wordEnd(text.slice(0, end))
+    return end
+  }
+  const endOf = (text: string) => {
+    let end = wordEnd(text.slice(0, withoutStart(text)))
+    // What was taken for base64 is cut anywhere in it, and can have been a listed name.
+    for (;;) {
+      const next = withoutStart(text.slice(0, end))
+      if (next === end) return end
+      end = wordEnd(text.slice(0, next))
+    }
   }
   // The word can have characters in it that show as nothing. What is in front of it stays.
   return text.slice(0, Math.min(endOf(text), ...formsForMasking(text).map((f) => {

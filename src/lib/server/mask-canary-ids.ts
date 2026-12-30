@@ -14,10 +14,13 @@
 // are never cut.
 import { v6Mask } from "@/lib/mask"
 import { normalizeIp, type AddressSpan } from "@/lib/purge/core"
+import type { Find } from "@/lib/purge/hidden-chars"
 
 const ID = /((?:prompt-)?bait-[a-z0-9]+-)([a-z0-9]+(?:-[a-z0-9]+)*)/gi
 const MAX_NAME = 24
 const WITH_HASH = new RegExp(`^([a-z0-9-]{1,${MAX_NAME}})-[0-9a-f]{10}(?![a-z0-9])`)
+/** The same with more letters behind it, for where a blank can be between them. */
+const HASH_AT_EDGE = new RegExp(WITH_HASH.source.replace("(?![a-z0-9])", ""))
 /** Shorter ends of a name are in too many words. */
 const MIN_PART = 4
 const MAX_KNOWN = 2000
@@ -89,7 +92,7 @@ function fits(values: number[], first: number, n: number, last: [number, number]
 const isGroup = (word: string) => /^[0-9a-f]{1,4}$/.test(word)
 
 /** A function that finds what is listed in the IDs in a text, in order. `ip` of a span is its mask. */
-export function canaryIdFinder(addresses: string[], hostnames: string[]): (text: string) => AddressSpan[] {
+export function canaryIdFinder(addresses: string[], hostnames: string[]): Find<AddressSpan> {
   const entries = [...new Set(addresses)].map(entryOf).filter((e) => e !== null)
   const hosts = [...new Set(hostnames)]
     .map((h) => ({ slug: slug(h), mask: h.includes(".") ? `****.${h.toLowerCase().split(".").at(-1)}` : "****" }))
@@ -136,13 +139,17 @@ export function canaryIdFinder(addresses: string[], hostnames: string[]): (text:
   }
 
   const known = new Map<string, AddressSpan | null>()
-  return (text) => {
+  return (text, edge) => {
     const out: AddressSpan[] = []
     if (!entries.length && !hosts.length) return out
     for (const m of text.matchAll(ID)) {
       const [, head, rest] = m
       const lower = rest.toLowerCase()
-      const hashed = WITH_HASH.exec(lower)?.[1]
+      let hashed = WITH_HASH.exec(lower)?.[1]
+      if (hashed === undefined && edge) {
+        const open = HASH_AT_EDGE.exec(lower)
+        if (open && edge(m.index + head.length + open[0].length, "end")) hashed = open[1]
+      }
       const prompt = /^prompt-/i.test(head)
       // Without "prompt-" and the hash it is any text about bait.
       if (!hashed && !prompt) continue

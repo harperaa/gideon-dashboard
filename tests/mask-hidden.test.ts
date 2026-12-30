@@ -3,7 +3,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { hasRef, linkForm, plainMasks, withRef } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
-import { CHARS, FILLERS, HOST, LISTS, PLACES, readable, USER, V4, V6, VALUES, visible } from "./hidden-values"
+import { ALL_CHARS, CHARS, FILLERS, HOST, LISTS, PLACES, readable, readAs, USER, V4, V6, VALUES, visible } from "./hidden-values"
 
 // Listed values with characters in or beside them that show as nothing, and references that
 // did not come from here. In every answer and page: mask-hidden-outputs.
@@ -58,6 +58,55 @@ describe("characters that show as nothing", () => {
       expect(seen(`x${c}${HOST}`)).toBe(`x${c}****.com`)
     }
     expect(problems(texts)).toEqual([])
+  })
+
+  describe("one beside a value and another one in it", () => {
+    const { inside } = PLACES
+    const BLANKS = ALL_CHARS.filter((c) => readAs(c) === " ")
+    /** Each value with `beside` at one of its ends or both, between letters or digits, and `within` in it. */
+    const texts = (beside: string, within: string) =>
+      Object.values(VALUES).flatMap((v) => ["x", "5"].flatMap((n) => [`${n}${beside}${inside(v, within)}`, `${inside(v, within)}${beside}${n}`, `${n}${beside}${inside(v, within)}${beside}${n}`]))
+    const left = (beside: string, within: string) => {
+      const text = texts(beside, within).join(" ")
+      const out = lib.maskOut(text)
+      return readable(plainMasks(out)).length || lib.resolveText(out) !== text ? [`${beside.codePointAt(0)!.toString(16)} ${within.codePointAt(0)!.toString(16)}`] : []
+    }
+
+    it("each kind with each other", () => {
+      const kinds = Object.values(CHARS)
+      expect(kinds.filter((c) => BLANKS.includes(c)).flatMap((beside) => kinds.flatMap((within) => left(beside, within)))).toEqual([])
+    })
+    it("every one that can be a blank, beside", () => {
+      expect(BLANKS.length).toBeGreaterThan(50)
+      expect(BLANKS.flatMap((c) => ["\u00ad", "\u200b", "\x01"].flatMap((within) => left(c, within)))).toEqual([])
+    }, 60_000)
+    it("every one, within", () => {
+      expect(ALL_CHARS.flatMap((c) => left("\u3164", c))).toEqual([])
+    }, 60_000)
+
+    it("in data in UTF-16", () => {
+      for (const v of [HOST, USER]) for (const [before, after] of [["\x01", " "], [" ", "\x02"], ["\x01", "\x02"]]) {
+        const text = Buffer.from(`id${before}${v}${after}id`, "utf16le").toString("latin1")
+        expect(readable(seen(text)), JSON.stringify(text)).toEqual([])
+      }
+    })
+    it("in encoded text", () => {
+      for (const v of Object.values(VALUES)) {
+        const text = `5\u3164${inside(v, "\u00ad")}\u31645`
+        for (const coded of [encodeURIComponent(text), b64(`echo ${text} and more`), `5\u3164%${v.charCodeAt(0).toString(16)}${inside(v.slice(1), "\u00ad")}\u31645`]) expect(seen(coded), coded).toMatch(/\*{3}|…/)
+      }
+    })
+    it("only the value is in the mask", () => {
+      expect(seen("5\u3164192.0\u00ad.2.10\u31645 x\u3164case\u00adyops\u3164x")).toBe("5\u3164***.***.***.10\u31645 x\u3164…yops\u3164x")
+    })
+    it("addresses as numbers", () => {
+      for (const v of ["3221225994", "0xc000020a", "0xc0.0.2.10", "::ffff:c000:20a"]) {
+        for (const text of [`5\u3164${inside(v, "\u00ad")}`, `${inside(v, "\u00ad")}\u31645`, `5\u3164${inside(v, "\u00ad")}\u31645`]) expect(visible(seen(text)), text).not.toContain(v)
+      }
+    })
+    it("another value stays", () => {
+      for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopsy", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopsy", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
+    })
   })
 
   it("text without a listed value stays as it is", () => {
@@ -229,6 +278,41 @@ describe("a mask with something beside it", () => {
 })
 
 describe("a text that was cut when it was saved", () => {
+  it("has all of a value that is before the last line break or slash, or nothing of it", () => {
+    const left: string[] = []
+    for (const v of [...Object.values(VALUES), "192.0.2.100", "2001:db8:1234:5678::abcd"]) {
+      list({ ...LISTS, ips: [V4, V6, "192.0.2.100", "2001:db8:1234:5678::abcd"] })
+      for (const before of ["see\n", "see ", "", "a\nb\n", "/home/", "http://", "x=", "one two\n192.0.2.77\n"]) {
+        for (const after of ["\n", "\n\n", "\r\n", "\\n", "%0A", "/", "/a", "/abcdefgh/", "\nfoo\n", "\nabcdefgh", "\nTWFu\n", "\nabcd/efgh\n", "\nIGFi\nIGFi\n", ":80/x", "+"]) {
+          const saved = `${before}${v}${after}`
+          const kept = lib.wholeWords(saved, saved.length)
+          const rest = kept.slice(before.length)
+          if (rest && !rest.startsWith(v)) left.push(`${JSON.stringify(saved)}: ${JSON.stringify(kept)}`)
+          if (readable(seen(kept)).length) left.push(`${JSON.stringify(saved)}: readable`)
+        }
+      }
+    }
+    expect(left).toEqual([])
+  })
+
+  it("in the notebook, where a title was cut right after a line break", async () => {
+    const { shownItem } = await import("@/lib/server/notebook/marks")
+    for (const v of Object.values(VALUES)) {
+      const title = `${"some words ".repeat(40).slice(0, 299 - v.length - 4)}see\n${v}\n`
+      expect(title).toHaveLength(300)
+      const shown = plainMasks(lib.maskOut(shownItem({ key: "session:s-1", type: "session", value: "s-1", snapshot: { title }, addedAt: "", comments: [] })).snapshot.title!)
+      expect(shown.split("see\n")[1], shown).toMatch(/^(?:\*{3}|\*{4}|…).*\n$/)
+      expect(shown).not.toContain(v.slice(0, 5))
+    }
+  })
+
+  it("keeps the words that are whole", () => {
+    for (const text of ["see\n192.0.2.10\n", "cat /etc/passwd\nuname -a\n", "GET /etc/app/conf.d/"]) expect(lib.wholeWords(text, text.length)).toBe(text)
+    // Four letters can look like the end of base64 by chance. Then a few more are left out.
+    const path = "GET /a/long/path/to/some/file/of/theirs/"
+    expect(path.length - lib.wholeWords(path, path.length).length).toBeLessThan(10)
+  })
+
   it("doesn't end in a part of a value", () => {
     for (const c of ["\u200b", "\u00ad", "\u{e0101}", "\u{e0041}", "\ufe0f", "\u0335", "\x01", "\0", "\ufffd", "\u3164"]) {
       for (const v of Object.values(VALUES)) {
@@ -251,6 +335,7 @@ describe("time", () => {
   it("grows with the length of the text and no faster", () => {
     const parts: Record<string, string> = {
       "hidden characters": "\u200b\u{e0101}\u{e0110}", "control characters": "\x01\0\ufffd", "bytes of a protocol": "\x16\x03\x01\0\ufffd\x01\0\x9f\x03 a.example 1.2 ", "other bytes": Buffer.from(Array.from({ length: 6000 }, () => Math.floor(Math.random() * 256))).toString("utf8"), "escapes in escapes": "%3\u200b1%01%25%E2%80%8B31\x01\u3164 ", fillers: "\u3164a", "values between fillers": `${V4}\u3164`,"in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
+      "digits between fillers": "1\u3164", "octets between fillers": "192.\u3164", "groups between fillers": "2001:\u3164", "groups and gaps": "a::\u3164b:\u3164", "hex numbers between fillers": "0xc0\u3164.0", "names between fillers": "caseyops\u3164x",
       accents: "a\u0301\u0316\u0335", "accents only": "\u0301\u0316", values: `${V4.replace(".", ".\u200b")} `, "in base64": b64("192.0.\u200b2.1 "), "base64 of other bytes": b64(Buffer.from(Array.from({ length: 6000 }, (_, i) => (i * i * 31 + (i >> 3) * 7) & 255))), percent: "%E2%80%8B1", words: "casey\u200bop ",
     }
     for (const [name, part] of Object.entries(parts)) {

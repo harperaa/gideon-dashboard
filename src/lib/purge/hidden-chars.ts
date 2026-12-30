@@ -9,7 +9,8 @@
 //   that must not let a listed value out, such as what is sent to another service. Hiding too much is harmless, so it
 //   reads a text in every way in which a person could: without all that Unicode calls
 //   default-ignorable, control characters, U+FFFD and combining marks. What some programs show
-//   as a blank is read both ways, as nothing and as a blank.
+//   as a blank is read both ways, as nothing and as a blank, and each of them by itself: one can
+//   be nothing within a value while another one keeps the value apart from what is beside it.
 // - NARROW, to DELETE a record: `formForPurge`. For the purge and its command line tool, and
 //   nothing else. A record that isn't listed must never be selected, so there is one form only,
 //   the text as a person reads it: without what is certain to take up no width. All else stays
@@ -189,6 +190,25 @@ interface Span {
   from: number
   to: number
 }
+/**
+ * Whether a value can start, or end, at a place in a form, though a letter is directly beside it:
+ * a character was left out there that can be a blank. Which of them is one, and which is nothing,
+ * can be another one for each value, so no single form says it.
+ */
+export type Edge = (at: number, side: "start" | "end") => boolean
+/** What looks for values in a text: in order, and `edge` only when the text has such places. */
+export type Find<S extends Span = Span> = (text: string, edge?: Edge) => S[]
+/** `outer`: the same for `text` itself, when that is a form too. */
+function edgesOf(text: string, form: PlainForm, outer?: Edge): Edge {
+  return (at, side) => {
+    const to = at < form.text.length ? form.start(at) : text.length
+    const beside = text.slice(at > 0 ? form.start(at - 1) : 0, to)
+    // In UTF-16 a NUL is behind every letter, and keeps none of them apart.
+    const isWide = beside.length === 2 && beside[1] === "\0" && text[side === "start" ? to + 1 : to - 3] === "\0"
+    return (!isWide && MAY_BE_BLANK.test(beside)) || outer?.(to, side) === true
+  }
+}
+
 const lengthOf = (s: Span) => s.to - s.from
 
 /** Both lists in order. Of spans that overlap, one with all of them is left, with what the longest says. */
@@ -205,14 +225,15 @@ function united<S extends Span>(a: S[], b: S[]): S[] {
 }
 
 /** What `find` finds in the text and in all its forms for masking, as places in the text. `find` gives them in order. */
-export const findForMasking = <S extends Span>(text: string, find: (text: string) => S[]): S[] => findIn(text, formsForMasking(text), find)
+export const findForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, formsForMasking(text), find, edge)
 /** The same for what is written in ASCII only: addresses, escapes and base64. It has fewer forms. */
-export const findAsciiForMasking = <S extends Span>(text: string, find: (text: string) => S[]): S[] => findIn(text, hasHidden(text) ? formsOf(text).ascii : NONE, find)
+export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, hasHidden(text) ? formsOf(text).ascii : NONE, find, edge)
 
-function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: (text: string) => S[]): S[] {
-  let out = find(text)
+function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: Find<S>, edge?: Edge): S[] {
+  let out = find(text, edge)
   if (!hasHidden(text)) return out
-  for (const form of forms) out = united(out, find(form.text).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
+  const hasEdges = edge !== undefined || MAY_BE_BLANK.test(text)
+  for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
   // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
   // it. But not what can be a blank: that keeps the mask and what follows apart.
   return out.map((s) => {
