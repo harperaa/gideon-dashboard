@@ -393,9 +393,11 @@ const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.
  */
 function nameOf(name: unknown): string {
   if (typeof name !== "string" || name.length > MAX_RAW_NAME || hiddenInWord(name) || readings(name).some(hasKey)) return ""
+  const forms = formsForMasking(name).map((f) => f.text)
   // The first form is the name without what can't be seen. Where all of it can be, a form only has other characters, such as "1" for a full-width one.
-  const start = ((hasHidden(name) ? formsForMasking(name)[0]?.text : undefined) ?? name).slice(0, MAX_RAW_NAME)
-  return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
+  const start = ((hasHidden(name) ? forms[0] : undefined) ?? name).slice(0, MAX_RAW_NAME)
+  // In one form a listed value can have something in front of it that isn't there in another, such as the rest of a colour.
+  return [name, start, ...forms].every((text) => maskOut(text) === text) ? clipText(start, MAX_NAME_LENGTH) : ""
 }
 
 /**
