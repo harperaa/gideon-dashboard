@@ -114,6 +114,13 @@ function errorCodes(body: Record<string, unknown> | null): string[] | null {
 }
 
 /**
+ * Whether one of an answer's errors is about a part of the result, and not about the request as a
+ * whole. The change was made then, and only what it gives back couldn't be read.
+ */
+const isAboutPart = (body: Record<string, unknown> | null) =>
+  Array.isArray(body?.errors) && body.errors.some((e: { path?: unknown } | null) => e?.path !== undefined && e?.path !== null && !(Array.isArray(e.path) && e.path.length === 1))
+
+/**
  * One request. `variables` is called when the connection's addresses are known and nothing more is
  * waited for, so what it lets through is what is sent; null sends nothing. No redirect is followed.
  * `sharing`: a right that is missing doesn't stop the lookups, for they don't need it.
@@ -197,6 +204,7 @@ async function send(query: string, variables: () => object | null, sharing?: "re
     const codes = errorCodes(answer)
     // Something was done after all, so the errors are about the rest of it.
     if (sharing && codes && Object.values(answer?.data ?? {}).some((v) => v !== null)) return unavailable("invalid", true)
+    if ((sharing === "add" || sharing === "change") && isAboutPart(answer)) return unavailable("invalid", true)
     if (sharing && codes?.includes("FORBIDDEN_ACCESS")) return { kind: "forbidden" }
     if (sharing && codes?.length && codes.every((code) => NOT_DONE.test(code) || NOT_UNDERSTOOD.test(code))) return { kind: "failed" }
     const refusal = codes?.map((code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null)).find(Boolean) ?? (status === 401 ? "rejected" : null)

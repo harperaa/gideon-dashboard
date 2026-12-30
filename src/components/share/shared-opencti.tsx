@@ -70,7 +70,7 @@ export function SharedOpencti({ list, onChanged }: { list: SharedList["opencti"]
       <CardContent className="grid gap-4">
         {list.damaged && <p role="alert" className="text-sm text-destructive">{t("OpenCTI 的共享记录文件已损坏。修复之前无法共享到 OpenCTI，也无法从那里移除任何内容。")}</p>}
         {list.canDelete === false && <p role="status" className="text-xs text-destructive">{t("此令牌不能删除，因此这里的内容会一直标记为等待移除。")}</p>}
-        {list.shares.map((s) => <Share key={s.id} share={s} busy={busy} onAct={act} onRemove={setRemoving} onForget={() => setForgetting(s.id)} />)}
+        {list.shares.map((s) => <Share key={s.id} share={s} untested={!!list.untested} busy={busy} onAct={act} onRemove={setRemoving} onForget={() => setForgetting(s.id)} />)}
       </CardContent>
       <AlertDialog open={forgetting !== null} onOpenChange={(open) => !open && setForgetting(null)}>
         <AlertDialogContent>
@@ -118,8 +118,8 @@ export function SharedOpencti({ list, onChanged }: { list: SharedList["opencti"]
 
 const isThere = (i: OpenctiItem) => i.state === "shared" || i.state === "expired"
 
-function Share({ share: s, busy, onAct, onRemove, onForget }: {
-  share: OpenctiShareView; busy: boolean; onAct: (body: { action: string; id: string }) => void; onRemove: (what: { id: string; n?: number }) => void; onForget: () => void
+function Share({ share: s, untested, busy, onAct, onRemove, onForget }: {
+  share: OpenctiShareView; untested: boolean; busy: boolean; onAct: (body: { action: string; id: string }) => void; onRemove: (what: { id: string; n?: number }) => void; onForget: () => void
 }) {
   const t = useT()
   const locale = useLocale()
@@ -130,7 +130,9 @@ function Share({ share: s, busy, onAct, onRemove, onForget }: {
   return (
     <section className="grid gap-2 rounded-lg border p-3" aria-label={t("共享于{when}", { when: relTime(s.at, locale) })}>
       <h3 className="text-sm font-medium">{t("{n} 项", { n: s.items.length + s.purged })} · {t("共享于{when}", { when: relTime(s.at, locale) })}</h3>
-      {s.otherServer && <p role="status" className="text-xs text-destructive">{t("这些内容是用另一个服务器或用户共享的，或服务器已移除。它们可能仍在那里，只有用原来的设置才能移除。")}</p>}
+      {s.otherServer && <p role="status" className="text-xs text-destructive">{t(untested
+        ? "服务器或令牌更换后尚未测试，因此还无法确认这些内容是否由现在设置的用户共享。请先在核心配置页测试连接。"
+        : "这些内容是用另一个服务器或用户共享的，或服务器已移除。它们可能仍在那里，只有用原来的设置才能移除。")}</p>}
       {s.purged > 0 && <p className="text-xs">{t("清除时已从此处删除 {n} 项。", { n: s.purged })} {s.pending > 0 && t("OpenCTI 仍需移除 {n} 项。", { n: s.pending })}</p>}
       {s.unclear > 0 && <p className="text-xs text-destructive">{t("其中 {n} 项不清楚是否在 OpenCTI 上。请在共享 10 分钟之后查找。", { n: s.unclear })}</p>}
       {s.trash > 0 && <p className="text-xs">{t("其中 {n} 项仍在服务器的回收站中。", { n: s.trash })}</p>}

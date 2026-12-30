@@ -57,6 +57,8 @@ describe("a request that ends without a clear answer", () => {
     ["no ID", json({ data: { indicatorAdd: { name: "x" } } })],
     ["an ID of another shape", json({ data: { indicatorAdd: { id: "../x", pattern: "x", creators: [], numberOfConnectedElement: 0 } } })],
     ["nothing", json({ data: { indicatorAdd: null } })],
+    ...["FUNCTIONAL_ERROR", "FORBIDDEN_ACCESS"].map((code): [string, Reply] => [`no result and ${code} for a part of it`, json({ data: null, errors: [{ path: ["indicatorAdd", "creators"], extensions: { code } }] })]),
+    ["an error with a path that isn't one", json({ data: null, errors: [{ path: "indicatorAdd", extensions: { code: "FUNCTIONAL_ERROR" } }] })],
     ["a result and errors", json({ data: { indicatorAdd: { id: id(1) } }, errors: [{ extensions: { code: "FUNCTIONAL_ERROR" } }] })],
   ])("%s: ends the share, isn't made again, and can be looked for", async (_, reply) => {
     on = await withBoth({ events: TWO })
@@ -78,6 +80,13 @@ describe("a request that ends without a clear answer", () => {
     expect(after.text()).not.toMatch(/203\.0\.113/)
     expect(await on.act("check", record)).toBe(404)
     expect(on.cti.added()).toEqual([pub(1)])
+  })
+
+  it.each<[string, object]>([["the whole of it", { path: ["indicatorAdd"] }], ["no part that is named", {}]])("isn't one when OpenCTI refused %s: that one failed, and the next is shared", async (_, where) => {
+    on = await withBoth({ events: TWO })
+    on.cti.on = (name, { variables }) => (name === "Share" && (variables.input as { name: string }).name === pub(1) ? json({ data: null, errors: [{ ...where, extensions: { code: "FUNCTIONAL_ERROR" } }] }) : null)
+    expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, shared: 1, failed: 1 } })
+    expect(states()).toEqual({ [pub(2)]: "shared" })
   })
 
   it("wasn't answered when the dashboard stopped: it says so after the start", async () => {

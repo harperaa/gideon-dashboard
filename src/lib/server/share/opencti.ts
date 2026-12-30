@@ -383,7 +383,7 @@ export async function openctiList(): Promise<SharedList["opencti"]> {
   }
   const isExpired = (i: OpenctiItem) => i.state === "shared" && i.until !== undefined && Date.parse(i.until) <= Date.now()
   return {
-    damaged: false, canDelete,
+    damaged: false, canDelete, ...(now.set && now.settings?.sharing === null && { untested: true as const }),
     shares: shares.toReversed().map((s) => ({
       id: s.id, at: s.at, purged: s.purged, pending: s.pending.length, unclear: s.lost.length, trash: s.trash, kept: s.kept,
       ...(s.account !== accountMark(s.id) && !sendingTo.has(s.id) && { otherServer: true as const }),

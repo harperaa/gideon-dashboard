@@ -61,6 +61,8 @@ const d: Record<string, string> = {
   "共享于{when}": "Shared {when}",
   "这些内容是用另一个服务器或用户共享的，或服务器已移除。它们可能仍在那里，只有用原来的设置才能移除。":
     "These were shared with another server or user, or the server was removed here. They may still be there, and can only be removed with the settings from then.",
+  "服务器或令牌更换后尚未测试，因此还无法确认这些内容是否由现在设置的用户共享。请先在核心配置页测试连接。":
+    "The server or the token is new and hasn't been tested, so it can't be told yet whether these were shared with the user that is set now. Test the connection on the core config page first.",
   "OpenCTI 仍需移除 {n} 项。": "OpenCTI still has to remove {n}.",
   "其中 {n} 项不清楚是否在 OpenCTI 上。请在共享 10 分钟之后查找。": "For {n} of them it isn't clear whether OpenCTI has them. Look for them 10 minutes after sharing.",
   "其中 {n} 项仍在服务器的回收站中。": "{n} of them are still in the server's trash.",

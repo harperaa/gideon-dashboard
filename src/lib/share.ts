@@ -207,6 +207,8 @@ export interface SharedList {
     damaged: boolean
     /** False when the token isn't allowed to delete. Null while that isn't known. */
     canDelete: boolean | null
+    /** The server or the token is new and wasn't tested, so it isn't known yet which records are its user's. */
+    untested?: true
   }
 }
 

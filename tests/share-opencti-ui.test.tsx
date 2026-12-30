@@ -93,10 +93,10 @@ it("keeps chosen what one of two services didn't get, and offers it for that one
   await click("Select all")
   on.cti.first = down
   await click("Share 1 to OTX and 1 to OpenCTI")
+  await waitFor(async () => expect(await box("OTX")).toMatchObject({ disabled: true, checked: false }), SLOW) // by then both have answered
   await says("1 of 1 selected")
-  await waitFor(() => expect(on.server.created()).toHaveLength(1), SLOW)
+  expect(on.server.created()).toHaveLength(1)
   on.cti.first = null
-  expect(await box("OTX")).toMatchObject({ disabled: true, checked: false })
   await click("Share 1 to OpenCTI")
   await waitFor(() => expect(on.cti.there()).toEqual([pub(1)]), SLOW)
   expect(on.server.created()).toHaveLength(1)
@@ -150,6 +150,31 @@ it("says so when the result is unclear, looks for it, and drops a record of anot
   await click("Delete this record")
   await confirmIn("Delete this record")
   await waitFor(() => expect(on.record()).toEqual([]), SLOW)
+})
+
+it("asks for a test after a new token, before it says whose the records are", async () => {
+  await start({ events: [ran(pub(1), {}, 3 * DAY)] })
+  await on.to("opencti")
+  await on.set({ token: "example-token-9876543210", sharing: null })
+  await page()
+  await says("Test the connection on the core config page first.")
+  expect(text()).not.toContain("These were shared with another server or user")
+  expect(screen.queryByRole("button", { name: "Remove all" })).toBeNull()
+  cleanup()
+  expect((await on.own.post<{ result: string }>("/api/config/opencti", { action: "test" })).body.result).toBe("ok")
+  await page()
+  await screen.findByRole("button", { name: "Remove all" }, SLOW)
+  expect(text()).not.toContain("Test the connection on the core config page first.")
+})
+
+it("says that something can't be seen any more, and offers nothing else for it", async () => {
+  await start({ events: [ran(pub(1), {}, 3 * DAY)] })
+  await on.to("opencti")
+  on.cti.all.clear()
+  expect(await on.act("remove", on.record()[0].id)).toBe("unseen")
+  await page()
+  await says("Can't be seen: it may be hidden from this user, or somebody else deleted it")
+  for (const name of ["Remove all", "Try removal again"]) expect(screen.queryByRole("button", { name })).toBeNull()
 })
 
 it("says that something found without TLP:AMBER was removed", async () => {
