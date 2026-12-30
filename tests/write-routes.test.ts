@@ -59,6 +59,7 @@ const CASES: Case[] = [
   { route: "notebook/investigations/[id]/ask", method: "POST", json: true, limit: { n: 6, body: { question: "" } } },
   { route: "purge", method: "POST", json: true, limit: { n: 5, body: { action: "preview" } } },
   { route: "purge/identifiers", method: "PUT", json: true, limit: { n: 10, body: {} } },
+  { route: "share", method: "POST", json: true, limit: { n: 20, body: {} } },
 ]
 
 /** Dev-only, answers 404 outside `next dev` with its flag (see llm-profiles.test.ts, analyst.test.ts, reanalyze.test.ts, upload.test.ts, canary.test.ts). */
@@ -68,6 +69,8 @@ const EXEMPT = new Set([
   "dev/mock-analyst/[mode]/analyst/ask POST",
   "dev/mock-canary/canaries/[[...path]] DELETE",
   "dev/mock-canary/canaries/[[...path]] POST",
+  "dev/mock-otx/[...path] PATCH",
+  "dev/mock-otx/[...path] POST",
   "dev/mock-upload/[mode]/artifacts POST",
 ])
 

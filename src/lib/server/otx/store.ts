@@ -9,6 +9,8 @@ export const KEY_FILE = "otx.key"
 const SETTINGS_FILE = "otx.json"
 /** What was looked up. A purge store: see ../purge-stores. */
 export const COUNTS_FILE = "otx-counts.json"
+/** What was shared (../share/ledger). A purge store too. */
+export const LEDGER_FILE = "shared.json"
 
 const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
 export const countsFile = () => inDataDir(COUNTS_FILE)
@@ -27,6 +29,8 @@ export function readFile(file: string): string | null {
 
 /** What can stand in a header. Nothing is trimmed: a line break is a mistake to hear about. */
 export const isKey = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{8,256}$/.test(v)
+
+export const isPulseId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{24}$/.test(v)
 
 /** Null when none is set. Throws when the file is damaged. */
 export function readKey(): string | null {
@@ -70,7 +74,7 @@ export function deleteKey() {
 
 /** When the server starts, before anything here writes. A key that a crash left behind must not outlive its removal. */
 export function cleanUp() {
-  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE]) removeUnfinished(inDataDir(name))
+  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE, LEDGER_FILE]) removeUnfinished(inDataDir(name))
 }
 
 // ---- The dashboard's own addresses ----

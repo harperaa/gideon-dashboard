@@ -11,18 +11,21 @@ import { Readable } from "node:stream"
 import type { OtxProblem, OtxTest } from "@/lib/otx"
 import { DEFAULT_IPS, isIp } from "@/lib/purge/core"
 import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
-import { listSources, maskOut, type ListSources } from "../always-mask"
+import { NAME_LENGTH, PUBLIC_TLPS, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
+import { listSources, maskOut, resolveText, type ListSources } from "../always-mask"
 import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
 import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
-import { mentionedIn, readings } from "./mentions"
+import { mentionedIn, mentionsAny, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { deleteKey, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { deleteKey, isPulseId, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
 const TIMEOUT_MS = 15_000
+/** For a request that changes something: giving up on one leaves open whether it did. */
+const CHANGE_TIMEOUT_MS = 30_000
 /** An address that is in many pulses has a long answer. */
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024
 const MAX_WAIT_MS = 24 * 60 * 60_000
@@ -53,6 +56,8 @@ export interface Gate {
    * no list and isn't this machine's gets through. Always null while there are `problems`.
    */
   pass: (value: string) => string | null
+  /** Whether a pulse can have this name. The owner typed it, so anything can be in it. */
+  passName: (name: string) => boolean
 }
 
 interface Mentions {
@@ -85,13 +90,28 @@ function isListed(value: string, list: ListSources): boolean {
   }
   // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
   if (maskOut(value) !== value) return true
-  // With different characters that don't show, only the letters and digits alone are sure to have
-  // the value. An entry of nothing but those has an empty reading, which is in every value.
-  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim())
-  const texts = read([...list.purge.strings, ...list.purge.userAgents])
-  const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
-  const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
-  return texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))
+  const texts = readingsOf([...list.purge.strings, ...list.purge.userAgents])
+  return texts.some((t) => has(value, t) || has(t, value)) || listedNames(list).some((n) => has(n, value))
+}
+
+const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
+/**
+ * Each entry in every way it can be read. With different characters that don't show, only the
+ * letters and digits alone are sure to have the value. An entry of nothing but those has an empty
+ * reading, which would be in every value.
+ */
+const readingsOf = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim())
+const listedNames = (list: ListSources) => readingsOf([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
+
+/** A mask, with or without its reference, or a line break and the like. */
+const NOT_IN_NAME = /[\p{C}\p{Zl}\p{Zp}]|\*{2}|…|•{2}/u
+
+/** Plain words only: no address, hash or key, nothing that doesn't show, and nothing that is masked, or would be. */
+function isNeutral(name: string, list: ListSources): boolean {
+  const names = listedNames(list).filter((n) => n.trim().length >= 3)
+  return [name, name.normalize("NFKC")].every((n) =>
+    n === n.trim() && n.length >= NAME_LENGTH.min && n.length <= NAME_LENGTH.max && !NOT_IN_NAME.test(n) && !hasHidden(n) && resolveText(n) === n && !isListed(n, list) &&
+    !names.some((listed) => has(n, listed)) && !mentionsAny(n) && !/[0-9a-f]{32}/i.test(n) && !hasKey(n))
 }
 
 /** The masking list has to be in order, with the sensor's own addresses on it. */
@@ -120,16 +140,19 @@ function attempt<T>(problems: OtxProblem[], problem: OtxProblem, work: () => T):
   }
 }
 
-/** All that decides whether something may be sent, as it is now. */
-export function gate(): Gate {
+/**
+ * All that decides whether something may be sent, as it is now. `keyless`: also without a key,
+ * for a file that the owner gives to others. Which lists there were is remembered then as well.
+ */
+export function gate({ keyless = false } = {}): Gate {
   const problems: OtxProblem[] = []
   const to = base()
   if (!to) problems.push("no_stand_in")
   const key = attempt(problems, "key_bad", readKey)
-  const settings = key ? attempt(problems, "settings_bad", () => {
+  const settings = key || keyless ? attempt(problems, "settings_bad", () => {
     const s = readSettings()
-    if (!s) throw new Error("missing")
-    return s
+    if (!s && key) throw new Error("missing")
+    return s ?? { seen: { env: false, file: false, purge: false }, paused: false }
   }) : null
   const list = attempt(problems, "file_bad", listSources)
   if (list) {
@@ -143,6 +166,7 @@ export function gate(): Gate {
   const own = attempt(problems, "config_bad", ownAddresses)
   return {
     set: key !== null,
+    passName: (name) => !problems.length && !!list && (name === SHARE_TEXT.name || isNeutral(name, list)),
     problems: [...new Set(problems)],
     paused: settings?.paused ?? false,
     stamp: `${list?.stamp}\n${own?.stamp}`,
@@ -165,18 +189,21 @@ onStop(stopRequests)
 type Reply =
   | { kind: "answer"; status: number; body: Record<string, unknown> | null }
   | { kind: "limited"; retryAfterMs: number | null }
-  /** `answered`: with an error of its own, so that the next request may well succeed. */
-  | { kind: "unavailable"; answered: boolean }
+  /**
+   * `answered`: with an error of its own, so that the next request may well succeed.
+   * `unsure`: it was to change something and may have got there, so OTX may have done it.
+   */
+  | { kind: "unavailable"; answered: boolean; unsure?: boolean }
   | { kind: "rejected" }
   | { kind: "off" }
 
 /**
- * One GET request. `path` has nothing in it that didn't go through `pass`, and that in the same
- * turn of the event loop. This uses node:https and not fetch, because fetch can't be told to use
- * IPv4 only: where IPv6 leads nowhere it may give up before it gets to an address that works.
- * A redirect is never followed.
+ * One request. `path` and `change` have nothing in them that didn't go through `pass`, and that in
+ * the same turn of the event loop. This uses node:https and not fetch, because fetch can't be told
+ * to use IPv4 only: where IPv6 leads nowhere it may give up before it gets to an address that works.
+ * A redirect is never followed. `change`: it changes something at OTX, so its end matters.
  */
-async function send(path: string): Promise<Reply> {
+async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; body?: object }): Promise<Reply> {
   const to = base()
   const key = readKey()
   if (!to || !key) return { kind: "off" }
@@ -185,14 +212,19 @@ async function send(path: string): Promise<Reply> {
   const timer = setTimeout(() => {
     late = true
     stop.abort()
-  }, TIMEOUT_MS)
+  }, change ? CHANGE_TIMEOUT_MS : TIMEOUT_MS)
   running.add(stop)
+  const body = change?.body && Buffer.from(JSON.stringify(change.body))
+  let connected = false
   let answered = false
   try {
     const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
       const options: https.RequestOptions = {
-        method: "GET",
-        headers: { "X-OTX-API-KEY": key, Accept: "application/json", "User-Agent": "node" },
+        method: change?.method ?? "GET",
+        headers: {
+          "X-OTX-API-KEY": key, Accept: "application/json", "User-Agent": "node",
+          ...(body && { "Content-Type": "application/json", "Content-Length": body.length }),
+        },
         family: 4,
         agent: false,
         rejectUnauthorized: true, // whatever the environment says
@@ -202,25 +234,28 @@ async function send(path: string): Promise<Reply> {
       req.on("error", reject)
       // An answer that switches protocols (101) ends the request without an error and without an answer.
       req.on("close", () => reject(new Error("closed")))
-      req.end()
+      // Before this, nothing of the request has left.
+      req.on("socket", (socket) => socket.once(to.standIn ? "connect" : "secureConnect", () => (connected = true)))
+      req.end(body)
     })
     res.on("error", () => {}) // the reader below hears of it
     answered = true
     const status = res.statusCode ?? 0
     const text = await readBounded(Readable.toWeb(res) as ReadableStream<Uint8Array>, MAX_ANSWER_BYTES, stop.signal)
-    if (readKey() !== key) return { kind: "off" } // replaced or removed meanwhile
+    // Replaced or removed meanwhile. What was changed is changed all the same.
+    if (!change && readKey() !== key) return { kind: "off" }
     if (status === 429) return { kind: "limited", retryAfterMs: parseRetryAfter(res.headers["retry-after"], Date.now(), MAX_WAIT_MS) }
     if (status === 401 || status === 403) {
       setPaused(true)
       console.warn("otx: the API key was refused; nothing more is asked until it is tested or replaced")
       return { kind: "rejected" }
     }
-    if (status < 200 || (status >= 300 && status < 400) || status >= 500) return { kind: "unavailable", answered }
+    if (status < 200 || (status >= 300 && status < 400) || status >= 500) return { kind: "unavailable", answered, ...(change && { unsure: true }) }
     return { kind: "answer", status, body: parseObject(text) }
   } catch {
-    if (stop.signal.aborted && !late) return { kind: "off" } // stopRequests
+    if (stop.signal.aborted && !late && !(change && connected)) return { kind: "off" } // stopRequests
     // The reason can have the address in it, so nothing is made of it.
-    return { kind: "unavailable", answered: answered && !late }
+    return { kind: "unavailable", answered: answered && !late, ...(change && connected ? { unsure: true } : {}) }
   } finally {
     clearTimeout(timer)
     running.delete(stop)
@@ -248,6 +283,93 @@ export function pageOf(ip: string, { pass }: Pick<Gate, "pass">): string | undef
   const value = pass(ip)
   return value !== null && net.isIP(value) ? `${OTX}/indicator/ip/${value}` : undefined
 }
+
+// ---- Pulses ----
+
+export interface NewPulse {
+  name: string
+  public: boolean
+  tlp: Tlp
+  items: { type: IndicatorType; value: string; until?: string }[]
+}
+/** Why it didn't come to a change. After "unsure" it may have; after the others it did not. */
+export type NoChange = "blocked" | "off" | "rejected" | "limited" | "unavailable" | "unsure" | "invalid"
+
+const noChange = (reply: Exclude<Reply, { kind: "answer" }>): NoChange => (reply.kind === "unavailable" && reply.unsure ? "unsure" : reply.kind)
+
+const typeOf = (v: string) => (net.isIPv4(v) ? "IPv4" : net.isIPv6(v) ? "IPv6" : "FileHash-SHA256")
+
+/** Creates a pulse, or sends nothing at all when a single value or the name may not go out. */
+export async function createPulse({ name, public: open, tlp, items }: NewPulse): Promise<{ id: string } | NoChange> {
+  const { set, paused, pass, passName } = gate()
+  if (!set || paused) return "off"
+  if (!items.length || !passName(name) || (open && !PUBLIC_TLPS.includes(tlp))) return "blocked"
+  if (items.some(({ type, value }) => pass(value) !== value || (type === "ip") !== (net.isIP(value) > 0))) return "blocked"
+  const reply = await send("/api/v1/pulses/create", {
+    method: "POST",
+    body: {
+      name,
+      description: SHARE_TEXT.description,
+      public: open,
+      TLP: tlp,
+      indicators: items.map(({ type, value, until }) => ({
+        indicator: value, type: typeOf(value), description: SHARE_TEXT[type], ...(until && { expiration: `${until}T00:00:00` }),
+      })),
+    },
+  })
+  if (reply.kind !== "answer") return noChange(reply)
+  if (reply.status >= 400) return "invalid"
+  // It took it, but under which ID isn't known.
+  return isPulseId(reply.body?.id) ? { id: reply.body.id } : "unsure"
+}
+
+/** Runs only when requests are allowed at all, though these have no value in them. */
+async function ask(path: string, change?: Parameters<typeof send>[1]): Promise<Reply> {
+  const { set, paused, problems } = gate()
+  return !set || paused || problems.length ? { kind: "off" } : send(path, change)
+}
+
+const PAGE_SIZE = 100
+const MAX_PAGES = 20
+/** All that a list at OTX has, or null. Its `next` is a URL, and is never followed: only whether there is one counts. */
+async function listOf(path: string): Promise<Record<string, unknown>[] | "gone" | null> {
+  const out: Record<string, unknown>[] = []
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const reply = await ask(`${path}?limit=${PAGE_SIZE}&page=${page}`)
+    if (reply.kind === "answer" && reply.status === 404 && page === 1) return "gone"
+    if (reply.kind !== "answer" || reply.status !== 200 || !Array.isArray(reply.body?.results)) return null
+    out.push(...reply.body.results.filter((r) => typeof r === "object" && r !== null))
+    if (!reply.body.next) return out
+  }
+  return null
+}
+
+/** OTX may write an address in another way than it got it. */
+const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
+
+/** The indicators of a pulse of ours by their value, with OTX's own IDs of them. */
+export async function pulseContents(id: string): Promise<Map<string, number> | "gone" | null> {
+  const list = isPulseId(id) ? await listOf(`/api/v1/pulses/${id}/indicators`) : null
+  if (!Array.isArray(list)) return list
+  return new Map(list.flatMap(({ id, indicator }) => (typeof indicator === "string" && Number.isSafeInteger(id) && (id as number) > 0 ? [[commonForm(indicator), id as number]] : [])))
+}
+
+/** The IDs of our pulses with this name. The name isn't sent. */
+export async function pulsesNamed(name: string): Promise<string[] | null> {
+  const list = await listOf("/api/v1/pulses/my")
+  return Array.isArray(list) ? list.filter((p) => p.name === name).flatMap((p) => (isPulseId(p.id) ? p.id : [])) : null
+}
+
+const isDone = (reply: Reply): "done" | NoChange => (reply.kind !== "answer" ? noChange(reply) : reply.status === 404 || reply.status < 300 ? "done" : "invalid")
+
+/** By OTX's IDs of them, never by value: one can be of the owner by now. "done" too when the pulse is gone. */
+export const removeIndicators = async (pulse: string, refs: number[]) =>
+  isPulseId(pulse) ? isDone(await ask(`/api/v1/pulses/${pulse}`, { method: "PATCH", body: { indicators: { remove: refs.map((id) => ({ id })) } } })) : "invalid"
+
+/** OTX has this as a GET request. */
+export const deletePulse = async (pulse: string) => (isPulseId(pulse) ? isDone(await ask(`/api/v1/pulses/${pulse}/delete`, { method: "GET" })) : "invalid")
+
+export const pulsePage = (pulse: string | null) => (isPulseId(pulse) ? `${OTX}/pulse/${pulse}` : undefined)
 
 // ---- The key ----
 

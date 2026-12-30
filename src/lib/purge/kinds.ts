@@ -3,9 +3,9 @@ import type { Category } from "./core.ts"
 
 /**
  * What records are counted as. Sessions and files are those that the events belong to. The
- * captured files themselves stay in gideon's quarantine.
+ * captured files themselves stay in gideon's quarantine. "shared": the records of what was shared to OTX.
  */
-export const KINDS = ["events", "sessions", "files", "alerts", "notebook"] as const
+export const KINDS = ["events", "sessions", "files", "alerts", "notebook", "shared"] as const
 export type Kind = (typeof KINDS)[number]
 export type KindCounts = Record<Kind, number>
 
@@ -47,14 +47,16 @@ export interface PurgeResult {
    * hand. "unset": not possible, for GIDEON_PURGE_FILE says where the selection is handed over.
    */
   log: "none" | "requested" | "manual" | "unset"
+  /** Whether OTX removed what was shared of it. "pending": not yet; it can be asked again on the page for sharing. */
+  shared: "none" | "removed" | "pending"
 }
 
 /** Records in all. Sessions and files are made of events, so they are not added to them. */
-export const totalOf = (n: Partial<KindCounts>): number => (n.events ?? 0) + (n.alerts ?? 0) + (n.notebook ?? 0)
+export const totalOf = (n: Partial<KindCounts>): number => (n.events ?? 0) + (n.alerts ?? 0) + (n.notebook ?? 0) + (n.shared ?? 0)
 
 /** What goes when these rows are purged, or all of them. */
 export function sumOf(groups: PurgePreview["groups"], chosen?: ReadonlySet<number>): KindCounts {
-  const out: KindCounts = { events: 0, sessions: 0, files: 0, alerts: 0, notebook: 0 }
+  const out: KindCounts = { events: 0, sessions: 0, files: 0, alerts: 0, notebook: 0, shared: 0 }
   for (const g of groups) {
     if (chosen && !g.of.some((i) => chosen.has(i))) continue
     for (const k of KINDS) out[k] += g.n[k] ?? 0

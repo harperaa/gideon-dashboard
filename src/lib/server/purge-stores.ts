@@ -14,9 +14,10 @@ import { invalidateEventsCache, resolveLogFile } from "./events"
 import { countNotebook, purgeNotebook } from "./notebook/purge"
 import { damagedFiles, NOTEBOOK_FILE } from "./notebook/store"
 import { purgeCounts } from "./otx/counts"
-import { COUNTS_FILE } from "./otx/store"
+import { COUNTS_FILE, LEDGER_FILE } from "./otx/store"
 import { gideonEnv } from "./paths"
 import { scanLogs } from "./purge-log"
+import { countShared, purgeShared } from "./share/ledger"
 import { invalidateStatsCache } from "./stats-cache"
 
 /** What to look for, in events and in text. */
@@ -79,6 +80,13 @@ const STORES: Store[] = [
     files: async () => [inDataDir(COUNTS_FILE)],
     count: async () => {},
     purge: async (own) => purgeCounts(own),
+  },
+  {
+    // What was shared to OTX. ./purge has OTX remove it too, once everything here is done.
+    name: "shared",
+    files: async () => [inDataDir(LEDGER_FILE)],
+    count: async (own, hit) => countShared(own, (idents) => hit("shared", idents)),
+    purge: async (own) => purgeShared(own),
   },
   {
     name: "log",

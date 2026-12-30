@@ -2,7 +2,8 @@
 // log as unchecked JSON, so every field is checked here before anything uses it.
 //
 // File names, types and URLs are attacker-controlled: they are only ever shown as text,
-// never as links, and hashes are never sent to a lookup service.
+// never as links. No hash is looked up anywhere; one leaves only when the owner shares it
+// (lib/server/share).
 import { isAnnotation } from "@/lib/analysis"
 import type { GideonEvent } from "@/lib/types"
 import { kindOf } from "@/lib/protocols"

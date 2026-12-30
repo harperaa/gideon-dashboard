@@ -12,6 +12,8 @@ import { NextRequest, NextResponse } from "next/server"
  *   failing-key  503 to everything
  * The last number of an address decides what is known of it. While the stand-in is used,
  * 203.0.113.0/24 and 2001:db8::/32 count as public addresses.
+ *
+ * Pulses are kept in memory. One with "unclear" in its name is created, but the answer is an error.
  */
 const enabled = () => process.env.NODE_ENV === "development" && process.env.DASHBOARD_DEV_MOCK_OTX === "1"
 const fail = (detail: string, status: number, headers?: HeadersInit) => NextResponse.json({ detail }, { status, headers })
@@ -23,13 +25,59 @@ const NAMES = [
   `Long ${"name ".repeat(200)}`,
 ]
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+interface Pulse {
+  id: string
+  name: string
+  indicators: { id: number; indicator: string }[]
+}
+const g = globalThis as unknown as { __mockOtx?: { pulses: Pulse[]; ids: number } }
+const store = (g.__mockOtx ??= { pulses: [], ids: 0 })
+const pageOf = (results: object[]) => NextResponse.json({ count: results.length, next: null, previous: null, results })
+
+type Context = { params: Promise<{ path: string[] }> }
+function refusal(req: NextRequest) {
   if (!enabled()) return fail("not found", 404)
   const key = req.headers.get("x-otx-api-key")
   if (!key || key === "refused-key") return fail("Authentication required", 401)
   if (key === "limited-key") return fail("Too many requests", 429, { "Retry-After": "120" })
   if (key === "failing-key") return fail("Unavailable", 503)
+  return null
+}
+
+export async function POST(req: NextRequest, { params }: Context) {
+  const refused = refusal(req)
+  if (refused) return refused
+  if ((await params).path.join("/") !== "api/v1/pulses/create") return fail("not found", 404)
+  const { name, indicators } = (await req.json()) as Pulse
+  const pulse = { id: (++store.ids).toString(16).padStart(24, "a"), name, indicators: indicators.map(({ indicator }) => ({ id: ++store.ids, indicator })) }
+  store.pulses.push(pulse)
+  return name.includes("unclear") ? fail("Unavailable", 500) : NextResponse.json({ id: pulse.id, name }, { status: 201 })
+}
+
+export async function PATCH(req: NextRequest, { params }: Context) {
+  const refused = refusal(req)
+  if (refused) return refused
+  const [, id] = /^api\/v1\/pulses\/(\w+)$/.exec((await params).path.join("/")) ?? []
+  const pulse = store.pulses.find((p) => p.id === id)
+  const { indicators } = (await req.json()) as { indicators: { remove?: { id: number }[] } }
+  if (!pulse) return fail("not found", 404)
+  pulse.indicators = pulse.indicators.filter((i) => !indicators.remove?.some((r) => r.id === i.id))
+  return NextResponse.json({ id: pulse.id })
+}
+
+export async function GET(req: NextRequest, { params }: Context) {
+  const refused = refusal(req)
+  if (refused) return refused
   const path = (await params).path.join("/")
+  if (path === "api/v1/pulses/my") return pageOf(store.pulses.map(({ id, name }) => ({ id, name })))
+  const [, id, what] = /^api\/v1\/pulses\/(\w+)\/(indicators|delete)$/.exec(path) ?? []
+  if (id) {
+    const pulse = store.pulses.find((p) => p.id === id)
+    if (!pulse) return fail("not found", 404)
+    if (what === "indicators") return pageOf(pulse.indicators)
+    store.pulses = store.pulses.filter((p) => p !== pulse)
+    return NextResponse.json({ status: "success" })
+  }
   if (path === "api/v1/users/me") return NextResponse.json({ username: "example-user", user_id: 1, pulse_count: 0 })
   const ip = /^api\/v1\/indicators\/IPv[46]\/([0-9a-f.:]+)\/general$/.exec(decodeURIComponent(path))?.[1]
   if (!ip) return fail("not found", 404)

@@ -119,7 +119,7 @@ describe("/api/purge flow", () => {
 
     const c = await route.POST(req({ action: "confirm", previewToken: p.token, selected: [0] }))
     expect(c.status).toBe(200)
-    expect(await c.json()).toEqual({ log: "requested", purged: { events: 1, sessions: 1, files: 0, alerts: 1, notebook: 0 } })
+    expect(await c.json()).toEqual({ log: "requested", shared: "none", purged: { events: 1, sessions: 1, files: 0, alerts: 1, notebook: 0, shared: 0 } })
 
     const history = JSON.parse(await fs.readFile(path.join(d, "alert-history.json"), "utf8"))
     expect(history.map((h: { id: string }) => h.id)).toEqual(["b"])

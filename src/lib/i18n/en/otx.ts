@@ -53,6 +53,7 @@ const d: Record<string, string> = {
   "在白名单中": "Whitelisted",
   "在 OTX 中打开": "Open in OTX",
   "还有 {n} 个": "{n} more",
+  "最多为此数：其中可能有自己共享的脉冲。": "It can be lower: a pulse shared from here may be among them.",
 }
 
 export default d

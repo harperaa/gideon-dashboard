@@ -12,6 +12,7 @@ import { loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
 import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
+import { ownPulses, type OwnPulses } from "../share/ledger"
 import { isStopping, onStop } from "../shutdown"
 import { gate, hasKey, lookupIp, pageOf, type Gate, type Lookup } from "./client"
 import { hiddenInWord, readings } from "./mentions"
@@ -46,6 +47,8 @@ export interface Entry {
   whitelisted: boolean
   /** The answer had both lists that say so. */
   flagsKnown: boolean
+  /** A pulse of ours may be among `count`: OTX didn't list them all. */
+  atMost?: boolean
 }
 
 interface State {
@@ -150,6 +153,7 @@ function view(e: Entry | undefined, now: number): Pulses {
     count: e.count,
     at: e.at,
     ...(e.count !== null && isDue(e, now) && { old: true }),
+    ...(e.atMost && { atMost: true }),
     ...(e.falsePositive && { falsePositive: true }),
     ...(e.whitelisted && { whitelisted: true }),
   }
@@ -208,6 +212,23 @@ export const pulsesOf = (ips: string[], { detail = false } = {}) =>
 
 /** The same without looking anything up, for any address. */
 export const knownPulses = (ips: string[], { detail = false } = {}) => orNothing(async () => read(ips, detail, false))
+
+/**
+ * Whether OTX has something against sharing these addresses, by its last valid answer. One without
+ * an answer from the last 24 hours, or whose answer can't be read, is "unchecked", and looked up
+ * with `enqueue`. `waiting`: how many of them are in the queue.
+ */
+export function checkedFlags(ips: string[], enqueue: boolean): { flags: Map<string, "clear" | "flagged" | "unchecked">; waiting: number } {
+  read(ips, false, enqueue)
+  const s = state()
+  const now = Date.now()
+  const flag = (e: Entry | undefined) => {
+    if (!e || now - e.at >= FRESH_MS) return "unchecked"
+    if (e.falsePositive || e.whitelisted) return "flagged"
+    return e.flagsKnown && e.count !== null ? "clear" : "unchecked"
+  }
+  return { flags: new Map(ips.map((ip) => [ip, flag(s.entries.get(ip))])), waiting: ips.filter((ip) => s.queue.has(ip)).length }
+}
 
 export function queueStatus(): Pick<OtxStatus, "down" | "retryAt"> {
   const { down, nextAt } = state()
@@ -282,7 +303,7 @@ function finish(s: State, ip: string, found: Lookup) {
   // It may have been listed while it was on its way.
   if (gate().pass(ip) === null) return void (s.entries.delete(ip) && save(s))
   s.entries.delete(ip) // the newest are last
-  s.entries.set(ip, entryOf(found.status === 200 ? found.body : null, now))
+  s.entries.set(ip, entryOf(found.status === 200 ? found.body : null, now, ownPulses(ip)))
   for (const oldest of s.entries.keys()) {
     if (s.entries.size <= MAX_ENTRIES) break
     s.entries.delete(oldest)
@@ -304,13 +325,21 @@ function nameOf(name: unknown): string {
   return maskOut(start) === start ? clipText(start, MAX_NAME_LENGTH) : ""
 }
 
-/** Reads an answer that can have anything in it. Only a valid number is a count; everything else is unknown, and never 0. */
-export function entryOf(body: Record<string, unknown> | null, at: number): Entry {
+/**
+ * Reads an answer that can have anything in it. Only a valid number is a count; everything else is
+ * unknown, and never 0. Our own pulses are left out of it.
+ */
+export function entryOf(body: Record<string, unknown> | null, at: number, own: OwnPulses = { ids: new Set(), holding: [], unsure: false }): Entry {
   const info = asObject(body?.pulse_info)
   const pulses = Array.isArray(info?.pulses) ? info.pulses : null
   // Fewer than are listed is no count.
-  const count = isCount(info?.count) && pulses && pulses.length <= info.count ? info.count : null
+  const total = isCount(info?.count) && pulses && pulses.length <= info.count ? info.count : null
+  const idOf = (p: unknown) => asObject(p)?.id
+  const listed = new Set(pulses?.map(idOf))
+  const count = total === null ? null : Math.max(0, total - [...own.ids].filter((id) => listed.has(id)).length)
+  const hidden = total !== null && pulses!.length < total && own.holding.some((id) => !listed.has(id))
   const names = (count === null ? [] : pulses!)
+    .filter((p) => !own.ids.has(idOf(p) as string))
     .slice(0, MAX_NAMES)
     .map((p) => nameOf(asObject(p)?.name))
     .filter((name) => name.trim())
@@ -319,6 +348,7 @@ export function entryOf(body: Record<string, unknown> | null, at: number): Entry
   return {
     at,
     count,
+    ...(!!count && (hidden || own.unsure) && { atMost: true }),
     names,
     falsePositive: !!validation?.includes("false_positive") || !!falsePositives?.length,
     whitelisted: !!validation?.includes("whitelist"),

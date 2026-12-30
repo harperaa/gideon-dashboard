@@ -309,7 +309,7 @@ describe("the key", () => {
     expect(fs.statSync(on.file("otx.key")).mode & 0o777).toBe(0o600)
     expect(fs.statSync(on.file("otx.json")).mode & 0o777).toBe(0o600)
     expect((await post({ action: "test" })).body).toMatchObject({ result: "ok", status: { set: true } })
-    expect(on.otx.seen).toEqual([{ method: "GET", url: "/api/v1/users/me", headers: { "x-otx-api-key": KEY, accept: "application/json", "user-agent": "node", host: expect.any(String), connection: "close" } }])
+    expect(on.otx.seen).toEqual([{ method: "GET", url: "/api/v1/users/me", body: "", headers: { "x-otx-api-key": KEY, accept: "application/json", "user-agent": "node", host: expect.any(String), connection: "close" } }])
     await post({ action: "set", key: "another-example-key" })
     await post({ action: "test" })
     expect(on.otx.seen[1].headers["x-otx-api-key"]).toBe("another-example-key")
@@ -498,6 +498,7 @@ describe("requests", () => {
     const code = fs.readFileSync(path.join("src", client), "utf8")
     expect(code.match(/\.request\(/g)).toHaveLength(1)
     expect(code).not.toMatch(/\bfetch\(|export (?:async )?function send\b|export \{/)
-    expect(code.match(/\bsend\(/g)).toHaveLength(3) // itself, the lookup and the test of the key
+    // Itself, the lookup, a new pulse, what has only IDs in it, and the test of the key.
+    expect(code.match(/\bsend\(/g)).toHaveLength(5)
   })
 })

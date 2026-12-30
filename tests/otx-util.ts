@@ -19,8 +19,10 @@ export interface Seen {
   method: string
   url: string
   headers: http.IncomingHttpHeaders
+  body: string
 }
-type Reply = (req: http.IncomingMessage, res: http.ServerResponse) => void
+/** The request has been read by then, and `body` is its text. */
+export type Reply = (req: http.IncomingMessage, res: http.ServerResponse, body?: string) => void
 
 export const json = (body: unknown, status = 200, headers: http.OutgoingHttpHeaders = {}): Reply => (_, res) =>
   void res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(typeof body === "string" ? body : JSON.stringify(body))
@@ -41,7 +43,7 @@ export async function standIn() {
   const it = {
     seen,
     url: "",
-    reply: ((req, res) => json(req.url === "/api/v1/users/me" ? { username: "example-user", user_id: 1 } : pulses(3))(req, res)) as Reply,
+    reply: ((req, res, body) => json(req.url === "/api/v1/users/me" ? { username: "example-user", user_id: 1 } : pulses(3))(req, res, body)) as Reply,
     /** Addresses that were asked for, in order. */
     asked: () => seen.flatMap((r) => /^\/api\/v1\/indicators\/IPv[46]\/([^/]+)\/general$/.exec(r.url)?.[1] ?? []),
     close: async () => {
@@ -51,14 +53,77 @@ export async function standIn() {
     },
   }
   const server = http.createServer((req, res) => {
-    seen.push({ method: req.method!, url: req.url!, headers: req.headers })
-    it.reply(req, res)
+    const chunks: Buffer[] = []
+    req.on("data", (c: Buffer) => chunks.push(c)).on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8")
+      seen.push({ method: req.method!, url: req.url!, headers: req.headers, body })
+      it.reply(req, res, body)
+    })
   })
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
   it.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return it
 }
 export type StandIn = Awaited<ReturnType<typeof standIn>>
+
+export interface FakePulse {
+  id: string
+  name: string
+  public: boolean
+  TLP: string
+  description: string
+  indicators: { id: number; indicator: string; type: string; description: string; expiration?: string }[]
+}
+/** OTX with pulses that can be created, changed and deleted, as its documentation has it. `first` can answer before it. */
+export function pulseServer(otx: StandIn) {
+  const all = new Map<string, FakePulse>()
+  let ids = 0
+  const it = {
+    all,
+    first: null as ((req: http.IncomingMessage, body: string) => Reply | null) | null,
+    /** Of the requests that change something. */
+    changes: () => otx.seen.filter((r) => r.method !== "GET" || r.url.endsWith("/delete")),
+    created: () => otx.seen.filter((r) => r.url === "/api/v1/pulses/create").map((r) => JSON.parse(r.body) as Omit<FakePulse, "id">),
+    /** Everything that came with any request, as one text. */
+    received: () => otx.seen.map((r) => `${r.url}\n${JSON.stringify(r.headers)}\n${r.body}`).join("\n"),
+    create(body: string): FakePulse {
+      const p = JSON.parse(body) as Omit<FakePulse, "id">
+      const pulse = { ...p, id: (++ids).toString(16).padStart(24, "a"), indicators: p.indicators.map((i) => ({ ...i, id: ++ids })) }
+      all.set(pulse.id, pulse)
+      return pulse
+    },
+  }
+  const lookup = otx.reply
+  otx.reply = (req, res, body = "") => {
+    const url = new URL(req.url!, "http://x")
+    const [, id, rest] = /^\/api\/v1\/pulses\/([0-9a-f]{24})(\/indicators|\/delete)?$/.exec(url.pathname) ?? []
+    const page = <T>(results: T[]) => json({ count: results.length, next: null, previous: null, results })
+    const answer = (): Reply => {
+      if (url.pathname === "/api/v1/pulses/create" && req.method === "POST") {
+        const { indicators, ...p } = it.create(body)
+        return json({ ...p, indicators: indicators.map(({ indicator, type }) => ({ indicator, type })) }, 201)
+      }
+      if (url.pathname === "/api/v1/pulses/my") return page([...all.values()].map(({ id: i, name, indicators }) => ({ id: i, name, indicator_count: indicators.length })))
+      if (!id) return lookup
+      const pulse = all.get(id)
+      if (!pulse) return json({ detail: "Not found." }, 404)
+      if (rest === "/indicators") return page(pulse.indicators)
+      if (rest === "/delete") {
+        all.delete(id)
+        return json({ status: "success" })
+      }
+      if (req.method === "PATCH") {
+        const { remove = [] } = (JSON.parse(body) as { indicators: { remove?: { id: number }[] } }).indicators
+        pulse.indicators = pulse.indicators.filter((i) => !remove.some((r) => r.id === i.id))
+        return json({ id, revision: 2 })
+      }
+      return json({ detail: "Not found." }, 404)
+    }
+    ;(it.first?.(req, body) ?? answer())(req, res, body)
+  }
+  return it
+}
+export type PulseServer = ReturnType<typeof pulseServer>
 
 /** Lists that are in order, and a key unless `key` is null. */
 export async function withOtx({ events, env = {}, lists = {}, purge = "ips:\n  - 203.0.113.190\n", key = KEY as string | null }: {
@@ -72,7 +137,7 @@ export async function withOtx({ events, env = {}, lists = {}, purge = "ips:\n  -
   const saveLists = (l: Partial<typeof LISTS>) => fs.writeFileSync(file("owner-identifiers.json"), JSON.stringify({ ...LISTS, ...l }))
   saveLists(lists)
   fs.writeFileSync(file("own.purge.yaml"), purge)
-  for (const k of ["__otxCounts", "__otxRequests"]) Reflect.deleteProperty(globalThis, k)
+  for (const k of ["__otxCounts", "__otxRequests", "__sharing", "__shareTurn"]) Reflect.deleteProperty(globalThis, k)
   const client = await import("@/lib/server/otx/client")
   const counts = await import("@/lib/server/otx/counts")
   if (key !== null) client.setKey(key)

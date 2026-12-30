@@ -31,12 +31,13 @@ function useTexts(p: Pulses) {
   const t = useT()
   const locale = useLocale()
   const age = p.at === undefined ? "" : relTime(p.at, locale)
+  const about = t(p.old ? "包含此 IP 的 OTX 脉冲数，查询于{age}；目前无法重新查询" : "包含此 IP 的 OTX 脉冲数，查询于{age}", { age })
   return {
-    count: p.count === null ? "–" : p.count.toLocaleString(locale),
+    count: p.count === null ? "–" : `${p.atMost ? "≤ " : ""}${p.count.toLocaleString(locale)}`,
     age,
     title:
       p.count !== null
-        ? t(p.old ? "包含此 IP 的 OTX 脉冲数，查询于{age}；目前无法重新查询" : "包含此 IP 的 OTX 脉冲数，查询于{age}", { age })
+        ? [about, p.atMost && t("最多为此数：其中可能有自己共享的脉冲。")].filter(Boolean).join(" ")
         : p.at === undefined ? t("尚未在 OTX 查询此 IP") : t("OTX 没有给出有效的脉冲数（{age}）", { age }),
   }
 }

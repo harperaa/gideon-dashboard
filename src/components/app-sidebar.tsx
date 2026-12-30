@@ -3,7 +3,7 @@
 import { Suspense } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ActivityIcon, BellRingIcon, BlocksIcon, BookOpenIcon, BotMessageSquareIcon, BrainCircuitIcon, BugIcon, FileSearchIcon, FolderTreeIcon, LayoutDashboardIcon, NetworkIcon, NotebookPenIcon, ServerIcon, SettingsIcon, WaypointsIcon } from "lucide-react"
+import { ActivityIcon, BellRingIcon, BlocksIcon, BookOpenIcon, BotMessageSquareIcon, BrainCircuitIcon, BugIcon, FileSearchIcon, FolderTreeIcon, LayoutDashboardIcon, NetworkIcon, NotebookPenIcon, ServerIcon, SettingsIcon, Share2Icon, WaypointsIcon } from "lucide-react"
 import {
   Sidebar,
   SidebarContent,
@@ -33,6 +33,7 @@ const nav = [
     { href: "/notebook", label: "事件响应笔记", icon: NotebookPenIcon },
     { href: "/alerts", label: "告警", icon: BellRingIcon },
     { href: "/exposure", label: "暴露面", icon: NetworkIcon },
+    { href: "/share", label: "共享", icon: Share2Icon },
   ] },
   { group: "配置", items: [
     { href: "/services", label: "蜜罐服务", icon: ServerIcon },

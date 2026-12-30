@@ -130,13 +130,23 @@ function as6(ip: string): string[] {
 }
 
 /**
+ * With the dot of 203[.]0[.]113[.]9 as a dot, and an underscore as a dash. Each text is read alone,
+ * so that two never become one where a line break counts as not shown.
+ */
+const plainText = (texts: string[]) => texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+
+/** Whether there is any address or range in the text. */
+export function mentionsAny(text: string): boolean {
+  const plain = plainText([text])
+  return addressesIn(plain).size > 0 || rangesIn(plain, { ipv4: 0, ipv6: 0 }).rules.length > 0
+}
+
+/**
  * Tells of an address, in its common spelling, whether one of the texts mentions it or a range that
  * has it. `min`: larger ranges than these don't count, such as the 0.0.0.0/0 in a setting.
  */
 export function mentionedIn(texts: string[], min = { ipv4: 0, ipv6: 0 }): (ip: string) => boolean {
-  // Each text is read alone, so that two never become one where a line break counts as not shown.
-  // Then the dot of 203[.]0[.]113[.]9, and the underscore as a dash.
-  const text = texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+  const text = plainText(texts)
   const named = addressesIn(text)
   const ranges = rangesIn(text, min)
   const inside = new Set<string>()

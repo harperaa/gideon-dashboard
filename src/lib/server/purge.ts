@@ -19,6 +19,7 @@ import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
 import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
+import { removePurged } from "./share/remove"
 import { writing } from "./shutdown"
 
 // Read at call time so tests (and a changed environment) take effect.
@@ -249,5 +250,6 @@ async function confirmNow(token: unknown, selected: unknown): Promise<PurgeResul
   const purged = sumOf(preview.groups, chosen)
   const log = await purgeAll(pick, preview.logFailed || purged.events > 0)
   await appendAudit(auditFile(), { source: "ui", action: "confirm", identifiers: countIdentifiers(pick), stores: purged, rawLogRequested: log === "requested" })
-  return { purged, log }
+  // Last, and whatever comes of it: everything here is gone by now.
+  return { purged, log, shared: await removePurged() }
 }

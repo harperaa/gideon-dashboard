@@ -1,0 +1,102 @@
+// The page for sharing indicators to AlienVault OTX, and what a purge says about it.
+const d: Record<string, string> = {
+  "共享": "Share",
+  "与他人共享攻击者的 IP 地址和文件哈希": "Share attackers' IP addresses and file hashes with others",
+
+  // the preview
+  "共享到 OTX": "Share to OTX",
+  "只有在此处点击后才会共享，从不自动进行。只会发送执行过命令或投放过文件的公网 IP 地址，以及这些文件的 SHA-256；不包含命令、凭据、URL 或会话内容。":
+    "Nothing is shared until you click here, and never by itself. Only public IP addresses that ran a command or dropped a file are sent, and the SHA-256 of those files. No commands, credentials, URLs or session text.",
+  "生成预览": "Preview",
+  "重新预览": "New preview",
+  "共享需要 gideon 的日志文件：演示数据和 Loki 中的事件不会共享。": "Sharing needs gideon's log file: demo data and events in Loki are not shared.",
+  "未设置 OTX Key：无法共享，IP 地址也无法核对，只能下载文件哈希。": "No OTX key is set: nothing can be shared and IP addresses can't be checked, so only file hashes can be downloaded.",
+  "目前没有可共享的内容。": "There is nothing to share at the moment.",
+  "已选 {n}/{all}": "{n} of {all} selected",
+  "有效期至": "Valid until",
+  "未列出 {n} 项：": "{n} left out:",
+  "还有 {n} 项可在下次共享。": "{n} more can be shared next time.",
+  "正在 OTX 查询 {n} 个地址；稍后重新预览即可看到结果。": "Looking up {n} addresses at OTX. Make a new preview later to see the result.",
+  "公开共享 {n} 项到 OTX": "Share {n} publicly to OTX",
+  "共享 {n} 项到 OTX": "Share {n} to OTX",
+  "下载 STIX 2.1 文件": "Download STIX 2.1 file",
+  "已共享到 OTX": "Shared to OTX",
+  "OTX 没有给出明确的回答": "OTX gave no clear answer",
+  "请在「已共享的内容」中查找此脉冲。不会自动重试。": "Look for this pulse under “What was shared”. It is not tried again by itself.",
+
+  // why something is left out (lib/share.ts)
+  "在遮盖列表中、不是公网地址，或与自己的活动有关": "On the masking list, not a public address, or part of your own activity",
+  "已知的研究扫描器": "Known research scanner",
+  "文件不完整或为空": "Incomplete or empty file",
+  "首次证据不足 48 小时": "First evidence is less than 48 hours old",
+  "最近 30 天内没有证据": "No evidence in the last 30 days",
+  "已经共享": "Shared already",
+  "共享后又被移除": "Shared and then removed",
+  "OTX 标为误报或在白名单中": "OTX calls it a false positive, or has it on its whitelist",
+  "过去 24 小时内没有有效的 OTX 查询结果": "No valid answer from OTX in the last 24 hours",
+
+  // the terms
+  "脉冲名称": "Pulse name",
+  "OTX 上的人可以看到。请不要写入与自己或传感器有关的内容。": "People at OTX can see it. Don't write anything about yourself or the sensor.",
+  "TLP 标记": "TLP marking",
+  "说明收到的人可以把内容转给谁。": "Says who a recipient may pass it on to.",
+  "公开共享": "Share publicly",
+  "默认不公开。公开的脉冲只能使用 TLP:WHITE 或 TLP:GREEN。": "Off by default. A public pulse can only be TLP:WHITE or TLP:GREEN.",
+  "公开后，任何人都可以立即复制这些内容；之后移除也可能无法收回。": "Once it is public, anyone can copy it at once. Removing it later may not undo that.",
+  "随所选内容一起发送的固定文字（英文）：": "Fixed texts that are sent with your selection:",
+  "首次证据至少在 {n} 小时之前。日期只精确到天。": "The first evidence is at least {n} hours old. Dates are given by the day only.",
+
+  // answers of the route
+  "没有发送任何内容：预览之后遮盖列表或仪表盘的配置已更改，请重新预览": "Nothing was sent: the masking list or the dashboard's settings changed after the preview. Make a new preview",
+  "没有发送任何内容：名称须为 5 到 64 个字符，且不能含有地址、哈希值、被遮盖的内容或遮盖列表中的值":
+    "Nothing was sent: the name needs 5 to 64 characters, without an address, a hash, anything masked or a value on the masking list",
+  "没有发送任何内容：所选内容中有些已不能共享，请重新预览": "Nothing was sent: some of the selection can't be shared any more. Make a new preview",
+  "没有发送任何内容：安全检查未通过，请重新预览": "Nothing was sent: the safety check failed. Make a new preview",
+  "没有发送请求：OTX Key 未设置、被拒绝，或安全检查未通过": "No request was sent: the OTX key isn't set or was refused, or the safety check failed",
+  "OTX 没有接受此内容": "OTX didn't take it",
+  "此记录已不存在或已处理，请刷新": "This record is gone or already dealt with. Reload the page",
+  "尚不清楚 OTX 是否收到了此内容，请先在 OTX 中查找": "It isn't known whether OTX got this. Look for it at OTX first",
+  "共享记录文件已损坏。修复之前无法共享或移除任何内容。": "The file with what was shared is damaged. Until it is repaired, nothing can be shared or removed.",
+
+  // what was shared
+  "已共享的内容": "What was shared",
+  "可以移除单项或整个脉冲。移除时只发送 OTX 的编号，从不发送值。其他人已复制的内容无法收回。":
+    "Remove a single item or a whole pulse. Only OTX's own IDs are sent for that, never a value. Copies that others made can't be recalled.",
+  "还没有共享任何内容。": "Nothing has been shared yet.",
+  "正在发送": "Sending",
+  "结果不明": "Outcome unknown",
+  "已共享": "Shared",
+  "等待移除": "Removal pending",
+  "已移除": "Removed",
+  "已到期": "Expired",
+  "公开": "Public",
+  "不公开": "Not public",
+  "{n} 项": "Items: {n}",
+  "请求结束时没有明确的回答，因此不清楚 OTX 上是否有此脉冲。不会自动重试。": "The request ended without a clear answer, so it isn't known whether OTX has this pulse. It is not tried again by itself.",
+  "清除时已从此处删除 {n} 项。": "Items a purge deleted here: {n}.",
+  "OTX 仍需移除 {n} 项。": "OTX still has to remove {n}.",
+  "现在位于遮盖列表中，或来自列表中的地址，建议移除": "On the masking list by now, or left by an address on it: better remove it",
+  "移除 {name}": "Remove {name}",
+  "移除脉冲": "Remove pulse",
+  "重试移除": "Try removal again",
+  "在 OTX 中查找": "Look for it at OTX",
+  "删除此记录": "Delete this record",
+  "从 OTX 移除整个脉冲？": "Remove the whole pulse from OTX?",
+  "其中的内容之后不会再提供共享。其他人已复制的内容无法收回。": "What is in it won't be offered for sharing again. Copies that others made can't be recalled.",
+  "OTX 已移除": "OTX removed it",
+  "OTX 目前无法处理；内容仍标记为等待移除，可以重试。": "OTX can't do it at the moment. It stays marked for removal, and you can try again.",
+  "OTX 不能单独移除此项。可以移除整个脉冲。": "OTX can't remove this item alone. You can remove the whole pulse.",
+  "在 OTX 找到了此脉冲": "Found the pulse at OTX",
+  "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。":
+    "The pulse isn't at OTX. It may show up later: look again, or make sure on the OTX website and then delete this record.",
+
+  // the purge
+  "{n} 条共享到 OTX 的记录": "{n} record(s) of what was shared to OTX",
+  "其中有内容已共享到 OTX。确认后，仪表盘会先在此处删除，再请 OTX 移除；其他人已复制的内容无法收回。":
+    "Some of this was shared to OTX. Once you confirm, it is deleted here first, and then OTX is asked to remove it. Copies that others made can't be recalled.",
+  "OTX 已移除共享的内容。其他人已复制的内容无法收回。": "OTX removed what was shared. Copies that others made can't be recalled.",
+  "OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。":
+    "OTX has not removed what was shared yet. Only the IDs for removing it are kept here. Try again on the “Share” page. Copies that others made can't be recalled.",
+}
+
+export default d

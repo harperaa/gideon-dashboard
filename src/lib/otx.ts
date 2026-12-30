@@ -41,6 +41,8 @@ export interface Pulses {
   at?: number
   /** The count is older than it should be, because OTX could not be asked again. */
   old?: true
+  /** One of our own pulses may be in it, so it can be lower. */
+  atMost?: true
   falsePositive?: true
   whitelisted?: true
   /** For one address only: some names, which anyone can choose, and the address's page at OTX. */
