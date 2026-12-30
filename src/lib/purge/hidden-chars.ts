@@ -29,8 +29,8 @@ const ZERO_WIDTH =
   "\\u034f\\u061c\\u180b-\\u180d\\u180f\\u200b-\\u200f\\u202a-\\u202d\\u2060-\\u2064\\u2066-\\u206f\\ufe00-\\ufe0f\\ufeff\\u{e0001}\\u{e0020}-\\u{e007f}\\u{e0100}-\\u{e01ef}"
 /** Control characters but for the tab and line breaks, line separators, U+FFFD, and the controls of hieroglyphs. */
 const CONTROLS = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ufffd\\u{13430}-\\u{1343f}"
-/** What a terminal carries out and doesn't show, such as a colour. Elsewhere only its ESC is not seen. */
-const SEQUENCE = "\\x1b(?:\\[[0-?]{0,40}[ -/]{0,2}[@-~]|[()][0-9A-Za-z])"
+/** What a terminal carries out and doesn't show, such as a colour, or the start of it where the text ends. Elsewhere only its ESC is not seen. */
+const SEQUENCE = "\\x1b(?:\\[[0-?]{0,40}[ -/]{0,2}(?:[@-~]|$)|[()](?:[0-9A-Za-z]|$)|$)"
 const MAX_SEQUENCE = 44
 /** All that can show as nothing. The characters of a mask's reference (lib/mask-ref) are among them. */
 const HIDDEN = `\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb${CONTROLS}`
@@ -160,11 +160,16 @@ const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.
 
 function formsOf(text: string): NonNullable<typeof last> {
   if (last?.text === text) return last
-  const mayBeBlank = MAY_BE_BLANK.test(text)
-  const shown = (HAS_SEQUENCE.test(text) ? [HIDDEN_RUN, HIDDEN_ON_TERMINAL] : [HIDDEN_RUN]).flatMap((run) => [
-    replaced(text, run, nothing) ?? { text, ...SAME },
-    ...(mayBeBlank ? [replaced(text, run, (all) => (MAY_BE_BLANK.test(all) ? " " : "")) ?? { text, ...SAME }] : []),
-  ])
+  const withoutSequences = HAS_SEQUENCE.test(text) ? text.replace(SEQUENCES, "") : text
+  // With nothing else in it, as most output of a terminal, there is one way to read it: a "[" stays before what is behind an ESC, so the text itself says the rest.
+  const runs = withoutSequences === text ? [HIDDEN_RUN] : ANY.test(withoutSequences) ? [HIDDEN_RUN, HIDDEN_ON_TERMINAL] : [HIDDEN_ON_TERMINAL]
+  const shown = runs.flatMap((run) => {
+    const mayBeBlank = (part: string) => MAY_BE_BLANK.test(run === HIDDEN_ON_TERMINAL ? part.replace(SEQUENCES, "") : part)
+    return [
+      replaced(text, run, nothing) ?? { text, ...SAME },
+      ...(mayBeBlank(text) ? [replaced(text, run, (part) => (mayBeBlank(part) ? " " : "")) ?? { text, ...SAME }] : []),
+    ]
+  })
   return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
 }
 
