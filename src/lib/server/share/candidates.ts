@@ -18,11 +18,16 @@ import { isScanner } from "./scanners"
 
 const DAY = 24 * 60 * 60_000
 const MIN_AGE_MS = MIN_AGE_HOURS * 60 * 60_000
-/** A file that this many left is known everywhere. */
+/** A file that more than this many left isn't offered: the record couldn't keep all of them, and one may be listed later. */
 const MAX_FROM = 100
+/** A clock that was reset says anything. Without a limit, one event of 1970 would make all of its kind old enough. */
+const MAX_AGE_MS = 365 * DAY
+const isPlausible = (at: number, now: number) => at <= now && now - at < MAX_AGE_MS
 
 /** Files that a client left on purpose. The body of any web request is captured too (http_body), and says nothing. */
 const wasDropped = ({ source }: Artifact) => /upload$|^inline_payload$/i.test(source) && !isOperators({ source })
+/** Whether that says something about the address too. Sending a form with a file in it is part of ordinary use of a website. */
+const isHostile = (file: Artifact) => wasDropped(file) && !/^http_upload$/i.test(file.source)
 const isOperators = ({ source }: Pick<Artifact, "source">) => /operator/i.test(source)
 const EMPTY_FILE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
@@ -95,7 +100,7 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
       const capture = { e, file, ip, at }
       if (!captures.get(sha)?.push(capture)) captures.set(sha, [capture])
     }
-    if (ip && (ranCommand(e) || (file && wasDropped(file)))) see(ips, ip, at)
+    if (ip && isPlausible(at, now) && (ranCommand(e) || (file && isHostile(file)))) see(ips, ip, at)
   }
 
   // Of all that these addresses did, and not only of the evidence.
@@ -121,17 +126,21 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
   for (const [sha, all] of captures) {
     const dropped = all.filter(({ file }) => wasDropped(file))
     if (!dropped.length) continue
-    const hostile = dropped.filter(({ ip }) => !scanners.has(ip)).map((c) => c.at).sort((a, b) => a - b)
+    const others = dropped.filter(({ ip }) => !scanners.has(ip)).map((c) => c.at)
+    const hostile = others.filter((at) => isPlausible(at, now)).sort((a, b) => a - b)
+    const sources = [...new Set(all.map((c) => c.ip))]
     const shared = known.get(itemKey({ type: "sha256", value: sha }))
     // One capture of the operator's is enough to make it a file of the operator's.
     if (pass(sha) !== sha || all.some(({ e, file, ip }) => !ip || mine.has(ip) || isOperators(file) || isOwn(e))) leave("listed")
-    else if (!hostile.length) leave("scanner")
+    else if (!others.length) leave("scanner")
+    else if (sources.length > MAX_FROM) leave("common")
     else if (sha === EMPTY_FILE || all.some(({ file }) => file.truncated === true || file.size === 0)) leave("incomplete")
+    else if (!hostile.length) leave("old")
     else if (now - hostile[0] < MIN_AGE_MS) leave("recent")
     else if (shared) leave(shared)
     else {
       rows.push({ type: "sha256", value: sha, last: hostile.at(-1)! })
-      from.set(sha, [...new Set(all.map((c) => c.ip))].slice(0, MAX_FROM))
+      from.set(sha, sources)
     }
   }
 

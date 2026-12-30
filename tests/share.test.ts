@@ -383,6 +383,33 @@ describe("what is offered", () => {
     expect(left).toEqual({ recent: 3, old: 1 })
   })
 
+  it("doesn't go by times that can't be right", async () => {
+    const at = (ip: string, time: string) => ran(ip, { DateTime: time })
+    const { values, left } = await offer([
+      ran(pub(10), {}, HOUR), at(pub(10), "1970-01-01T00:00:03Z"), at(pub(10), "2001-01-01T00:00:00Z"),
+      dropped(pub(11), hash("1"), {}, HOUR), dropped(pub(11), hash("1"), {}, 20_000 * DAY),
+      ran(pub(12), {}, 40 * DAY), ran(pub(12), {}, -5 * DAY), // in five days
+      dropped(pub(13), hash("2"), {}, 20_000 * DAY),
+      ran(pub(14)), at(pub(14), "1970-01-01T00:00:03Z"),
+    ])
+    expect(values).toEqual([pub(14)])
+    expect(left).toEqual({ recent: 3, old: 2 })
+  })
+
+  it("isn't a file from more addresses than the record keeps, and that with all of them", async () => {
+    const from = (n: number, sha: string) => Array.from({ length: n }, (_, i) => dropped(pub(i + 1), sha))
+    const { p, left } = await offer([...from(101, hash("1")), ...from(100, hash("2"))])
+    expect(p.rows.filter((r) => r.type === "sha256")).toEqual([{ type: "sha256", value: hash("2") }])
+    expect(left).toMatchObject({ common: 1 })
+    await on.confirm(p, { selected: p.rows.flatMap((r, i) => (r.type === "sha256" ? [i] : [])) })
+    expect(on.ledger()[0].items[0].from).toHaveLength(100)
+  })
+
+  it("isn't an address that only sent a file with a form", async () => {
+    const { values } = await offer([dropped(pub(1), hash("1"), { Source: "http_upload" }), dropped(pub(2), hash("2"), { Source: "sftp_upload" })])
+    expect(values).toEqual([pub(2), hash("1"), hash("2")].sort())
+  })
+
   it("leaves out known scanners, and what only they left", async () => {
     const greynoise = (Categories: string[], Source = "GreyNoise") => ({ Reputation: [{ Source, Score: 0, Categories }] })
     const { values, left } = await offer([
@@ -462,6 +489,14 @@ describe("the STIX file", () => {
     // Its token is used up too.
     expect((await on.confirm(p)).status).toBe(409)
   })
+
+  it.each([["a user name that is the marking", { usernames: ["amber"] }], ["a word of the description", { usernames: ["systems"] }], ["a host name that is a type", { hostnames: ["indicator"] }]])(
+    "isn't made when masking would change it: %s", async (_, lists) => {
+      on = await withShare({ lists })
+      const r = await on.confirm(await on.preview(), { to: "stix" })
+      expect(r).toEqual({ status: 409, body: { error: expect.stringMatching(/^(没有生成文件|No file was made)/) } })
+      expect(on.audit()).toEqual([])
+    })
 
   it("has only hashes without a key, for addresses can't be checked", async () => {
     on = await withShare({ key: null, clear: [] })

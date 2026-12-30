@@ -27,6 +27,7 @@ const d: Record<string, string> = {
   // why something is left out (lib/share.ts)
   "在遮盖列表中、不是公网地址，或与自己的活动有关": "On the masking list, not a public address, or part of your own activity",
   "已知的研究扫描器": "Known research scanner",
+  "来自 100 个以上地址的文件": "File left by more than 100 addresses",
   "文件不完整或为空": "Incomplete or empty file",
   "首次证据不足 48 小时": "First evidence is less than 48 hours old",
   "最近 30 天内没有证据": "No evidence in the last 30 days",
@@ -95,6 +96,8 @@ const d: Record<string, string> = {
   "名称已被清除，因此找到后须移除整个脉冲。": "Its name was purged, so the whole pulse has to go once it is found.",
   "确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。": "This record can be deleted once it is certain that OTX doesn't have it. Look for it 10 minutes after the share or later.",
   "没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除": "Nothing was sent: OTX doesn't say which account the key belongs to, so it could not be removed for certain later",
+  "没有生成文件：遮盖列表中的值也出现在文件的固定文字中（例如 TLP 标记），遮盖会损坏文件。请选择其他标记，或更改该条目":
+    "No file was made: a value on the masking list is also in the file's fixed texts, such as the TLP marking, and masking it would break the file. Choose another marking, or change that entry",
   "其中有内容已被清除，但 OTX 上可能仍有。请在共享 10 分钟之后用同一 OTX 账户的 Key 查找；确认没有之后才能删除此记录":
     "Something in it was purged, and OTX may still have it. Look for it with a key of the same OTX account, 10 minutes after the share or later. The record can be deleted once OTX doesn't have it",
   "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。":

@@ -29,6 +29,7 @@ export const SHARE_TEXT = {
 export const LEFT_OUT = {
   listed: "在遮盖列表中、不是公网地址，或与自己的活动有关",
   scanner: "已知的研究扫描器",
+  common: "来自 100 个以上地址的文件",
   incomplete: "文件不完整或为空",
   recent: "首次证据不足 48 小时",
   old: "最近 30 天内没有证据",

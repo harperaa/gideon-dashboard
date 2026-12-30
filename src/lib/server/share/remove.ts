@@ -9,7 +9,7 @@ import { writing } from "../shutdown"
 import { changeShare, isExpired, isListed, isOwing, isWholeDue, LedgerError, owedOf, readLedger, type Item, type Share } from "./ledger"
 
 /** Why nothing was sent, or, for "gone", "open" and "held", why nothing is done. */
-export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "choice" | "name" | "changed" | "gone" | "open" | "held"
+export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
 export class ShareError extends Error {
   problem: ShareProblem
   constructor(problem: ShareProblem) {

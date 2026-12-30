@@ -3,6 +3,7 @@
 // in ../otx/client, which looks at each value once more.
 import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { isTlp, PUBLIC_TLPS, type SharePreview, type ShareRow } from "@/lib/share"
+import { maskOut } from "../always-mask"
 import { accountMark, createPulse, gate, readAccount, type Gate } from "../otx/client"
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { candidates } from "./candidates"
@@ -83,6 +84,8 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
   if (to === "stix") {
     const bundle = stixBundle(rows, tlp, today(), pass)
     if (!bundle) throw new ShareError("blocked")
+    // A listed word can be in its fixed texts, such as the marking. With a mask in it, the file would be broken.
+    if (JSON.stringify(maskOut(bundle)) !== JSON.stringify(bundle)) throw new ShareError("masked")
     await audit("stix", rows)
     return { bundle }
   }
