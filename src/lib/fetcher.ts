@@ -52,27 +52,37 @@ export function useApi<T>(url: string | null, intervalMs = 0) {
   const [loading, setLoading] = useState(false)
   const seq = useRef(0)
   const pending = useRef(false)
+  const mounted = useRef(true)
 
   const reload = useCallback(async () => {
-    if (!url) return
+    if (!url || !mounted.current) return
     const id = ++seq.current
+    const counts = () => mounted.current && id === seq.current
     pending.current = true
     setLoading(true)
     try {
       const d = await api<T>(url)
-      if (id === seq.current) {
+      if (counts()) {
         setData(d)
         setError(null)
       }
     } catch (e) {
-      if (id === seq.current) setError((e as Error).message)
+      if (counts()) setError((e as Error).message)
     } finally {
-      if (id === seq.current) {
+      if (counts()) {
         pending.current = false
         setLoading(false)
       }
     }
   }, [url])
+
+  // An answer that comes after the component is gone changes nothing.
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   useEffect(() => {
     const first = setTimeout(reload, 0)
