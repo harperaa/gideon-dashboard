@@ -621,6 +621,7 @@ describe("an address that is listed later", () => {
     expect(fs.existsSync(file)).toBe(false)
 
     // Nor is anything skipped that is there by then.
+    await on.close()
     await full()
     const text = fs.readFileSync(on.file("otx-counts.json"), "utf8")
     const again = purge()

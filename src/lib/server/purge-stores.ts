@@ -14,12 +14,13 @@ import { invalidateEventsCache, resolveLogFile } from "./events"
 import { countNotebook, purgeNotebook } from "./notebook/purge"
 import { damagedFiles, NOTEBOOK_FILE } from "./notebook/store"
 import { purgeKnown } from "./opencti/known"
-import { KNOWN_FILE } from "./opencti/store"
+import { KNOWN_FILE, OPENCTI_LEDGER_FILE } from "./opencti/store"
 import { purgeCounts } from "./otx/counts"
 import { COUNTS_FILE, LEDGER_FILE } from "./otx/store"
 import { gideonEnv } from "./paths"
 import { scanLogs } from "./purge-log"
 import { countShared, purgeShared } from "./share/ledger"
+import { countOpencti, purgeOpencti } from "./share/opencti-ledger"
 import { invalidateStatsCache } from "./stats-cache"
 
 /** What to look for, in events and in text. */
@@ -96,6 +97,13 @@ const STORES: Store[] = [
     files: async () => [inDataDir(LEDGER_FILE)],
     count: async (own, hit) => countShared(own, (idents) => hit("shared", idents)),
     purge: async (own) => purgeShared(own),
+  },
+  {
+    // The same for OpenCTI.
+    name: "shared-opencti",
+    files: async () => [inDataDir(OPENCTI_LEDGER_FILE)],
+    count: async (own, hit) => countOpencti(own, (idents) => hit("shared", idents)),
+    purge: async (own) => purgeOpencti(own),
   },
   {
     name: "log",

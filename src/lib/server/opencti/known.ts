@@ -7,11 +7,11 @@ import type { Known, KnownByValue } from "@/lib/opencti"
 import type { GideonEvent } from "@/lib/types"
 import { derivedFromEvents, loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
-import { isDemo, lookupsOf } from "../lookups"
+import { FRESH_MS, isDemo, lookupsOf } from "../lookups"
 import type { Own } from "../purge-stores"
-import { isOperators, ownEvents } from "../share/candidates"
+import { isOperators, ownEvents } from "../share/own-events"
 import { slices } from "../slices"
-import { gate, isEntryId, lookupValue } from "./client"
+import { gate, isEntryId, lookupValue, nodes } from "./client"
 import { knownFile } from "./store"
 
 export interface Entry {
@@ -26,6 +26,7 @@ export interface Entry {
 }
 
 const MAX_COUNT = 1_000_000_000
+const READ_PART = 100
 const isNumber = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max
 const isEntry = (v: unknown): v is Entry => {
   const e = v as Entry | null
@@ -141,6 +142,21 @@ export const knownOf = ({ ips = [], hashes = [] }: { ips?: string[]; hashes?: st
 /** What is known by now, without looking anything up, for any value. */
 export const knownNow = (values: string[]) => lookups.orNothing(async () => lookups.read(values, false, view))
 
+/**
+ * Those of these that OpenCTI gave a valid answer about in the last day. `enqueue`: look up the
+ * others, unless a file among them is the operator's. For sharing without an OTX key.
+ */
+export async function askedAbout(values: string[], enqueue: boolean): Promise<{ asked: Set<string>; waiting: number }> {
+  // The last ones first: what is read later goes before it in the queue.
+  for (let end = values.length; end > 0; end -= READ_PART) {
+    if (!lookups.read(values.slice(Math.max(0, end - READ_PART), end), enqueue, () => null)) return { asked: new Set(), waiting: 0 }
+    if (enqueue) await new Promise((next) => setImmediate(next))
+  }
+  const now = Date.now()
+  const isFresh = (e: Entry | undefined) => !!e && e.known !== null && now - e.at < FRESH_MS
+  return { asked: new Set(values.filter((v) => isFresh(lookups.entryFor(v)))), waiting: values.filter(lookups.isWaiting).length }
+}
+
 export const { status: queueStatus, forget: forgetKnown, resume: resumeKnown } = lookups
 
 /** What a purge is about, and every file that is the operator's: its hash doesn't say so by itself. */
@@ -151,12 +167,6 @@ export async function purgeKnown(own: Own) {
 
 // ---- Answers ----
 
-const nodes = (list: unknown): Record<string, unknown>[] | null => {
-  const edges = (list as { edges?: unknown } | null)?.edges
-  if (!Array.isArray(edges)) return null
-  const all = edges.map((e: { node?: unknown } | null) => e?.node)
-  return all.every((n) => typeof n === "object" && n !== null) ? (all as Record<string, unknown>[]) : null
-}
 const countOf = (list: unknown): number | null => {
   const n = (list as { pageInfo?: { globalCount?: unknown } | null } | null)?.pageInfo?.globalCount
   return isNumber(n, MAX_COUNT) ? n : null

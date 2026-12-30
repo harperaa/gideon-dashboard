@@ -19,6 +19,7 @@ import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
 import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
+import { removePurgedOpencti } from "./share/opencti"
 import { removePurged } from "./share/remove"
 import { writing } from "./shutdown"
 
@@ -251,5 +252,5 @@ async function confirmNow(token: unknown, selected: unknown): Promise<PurgeResul
   const log = await purgeAll(pick, preview.logFailed || purged.events > 0)
   await appendAudit(auditFile(), { source: "ui", action: "confirm", identifiers: countIdentifiers(pick), stores: purged, rawLogRequested: log === "requested" })
   // Last, and whatever comes of it: everything here is gone by now.
-  return { purged, log, shared: await removePurged() }
+  return { purged, log, shared: await removePurged(), opencti: await removePurgedOpencti() }
 }

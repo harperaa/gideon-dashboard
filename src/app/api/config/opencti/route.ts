@@ -13,8 +13,11 @@ const allow = limiter(10)
 
 function status(): OpenctiStatus {
   const { set, problems, paused, settings } = gate()
-  const { version = null, expiresAt = null } = settings ?? {}
-  return { set, problems, paused: resultOf(paused, expiresAt), down: downFor(), retryAt: queueStatus().retryAt, version, tested: isTested(version), expiresAt }
+  const { version = null, expiresAt = null, sharing = null } = settings ?? {}
+  return {
+    set, problems, paused: resultOf(paused, expiresAt), down: downFor(), retryAt: queueStatus().retryAt, version, tested: isTested(version), expiresAt,
+    sharing: sharing && { blocks: sharing.blocks, canDelete: sharing.canDelete },
+  }
 }
 
 /**

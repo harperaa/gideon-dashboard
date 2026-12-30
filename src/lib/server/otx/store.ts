@@ -72,12 +72,21 @@ export function cleanUp() {
  * `record` has marks of its own, so they don't say which ones belong together either. Throws when
  * the file is damaged: with another key, nothing would ever be the same again.
  */
-export function markOf(purpose: "account" | "name" | "values", record: string, text: string): string {
+export function markOf(purpose: "account" | "name" | "values" | "key", record: string, text: string): string {
   const file = inDataDir(MARKS_KEY_FILE)
   let key = readFile(file)
   if (key === null) writePrivate(file, (key = randomBytes(32).toString("hex")))
   if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("not a key")
   return createHmac("sha256", Buffer.from(key, "hex")).update([purpose, record, text].join("\0")).digest("base64url")
+}
+
+/** Whether the key is still the one that `mark` of this record was made with. Without the file it isn't, and none is made. */
+export function isSameKey(record: string, mark: string): boolean {
+  try {
+    return fs.existsSync(inDataDir(MARKS_KEY_FILE)) && markOf("key", record, "") === mark
+  } catch {
+    return false
+  }
 }
 
 /** OTX may write an address in another way than it got it. */

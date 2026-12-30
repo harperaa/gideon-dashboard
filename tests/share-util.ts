@@ -2,7 +2,7 @@ import fs from "node:fs"
 import { vi } from "vitest"
 import type { SharedList, SharePreview, ShareRow } from "@/lib/share"
 import type { GideonEvent } from "@/lib/types"
-import { pub, pulseServer, withOtx } from "./otx-util"
+import { LISTS, pub, pulseServer, SENSOR, withOtx, type WithOtx } from "./otx-util"
 import { ev, iso } from "./thread-events"
 
 // A log with attackers whose addresses and files may be shared, and OTX's stand-in with pulses.
@@ -21,7 +21,41 @@ export const dropped = (ip: string, sha: string, file: object = {}, ago = 3 * DA
 
 export const CHOICE = { name: "Hostile activity indicators", tlp: "amber", public: false }
 
-const hashesOf = (events: GideonEvent[]) => events.flatMap((e) => (e as { Artifact?: { SHA256: string } }).Artifact?.SHA256.toLowerCase() ?? [])
+export type Listed = [what: string, change: { env?: string; lists?: Partial<typeof LISTS>; purge?: string }]
+export const X = pub(50)
+const purgeList = (key: string, value: string) => ({ purge: `ips:\n  - 203.0.113.190\n${key}:\n  - "${value}"\n` })
+/** Every way in which the address X can be the operator's. */
+export const LISTED: Listed[] = [
+  ["in the environment", { env: X }],
+  ["a range in the environment", { env: "203.0.113.48/29" }],
+  ["an address", { lists: { ips: [X] } }],
+  ["a range", { lists: { ips: ["203.0.113.48/29"] } }],
+  ["mask-only", { lists: { maskOnlyIps: [SENSOR, X] } }],
+  ["a mask-only range", { lists: { maskOnlyIps: [SENSOR, "203.0.113.48/29"] } }],
+  ["an address under host names", { lists: { hostnames: [X] } }],
+  ["a host name with the address in it", { lists: { hostnames: ["ip-203-0-113-50.example.net"] } }],
+  ["a user name with the address in it", { lists: { usernames: ["user-203.0.113.50"] } }],
+  ["a purged address", { purge: `ips:\n  - ${X}\n` }],
+  ["a purged range", { purge: "ips:\n  - 203.0.113.48/29\n" }],
+  ["a purge string", purgeList("strings", `from ${X} at night`)],
+  ["a purged user agent", purgeList("userAgents", `probe/1.0 (${X})`)],
+  ["a purged user name", purgeList("usernames", X)],
+]
+export const H = hash("d")
+export const LISTED_HASHES: Listed[] = [
+  ["a purge string", purgeList("strings", H)],
+  ["a purge string in capitals", purgeList("strings", H.toUpperCase())],
+  ["a purge string with more", purgeList("strings", `sha256:${H}`)],
+  ["the start of it", purgeList("strings", H.slice(0, 20))],
+]
+/** Puts the lists as this says, and all else as it was. */
+export function listIt(on: Pick<WithOtx, "saveLists" | "file">, { env = pub(191), lists = {}, purge = "ips:\n  - 203.0.113.190\n" }: Listed[1]) {
+  vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", env)
+  on.saveLists(lists)
+  fs.writeFileSync(on.file("own.purge.yaml"), purge)
+}
+
+const hashesOf =(events: GideonEvent[]) => events.flatMap((e) => (e as { Artifact?: { SHA256: string } }).Artifact?.SHA256.toLowerCase() ?? [])
 
 export async function withShare({ clear = [pub(1), pub(2)], events = [ran(pub(1)), ran(pub(2)), dropped(pub(1), hash("a"))], clearHashes = hashesOf(events), ...options }: Parameters<typeof withOtx>[0] & {
   /** Addresses and hashes that OTX was asked about an hour ago, and has nothing against. */

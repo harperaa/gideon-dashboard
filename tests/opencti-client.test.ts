@@ -223,7 +223,7 @@ describe("the server and the token", () => {
 
   it("are set, tested, replaced and removed, and are in no answer, log or other file", async () => {
     on = await withOpencti({ token: null })
-    expect(await on.config()).toEqual({ set: false, problems: [], paused: null, down: null, retryAt: null, version: null, tested: false, expiresAt: null })
+    expect(await on.config()).toEqual({ set: false, problems: [], paused: null, down: null, retryAt: null, version: null, tested: false, expiresAt: null, sharing: null })
     expect((await post({ action: "test" })).body).toMatchObject({ result: "off" })
     expect((await post({ action: "set", token: TOKEN })).status).toBe(400) // for which server?
     expect(on.server.seen).toEqual([])
@@ -233,8 +233,8 @@ describe("the server and the token", () => {
     await on.known.knownOf({ ips: [pub(77)] })
     await pause(50)
     expect(on.server.seen).toEqual([])
-    expect((await post({ action: "test" })).body).toMatchObject({ result: "ok", status: { set: true, paused: null, version: VERSION, tested: true } })
-    expect(on.server.seen).toHaveLength(3)
+    expect((await post({ action: "test" })).body).toMatchObject({ result: "ok", status: { set: true, paused: null, version: VERSION, tested: true, sharing: { blocks: [], canDelete: true } } })
+    expect(on.cti.names()).toEqual(["Version", "Me", "Known", "Rights"])
     for (const { method, url, headers } of on.server.seen) {
       expect([method, url]).toEqual(["POST", "/graphql"])
       expect(headers).toEqual({ authorization: `Bearer ${TOKEN}`, accept: "application/json", "content-type": "application/json", "content-length": expect.any(String), "user-agent": "node", "opencti-draft-id": "", host: new URL(SERVER).host, connection: "close" })
@@ -319,7 +319,7 @@ describe("the server and the token", () => {
     const result = on.client.lookupValue(pub(77))
     await until(() => on.server.seen.length > 0)
     on.client.removeServer()
-    expect(await result).toEqual({ kind: "off" })
+    expect(await result).toEqual({ kind: "off", sent: true })
     expect(fs.existsSync(on.file("opencti.json"))).toBe(false)
   })
 
@@ -565,8 +565,13 @@ describe("requests", () => {
     expect(users(/\bentryPage\b/)).toEqual(["app/api/opencti/open/route.ts", client])
     const code = fs.readFileSync(path.join("src", client), "utf8")
     expect(code.match(/\.request\b|\bhttps\)\.request/g)).toHaveLength(1)
-    expect(code).not.toMatch(/\bfetch\(|export (?:async )?function send\b|export \{|\bmutation\b/)
-    expect(code.match(/\bsend\(/g)).toHaveLength(3) // itself, the lookup, and the test
+    expect(code).not.toMatch(/\bfetch\(|export (?:async )?function (?:send|ask)\b|export \{/)
+    expect(code.match(/(?<!function )\bsend\(/g)).toHaveLength(3) // the lookup, sharing (`ask`), and the test
+    // What changes something there, and who may do so: sharing, after the owner's click.
+    expect(code.match(/\bmutation \w+/g)).toEqual(["mutation Share", "mutation Expire", "mutation Remove", "mutation Empty"])
+    expect(users(/\bmutation\b/)).toEqual(["app/api/dev/mock-opencti/[...path]/route.ts", client]) // the stand-in only answers
+    for (const change of ["addIndicator", "setExpiry", "deleteIndicator", "emptyFromTrash"]) expect(users(new RegExp(`\\b${change}\\b`)), change).toEqual([client, "lib/server/share/opencti.ts"])
+    expect(users(/\bshareToOpencti\b/)).toEqual(["lib/server/share/opencti.ts", "lib/server/share/share.ts"])
   })
 })
 

@@ -7,10 +7,13 @@ import https from "node:https"
 import net from "node:net"
 import { Readable } from "node:stream"
 import type { TLSSocket } from "node:tls"
-import { TESTED_FROM, type OpenctiProblem, type OpenctiResult } from "@/lib/opencti"
+import { TESTED_FROM, type OpenctiProblem, type OpenctiResult, type SharingBlock, type SharingRights } from "@/lib/opencti"
+import { SHARE_TEXT, type IndicatorType } from "@/lib/share"
 import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
+import { markOf } from "../otx/store"
 import { attempt, NONE_SEEN, ownerCheck, seenNow } from "../owner-check"
+import { MARKINGS, patternOf } from "../share/stix"
 import { onStop } from "../shutdown"
 import { resolveServer } from "./address"
 import { deleteServer, readSettings, readToken, saveServer, writeSettings, type Settings } from "./store"
@@ -86,16 +89,23 @@ export const downFor = () => requests.down
 type Reply =
   | { kind: "answer"; status: number; body: Record<string, unknown> | null }
   | { kind: "limited"; retryAfterMs: number | null }
-  /** `answered`: OpenCTI itself said that this request failed, so that the next one may well succeed. */
-  | { kind: "unavailable"; answered: boolean; why: OpenctiResult }
+  /**
+   * `answered`: OpenCTI itself said that this request failed, so that the next one may well succeed.
+   * `sent`: it can have reached the server, so a change may have been made.
+   */
+  | { kind: "unavailable"; answered: boolean; why: OpenctiResult; sent: boolean }
   | { kind: "rejected"; why: OpenctiResult }
-  | { kind: "off" }
+  | { kind: "off"; sent?: boolean }
   | { kind: "refused" }
+/** Of requests for sharing only: OpenCTI said that it didn't do it, for a right that is missing or for what was sent. */
+type Declined = { kind: "forbidden" } | { kind: "failed" }
 
 /** What OpenCTI says with an answer that is no result: GraphQL has it in the body, whatever the status is. */
 const REFUSALS: Record<string, OpenctiResult> = { AUTH_REQUIRED: "rejected", FORBIDDEN_ACCESS: "forbidden", IP_FORBIDDEN: "ip_forbidden" }
 /** The query itself is wrong: another version of OpenCTI. */
 const NOT_UNDERSTOOD = /^(?:GRAPHQL_|BAD_REQUEST|BAD_USER_INPUT|OPERATION_)/
+/** With these, a change wasn't made. After any other error it may have been. */
+const NOT_DONE = /^(?:FUNCTIONAL_ERROR|VALIDATION_ERROR|MISSING_REFERENCE_ERROR|ALREADY_DELETED_ERROR|RESOURCE_NOT_FOUND|LOCK_ERROR|DRAFT_LOCKED)$/
 
 /** Of an answer's errors only the codes are read. Their text can have the value in it. */
 function errorCodes(body: Record<string, unknown> | null): string[] | null {
@@ -106,8 +116,11 @@ function errorCodes(body: Record<string, unknown> | null): string[] | null {
 /**
  * One request. `variables` is called when the connection's addresses are known and nothing more is
  * waited for, so what it lets through is what is sent; null sends nothing. No redirect is followed.
+ * `sharing`: a right that is missing doesn't stop the lookups, for they don't need it.
  */
-async function send(query: string, variables: () => object | null): Promise<Reply> {
+async function send(query: string, variables: () => object | null): Promise<Reply>
+async function send(query: string, variables: () => object | null, sharing: "read" | "change" | "add"): Promise<Reply | Declined>
+async function send(query: string, variables: () => object | null, sharing?: "read" | "change" | "add"): Promise<Reply | Declined> {
   const before = readSettings()
   const token = readToken()
   if (!before || !token || (process.env.NODE_ENV !== "production" && !standIn())) return { kind: "off" }
@@ -125,9 +138,10 @@ async function send(query: string, variables: () => object | null): Promise<Repl
   const isSame = () => readToken() === token && readSettings()?.address === before.address
   const unavailable = (why: OpenctiResult, answered = false): Reply => {
     requests.down = why
-    return { kind: "unavailable", answered, why }
+    return { kind: "unavailable", answered, why, sent: connected }
   }
   let socket: TLSSocket | undefined
+  /** Before this, nothing of the request has left. */
   let connected = false
   try {
     const server = new URL(before.address)
@@ -151,6 +165,8 @@ async function send(query: string, variables: () => object | null): Promise<Repl
         headers: {
           Host: server.host, Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "node", "Content-Type": "application/json", "Content-Length": body.length,
           "opencti-draft-id": "", // not in a draft that the token's user has open
+          // Without it, a marking that the server doesn't know or the user may not use is left out without a word.
+          ...(sharing === "add" && { "opencti-retry-number": "1" }),
         },
         // Not resolved again: a name can have another address the next time.
         lookup: (_name, _options, done) => done(null, at, net.isIPv4(at) ? 4 : 6),
@@ -176,9 +192,13 @@ async function send(query: string, variables: () => object | null): Promise<Repl
     res.on("error", () => {}) // the reader below hears of it
     const status = res.statusCode ?? 0
     const answer = parseObject(await readBounded(Readable.toWeb(res) as ReadableStream<Uint8Array>, MAX_ANSWER_BYTES, stop.signal))
-    if (!isSame()) return { kind: "off" }
+    if (!isSame()) return { kind: "off", sent: true }
     if (status === 429) return { kind: "limited", retryAfterMs: parseRetryAfter(res.headers["retry-after"], Date.now(), MAX_WAIT_MS) }
     const codes = errorCodes(answer)
+    // Something was done after all, so the errors are about the rest of it.
+    if (sharing && codes && Object.values(answer?.data ?? {}).some((v) => v !== null)) return unavailable("invalid", true)
+    if (sharing && codes?.includes("FORBIDDEN_ACCESS")) return { kind: "forbidden" }
+    if (sharing && codes?.length && codes.every((code) => NOT_DONE.test(code) || NOT_UNDERSTOOD.test(code))) return { kind: "failed" }
     const refusal = codes?.map((code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : null)).find(Boolean) ?? (status === 401 ? "rejected" : null)
     if (refusal) {
       setPaused(refusal)
@@ -193,7 +213,7 @@ async function send(query: string, variables: () => object | null): Promise<Repl
     return { kind: "answer", status, body: data as Record<string, unknown> }
   } catch {
     // The reason can have the server's address in it, so nothing is made of it.
-    if (stop.signal.aborted && !late) return { kind: "off" } // stopRequests
+    if (stop.signal.aborted && !late) return { kind: "off", sent: connected } // stopRequests
     if (socket?.authorizationError) return unavailable("certificate")
     return unavailable(late ?? (connected ? "unavailable" : "unreachable"))
   } finally {
@@ -217,12 +237,11 @@ const KNOWN = `query Known($types: [String], $value: FilterGroup, $pattern: Filt
   indicators(filters: $pattern, first: 5) { edges { node { id x_opencti_score reports(first: 1) { pageInfo { globalCount } } } } }
 }`
 const filter = (key: string, value: string) => ({ mode: "and", filters: [{ key: [key], values: [value] }], filterGroups: [] })
+const typeOf = (value: string) => (net.isIP(value) ? `IPv${net.isIPv4(value) ? 4 : 6}-Addr` : "StixFile")
 /** An indicator is found by its pattern only when that is this one alone, in its usual form. */
-function variablesFor(value: string) {
-  if (!net.isIP(value)) return { types: ["StixFile", "Artifact"], value: filter("hashes.SHA-256", value), pattern: filter("pattern", `[file:hashes.'SHA-256' = '${value}']`) }
-  const v = net.isIPv4(value) ? 4 : 6
-  return { types: [`IPv${v}-Addr`], value: filter("value", value), pattern: filter("pattern", `[ipv${v}-addr:value = '${value}']`) }
-}
+const variablesFor = (value: string) => ({
+  types: net.isIP(value) ? [typeOf(value)] : ["StixFile", "Artifact"], value: filter(net.isIP(value) ? "value" : "hashes.SHA-256", value), pattern: filter("pattern", patternOf(value)),
+})
 
 /**
  * What OpenCTI has about an IP address or a SHA-256 hash, unchecked. `stamp`: only while the gate has
@@ -247,6 +266,185 @@ export function entryPage(id: string): string | null {
   return set && settings && isEntryId(id) ? `${settings.address}/dashboard/id/${id}` : null
 }
 
+/** The entries of a list in an answer, or null when it isn't one. */
+export const nodes = (list: unknown): Record<string, unknown>[] | null => {
+  const edges = (list as { edges?: unknown } | null)?.edges
+  if (!Array.isArray(edges)) return null
+  const all = edges.map((e: { node?: unknown } | null) => e?.node)
+  return all.every((n) => typeof n === "object" && n !== null) ? (all as Record<string, unknown>[]) : null
+}
+
+// ---- Sharing ----
+// Every value becomes an indicator of its own, and nothing else is created. Only what `Own` says is
+// ours is ever changed or deleted, and by OpenCTI's ID of it alone.
+
+/** The record that a request belongs to. */
+export interface Own {
+  id: string
+  /** `accountMark` of the server and the user it was shared with. */
+  account: string
+}
+/** Null while it isn't known whose the token is. The record keeps this instead of the server's address. */
+export function accountMark(record: string): string | null {
+  try {
+    const { address, sharing } = readSettings() ?? {}
+    return sharing?.user ? markOf("account", record, ["opencti", address, sharing.user].join("\n")) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Why there is no answer. "refused": the value may not be sent. "forbidden" and "failed": OpenCTI
+ * said that it didn't do it. "unsure": it may have. "down": it didn't, and there is no use in going on.
+ */
+export type Not = "refused" | "forbidden" | "failed" | "unsure" | "down"
+
+/** `read` gives null for an answer that isn't as documented. */
+async function ask<T extends object>(own: Own | null, kind: "read" | "change" | "add", query: string, variables: () => object | null, read: (data: Record<string, unknown>) => T | null): Promise<T | Not> {
+  const { set, paused, problems } = gate()
+  if (!set || paused || problems.length) return "down"
+  let isOther = false
+  const reply = await send(query, () => {
+    // The server or the token was replaced.
+    isOther = own !== null && own.account !== accountMark(own.id)
+    return isOther || gate().problems.length ? null : variables()
+  }, kind)
+  if (reply.kind === "answer") return read(reply.body ?? {}) ?? (kind === "read" ? "down" : "unsure")
+  if (reply.kind === "forbidden" || reply.kind === "failed") return reply.kind
+  if (reply.kind === "refused") return isOther ? "down" : "refused"
+  return kind !== "read" && (reply.kind === "unavailable" || reply.kind === "off") && reply.sent ? "unsure" : "down"
+}
+/** For a request with a value: checked right before it is sent, and only while the gate has the same stamp. */
+const checked = (value: string, stamp: string, variables: (value: string) => object) => () => {
+  const now = gate()
+  return now.stamp === stamp && now.pass(value) === value ? variables(value) : null
+}
+
+/** An indicator as OpenCTI has it now. Its texts aren't kept. */
+export interface Remote {
+  id: string
+  pattern: string
+  /** When OpenCTI says that it expires. */
+  until: string | null
+  /** The token's user created it, and nobody else has since: OpenCTI adds each who does. */
+  isOurs: boolean
+  /** Somebody else is among those who created it. */
+  isOthers: boolean
+  isAmber: boolean
+  /** Nothing was linked with it or added to it, and its texts are ours. OpenCTI also counts links that the token's user may not see. */
+  isUnused: boolean
+}
+const INDICATOR = "id pattern name description valid_until numberOfConnectedElement creators { id } objectMarking { standard_id }"
+const DESCRIPTIONS: readonly unknown[] = [SHARE_TEXT.ip, SHARE_TEXT.sha256]
+function remoteOf(v: unknown): Remote | null {
+  const n = v as Record<"id" | "pattern" | "name" | "description" | "valid_until" | "numberOfConnectedElement" | "creators" | "objectMarking", unknown> | null | undefined
+  if (!isEntryId(n?.id) || typeof n.pattern !== "string" || !Array.isArray(n.creators) || !Number.isInteger(n.numberOfConnectedElement)) return null
+  const user = readSettings()?.sharing?.user
+  const creators = n.creators.map((c: { id?: unknown } | null) => c?.id)
+  const markings = Array.isArray(n.objectMarking) ? n.objectMarking.map((m: { standard_id?: unknown } | null) => m?.standard_id) : []
+  const until = typeof n.valid_until === "string" ? new Date(n.valid_until) : null
+  return {
+    id: n.id, pattern: n.pattern, until: until && Number.isFinite(until.getTime()) ? until.toISOString() : null,
+    isOurs: !!user && creators.length === 1 && creators[0] === user,
+    isOthers: creators.some((c) => c !== user),
+    isAmber: markings.includes(MARKINGS.amber),
+    // The markings are links too.
+    isUnused: n.numberOfConnectedElement === markings.length && DESCRIPTIONS.includes(n.description) && n.pattern === patternOf(String(n.name)),
+  }
+}
+
+/** Whether there is an indicator of just this value. One that the token's user may not see isn't found. */
+export const findIndicator = (own: Own, value: string, stamp: string) =>
+  ask(own, "read", "query Existing($pattern: FilterGroup) { indicators(filters: $pattern, first: 1) { edges { node { id } } } }",
+    checked(value, stamp, (v) => ({ pattern: filter("pattern", patternOf(v)) })), (data) => {
+      const found = nodes(data.indicators)
+      return found && { exists: found.length > 0 }
+    })
+
+/** Creates one. There is no way to have OpenCTI refuse that when it has one already: then it is that one, with its creators. */
+export const addIndicator = (own: Own, { type, value, until }: { type: IndicatorType; value: string; until?: string }, stamp: string) =>
+  ask(own, "add", `mutation Share($input: IndicatorAddInput!) { indicatorAdd(input: $input) { ${INDICATOR} } }`, checked(value, stamp, (v) => ({
+    input: {
+      pattern_type: "stix", pattern: patternOf(v), name: v, description: SHARE_TEXT[type], x_opencti_main_observable_type: typeOf(v), createObservables: false,
+      valid_from: `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`, ...(until && { valid_until: until }), objectMarking: [MARKINGS.amber],
+    },
+  })), (data) => remoteOf(data.indicatorAdd))
+
+/** Sets when it expires: at creation, OpenCTI can put a date of its own in place of the one it was given. */
+export const setExpiry = (own: Own, id: string, until: string) =>
+  ask(own, "change", `mutation Expire($id: ID!, $input: [EditInput!]!) { indicatorFieldPatch(id: $id, input: $input) { ${INDICATOR} } }`,
+    () => ({ id, input: [{ key: "valid_until", value: [until] }] }), (data) => remoteOf(data.indicatorFieldPatch))
+
+/** `it` is null when it isn't there, or when the token's user may not see it. */
+export const readIndicator = (own: Own, id: string) =>
+  ask(own, "read", `query One($id: String!) { indicator(id: $id) { ${INDICATOR} } }`, () => ({ id }), ({ indicator }) => {
+    const it = indicator === null ? null : remoteOf(indicator)
+    return indicator !== null && it?.id !== id ? null : { it }
+  })
+
+export const deleteIndicator = (own: Own, id: string) =>
+  ask(own, "change", "mutation Remove($id: ID!) { indicatorDelete(id: $id) }", () => ({ id }), (data) => (data.indicatorDelete === id ? { id } : null))
+
+/** More than this isn't read, and then nothing is concluded from what isn't in it. */
+const MAX_LISTED = 500
+const listedBy = (more: object[]) => ({ mode: "and", filters: [{ key: ["creator_id"], values: [readSettings()?.sharing?.user] }, ...more], filterGroups: [] })
+/** Null when one of them isn't as documented. */
+function listFrom<T>(list: unknown, read: (node: Record<string, unknown>) => T | null): { all: T[]; isComplete: boolean } | null {
+  const all = nodes(list)?.map(read)
+  const next = (list as { pageInfo?: { hasNextPage?: unknown } | null } | null)?.pageInfo?.hasNextPage
+  return all?.every((x) => x !== null) && typeof next === "boolean" ? { all: all as T[], isComplete: !next } : null
+}
+
+/** What the token's user has in the server's trash: OpenCTI's ID of the entry there, and of the indicator. */
+export const readTrash = (own: Own) =>
+  ask(own, "read", `query Trash($filters: FilterGroup) { deleteOperations(first: ${MAX_LISTED}, orderBy: created_at, orderMode: desc, filters: $filters) { edges { node { id main_entity_id } } pageInfo { hasNextPage } } }`,
+    () => ({ filters: listedBy([{ key: ["main_entity_type"], values: ["Indicator"] }]) }),
+    (data) => listFrom(data.deleteOperations, ({ id, main_entity_id: of }) => (isEntryId(id) && isEntryId(of) ? { id, of } : null)))
+
+/** Deletes one entry of the trash for good. */
+export const emptyFromTrash = (own: Own, entry: string) =>
+  ask(own, "change", "mutation Empty($id: ID!) { deleteOperationConfirm(id: $id) }", () => ({ id: entry }), (data) => (data.deleteOperationConfirm === entry ? { id: entry } : null))
+
+/** The indicators that the token's user created in between. No value is sent for this. */
+export const indicatorsBetween = (own: Own, from: number, to: number) =>
+  ask(own, "read", `query Created($filters: FilterGroup) { indicators(first: ${MAX_LISTED}, orderBy: created_at, orderMode: desc, filters: $filters) { edges { node { ${INDICATOR} } } pageInfo { hasNextPage } } }`,
+    () => ({ filters: listedBy([{ key: ["created_at"], values: [new Date(from).toISOString()], operator: "gt" }, { key: ["created_at"], values: [new Date(to).toISOString()], operator: "lt" }]) }), (data) => listFrom(data.indicators, remoteOf))
+
+const RIGHTS = `query Rights {
+  about { version }
+  me { id capabilities { name } allowed_marking { standard_id } effective_confidence_level { max_confidence } }
+  settings { platform_trash_enabled }
+}`
+/** What an account has. A right has those below it in its name: KNOWLEDGE_KNUPDATE can read too. */
+const hasRight = (capabilities: unknown[], right: string) =>
+  capabilities.map((c) => String((c as { name?: unknown } | null)?.name)).some((name) => name === "BYPASS" || name === right || name.startsWith(`${right}_`))
+
+/**
+ * Reads what sharing needs and notes it. Nothing is written at the server. `hasTrash`: what is
+ * deleted there goes to its trash first. "down": it gave no answer, and nothing is noted.
+ */
+export async function readRights(): Promise<(SharingRights & { hasTrash: boolean }) | "down"> {
+  const found = await ask(null, "read", RIGHTS, () => ({}), (data) => {
+    const version = (data.about as { version?: unknown } | null)?.version
+    const me = data.me as { id?: unknown; capabilities?: unknown; allowed_marking?: unknown; effective_confidence_level?: { max_confidence?: unknown } | null } | null
+    if (typeof version !== "string" || !isEntryId(me?.id) || !Array.isArray(me.capabilities)) return null
+    const { capabilities, allowed_marking: markings, effective_confidence_level: confidence } = me
+    const blocks: SharingBlock[] = []
+    if (!isTested(version)) blocks.push("version")
+    if (!hasRight(capabilities, "KNOWLEDGE_KNUPDATE")) blocks.push("create")
+    if (!Array.isArray(markings) || !markings.some((m: { standard_id?: unknown } | null) => m?.standard_id === MARKINGS.amber)) blocks.push("amber")
+    if (!Number.isInteger(confidence?.max_confidence)) blocks.push("confidence")
+    const hasTrash = (data.settings as { platform_trash_enabled?: unknown } | null)?.platform_trash_enabled !== false
+    return { user: me.id, blocks, canDelete: hasRight(capabilities, "KNOWLEDGE_KNUPDATE_KNDELETE"), hasTrash }
+  })
+  if (found === "down") return "down"
+  const { hasTrash, ...sharing } = typeof found === "string" ? { user: null, blocks: ["unknown" as const], canDelete: false, hasTrash: true } : found
+  const settings = readSettings()
+  if (settings) writeSettings({ ...settings, sharing })
+  return { blocks: sharing.blocks, canDelete: sharing.canDelete, hasTrash }
+}
+
 // ---- The server ----
 
 /** Stores a token, and a server with it unless that stays the same. False when there is none yet. */
@@ -260,7 +458,7 @@ export function setServer(token: string, address?: string): boolean {
   const to = address ?? old?.address
   if (!to) return false
   stopRequests()
-  saveServer(token, { address: to, seen: old?.seen ?? NONE_SEEN, paused: "untested", version: null, expiresAt: null })
+  saveServer(token, { address: to, seen: old?.seen ?? NONE_SEEN, paused: "untested", version: null, expiresAt: null, sharing: null })
   requests.down = null
   gate() // notes which lists there are
   return true
@@ -322,13 +520,14 @@ export async function testServer(): Promise<OpenctiResult> {
   if (typeof who === "string") return older(who)
   const me = who.me as { capabilities?: unknown; api_tokens?: unknown } | null
   if (!Array.isArray(me?.capabilities)) return older("invalid")
-  // A right has those below it in its name: KNOWLEDGE_KNUPDATE can read too.
-  const rights = me.capabilities.map((c: { name?: unknown } | null) => String(c?.name))
-  if (!rights.some((r) => r === "BYPASS" || /^KNOWLEDGE(?:_|$)/.test(r))) return refuse("forbidden")
+  if (!hasRight(me.capabilities, "KNOWLEDGE")) return refuse("forbidden")
 
   // The question of a lookup, about nothing.
   const none = await ask(KNOWN, { types: ["IPv4-Addr"], value: filter("value", "none"), pattern: filter("pattern", "none") })
   if (typeof none === "string") return older(none)
-  setPaused(null, { version, expiresAt: expiryOf(me.api_tokens) })
+  // Lookups work, whatever comes of the next question. An older version may not know what is in it.
+  const sharing = isTested(version) ? null : { user: null, blocks: ["version" as const], canDelete: false }
+  setPaused(null, { version, expiresAt: expiryOf(me.api_tokens), sharing })
+  if (!sharing) await readRights()
   return "ok"
 }

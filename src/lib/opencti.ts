@@ -33,6 +33,23 @@ export const OPENCTI_RESULTS = {
 } as const
 export type OpenctiResult = keyof typeof OPENCTI_RESULTS
 
+/** Why nothing can be shared to OpenCTI, though lookups may work. */
+export const SHARING_BLOCKS = {
+  version: "只能共享到 7.261229.0 及之后的 7.x 版本；更早的版本未经测试",
+  create: "令牌缺少所需的权限：创建和更新知识（Create / Update knowledge）",
+  amber: "令牌的用户不能使用 TLP:AMBER 标记",
+  confidence: "令牌的用户没有设置最高置信度",
+  unknown: "无法读取共享所需的权限，请再次测试",
+} as const
+export type SharingBlock = keyof typeof SHARING_BLOCKS
+/** What the last test found out about sharing, without writing anything. */
+export interface SharingRights {
+  /** Nothing is shared while there is one. */
+  blocks: SharingBlock[]
+  /** Whether what was shared can be removed again. */
+  canDelete: boolean
+}
+
 /** GET /api/config/opencti. */
 export interface OpenctiStatus {
   /** An address and a token are stored. */
@@ -50,6 +67,8 @@ export interface OpenctiStatus {
   tested: boolean
   /** When the token expires, if the server said so. */
   expiresAt: number | null
+  /** Null until a test succeeds. */
+  sharing: SharingRights | null
 }
 
 /** What is known of one address or file. `known` is null when it wasn't looked up yet, or got no valid answer. */

@@ -3,7 +3,7 @@ import type { Category } from "./core.ts"
 
 /**
  * What records are counted as. Sessions and files are those that the events belong to. The
- * captured files themselves stay in gideon's quarantine. "shared": the records of what was shared to OTX.
+ * captured files themselves stay in gideon's quarantine. "shared": the records of what was shared to OTX or OpenCTI.
  */
 export const KINDS = ["events", "sessions", "files", "alerts", "notebook", "shared"] as const
 export type Kind = (typeof KINDS)[number]
@@ -52,6 +52,11 @@ export interface PurgeResult {
    * for sharing. "other_key": that needs a key of the account it was shared with.
    */
   shared: "none" | "removed" | "pending" | "other_key"
+  /**
+   * The same for OpenCTI. "left": some of it stays there, because somebody else uses it or because
+   * the token may not empty the server's trash. "other_server": it was shared with another server or user.
+   */
+  opencti: "none" | "removed" | "pending" | "left" | "other_server"
 }
 
 /** Records in all. Sessions and files are made of events, so they are not added to them. */

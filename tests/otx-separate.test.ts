@@ -122,12 +122,13 @@ it("nor does what OpenCTI knows", async () => {
   }
 })
 
-it("what OpenCTI knows is used by the routes that show it, the purge and its card only", () => {
+it("what OpenCTI knows is used by the routes that show it, sharing, the purge and its card only", () => {
   const files = (fs.readdirSync("src", { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.startsWith("lib/server/opencti/"))
   const users = files.filter((f) => /from "[^"]*\/opencti\/[\w-]+"|import\("[^"]*\/opencti\//.test(fs.readFileSync(path.join("src", f), "utf8"))).sort()
   expect(users).toEqual([
     "app/api/artifacts/route.ts", "app/api/config/opencti/route.ts", "app/api/events/route.ts", "app/api/insights/context/route.ts", "app/api/insights/ip/route.ts", "app/api/insights/session/route.ts", "app/api/opencti/known/route.ts",
     "app/api/opencti/open/route.ts", "app/api/threads/attacker/route.ts", "app/api/threads/route.ts", "instrumentation.ts", "lib/server/purge-stores.ts",
+    "lib/server/share/candidates.ts", "lib/server/share/gates.ts", "lib/server/share/opencti-ledger.ts", "lib/server/share/opencti.ts",
   ])
 })
 
@@ -137,8 +138,10 @@ it("is used by the routes that show it, sharing, the purge and the key's card on
   expect(users).toEqual([
     "app/api/config/otx/route.ts", "app/api/events/route.ts", "app/api/insights/ip/route.ts", "app/api/insights/session/route.ts", "app/api/otx/counts/route.ts", "app/api/threads/attacker/route.ts", "app/api/threads/route.ts",
     "instrumentation.ts", // deletes temp files at start
-    "lib/server/opencti/address.ts", "lib/server/owner-check.ts", // read addresses with its helpers
+    "lib/server/opencti/address.ts", // reads addresses with its helpers
+    "lib/server/opencti/client.ts", // makes marks for the record of what was shared
+    "lib/server/owner-check.ts", // as address.ts
     "lib/server/purge-stores.ts",
-    "lib/server/share/candidates.ts", "lib/server/share/ledger.ts", "lib/server/share/remove.ts", "lib/server/share/share.ts",
+    "lib/server/share/candidates.ts", "lib/server/share/gates.ts", "lib/server/share/ledger.ts", "lib/server/share/opencti.ts", "lib/server/share/remove.ts", "lib/server/share/share.ts",
   ])
 })

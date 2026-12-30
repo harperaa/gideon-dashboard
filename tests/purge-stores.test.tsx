@@ -304,7 +304,7 @@ describe("the data directory", () => {
     // A new module that writes there is looked at by whoever adds it here.
     expect(users.filter((f) => !/^lib\/(?:docs|i18n)\//.test(f))).toEqual([
       "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/opencti/store.ts", "lib/server/otx/store.ts",
-      "lib/server/owner-check.ts", "lib/server/private-file.ts", "lib/server/purge-stores.ts", "lib/server/share/ledger.ts",
+      "lib/server/owner-check.ts", "lib/server/private-file.ts", "lib/server/purge-stores.ts", "lib/server/share/ledger.ts", "lib/server/share/opencti-ledger.ts",
     ])
     const named = users.flatMap((f) => [...fs.readFileSync(path.join("src", f), "utf8").matchAll(/"([\w-][\w.-]*\.(?:json|jsonl|ndjson|log|key|db|sqlite|txt|csv|ya?ml))"/g)].map((m) => m[1]))
     const config = ["gideon.yaml"] // gideon's, not in this directory

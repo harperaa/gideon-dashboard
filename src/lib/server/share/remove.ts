@@ -2,15 +2,17 @@
 // time it is taken back, so none is ever sent for that: only the IDs of pulses and indicators.
 import { appendAudit, auditFile, type AuditRecord } from "@/lib/purge/core"
 import type { PurgeResult } from "@/lib/purge/kinds"
-import type { SharedList, ShareOutcome } from "@/lib/share"
+import type { SharedList, ShareOutcome, ShareService } from "@/lib/share"
 import { accountMark, deletePulse, gate, pulseContents, pulsePage, pulsesNamed, readAccount, removeIndicators, type Gate, type NoChange } from "../otx/client"
-import { allOf, markOf } from "../otx/store"
+import { allOf, isSameKey, markOf } from "../otx/store"
 import { writing } from "../shutdown"
 import { slices } from "../slices"
 import { changeShare, isExpired, isOwing, isWholeDue, LedgerError, owedOf, readLedger, valuesMark, valuesOf, type Item, type Share } from "./ledger"
 
 /** Why nothing was sent, or, for "gone", "open" and "held", why nothing is done. */
-export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "withdrawn" | "altered" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
+export type ShareProblem =
+  | Exclude<NoChange, "unsure"> | "account" | "withdrawn" | "altered" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
+  | "opencti_off" | "opencti_down" | "opencti_rights" | "opencti_damaged"
 export class ShareError extends Error {
   problem: ShareProblem
   constructor(problem: ShareProblem) {
@@ -29,9 +31,9 @@ export function inTurn<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** Counts only. What was done is done, whether this can be written or not. */
-export async function audit(action: AuditRecord["action"], items: Pick<Item, "type">[]) {
+export async function audit(action: AuditRecord["action"], items: Pick<Item, "type">[], service?: "opencti") {
   const stores = { ip: items.filter((i) => i.type === "ip").length, sha256: items.filter((i) => i.type === "sha256").length }
-  await appendAudit(auditFile(), { source: "ui", action, stores }).catch((e) => console.error("share: the audit log:", (e as NodeJS.ErrnoException).code ?? "error"))
+  await appendAudit(auditFile(), { source: "ui", action, ...(service && { service }), stores }).catch((e) => console.error("share: the audit log:", (e as NodeJS.ErrnoException).code ?? "error"))
 }
 
 function find(id: unknown): Share {
@@ -180,51 +182,61 @@ export const shareCheck = (id: unknown): Promise<ShareOutcome> =>
     const open = named.filter((p) => !taken.has(p.id))
     // Whatever was said before, there may be one now.
     if (open.length && s.absent) changeShare(s.id, (x) => ({ ...x, absent: undefined }))
-    const like = open.filter((p) => p.public === s.public && p.tlp === s.tlp)
-    if (like.length > MAX_CHECKED) return "pending"
-    const read: { pulse: string; contents: Map<number, string> }[] = []
-    for (const { id: pulse } of like) {
+    if (open.length > MAX_CHECKED) return "too_many"
+    const read: { pulse: string; asAsked: boolean; contents: Map<number, string> }[] = []
+    let isEmpty = false
+    for (const { id: pulse, public: isPublic, tlp } of open) {
       const contents = await pulseContents({ id: s.id, account: s.account, pulse })
       if (contents === "gone") continue
+      if (!(contents instanceof Map)) return "pending"
       // As in `learn`, an empty list says nothing.
-      if (!(contents instanceof Map) || !contents.size) return "pending"
-      read.push({ pulse, contents })
+      if (!contents.size) isEmpty = true
+      read.push({ pulse, asAsked: isPublic === s.public && tlp === s.tlp, contents })
     }
+    if (isEmpty) return "incomplete"
     const mark = valuesMark(s)
     const sent = allOf(s.items.map((i) => i.value))
     const isSent = (all: string) => (mark === undefined ? all === sent : mark !== null && markOf("values", s.id, all) === mark)
     const [ours, ...more] = read.filter(({ contents }) => isSent(allOf(contents.values())))
     if (more.length) return "several"
-    if (ours) {
+    if (ours?.asAsked) {
       const { pulse, contents } = ours
       const values = new Set(contents.values())
       // OTX may not list all of a new one yet, so this can be the same once more.
-      if (!isSettled(s) && read.some((r) => r !== ours && [...r.contents.values()].every((v) => values.has(v)))) return "pending"
+      if (!isSettled(s) && read.some((r) => r !== ours && [...r.contents.values()].every((v) => values.has(v)))) return "incomplete"
       changeShare(s.id, (x) => ({ ...x, state: x.purgedName === undefined ? "shared" : "removing", pulse, purgedName: undefined, purgedValues: undefined, absent: undefined }))
       learn(s.id, contents)
       if (isOwing(find(s.id))) await settle(s.id)
       return "found"
     }
-    if (open.length || purgedName === null) return "unlike"
+    // All of them were read, so others with that name don't keep a record for ever from which something was purged.
+    const isSure = isOwing(s) && !isStuck(s) && !ours && isSettled(s)
+    if ((open.length && !isSure) || purgedName === null) return "unlike"
     if (isSettled(s)) changeShare(s.id, (x) => ({ ...x, absent: true }))
     return "absent"
   })
 
-/** Deletes the record of a request without a clear answer, once the owner has made sure. With something purged in it, OTX has to have said so. */
-export const shareForget = (id: unknown): Promise<void> =>
+/**
+ * Deletes the record of a request without a clear answer, once the owner has made sure. With
+ * something purged in it, OTX has to have said so. `anyway`: the owner was warned that OTX may
+ * still have it, which counts only when the pulse can't be found by the record any more.
+ */
+export const shareForget = (id: unknown, anyway?: unknown): Promise<void> =>
   inTurn(async () => {
     const s = find(id)
     if (s.state !== "unknown") throw new ShareError("gone")
-    if (isHeld(s)) throw new ShareError("held")
+    if (isHeld(s) && !(anyway === true && isStuck(s))) throw new ShareError("held")
     changeShare(s.id, () => null)
   })
 const isHeld = (s: Share) => s.state === "unknown" && isOwing(s) && !s.absent
+/** A mark is missing that the pulse would be known by, or the key for all of them is gone. */
+const isStuck = (s: Share) => s.purgedName === null || valuesMark(s) === null || (s.key !== undefined && !isSameKey(s.id, s.key))
 
 const PURGE_MS = 20_000
 /** After a purge: has OTX remove what was purged here. Whatever OTX does, the purge is done. */
 export function removePurged(): Promise<PurgeResult["shared"]> {
   const due = () => readLedger().filter(isOwing)
-  compared = undefined
+  for (const c of Object.values(compared)) c.last = undefined
   let before = false
   try {
     before = due().length > 0
@@ -249,28 +261,32 @@ export function removePurged(): Promise<PurgeResult["shared"]> {
   })
 }
 
-/** Whether the values of the record are on the masking list, as it was at `stamp`. */
-let compared: { stamp: string; listed: Map<string, boolean> } | undefined
+/** Whether the values of a record are on the masking list, as it was at `stamp`. */
+interface Compared {
+  last?: { stamp: string; listed: Map<string, boolean> }
+}
+const compared: Record<ShareService, Compared> = { otx: {}, opencti: {} }
 /** A file can have come from many addresses, and the same ones leave many files: each is compared once for every state of the list. */
-async function compare(shares: Share[], { stamp, pass }: Gate): Promise<Map<string, boolean>> {
-  const before = compared?.stamp === stamp ? compared.listed : undefined
+export async function compare(service: ShareService, items: (Pick<Item, "value" | "from"> & { state: string })[], { stamp, pass }: Pick<Gate, "stamp" | "pass">): Promise<Map<string, boolean>> {
+  const { last } = compared[service]
+  const before = last?.stamp === stamp ? last.listed : undefined
   const listed = new Map<string, boolean>()
   const slice = slices()
-  for (const v of shares.flatMap((s) => s.items).filter((i) => i.state !== "removed").flatMap(valuesOf)) {
+  for (const v of items.filter((i) => i.state !== "removed").flatMap(valuesOf)) {
     if (!listed.has(v)) listed.set(v, before?.get(v) ?? pass(v) === null)
     if (slice.isOver()) await slice.next()
   }
   // Only what was in the record just now, so that nothing stays for long that was purged.
-  compared = { stamp, listed }
+  compared[service].last = { stamp, listed }
   return listed
 }
 
-export async function sharedList(): Promise<SharedList> {
+export async function sharedList(): Promise<Omit<SharedList, "opencti">> {
   let shares: Share[]
   let listed: Map<string, boolean> | undefined
   try {
     const now = gate({ keyless: true })
-    if (!now.problems.length) listed = await compare(readLedger(), now)
+    if (!now.problems.length) listed = await compare("otx", readLedger().flatMap((s) => s.items), now)
     shares = readLedger() // as it is by now
   } catch {
     return { pulses: [], damaged: true }
@@ -288,7 +304,7 @@ export async function sharedList(): Promise<SharedList> {
       pending: s.state === "removed" ? 0 : owedOf(s),
       ...(s.otherAccount && { otherKey: true as const }),
       ...(s.purgedName !== undefined && { whole: true as const }),
-      ...(isHeld(s) && { held: true as const }),
+      ...(isHeld(s) && { held: true as const, ...(isStuck(s) && { stuck: true as const }) }),
     })),
   }
 }

@@ -1,0 +1,337 @@
+// Sharing to OpenCTI, one object at a time, and taking it back. The server may belong to somebody
+// else, so only what we created and nobody else has used is ever changed or removed there. Each
+// step is noted before the next one: whatever is cut off, the record says what may be there.
+import { randomUUID } from "node:crypto"
+import type { PurgeResult } from "@/lib/purge/kinds"
+import type { OpenctiOutcome, OpenctiShared, OpenctiStop, SharedList, ShareRow } from "@/lib/share"
+import {
+  accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, readIndicator, readRights, readTrash, setExpiry, type Not, type Own,
+} from "../opencti/client"
+import { markOf } from "../otx/store"
+import { LedgerError, valuesOf } from "./ledger"
+import {
+  beginOpencti, changeOpencti, dueOf, endOpencti, noteDue, noteItem, noteSending, readOpencti, sendingTo, type Due, type OpenctiItem, type OpenctiShare,
+} from "./opencti-ledger"
+import { audit, compare, inTurn, ShareError } from "./remove"
+import { patternOf } from "./stix"
+
+const DAY = 24 * 60 * 60_000
+/** No item is begun after this. The browser waits longer. */
+const SHARE_MS = 60_000
+const REMOVE_MS = 60_000
+/** A server that is asked for its newest objects sooner than this may not have all of them yet. */
+const SETTLED_MS = 10 * 60_000
+
+/** Right before a share: whether it can be done. Throws ShareError. */
+export async function checkOpencti() {
+  const rights = await readRights()
+  if (rights === "down") throw new ShareError("opencti_down")
+  if (rights.blocks.length) throw new ShareError("opencti_rights")
+}
+
+const STOPS: Record<Exclude<Not, "failed">, OpenctiStop> = { refused: "changed", forbidden: "forbidden", unsure: "unsure", down: "down" }
+
+/**
+ * Shares these, after `checkOpencti`. `isStill`: whether this one may be shared, as the log and the
+ * lists are now; it is asked before each. `from`: see Item. The first answer that isn't clear ends it.
+ */
+export async function shareToOpencti(rows: ShareRow[], stamp: string, from: Map<string, string[]>, isStill: (row: ShareRow) => Promise<boolean>): Promise<OpenctiShared> {
+  const id = randomUUID()
+  const account = accountMark(id)
+  if (!account) throw new ShareError("opencti_down") // the server or the token was replaced just now
+  const own = { id, account }
+  const out: OpenctiShared = { shared: 0, existed: 0, failed: 0, unknown: 0, left: 0, undated: 0 }
+  const done: Record<"shared" | "unknown", ShareRow[]> = { shared: [], unknown: [] }
+  const end = Date.now() + SHARE_MS
+  beginOpencti(id, account)
+  try {
+    for (const row of rows) {
+      const stopped = Date.now() > end ? "time" : (await isStill(row)) ? await shareOne(own, row, stamp, from.get(row.value), out, done) : "changed"
+      if (!stopped) continue
+      out.stopped = stopped
+      break
+    }
+  } finally {
+    endOpencti(id)
+    out.shared = done.shared.length
+    out.unknown = done.unknown.length
+    if (done.shared.length) await audit("share", done.shared, "opencti")
+    if (done.unknown.length) await audit("share_unknown", done.unknown, "opencti")
+  }
+  return { ...out, left: rows.length - out.shared - out.existed - out.failed - out.unknown }
+}
+
+/** Gives why nothing more is to be tried. */
+async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] | undefined, out: OpenctiShared, done: Record<"shared" | "unknown", ShareRow[]>): Promise<OpenctiStop | undefined> {
+  const { type, value } = row
+  const found = await findIndicator(own, value, stamp)
+  if (typeof found === "string") return found === "failed" ? "down" : STOPS[found]
+  if (found.exists) {
+    out.existed++
+    return
+  }
+  const until = row.until && `${row.until}T00:00:00.000Z`
+  const n = noteSending(own.id, { type, value, ...(from && { from }) })
+  const made = await addIndicator(own, { type, value, until }, stamp)
+  if (made === "unsure") {
+    noteItem(own.id, n, { state: "unknown" })
+    done.unknown.push(row)
+    return "unsure"
+  }
+  if (typeof made === "string") {
+    noteItem(own.id, n, null)
+    if (made !== "failed") return STOPS[made]
+    out.failed++
+    return
+  }
+  // It was there all the same: created in between, or this user wasn't shown it.
+  if (made.isOthers) {
+    noteItem(own.id, n, null)
+    out.existed++
+    return
+  }
+  if (!made.isOurs) {
+    // Nobody is said to have created it, so it can't be told whether it may be removed later on.
+    noteItem(own.id, n, { ref: made.id, state: "kept", until: made.until ?? undefined })
+    done.unknown.push(row)
+    return "unsure"
+  }
+  if (!made.isAmber) {
+    // More people may see it than the owner chose, so it doesn't stay.
+    noteItem(own.id, n, { ref: made.id, state: "removing" })
+    out.failed++
+    const outcome = await settle(own.id, Date.now() + REMOVE_MS)
+    // It was never shared the way it was meant to be, so it can be again.
+    if (outcome === "done") changeOpencti(own.id, (s) => ({ ...s, items: s.items.filter((i) => i.n !== n) }))
+    return outcome === "done" || outcome === "trash" ? undefined : "marking"
+  }
+  noteItem(own.id, n, { ref: made.id, state: "shared", until: made.until ?? undefined })
+  done.shared.push(row)
+  if (!until) return
+  // Creating it can have set a date of the server's own. What counts is what it says afterwards.
+  const set = await setExpiry(own, made.id, until)
+  const now = await readIndicator(own, made.id)
+  const said = typeof now === "string" ? undefined : (now.it?.until ?? undefined)
+  noteItem(own.id, n, { until: said })
+  if (said !== until) out.undated++
+  if (typeof now === "string" || set === "down" || set === "unsure") return "down"
+}
+
+// ---- Taking it back ----
+
+function find(id: unknown): OpenctiShare {
+  const s = readOpencti().find((x) => x.id === id)
+  if (!s) throw new ShareError("gone")
+  return s
+}
+
+/** When several things came of it, the first of these is what the owner hears. */
+const ORDER = ["pending", "no_right", "refused", "kept", "trash", "done"] as const
+type Settled = (typeof ORDER)[number]
+
+/**
+ * Has OpenCTI remove what is marked for it. Something counts as removed only when it isn't there
+ * afterwards. What somebody else has used is left alone, and so is what this token may not delete.
+ */
+async function settle(id: string, end: number): Promise<Settled | "other_server"> {
+  const s = find(id)
+  const isHere = () => s.account === accountMark(id)
+  if (!isHere()) return "other_server"
+  if (!dueOf(s).length) return "done"
+  const rights = await readRights()
+  if (rights === "down") return "pending"
+  if (!isHere()) return "other_server"
+  // Without a right to see them, it would say that none of them is there.
+  if (!rights.canDelete || rights.blocks.includes("amber") || rights.blocks.includes("unknown")) return "no_right"
+
+  const came = new Set<Settled>()
+  for (const due of dueOf(s)) {
+    if (Date.now() > end) {
+      came.add("pending")
+      break
+    }
+    const now = await removeOne(s, due)
+    if (now === "deleted" || now === "kept") noteDue(id, due.ref, now)
+    if (now !== "deleted") came.add(now)
+    if (now === "pending" || now === "no_right") break
+  }
+  const deleted = dueOf(find(id)).flatMap((d) => (d.deleted ? d.ref : []))
+  if (deleted.length) for (const outcome of rights.hasTrash ? await emptyTrash(s, deleted, end) : [noteAll(id, deleted, "removed")]) came.add(outcome)
+  return ORDER.find((o) => came.has(o)) ?? "done"
+}
+
+/** Asked right before it is deleted, so that nothing is lost that somebody else did with it since. */
+async function removeOne(own: Own, { ref, deleted }: Due): Promise<"deleted" | Exclude<Settled, "trash" | "done">> {
+  if (deleted) return "deleted"
+  const failed = (why: Not) => (why === "forbidden" ? "no_right" : why === "failed" ? "refused" : "pending")
+  const before = await readIndicator(own, ref)
+  if (typeof before === "string") return failed(before)
+  if (!before.it) return "deleted"
+  if (!before.it.isOurs || !before.it.isUnused) return "kept"
+  const answer = await deleteIndicator(own, ref)
+  if (typeof answer === "string") return failed(answer)
+  const after = await readIndicator(own, ref)
+  if (typeof after === "string") return "pending"
+  return after.it ? "refused" : "deleted"
+}
+
+function noteAll(id: string, refs: string[], now: "removed" | "trash"): Settled {
+  for (const ref of refs) noteDue(id, ref, now)
+  return now === "removed" ? "done" : "trash"
+}
+
+/** Deletes these from the server's trash too, and nothing else in it. What can't be stays there. */
+async function emptyTrash(own: Own, refs: string[], end: number): Promise<Settled[]> {
+  const before = await readTrash(own)
+  if (before === "down") return ["pending"]
+  if (typeof before === "string") return [noteAll(own.id, refs, "trash")]
+  const came: Settled[] = []
+  const asked: string[] = []
+  for (const ref of refs) {
+    const entries = before.all.filter((e) => e.of === ref)
+    if (!entries.length) {
+      // Not everything was listed, so it may be there.
+      came.push(noteAll(own.id, [ref], before.isComplete ? "removed" : "trash"))
+      continue
+    }
+    for (const { id } of entries) {
+      if (Date.now() > end) return [...came, "pending"]
+      const answer = await emptyFromTrash(own, id)
+      if (answer === "down" || answer === "unsure") return [...came, "pending"]
+    }
+    asked.push(ref)
+  }
+  if (!asked.length) return came
+  const after = await readTrash(own)
+  if (typeof after === "string") return [...came, "pending"]
+  const still = asked.filter((ref) => !after.isComplete || after.all.some((e) => e.of === ref))
+  if (still.length) came.push(noteAll(own.id, still, "trash"))
+  const gone = asked.filter((ref) => !still.includes(ref))
+  if (gone.length) came.push(noteAll(own.id, gone, "removed"))
+  return came
+}
+
+/** Removes one item, or all of a share. It is noted first, so a request that fails can be made again. */
+export const openctiRemove = (id: unknown, n?: unknown): Promise<OpenctiOutcome> =>
+  inTurn(async () => {
+    const s = find(id)
+    const isMeant = (i: OpenctiItem) => i.state === "shared" && i.ref !== null && (n === undefined || i.n === n)
+    if (!s.items.some(isMeant)) throw new ShareError("gone")
+    changeOpencti(s.id, (x) => ({ ...x, items: x.items.map((i): OpenctiItem => (isMeant(i) ? { ...i, state: "removing" } : i)) }))
+    return removeNow(s.id)
+  })
+
+/** Asks OpenCTI again to remove what it still has to. */
+export const openctiRetry = (id: unknown): Promise<OpenctiOutcome> => inTurn(() => removeNow(find(id).id))
+
+async function removeNow(id: string): Promise<OpenctiOutcome> {
+  const due = find(id).items.filter((i) => i.state === "removing")
+  const outcome = await settle(id, Date.now() + REMOVE_MS)
+  const now = new Map(find(id).items.map((i) => [i.n, i.state]))
+  const gone = due.filter((i) => ["removed", "trash"].includes(now.get(i.n)!))
+  if (gone.length) await audit("unshare", gone, "opencti")
+  return outcome
+}
+
+const isUnclear = (s: OpenctiShare) => s.lost.length > 0 || s.items.some((i) => i.state === "unknown")
+
+/**
+ * After a request without a clear answer: whether the token's user has created it. Only the time is
+ * sent for this. What was purged here since is known by a mark of its own, and then it is removed.
+ */
+export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
+  inTurn(async () => {
+    const s = find(id)
+    if (!isUnclear(s)) throw new ShareError("gone")
+    const isHere = () => s.account === accountMark(s.id)
+    if (!isHere()) return "other_server"
+    const rights = await readRights()
+    if (rights === "down") return "pending"
+    if (!isHere()) return "other_server"
+    if (rights.blocks.includes("amber") || rights.blocks.includes("unknown")) return "no_right"
+    // The clocks can differ.
+    const list = await indicatorsBetween(s, s.at - DAY, s.at + DAY)
+    if (typeof list === "string") return "pending"
+
+    const refs = new Set(readOpencti().flatMap((x) => [...x.items.map((i) => i.ref), ...x.pending.map((d) => d.ref)]))
+    let found = false
+    for (const r of list.all) {
+      if (!r.isOurs || refs.has(r.id)) continue
+      // As it is now: it can have been purged since.
+      const { items, lost } = find(s.id)
+      const at = items.find((i) => i.state === "unknown" && patternOf(i.value) === r.pattern) ?? (lost.length ? lost.find((l) => l.mark === markOf("values", s.id, r.pattern)) : undefined)
+      if (!at) continue
+      found = true
+      noteItem(s.id, at.n, { ref: r.id, state: "shared", until: r.until ?? undefined })
+    }
+    // It never arrived, so it can be shared again. What has no mark can't be looked for.
+    if (list.isComplete && Date.now() - s.at > SETTLED_MS) changeOpencti(s.id, (x) => ({ ...x, lost: x.lost.filter((l) => l.mark === null), items: x.items.filter((i) => i.state !== "unknown") }))
+    const now = readOpencti().find((x) => x.id === s.id)
+    if (now && dueOf(now).length) await settle(s.id, Date.now() + REMOVE_MS)
+    if (found) return "found"
+    return !list.isComplete ? "too_many" : now?.lost.some((l) => l.mark === null) ? "unlike" : "absent"
+  })
+
+/** Nothing can be found or removed by this record any more: see `shareForget` in ./remove. */
+const isStuck = (s: OpenctiShare) => !sendingTo.has(s.id) && (s.account !== accountMark(s.id) || s.lost.some((l) => l.mark === null))
+
+/** Deletes such a record, once the owner was warned that OpenCTI may still have what is in it. */
+export const openctiForget = (id: unknown, anyway: unknown): Promise<void> =>
+  inTurn(async () => {
+    const s = find(id)
+    if (anyway !== true || !isStuck(s)) throw new ShareError("gone")
+    changeOpencti(s.id, (x) => ({ ...x, items: [], purged: 0 }))
+  })
+
+const PURGE_MS = 20_000
+/** After a purge: has OpenCTI remove what was purged here. Whatever it does, the purge is done. */
+export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
+  const owing = () => readOpencti().filter((s) => s.pending.length || s.lost.length)
+  const staying = () => readOpencti().reduce((sum, s) => sum + s.trash + s.kept, 0)
+  return inTurn(async () => {
+    try {
+      const all = owing()
+      if (!all.length) return "none"
+      const before = staying()
+      const end = Date.now() + PURGE_MS
+      let isOther = false
+      for (const { id } of all) {
+        const outcome = await settle(id, end)
+        if (outcome === "other_server") isOther = true
+        if (outcome === "pending" || outcome === "no_right") break
+      }
+      if (owing().length) return isOther ? "other_server" : "pending"
+      return staying() > before ? "left" : "removed"
+    } catch (e) {
+      console.error("share: removing what was purged from OpenCTI:", e instanceof LedgerError ? "the record is damaged" : ((e as NodeJS.ErrnoException).code ?? "error"))
+      return "pending"
+    }
+  })
+}
+
+/** For the page: what was shared. The server's address isn't in it. */
+export async function openctiList(): Promise<SharedList["opencti"]> {
+  const now = gate()
+  const canDelete = now.settings?.sharing?.canDelete ?? null
+  let shares: OpenctiShare[]
+  let listed: Map<string, boolean> | undefined
+  try {
+    if (!now.problems.length) listed = await compare("opencti", readOpencti().flatMap((s) => s.items), now)
+    shares = readOpencti() // as it is by now
+  } catch {
+    return { shares: [], damaged: true, canDelete }
+  }
+  const isExpired = (i: OpenctiItem) => i.state === "shared" && i.until !== undefined && Date.parse(i.until) <= Date.now()
+  return {
+    damaged: false, canDelete,
+    shares: shares.toReversed().map((s) => ({
+      id: s.id, at: s.at, purged: s.purged, pending: s.pending.length, unclear: s.lost.length, trash: s.trash, kept: s.kept,
+      ...(s.account !== accountMark(s.id) && !sendingTo.has(s.id) && { otherServer: true as const }),
+      ...(isStuck(s) && { stuck: true as const }),
+      items: s.items.map((i) => ({
+        n: i.n, type: i.type, value: i.value, until: i.until, state: isExpired(i) ? "expired" : i.state, ...(i.ref && i.state !== "removed" && i.state !== "trash" && { ref: i.ref }),
+        ...(i.state !== "removed" && listed && valuesOf(i).some((v) => listed.get(v)) && { listed: true as const }),
+      })),
+    })),
+  }
+}
