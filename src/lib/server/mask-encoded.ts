@@ -5,10 +5,10 @@
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
-import { findAsciiForMasking, hasHidden } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
-export type Finder = (text: string) => AddressSpan[]
+export type Finder = Find<AddressSpan>
 
 const NONE: AddressSpan[] = []
 
@@ -91,14 +91,14 @@ function decode(raw: string): { text: string; at: (i: number) => number } {
 }
 
 /** Listed values with encoded letters or digits. The first finders go first where two find something. */
-export function findCoded(raw: string, finders: Finder[], level = 1): AddressSpan[] {
+export function findCoded(raw: string, finders: Finder[], edge?: Edge, level = 1): AddressSpan[] {
   if (!isCoded(raw)) return NONE
   const { text, at } = decode(raw)
   let out: AddressSpan[] = []
   // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
-  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findAsciiForMasking(t, (form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
+  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t, e) => findAsciiForMasking(t, (form, inner) => (form === t ? NONE : findCoded(form, finders, inner, level + 1)), e)] : []
   for (const find of [...finders, ...within]) {
-    const more = find(text)
+    const more = find(text, edge && ((i, side) => edge(at(i), side)))
     if (!more.length) continue
     // Both are in order.
     const both: AddressSpan[] = []
@@ -178,6 +178,18 @@ function sizeAt(bytes: Buffer, i: number): number {
   const size = b >= 0xc2 && b < 0xe0 ? 2 : b >= 0xe0 && b < 0xf0 ? 3 : b >= 0xf0 && b < 0xf5 ? 4 : 0
   for (let k = 1; k < size; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return 0
   return size
+}
+
+/** Fewer readable bytes at an end are there by chance too often. */
+const MIN_END = 4
+/** Whether the bytes end in a readable text, of which the last character can be cut. */
+export function endsReadable(bytes: Buffer): boolean {
+  for (let from = Math.max(0, bytes.length - MIN_END - 3); from <= bytes.length - MIN_END; from++) {
+    let i = from
+    for (let size = 1; i < bytes.length && size; i += size) size = sizeAt(bytes, i)
+    if (i >= bytes.length || (i > from && bytes[i] >= 0xc2 && bytes.length - i < 4)) return true
+  }
+  return false
 }
 
 /** The readable parts of the bytes. */

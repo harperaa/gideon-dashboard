@@ -1,7 +1,7 @@
 // Where a text that was cut somewhere can end instead, so that no address, name or other word
 // is left in part: before its last word. In base64 the same goes for the text that is encoded.
 // It knows no list, so it holds for values that are listed later too.
-import { LINE_BREAK } from "./mask-encoded"
+import { endsReadable, LINE_BREAK } from "./mask-encoded"
 
 /** What an address or a name is written with, escaped too: %2E, \x2e, [.] and &#46;. */
 const WORD = /[\p{L}\p{M}\p{N}._:%\\[\]&#;-]+$/u
@@ -37,10 +37,15 @@ export function wordEnd(text: string, level = 0): number {
   for (let before = -1; before !== left; ) {
     before = left
     for (let phase = 0; phase < 4 && phase < left; phase++) {
-      const bytes = Buffer.from(chars.slice(phase, left), "base64").toString("latin1")
-      const kept = wordEnd(bytes, level + 1)
+      const bytes = Buffer.from(chars.slice(phase, left), "base64")
+      // Most words are no base64. One that is whole, with a line break or slash after it, stays so.
+      if (!endsReadable(bytes)) continue
+      const kept = wordEnd(bytes.toString("latin1"), level + 1)
       if (kept < bytes.length) left = phase + Math.floor((kept * 4) / 3)
     }
   }
-  return left < chars.length ? from[left] : end
+  if (left >= chars.length) return end
+  // The end of an address or a name with dots can look like base64 too. Of that no part may be left.
+  const cut = from[left]
+  return !level && /^[^\s/+]*$/.test(text.slice(run.index, cut)) && WORD.test(text.slice(0, run.index)) ? wordEnd(text.slice(0, run.index)) : cut
 }
