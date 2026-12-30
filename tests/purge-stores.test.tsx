@@ -303,7 +303,7 @@ describe("the data directory", () => {
       .sort()
     // A new module that writes there is looked at by whoever adds it here.
     expect(users.filter((f) => !/^lib\/(?:docs|i18n)\//.test(f))).toEqual([
-      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/purge-stores.ts",
+      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/otx/store.ts", "lib/server/purge-stores.ts",
     ])
     const named = users.flatMap((f) => [...fs.readFileSync(path.join("src", f), "utf8").matchAll(/"([\w-][\w.-]*\.(?:json|jsonl|ndjson|log|key|db|sqlite|txt|csv|ya?ml))"/g)].map((m) => m[1]))
     const config = ["gideon.yaml"] // gideon's, not in this directory
@@ -331,6 +331,11 @@ describe("the data directory", () => {
     await alerts.appendHistory(HISTORY[0] as never)
     await llm.saveLlm({ global: {} })
     masks.saveLists({ ips: [IP6], hostnames: [], usernames: [] })
+    const [otx, counts] = await Promise.all([import("@/lib/server/otx/client"), import("@/lib/server/otx/counts")])
+    otx.setKey("example-key")
+    const entry = { at: Date.now(), count: 1, falsePositive: false, whitelisted: false, flagsKnown: true }
+    fs.writeFileSync(path.join(data, "otx-counts.json"), JSON.stringify({ version: 1, ips: { [IP]: { ...entry, names: [] }, [B]: { ...entry, names: [`Seen with ${IP}`] } } }))
+    counts.queueStatus() // reads it
     const p = await preview()
     expect((await confirm(p, [...p.rows.keys()])).status).toBe(200)
 

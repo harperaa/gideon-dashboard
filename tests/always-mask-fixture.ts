@@ -92,6 +92,8 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     "/api/config/services/activity": () => import("@/app/api/config/services/activity/route"),
     "/api/config/core": () => import("@/app/api/config/core/route"),
     "/api/config/masking": () => import("@/app/api/config/masking/route"),
+    "/api/config/otx": () => import("@/app/api/config/otx/route"),
+    "/api/otx/counts": () => import("@/app/api/otx/counts/route"),
     "/api/purge": () => import("@/app/api/purge/route"),
     "/api/purge/count": () => import("@/app/api/purge/count/route"),
     "/api/purge/identifiers": () => import("@/app/api/purge/identifiers/route"),

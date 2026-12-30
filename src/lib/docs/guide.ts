@@ -22,8 +22,9 @@ export const CONCEPTS: readonly Concept[] = [
       ["gideon 把每一步写成一个事件：一次登录、一条命令、一个请求。属于同一次访问的事件组成会话。", "gideon writes each step as an event: a login, a command, a request. The events of one visit make a session."],
       ["攻击者留下的文件成为捕获文件（artifact），存放在隔离区，从不在诱饵中运行。静态分析只读取它；引爆则在沙箱中运行它，并且只在 gideon 一侧配置后才会进行。", "A file the attacker leaves behind becomes an artifact. It is kept in quarantine and never run by the decoy. Static analysis only reads it. Detonation runs it in a sandbox, and only when that is set up on the gideon side."],
       ["如果启用了分析员，它会用语言模型解释会话和文件。仪表盘读取所有这些内容并显示，但不会联系攻击者。", "The analyst, when enabled, has a language model explain sessions and files. The dashboard reads and shows all of this. It never contacts an attacker."],
+      ["设置 AlienVault OTX 的 Key 后，仪表盘会在后台向 OTX 查询公网来源 IP，并显示它们出现在多少个脉冲中。你列出的值从不发送。没有 Key 时不查询任何内容。", "With a key for AlienVault OTX, the dashboard looks up public source IPs there in the background and shows how many pulses they are in. Values you listed are never sent. Without a key, nothing is looked up."],
     ],
-    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst"],
+    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst", "otx"],
   },
   {
     id: "stages",

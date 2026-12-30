@@ -207,6 +207,7 @@ export async function setupMasked(base: string) {
     [/^\/api\/config\/core$/, [], await import("@/app/api/config/core/route")],
     [/^\/api\/config\/reveal$/, [], await import("@/app/api/config/reveal/route")],
     [/^\/api\/config\/masking$/, [], await import("@/app/api/config/masking/route")],
+    [/^\/api\/config\/otx$/, [], await import("@/app/api/config/otx/route")],
     [/^\/api\/config\/bait$/, [], await import("@/app/api/config/bait/route")],
     [/^\/api\/config\/persona$/, [], await import("@/app/api/config/persona/route")],
     [/^\/api\/config\/decoys$/, [], await import("@/app/api/config/decoys/route")],

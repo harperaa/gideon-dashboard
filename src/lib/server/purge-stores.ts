@@ -13,6 +13,8 @@ import { HISTORY_FILE_NAME, readHistory, rewriteHistory } from "./alerts/store"
 import { invalidateEventsCache, resolveLogFile } from "./events"
 import { countNotebook, purgeNotebook } from "./notebook/purge"
 import { damagedFiles, NOTEBOOK_FILE } from "./notebook/store"
+import { purgeCounts } from "./otx/counts"
+import { COUNTS_FILE } from "./otx/store"
 import { gideonEnv } from "./paths"
 import { scanLogs } from "./purge-log"
 import { invalidateStatsCache } from "./stats-cache"
@@ -71,6 +73,14 @@ const STORES: Store[] = [
       }),
   },
   {
+    // Counts and pulse names from OTX. They are no records of a visit, so they add nothing to
+    // the numbers. An address is dropped as soon as it is listed; this also takes the names.
+    name: "otx",
+    files: async () => [inDataDir(COUNTS_FILE)],
+    count: async () => {},
+    purge: async (own) => purgeCounts(own),
+  },
+  {
     name: "log",
     files: async () => (await listLogFiles(await resolveLogFile())).map((f) => f.path),
     count: async (own, hit, log) => {
@@ -111,6 +121,8 @@ export const KEPT_FILES: Record<string, string> = {
   "llm.json": "settings",
   [LIST_FILE]: "the list itself",
   "mask.key": "random, made from nothing",
+  "otx.key": "the API key and nothing else",
+  "otx.json": "which lists were there and whether OTX refused the key",
   "purge-audit.log": "holds counts only",
   [RUN_FILE]: "here if GIDEON_PURGE_FILE is; the command line tool empties it",
 }

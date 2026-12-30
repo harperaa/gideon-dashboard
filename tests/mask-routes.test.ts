@@ -54,6 +54,7 @@ describe("what is sent", () => {
     ["/api/config/services/files.yaml", ["/etc/****.conf", "server ***.***.***.42 ****:…:1a2b c***@***"]],
     ["/api/config/services/agent.yaml", ["Asks ****.net", "connected to ****:…:1a2b"]],
     ["/api/config/persona", ["****.net"]],
+    ["/api/config/otx", []],
     ["/api/config/bait", []],
     ["/api/config/decoys", []],
     ["/api/infrastructure", []],
