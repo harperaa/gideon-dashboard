@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import {
-  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, identKey, isRunWaiting, LIST_FILE, listLogFiles, loadPurgeList, RUN_FILE, RunWaitingError,
+  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, hasRunFailed, identKey, isRunWaiting, LIST_FILE, listLogFiles, loadPurgeList, RUN_FILE, RunWaitingError,
   TRIGGER_TOKEN, withdrawRun, type Ident, type Identifiers, type Matcher, type OwnText,
 } from "@/lib/purge/core"
 import { totalOf, type Kind, type KindCounts, type PurgePreview, type PurgeResult } from "@/lib/purge/kinds"
@@ -253,6 +253,12 @@ async function handingOver<T>(work: () => Promise<T>): Promise<T> {
 export async function purgeWaiting(): Promise<boolean> {
   const file = gideonEnv("PURGE_FILE")
   return !!file && handingOver(() => isRunWaiting(file))
+}
+
+/** Whether the host tried the last confirmation and did not finish. It can be confirmed again. */
+export async function purgeFailed(): Promise<boolean> {
+  const file = gideonEnv("PURGE_FILE")
+  return !!file && hasRunFailed(file).catch(() => false)
 }
 
 /**

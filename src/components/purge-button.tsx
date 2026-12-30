@@ -185,6 +185,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
     <div className="grid gap-3">
       {log.error && <p className="text-destructive">{t(log.error)}</p>}
       {preview.waiting && <p role="status">{t("上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。")}</p>}
+      {preview.failed && <p role="alert" className="text-destructive">{t("上一次清除日志未完成：日志中可能仍有匹配的记录。请再次确认以重新清除。")}</p>}
       {rows.length ? (
         <>
           <div className="flex gap-2">
