@@ -173,6 +173,20 @@ describe("listed values", () => {
     }
   })
 
+  // What the masking finds as an address that programs read too (mask-number-forms.test.ts), this check finds as well.
+  it.each([
+    "3405803785", "0xcb007109", "0XCB007109", "0x00cb007109", "031300070411", "0xcb.0.0x71.9", "0xcb.0x0.0x71.0x9", "0313.0.0161.011", "203.0.113.011", "00313.0.113.9", "203.0.00161.9", "203.00.113.9", "0000313.0.113.00011",
+    "203.0.28937", "203.28937", "0xcb.0x7109", "203.0.0x7109", "0xcb[.]0[.]0x71[.]9", "0xcb%2E0%2E0x71%2E9", "::ffff:cb00:7109", "2002:CB00:7109:1:2:3:4:5", "64:ff9b:0:0:0:0:cb00:7109", `64:ff9b::${pub(9)}`, "0:0:0:0:0:0:cb00:7109",
+  ])("%s mentions the address that programs read in it, and no other", async (form) => {
+    const { mentionedIn } = await import("@/lib/server/otx/mentions")
+    for (const [before, after] of [["", ""], ["http://", "/a"], ["from ", ", then"], ["ip=", "."], ["%20", "%20"], ["\\x0a", "\\n"], ["(", ")"], ["7\u3164", "\u31647"]]) {
+      const has = mentionedIn([before + form + after])
+      expect(has(pub(9)), before + form + after).toBe(true)
+      expect(has(pub(77)), before + form + after).toBe(false)
+      expect(has("2001:db8:77::1"), before + form + after).toBe(false)
+    }
+  })
+
   it.each(["1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa ", "1.\u200b", "1\u0301.", "\u0335", "1.\u3164", "\u3164", "1\u0085."])("a long text of %j is compared in a moment", async (part) => {
     const { mentionedIn } = await import("@/lib/server/otx/mentions")
     const started = performance.now()

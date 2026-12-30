@@ -4,7 +4,7 @@
 // decided in ../always-mask, and what is purged in lib/purge/core; both know fewer forms.
 import net from "node:net"
 import { formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
-import { findMaskedV4, findMaskedV6 } from "../mask-addresses"
+import { findMaskedV4, findMaskedV6, type AddressList } from "../mask-addresses"
 import { bytesOf } from "./public-ip"
 
 /** The text, and all that it can be read as without the characters in it that don't show. */
@@ -173,13 +173,16 @@ function asPrograms(text: string): number | null {
   return numbers.reduce((sum, n, i) => sum + n * 256 ** (3 - i), last)
 }
 
+const ALL_HEADS = new Uint8Array(0x10000).fill(1)
 /** Every reading of the text as an address, forwards and backwards. */
 function addressesIn(text: string, loose: boolean, found: Found) {
   const add = (ip: string) => {
     found.add(ip)
     return false // so that the search goes on with the next reading
   }
-  const every = { has: add, hasExact: add }
+  const hasNumber = (n: number) => add([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."))
+  // A list that has none of them, and so is asked for all.
+  const every: AddressList = { has: add, hasExact: add, hasNumber, numbers: Object.assign(new Set<number>(), { has: hasNumber }), mayHaveGroups: () => true, heads: ALL_HEADS }
   findMaskedV4(text, every)
   findMaskedV6(text, every)
   // An IPv6 address in a host name: 2001-db8-0-0-0-0-0-1, 2001-db8--1.
