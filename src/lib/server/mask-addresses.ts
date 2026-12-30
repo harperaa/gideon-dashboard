@@ -116,8 +116,14 @@ function numbers(separator: string) {
 }
 const NUMBERS = numbers(SIMPLE_DOT)
 const RARE_NUMBERS = numbers(DOT)
-/** Without one of these a text has no address in such a form: a hex number, a long one, or one that starts with 0 in front of a separator. */
-const MAY_HAVE_NUMBERS = /0x[0-9a-f]|\d{8}|\d{1,3}[^\w\s]{1,3}(?:2e[^\w\s]{0,3})?\d{3}|(?<!\d)0\d{1,3}[^\w\s]/i
+/**
+ * Without one of these a text has no address in such a form: a hex number, a long one, one above
+ * 255 behind a separator, or one that starts with 0 in front of a separator. The search itself
+ * takes longer than this, and few texts need it.
+ */
+const ZERO = /0(?:[xX][0-9a-fA-F]|(?<!\d0)\d{1,3}[.\\[%])/
+const LONG = /\d{8}/
+const ABOVE_255 = /[.\]eE](?:[3-9]\d\d|2(?:5[6-9]|[6-9]\d)|\d{4})/
 const SIMPLE_SPLIT = new RegExp(SIMPLE_DOT, "i")
 const RARE_SPLIT = new RegExp(DOT, "i")
 
@@ -144,10 +150,9 @@ function fromNumbers(source: string, separator: RegExp, list: AddressList): stri
   return list.numbers.has(n) ? dotted(n) : null
 }
 
-function findNumbers(text: string, list: AddressList): AddressSpan[] {
+function findNumbers(text: string, isRare: boolean, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
-  if (!MAY_HAVE_NUMBERS.test(text)) return out
-  const isRare = RARE.test(text)
+  if (!isRare && !ZERO.test(text) && !LONG.test(text) && !ABOVE_255.test(text)) return out
   for (const m of text.matchAll(isRare ? RARE_NUMBERS : NUMBERS)) {
     const to = m.index + m[0].length
     const ip = fromNumbers(m[1], isRare ? RARE_SPLIT : SIMPLE_SPLIT, list)
@@ -158,8 +163,11 @@ function findNumbers(text: string, list: AddressList): AddressSpan[] {
 
 /** Listed IPv4 addresses, in order. `ip` is the address meant, also when it is written in reverse or as a number. */
 export function findMaskedV4(text: string, list: AddressList): AddressSpan[] {
-  const found = findDotted(text, list)
-  const more = findNumbers(text, list)
+  // As short as 1.2.3.4, and no form of one is shorter. Many texts are.
+  if (text.length < 7) return []
+  const isRare = RARE.test(text)
+  const found = findDotted(text, isRare, list)
+  const more = findNumbers(text, isRare, list)
   if (!found.length || !more.length) return found.length ? found : more
   const out: AddressSpan[] = []
   for (let i = 0, k = 0; i < found.length || k < more.length; ) {
@@ -171,9 +179,9 @@ export function findMaskedV4(text: string, list: AddressList): AddressSpan[] {
   return out
 }
 
-function findDotted(text: string, list: AddressList): AddressSpan[] {
+function findDotted(text: string, isRare: boolean, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
-  const { anywhere, here } = RARE.test(text) ? RARE_V4 : V4
+  const { anywhere, here } = isRare ? RARE_V4 : V4
   const read = (m: RegExpExecArray): AddressSpan | null => {
     const [all, first, b, c, last] = m
     const before = text.slice(Math.max(0, m.index - MAX_ESCAPE), m.index)

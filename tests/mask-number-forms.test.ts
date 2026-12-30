@@ -47,6 +47,13 @@ it("other numbers are left alone", () => {
   ]) expect(found(text), text).toEqual([])
 })
 
+it("short numbers and versions are left alone, though programs read an address in them", () => {
+  const own = addressList(["192.0.2.10", "192.0.0.1", "192.0.1.5"])
+  for (const text of ["at 192.1 now", "version 192.0.1", "price 192.261", "192.0.522"]) {
+    expect(findMaskedV4(text, own).map((s) => s.ip), text).toEqual(text === "192.0.522" ? ["192.0.2.10"] : [])
+  }
+})
+
 it("a purge selects none of these", () => {
   const ids = { ips: [IP], usernames: [], userAgents: [], strings: [] }
   // An address within an IPv6 one, written with dots, was always found.
