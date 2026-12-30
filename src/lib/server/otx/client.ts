@@ -2,7 +2,7 @@
 // every value that a request carries goes through `pass` right before it is sent: a value of
 // the operator, or one that might be, never gets out. tests/otx-client.test.ts checks that
 // nothing else in the code names the host or reads the key.
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
@@ -202,8 +202,9 @@ type Reply =
  * the same turn of the event loop. This uses node:https and not fetch, because fetch can't be told
  * to use IPv4 only: where IPv6 leads nowhere it may give up before it gets to an address that works.
  * A redirect is never followed. `change`: it changes something at OTX, so its end matters.
+ * `foreign`: it is about something of another account, so a 403 says nothing about the key.
  */
-async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; body?: object }): Promise<Reply> {
+async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; body?: object }, foreign = false): Promise<Reply> {
   const to = base()
   const key = readKey()
   if (!to || !key) return { kind: "off" }
@@ -245,7 +246,7 @@ async function send(path: string, change?: { method: "GET" | "POST" | "PATCH"; b
     // Replaced or removed meanwhile. What was changed is changed all the same.
     if (!change && readKey() !== key) return { kind: "off" }
     if (status === 429) return { kind: "limited", retryAfterMs: parseRetryAfter(res.headers["retry-after"], Date.now(), MAX_WAIT_MS) }
-    if (status === 401 || status === 403) {
+    if (status === 401 || (status === 403 && !foreign)) {
       setPaused(true)
       console.warn("otx: the API key was refused; nothing more is asked until it is tested or replaced")
       return { kind: "rejected" }
@@ -323,20 +324,47 @@ export async function createPulse({ name, public: open, tlp, items }: NewPulse):
   return isPulseId(reply.body?.id) ? { id: reply.body.id } : "unsure"
 }
 
-/** Runs only when requests are allowed at all, though these have no value in them. */
-async function ask(path: string, change?: Parameters<typeof send>[1]): Promise<Reply> {
+/** A pulse of ours, by the record of it. */
+export interface OwnPulse {
+  /** Of the record. */
+  id: string
+  /** `keyMark` of the key that it was shared with. */
+  by: string
+  pulse: string | null
+}
+/**
+ * Tells whether the key is the same as before, and nothing else about it. Each record has a mark
+ * of its own, so they don't say either which ones belong together.
+ */
+export function keyMark(id: string): string | null {
+  const key = readKey()
+  return key && createHmac("sha256", key).update(`share ${id}`).digest("base64url")
+}
+
+/**
+ * OTX doesn't have it. "other_key": that is what it says to a key that isn't the one it was shared
+ * with. OTX doesn't show a pulse that isn't public to other accounts, so it may well be there.
+ */
+export type Missing = "gone" | "other_key"
+
+/** Runs only when requests are allowed at all, though these have no value in them. `own`: what it is about. */
+async function ask(path: string, change?: Parameters<typeof send>[1], own?: OwnPulse): Promise<Reply | { kind: Missing }> {
   const { set, paused, problems } = gate()
-  return !set || paused || problems.length ? { kind: "off" } : send(path, change)
+  if (!set || paused || problems.length) return { kind: "off" }
+  const same = !own || own.by === keyMark(own.id)
+  const reply = await send(path, change, !same)
+  if (own && reply.kind === "answer" && (reply.status === 404 || (!same && reply.status === 403))) return { kind: same ? "gone" : "other_key" }
+  return reply
 }
 
 const PAGE_SIZE = 100
 const MAX_PAGES = 20
 /** All that a list at OTX has, or null. Its `next` is a URL, and is never followed: only whether there is one counts. */
-async function listOf(path: string): Promise<Record<string, unknown>[] | "gone" | null> {
+async function listOf(path: string, own?: OwnPulse): Promise<Record<string, unknown>[] | Missing | null> {
   const out: Record<string, unknown>[] = []
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const reply = await ask(`${path}?limit=${PAGE_SIZE}&page=${page}`)
-    if (reply.kind === "answer" && reply.status === 404 && page === 1) return "gone"
+    const reply = await ask(`${path}?limit=${PAGE_SIZE}&page=${page}`, undefined, own)
+    if ((reply.kind === "gone" || reply.kind === "other_key") && page === 1) return reply.kind
     if (reply.kind !== "answer" || reply.status !== 200 || !Array.isArray(reply.body?.results)) return null
     out.push(...reply.body.results.filter((r) => typeof r === "object" && r !== null))
     if (!reply.body.next) return out
@@ -348,8 +376,8 @@ async function listOf(path: string): Promise<Record<string, unknown>[] | "gone" 
 const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
 
 /** The indicators of a pulse of ours by their value, with OTX's own IDs of them. */
-export async function pulseContents(id: string): Promise<Map<string, number> | "gone" | null> {
-  const list = isPulseId(id) ? await listOf(`/api/v1/pulses/${id}/indicators`) : null
+export async function pulseContents(own: OwnPulse): Promise<Map<string, number> | Missing | null> {
+  const list = isPulseId(own.pulse) ? await listOf(`/api/v1/pulses/${own.pulse}/indicators`, own) : null
   if (!Array.isArray(list)) return list
   return new Map(list.flatMap(({ id, indicator }) => (typeof indicator === "string" && Number.isSafeInteger(id) && (id as number) > 0 ? [[commonForm(indicator), id as number]] : [])))
 }
@@ -360,14 +388,20 @@ export async function pulsesNamed(name: string): Promise<string[] | null> {
   return Array.isArray(list) ? list.filter((p) => p.name === name).flatMap((p) => (isPulseId(p.id) ? p.id : [])) : null
 }
 
-const isDone = (reply: Reply): "done" | NoChange => (reply.kind !== "answer" ? noChange(reply) : reply.status === 404 || reply.status < 300 ? "done" : "invalid")
+/** Changes a pulse of ours. */
+async function changePulse(own: OwnPulse, path: string, change: Parameters<typeof send>[1]): Promise<"done" | Missing | NoChange> {
+  if (!isPulseId(own.pulse)) return "invalid"
+  const reply = await ask(`/api/v1/pulses/${own.pulse}${path}`, change, own)
+  if (reply.kind === "gone" || reply.kind === "other_key") return reply.kind
+  return reply.kind !== "answer" ? noChange(reply) : reply.status < 300 ? "done" : "invalid"
+}
 
-/** By OTX's IDs of them, never by value: one can be of the owner by now. "done" too when the pulse is gone. */
-export const removeIndicators = async (pulse: string, refs: number[]) =>
-  isPulseId(pulse) ? isDone(await ask(`/api/v1/pulses/${pulse}`, { method: "PATCH", body: { indicators: { remove: refs.map((id) => ({ id })) } } })) : "invalid"
+/** By OTX's IDs of them, never by value: one can be of the owner by now. */
+export const removeIndicators = (own: OwnPulse, refs: number[]) =>
+  changePulse(own, "", { method: "PATCH", body: { indicators: { remove: refs.map((id) => ({ id })) } } })
 
 /** OTX has this as a GET request. */
-export const deletePulse = async (pulse: string) => (isPulseId(pulse) ? isDone(await ask(`/api/v1/pulses/${pulse}/delete`, { method: "GET" })) : "invalid")
+export const deletePulse = (own: OwnPulse) => changePulse(own, "/delete", { method: "GET" })
 
 export const pulsePage = (pulse: string | null) => (isPulseId(pulse) ? `${OTX}/pulse/${pulse}` : undefined)
 

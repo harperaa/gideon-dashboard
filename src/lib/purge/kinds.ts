@@ -47,8 +47,11 @@ export interface PurgeResult {
    * hand. "unset": not possible, for GIDEON_PURGE_FILE says where the selection is handed over.
    */
   log: "none" | "requested" | "manual" | "unset"
-  /** Whether OTX removed what was shared of it. "pending": not yet; it can be asked again on the page for sharing. */
-  shared: "none" | "removed" | "pending"
+  /**
+   * Whether OTX removed what was shared of it. "pending": not yet; it can be asked again on the page
+   * for sharing. "other_key": that needs a key of the account it was shared with.
+   */
+  shared: "none" | "removed" | "pending" | "other_key"
 }
 
 /** Records in all. Sessions and files are made of events, so they are not added to them. */

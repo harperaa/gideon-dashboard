@@ -271,9 +271,10 @@ function PurgeDone({ result }: { result: PurgeResult }) {
       <p>{t("已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。", { alerts: purged.alerts, notebook: purged.notebook })}</p>
       {purged.files > 0 && <p>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: purged.files })}</p>}
       {shared === "removed" && <p>{t("OTX 已移除共享的内容。其他人已复制的内容无法收回。")}</p>}
-      {shared === "pending" && (
+      {(shared === "pending" || shared === "other_key") && (
         <p className="text-destructive">
           {t("OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
+          {shared === "other_key" && t("其中有内容是用另一个 Key 共享的，用现在的 Key 在 OTX 找不到。请先设置同一 OTX 账户的 Key。")}{" "}
           <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
         </p>
       )}

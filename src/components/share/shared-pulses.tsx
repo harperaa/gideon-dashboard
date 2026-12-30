@@ -20,6 +20,7 @@ const ITEM_STATES: Record<SharedItem["state"], string> = { shared: "已共享", 
 const OUTCOMES: Record<ShareOutcome, string> = {
   done: "OTX 已移除",
   pending: "OTX 目前无法处理；内容仍标记为等待移除，可以重试。",
+  other_key: "用现在的 Key 在 OTX 找不到此内容，但共享时用的是另一个 Key，因此它可能仍在 OTX 上。请设置同一 OTX 账户的 Key，然后重试。",
   refused: "OTX 不能单独移除此项。可以移除整个脉冲。",
   found: "在 OTX 找到了此脉冲",
   absent: "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。",
@@ -101,6 +102,7 @@ function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: 
       </div>
       {p.state === "unknown" && <p role="status" className="text-xs">{t("请求结束时没有明确的回答，因此不清楚 OTX 上是否有此脉冲。不会自动重试。")}</p>}
       {p.purged > 0 && <p className="text-xs">{t("清除时已从此处删除 {n} 项。", { n: p.purged })} {p.pending > 0 && t("OTX 仍需移除 {n} 项。", { n: p.pending })}</p>}
+      {p.otherKey && <p role="status" className="text-xs text-destructive">{t(OUTCOMES.other_key)}</p>}
       {p.items.length > 0 && (
         <details>
           <summary className="cursor-pointer text-xs">{t("{n} 项", { n: p.items.length })}</summary>

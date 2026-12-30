@@ -1,7 +1,6 @@
 // What was shared, and with whom: one record per pulse, in a file of its own (0600). It is what
 // keeps a value from being shared twice, and what a removal goes by. Every change is read,
 // made and written in one turn of the event loop, so two requests can't undo each other's.
-import { randomUUID } from "node:crypto"
 import path from "node:path"
 import fs from "node:fs"
 import { dataDir, distinct, type Ident } from "@/lib/purge/core"
@@ -30,6 +29,10 @@ export interface Share {
   service: "otx"
   /** The service's ID. Null while it isn't known whether there is one. */
   pulse: string | null
+  /** A mark of the key it was shared with, for telling whether that is still the one (`keyMark` in ../otx/client). */
+  by: string
+  /** The same mark of another key that the service said it isn't there to. */
+  missed?: string
   name: string
   public: boolean
   tlp: Tlp
@@ -55,9 +58,11 @@ const isItem = (v: unknown): v is Item => {
     (i!.until === undefined || /^\d{4}-\d\d-\d\d$/.test(i!.until)) && ["shared", "removing", "removed"].includes(i!.state)
   )
 }
+const isMark = (v: unknown) => typeof v === "string" && /^[\w-]{43}$/.test(v)
 const isShare = (v: unknown): v is Share => {
   const s = v as Share | null
   return (
+    isMark(s?.by) && (s!.missed === undefined || isMark(s!.missed)) &&
     typeof s?.id === "string" && s.service === "otx" && (s.pulse === null || isPulseId(s.pulse)) && typeof s.name === "string" && typeof s.public === "boolean" && isTlp(s.tlp) &&
     Number.isFinite(s.at) && ["sending", "unknown", "shared", "removing", "removed"].includes(s.state) && Array.isArray(s.items) && s.items.every(isItem) &&
     Number.isSafeInteger(s.purged) && Array.isArray(s.pending) && s.pending.every(isRef)
@@ -105,9 +110,9 @@ export function changeShare(id: string, change: (s: Share) => Share | null): Sha
 }
 
 /** Notes a share before it is sent. */
-export function addShare(share: Pick<Share, "name" | "public" | "tlp">, items: Pick<Item, "type" | "value" | "until" | "from">[]): Share {
+export function addShare(share: Pick<Share, "id" | "by" | "name" | "public" | "tlp">, items: Pick<Item, "type" | "value" | "until" | "from">[]): Share {
   const s: Share = {
-    id: randomUUID(), service: "otx", pulse: null, ...share, at: Date.now(), state: "sending", purged: 0, pending: [],
+    service: "otx", pulse: null, ...share, at: Date.now(), state: "sending", purged: 0, pending: [],
     items: items.map((i, n): Item => ({ ...i, n, ref: null, state: "shared" })),
   }
   sending.add(s.id)

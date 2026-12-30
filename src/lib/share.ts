@@ -97,6 +97,8 @@ export interface SharedPulse {
   /** Removed here by a purge; `pending` of them still have to be removed at OTX. */
   purged: number
   pending: number
+  /** OTX said that it isn't there, but to another key than it was shared with: it may belong to another account. */
+  otherKey?: true
 }
 /** GET /api/share */
 export interface SharedList {
@@ -105,5 +107,5 @@ export interface SharedList {
   damaged: boolean
 }
 
-/** What came of asking OTX to remove or to look for something. "pending": it can be asked again. */
-export type ShareOutcome = "done" | "pending" | "refused" | "found" | "absent"
+/** What came of asking OTX to remove or to look for something. "pending": it can be asked again. "other_key": see `otherKey`. */
+export type ShareOutcome = "done" | "pending" | "other_key" | "refused" | "found" | "absent"

@@ -85,6 +85,8 @@ const d: Record<string, string> = {
   "其中的内容之后不会再提供共享。其他人已复制的内容无法收回。": "What is in it won't be offered for sharing again. Copies that others made can't be recalled.",
   "OTX 已移除": "OTX removed it",
   "OTX 目前无法处理；内容仍标记为等待移除，可以重试。": "OTX can't do it at the moment. It stays marked for removal, and you can try again.",
+  "用现在的 Key 在 OTX 找不到此内容，但共享时用的是另一个 Key，因此它可能仍在 OTX 上。请设置同一 OTX 账户的 Key，然后重试。":
+    "OTX doesn't find this with the key that is set now. It was shared with another key, so it may still be there. Set a key of the same OTX account, then try again.",
   "OTX 不能单独移除此项。可以移除整个脉冲。": "OTX can't remove this item alone. You can remove the whole pulse.",
   "在 OTX 找到了此脉冲": "Found the pulse at OTX",
   "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。":

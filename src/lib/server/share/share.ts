@@ -1,9 +1,9 @@
 // Sharing, by the owner's click only. The browser names rows of a preview by number and never a
 // value, and what it confirms is worked out again before a request is made. The requests are made
 // in ../otx/client, which looks at each value once more.
-import { createHmac, randomBytes } from "node:crypto"
+import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { isTlp, PUBLIC_TLPS, type SharePreview, type ShareRow } from "@/lib/share"
-import { createPulse, gate, type Gate } from "../otx/client"
+import { createPulse, gate, keyMark, type Gate } from "../otx/client"
 import { issueToken, verifyToken, type TokenProblem } from "../purge"
 import { candidates } from "./candidates"
 import { addShare, changeShare, itemKey, sending, today } from "./ledger"
@@ -81,7 +81,10 @@ async function confirmNow({ token, selected, choice, to }: Confirmation): Promis
     await audit("stix", rows)
     return { bundle }
   }
-  const { id } = addShare({ name, public: open, tlp }, rows.map((r) => (r.type === "sha256" ? { ...r, from: found.from.get(r.value) } : r)))
+  const id = randomUUID()
+  const by = keyMark(id)
+  if (!by) throw new ShareError("off")
+  addShare({ id, by, name, public: open, tlp }, rows.map((r) => (r.type === "sha256" ? { ...r, from: found.from.get(r.value) } : r)))
   try {
     const made = await createPulse({ name, public: open, tlp, items: rows })
     if (typeof made === "string" && made !== "unsure") {
