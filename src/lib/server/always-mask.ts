@@ -418,12 +418,7 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
     for (const span of coded) found.push(span)
     return found
   }
-  out = maskParts(out, (part) => {
-    if (!hidden) return findBase64(part, locate, BASE64_MASK)
-    const spans = findAsciiForMasking(part, (form) => findBase64(form, locate, BASE64_MASK))
-    // In a form, the end of a name in front of it can look like a part of the base64. The rest of the name would stay.
-    return spans.length ? list.all.reduce((all, find) => beside(all, find(part)), spans) : spans
-  }, itself)
+  mask((part, edge) => findBase64(part, locate, BASE64_MASK, edge), itself)
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
     const found = list.all.reduce((all, find) => beside(all, find(part)), spans)

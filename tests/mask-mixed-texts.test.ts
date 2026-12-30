@@ -108,7 +108,7 @@ it("base64 of a name with a character in it that doesn't show, as the last word 
 
 describe("a value with only a character beside it that doesn't show", () => {
   const between = ["\u001b[31m", "\u200b", "\u3164", "\u0001", "\u00ad"]
-  const values = ["face.example.com", "203.0.113.9", "2001:db8::10", "caseyops", "face.exa\u200bmple.com", "203.0.\u3164113.9", "2001:db8:\u00015::7", "case\u200byops"]
+  const values = ["face.example.com", "203.0.113.9", "2001:db8::10", "caseyops", "face.exa\u200bmple.com", "203.0.\u3164113.9", "2001:db8:\u00015::7", "case\u200byops", "face.ex%61mple.com", "case%79ops", "casey&#8203;ops", "203.0.%3113.9"]
   const readable = /face|exa|mple|203|113|2001|db8|::|case|MTAw/
   it("and base64 of another one behind that", () => {
     for (const char of between) for (const value of values) for (const pad of ["", "=="]) {
@@ -118,11 +118,20 @@ describe("a value with only a character beside it that doesn't show", () => {
       expect(out, JSON.stringify(text)).not.toMatch(readable)
     }
   })
+  it("and base64 of a longer text with one behind that", () => {
+    for (const char of between) for (const value of values) for (const said of ["x=1 100.64.0.1 y", "hello bob, bye", "id: 2001:db8:5::1"]) {
+      const text = `x ${value}${char}${Buffer.from(said).toString("base64")} y`
+      expect(seen(text), JSON.stringify(text)).not.toMatch(/face|exa|mple|203|113|2001|db8|::|case|eD0x|aGVs|aWQ6/)
+    }
+  })
   it("and base64 of another one in front of that", () => {
-    for (const char of between) for (const value of values) {
-      const text = `x MTAwLjY0LjAuMQ==${char}${value} y`
+    for (const char of between) for (const value of values) for (const pad of ["", "=="]) {
+      const text = `x MTAwLjY0LjAuMQ${pad}${char}${value} y`
       expect(seen(text), JSON.stringify(text)).not.toMatch(/face|exa|mple|203|2001|db8::|case|MTAw/)
     }
+  })
+  it("and nothing between it and the base64, but such a character in it", () => {
+    for (const text of ["ca\u0001seyMTAwLjY0LjAuMQ==", "n\u200basboxMTAwLjY0LjAuMQ=="]) expect(seen(`x ${text} y`), text).toBe("x *** y")
   })
   it("and another one behind that, with such a character in it", () => {
     for (const char of between) for (const a of values) for (const b of values) {

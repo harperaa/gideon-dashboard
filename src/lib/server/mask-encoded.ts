@@ -714,9 +714,11 @@ function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] 
 
 /**
  * Where the base64 with a listed value is in `s`, in order: of each line that has a part of
- * the value, all of it but for the words of a path before or after the base64.
+ * the value, all of it but for the words of a path before or after the base64. Nor what only a
+ * character that doesn't show keeps apart from it (`edge`, by the line and the place in `s`):
+ * that can be the end of another value, of which the rest would stay.
  */
-function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Range[] {
+function inRun(s: string, inLines: readonly Range[] | null, locate: Locate, edge?: (line: number, i: number, side: "start" | "end") => boolean): Range[] {
   let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
     const readable = mayRead(s, phase)
@@ -758,9 +760,13 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
           if (!ranges) found.set(n, (ranges = []))
           const known = ranges[ranges.length - 1]
           if (known && known[0] <= Math.max(from, first) && known[1] >= Math.min(to, last + 1)) continue
-          const r: Range = [Math.max(from, start), Math.min(to, end)]
-          while (r[0] > from && !isJoint(s[r[0] - 1])) r[0]--
-          while (r[1] < to && !isJoint(s[r[1]])) r[1]++
+          const r: Range = [Math.max(from, first), Math.min(to, last + 1)]
+          // An edge counts where the base64 can start or end: it has groups of four, and is readable from there. Else it is within what is glued to it.
+          const isStart = (i: number) => edge !== undefined && i >= start && (i - phase) % 4 === 0 && edge(n, i, "start")
+          const isEnd = (i: number) => edge !== undefined && i <= end && edge(n, i, "end")
+          // Not again over what is masked: a run can have many values.
+          while (r[0] > from && (r[0] > start || !isJoint(s[r[0] - 1])) && !isStart(r[0])) r[0] = known && known[0] < r[0] && known[1] >= r[0] ? known[0] : r[0] - 1
+          while (r[1] < to && (r[1] < end || !isJoint(s[r[1]])) && !isEnd(r[1])) r[1]++
           if (single && r[0] === from && r[1] === to) return [r]
           ranges.push(r)
           done = r[1]
@@ -958,8 +964,8 @@ function merged(raw: string, out: AddressSpan[], more: AddressSpan[]): AddressSp
 }
 
 /** Where the lines with a part of a value are in the raw text. */
-function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask: string): AddressSpan[] {
-  const ranges = inRun(text, lines, locate)
+function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask: string, edge?: Edge): AddressSpan[] {
+  const ranges = inRun(text, lines, locate, edge && ((n, i, side) => edge(at(n, i), side)))
   if (!ranges.length) return NONE
   const out: AddressSpan[] = []
   let line = 0
@@ -977,22 +983,22 @@ function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask:
 }
 
 /** Base64 that has a listed value in it: line by line, and as what the lines say together. */
-export function findBase64(raw: string, locate: Locate, mask: string, level = 1): AddressSpan[] {
+export function findBase64(raw: string, locate: Locate, mask: string, edge?: Edge, level = 1): AddressSpan[] {
   if (raw.length < MIN_RUN) return NONE
   const inside: Locate = level < LEVELS ? (text, edge) => {
     const found = locate(text, edge)
-    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, level + 1))
+    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, undefined, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
-  const alone = inLines(raw, inside, mask)
+  const alone = inLines(raw, inside, mask, edge)
   if (!mayBreak(raw)) return alone
   const together: AddressSpan[] = []
   for (const joined of joinedRuns(raw)) {
-    let spans = spansOf(raw, joined, inside, mask)
+    let spans = spansOf(raw, joined, inside, mask, edge)
     // Merged once for all parts, or many parts with a value each would take too long.
     if (joined.lines.length > 2) for (const shorter of [false, true]) {
       const inParts: AddressSpan[] = []
-      for (const part of evenLines(joined, shorter)) for (const span of spansOf(raw, part, inside, mask)) inParts.push(span)
+      for (const part of evenLines(joined, shorter)) for (const span of spansOf(raw, part, inside, mask, edge)) inParts.push(span)
       spans = merged(raw, spans, inParts)
     }
     for (const span of spans) together.push(span)
@@ -1004,7 +1010,7 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** Within runs of the characters, each on one line. */
-function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
+function inLines(raw: string, locate: Locate, mask: string, edge?: Edge): AddressSpan[] {
   let out = NONE
   const runs = raw.includes("%") ? RUN_ESCAPED : RUN
   let next = 0
@@ -1039,7 +1045,7 @@ function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
     const head = raw[index - 1] === "%" ? (HEAD.exec(s)?.[0].length ?? 0) : 0
     if (head) s = s.slice(head)
     if (s.length < MIN_RUN || (s.length === 36 && UUID.test(s))) continue
-    for (const [a, b] of inRun(s, null, locate)) {
+    for (const [a, b] of inRun(s, null, locate, edge && ((_, i, side) => edge(at(head + i), side)))) {
       const from = at(head + a)
       let to = at(head + b)
       PADDING.lastIndex = to
