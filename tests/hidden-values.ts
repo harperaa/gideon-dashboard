@@ -16,14 +16,14 @@ export const CHARS: Record<string, string> = {
   "variation selector 33": "\u{e0110}", "variation selector 256": "\u{e01ef}", "language tag": "\u{e0001}", "tag letter": "\u{e0041}", "grapheme joiner": "\u034f", "acute accent": "\u0301", overlay: "\u0335",
   keycap: "\u20e3", "Hangul fillers": "\u115f\u1160", "Hangul filler": "\u3164", "halfwidth Hangul filler": "\uffa0", "Mongolian separator": "\u180e", "Mongolian selector": "\u180b", "Khmer vowel": "\u17b4",
   "shorthand control": "\u{1bca0}", "musical control": "\u{1d173}", annotation: "\ufff9",
-  NUL: "\0", "start of heading": "\x01", "vertical tab": "\x0b", "unit separator": "\x1f", delete: "\x7f", "next line": "\x85", "last control": "\x9f",
+  NUL: "\0", "start of heading": "\x01", "vertical tab": "\x0b", "unit separator": "\x1f", escape: "\x1b", colour: "\x1b[31m", "end of a colour": "\x1b[0m", "colour of 24 bits": "\x1b[38;2;10;20;30m", "character set": "\x1b(B", delete: "\x7f", "next line": "\x85", "last control": "\x9f",
   "line separator": "\u2028", "paragraph separator": "\u2029", "replacement character": "\ufffd", "hieroglyph control": "\u{13430}",
 }
 export const FILLERS = ["\u3164", "\uffa0"]
 
 /** Every character that can show as nothing, or only on the one before it. */
 const WIDE = /[\p{Default_Ignorable_Code_Point}\p{M}\p{Cc}\ufff9-\ufffb\u2028\u2029\ufffd\u{13430}-\u{1343f}]/u
-export const ALL_CHARS = Array.from({ length: 0x110000 }, (_, n) => String.fromCodePoint(n)).filter((c) => WIDE.test(c) && !"\t\n\r\x1b".includes(c))
+export const ALL_CHARS = Array.from({ length: 0x110000 }, (_, n) => String.fromCodePoint(n)).filter((c) => WIDE.test(c) && !"\t\n\r".includes(c))
 /** Of those, the ones that take up no width in any program and leave everything else as it is. */
 const ZERO_WIDTH = /[\u034f\u061c\u180b-\u180d\u180f\u200b-\u200f\u202a-\u202d\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\ufeff\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/u
 const ACCENT = /^(?!\p{Default_Ignorable_Code_Point})\p{M}$/u
@@ -41,7 +41,7 @@ export const PLACES: Record<string, (v: string, c: string) => string> = {
   around: (v, c) => c + v + c,
 }
 
-const HIDDEN = /[\p{Default_Ignorable_Code_Point}\p{M}\ufff9-\ufffb\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u2028\u2029\ufffd\u{13430}-\u{1343f}·]|\\+u\\*\{?[0-9a-f]{4,5}\\*\}?|\\+x[0-9a-f]{2}|\\+0/gu
+const HIDDEN = /(?:\x1b|\\+x1b|\\+u001b)(?:\[[\d;]*[a-z]|\(B)|[\p{Default_Ignorable_Code_Point}\p{M}\ufff9-\ufffb\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufffd\u{13430}-\u{1343f}·]|\\+u\\*\{?[0-9a-f]{4,5}\\*\}?|\\+x[0-9a-f]{2}|\\+0/gu
 /** The text without them, also where a page, JSON or Markdown writes them as escapes. */
 export const visible = (text: string) => text.replace(HIDDEN, "").replace(/\\+([.:-])/g, "$1")
 /** The listed values that can be read in a text. */

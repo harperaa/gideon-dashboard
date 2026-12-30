@@ -10,7 +10,7 @@ const found = (text: string, value: string) => findForMasking(text, find(value))
 
 describe("text without hidden characters", () => {
   it("is not looked at", () => {
-    for (const text of ["", "192.0.2.10", "josé", "日本語", "a\nb\tc\r\n\x1b[31mred\x1b[0m"]) {
+    for (const text of ["", "192.0.2.10", "josé", "日本語", "a\nb\tc\r\n"]) {
       expect(hasHidden(text)).toBe(false)
       expect(formsForMasking(text)).toEqual([])
       expect(formForPurge(text)).toBeNull()

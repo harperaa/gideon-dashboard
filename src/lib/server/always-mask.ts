@@ -22,7 +22,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { findBase64, findCoded, isLineGap, type Finder } from "./mask-encoded"
+import { findBase64, findCoded, isLineGap, type Finder, type Locate } from "./mask-encoded"
 import { nameFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
@@ -338,10 +338,10 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
   // With the names in any case: what is encoded is no word of the dashboard.
-  const locate = (decoded: string) => {
+  const locate: Locate = (decoded, edge) => {
     const found: AddressSpan[] = []
-    for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findAsciiForMasking(decoded, (form, edge) => findCoded(form, list.all, edge))) found.push(span)
+    for (const find of list.all) for (const span of find(decoded, edge)) found.push(span)
+    for (const span of findAsciiForMasking(decoded, (form, inner) => findCoded(form, list.all, inner), edge)) found.push(span)
     return found
   }
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)

@@ -27,16 +27,23 @@
  */
 const ZERO_WIDTH =
   "\\u034f\\u061c\\u180b-\\u180d\\u180f\\u200b-\\u200f\\u202a-\\u202d\\u2060-\\u2064\\u2066-\\u206f\\ufe00-\\ufe0f\\ufeff\\u{e0001}\\u{e0020}-\\u{e007f}\\u{e0100}-\\u{e01ef}"
-/** Control characters but for the tab, line breaks and ESC, line separators, U+FFFD, and the controls of hieroglyphs. */
-const CONTROLS = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1a\\x1c-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ufffd\\u{13430}-\\u{1343f}"
+/** Control characters but for the tab and line breaks, line separators, U+FFFD, and the controls of hieroglyphs. */
+const CONTROLS = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ufffd\\u{13430}-\\u{1343f}"
+/** What a terminal carries out and doesn't show, such as a colour. Elsewhere only its ESC is not seen. */
+const SEQUENCE = "\\x1b(?:\\[[0-?]{0,40}[ -/]{0,2}[@-~]|[()][0-9A-Za-z])"
+const MAX_SEQUENCE = 44
 /** All that can show as nothing. The characters of a mask's reference (lib/mask-ref) are among them. */
 const HIDDEN = `\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb${CONTROLS}`
 /** Vowels and final consonants of Korean that is written letter by letter: like an accent, they go with what is before them. */
 const JAMO = "\\u1161-\\u1175\\u11a8-\\u11c2"
 const ANY = new RegExp(`[${HIDDEN}\\p{M}${JAMO}]`, "u")
 /** Every text with one of them has one of these, and most texts have none, which this says sooner. */
-const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u00ad-\uffff]/
+const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad-\uffff]/
 const HIDDEN_RUN = new RegExp(`[${HIDDEN}]+`, "gu")
+const HAS_SEQUENCE = new RegExp(SEQUENCE)
+const SEQUENCES = new RegExp(SEQUENCE, "g")
+const SEQUENCE_LAST = new RegExp(`${SEQUENCE}$`)
+const HIDDEN_ON_TERMINAL = new RegExp(`(?:${SEQUENCE}|[${HIDDEN}])+`, "gu")
 /** Some programs show it as a blank. */
 const MAY_BE_BLANK = new RegExp(`(?![${ZERO_WIDTH}])[${HIDDEN}]`, "u")
 /** What would stand on a mask in front of it, or be read as a part of it. */
@@ -153,8 +160,11 @@ const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.
 
 function formsOf(text: string): NonNullable<typeof last> {
   if (last?.text === text) return last
-  const shown = [replaced(text, HIDDEN_RUN, nothing) ?? { text, ...SAME }]
-  if (MAY_BE_BLANK.test(text)) shown.push(replaced(text, HIDDEN_RUN, (run) => (MAY_BE_BLANK.test(run) ? " " : "")) ?? { text, ...SAME })
+  const mayBeBlank = MAY_BE_BLANK.test(text)
+  const shown = (HAS_SEQUENCE.test(text) ? [HIDDEN_RUN, HIDDEN_ON_TERMINAL] : [HIDDEN_RUN]).flatMap((run) => [
+    replaced(text, run, nothing) ?? { text, ...SAME },
+    ...(mayBeBlank ? [replaced(text, run, (all) => (MAY_BE_BLANK.test(all) ? " " : "")) ?? { text, ...SAME }] : []),
+  ])
   return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
 }
 
@@ -164,6 +174,7 @@ function formsOf(text: string): NonNullable<typeof last> {
  * - that without general marks which make no letter with what they are on, such as a stroke
  * - without all marks on ASCII characters, for addresses and names that are written with those
  * - the same three with a blank for what can show as one
+ * - all of these as a terminal shows them, without the colours and the like
  * Accents that are part of a word stay in the first two. A name to look for has to be in NFC.
  */
 export function formsForMasking(text: string): readonly PlainForm[] {
@@ -184,7 +195,10 @@ export function formsForMasking(text: string): readonly PlainForm[] {
  * the text: a quick way to tell that it isn't. `accents`: also for names that are not in ASCII,
  * which takes longer. Both have to be made in the same way.
  */
-export const lettersOf = (text: string, accents: boolean) => (accents ? text.toLowerCase().normalize("NFD") : text.toLowerCase()).replace(LEFT_OUT, "")
+export function lettersOf(text: string, accents: boolean): string {
+  const letters = (s: string) => (accents ? s.toLowerCase().normalize("NFD") : s.toLowerCase()).replace(LEFT_OUT, "")
+  return HAS_SEQUENCE.test(text) ? `${letters(text)}\n${letters(text.replace(SEQUENCES, ""))}` : letters(text)
+}
 
 interface Span {
   from: number
@@ -233,12 +247,20 @@ function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find:
   let out = find(text, edge)
   if (!hasHidden(text)) return out
   const hasEdges = edge !== undefined || MAY_BE_BLANK.test(text)
+  const hasSequence = HAS_SEQUENCE.test(text)
   for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
   // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
   // it. But not what can be a blank: that keeps the mask and what follows apart.
   return out.map((s) => {
     let to = s.to
-    while (to > s.from + 1 && HIDDEN_LAST.test(text.slice(to - 2, to))) to -= text.charCodeAt(to - 1) >> 10 === 0x37 ? 2 : 1
+    while (to > s.from + 1) {
+      if (HIDDEN_LAST.test(text.slice(to - 2, to))) to -= text.charCodeAt(to - 1) >> 10 === 0x37 ? 2 : 1
+      else {
+        const sequence = hasSequence ? SEQUENCE_LAST.exec(text.slice(Math.max(s.from + 1, to - MAX_SEQUENCE), to)) : null
+        if (!sequence) break
+        to -= sequence[0].length
+      }
+    }
     HIDDEN_HERE.lastIndex = to
     to += HIDDEN_HERE.exec(text)?.[0].length ?? 0
     return to === s.to ? s : { ...s, to }

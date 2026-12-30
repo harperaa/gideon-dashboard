@@ -171,12 +171,15 @@ const isShort = (s: string) => s.length < 12
 /** Whether `s` can be base64 of a text when it is read from character `phase` on. */
 const mayRead = (s: string, phase: number) => (phase === 0 && isShort(s) ? groupReadable(s, 0) : looksReadable(s, phase))
 
+/** Whether `b` can be the second byte of a character in UTF-8 that starts with `lead`. */
+const goesOn = (lead: number, b: number) => (b & 0xc0) === 0x80 && (lead === 0xe0 ? b >= 0xa0 : lead === 0xed ? b < 0xa0 : lead === 0xf0 ? b >= 0x90 : lead !== 0xf4 || b < 0x90)
 /** How many bytes the character at `i` has when it is well-formed UTF-8, or 0. */
 function sizeAt(bytes: Buffer, i: number): number {
   const b = bytes[i]
   if (b < 0x80) return READABLE[b]
   const size = b >= 0xc2 && b < 0xe0 ? 2 : b >= 0xe0 && b < 0xf0 ? 3 : b >= 0xf0 && b < 0xf5 ? 4 : 0
-  for (let k = 1; k < size; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return 0
+  if (size && !goesOn(b, bytes[i + 1])) return 0
+  for (let k = 2; k < size; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return 0
   return size
 }
 
@@ -211,7 +214,8 @@ function readableParts(bytes: Buffer): [number, number][] {
 const isJoint = (c: string) => c === "/" || c === "-" || c === "_" || c === "+"
 
 /** Finds listed values in a decoded text, in any other form. In any order. */
-export type Locate = (text: string) => { from: number; to: number }[]
+export type Locate = (text: string, edge?: Edge) => { from: number; to: number }[]
+const ANYWHERE: Edge = () => true
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
@@ -221,53 +225,73 @@ const CONTROL = 2
 const NUL = 3
 /** By each byte: one of these, 4 to 6 for the first of 2 to 4 bytes of UTF-8, or 0 for what no value goes on after. */
 const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
-  b === 0 ? NUL : "\t\n\r\x1b".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
+  b === 0 ? NUL : "\t\n\r".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
 
 /**
  * The parts of what `s` says from character `phase` on that are readable but for control
- * characters in them. Half of all bytes are one or the other, so this looks at every run of base64
- * without decoding it, and other bytes give few parts.
+ * characters in them, or, unless all readable parts are looked at anyway (`readable`), for
+ * characters beyond ASCII: with one of those after every letter it doesn't look like a text.
+ * Half of all bytes are one or the other, so this looks at every run of base64 without decoding
+ * it, and other bytes give few parts.
  */
-function mixedParts(s: string, phase: number): Range[] {
+function mixedParts(s: string, phase: number, readable: boolean): Range[] {
   let out = NOWHERE
-  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT.
-  if (s.length - phase < MIN_MIXED) return out
+  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT. But all of one can be a value.
+  const short = s.length - phase < MIN_MIXED
+  if (short && phase) return out
   let start = 0
   let shown = 0
   let controls = 0
+  /** Characters of more than one byte. */
+  let wide = 0
   let more = 0
+  /** The first byte of one, when its second is next. */
+  let lead = 0
+  let leadAt = 0
   let at = 0
   let bits = 0
   let value = 0
-  // The last turn is for the end of the last part.
-  for (let i = phase; i <= s.length; i++) {
-    let kind = 0
-    if (i < s.length) {
-      value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
-      bits += 6
-      if (bits < 8) continue
-      bits -= 8
-      const b = (value >> bits) & 0xff
-      if (!more) kind = KIND[b]
-      else if ((b & 0xc0) === 0x80) {
-        more--
+  const close = (end: number) => {
+    const isAll = start === 0 && end === at && at >= MIN_CHARS
+    if ((controls && shown >= (isAll ? MIN_CHARS : MIN_TEXT)) || (wide && !readable && (isAll || end - start >= MIN_TEXT))) {
+      if (out === NOWHERE) out = []
+      out.push([start, end])
+    }
+    shown = controls = wide = more = lead = 0
+  }
+  for (let i = phase; i < s.length; i++) {
+    value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
+    bits += 6
+    if (bits < 8) continue
+    bits -= 8
+    const b = (value >> bits) & 0xff
+    if (more) {
+      if (lead ? goesOn(lead, b) : (b & 0xc0) === 0x80) {
+        lead = 0
+        if (!--more) wide++
         at++
         continue
       }
+      // What this byte is can start after the one that went nowhere.
+      if (short) return out
+      close(leadAt)
+      start = at
     }
+    const kind = KIND[b]
     if (kind === SHOWN) shown++
     else if (kind === CONTROL) controls++
-    else if (kind >= 4) more = kind - 3
-    else if (kind !== NUL) {
-      if (controls && shown >= MIN_TEXT) {
-        if (out === NOWHERE) out = []
-        out.push([start, at])
-      }
-      shown = controls = more = 0
+    else if (kind >= 4) {
+      more = kind - 3
+      lead = b
+      leadAt = at
+    } else if (kind !== NUL) {
+      if (short) return out
+      close(at)
       start = at + 1
     }
     at++
   }
+  close(more ? leadAt : at)
   return out
 }
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
@@ -333,7 +357,7 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
   let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
     const readable = mayRead(s, phase)
-    const mixed = mixedParts(s, phase)
+    const mixed = mixedParts(s, phase, readable)
     if (!readable && !mixed.length) continue
     // Few runs come this far.
     const lines = inLines ?? [[0, s.length]]
@@ -350,7 +374,7 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
     }
     for (const [a, b] of mixed) {
       // First without them, which is one search instead of several.
-      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, "")).length) continue
+      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, ""), ANYWHERE).length) continue
       const values = valuesIn(bytes, a, b, locate)
       if (values.length) parts.push([a, b, values])
     }
@@ -516,7 +540,9 @@ function* joinedRuns(raw: string): Generator<Joined> {
 /** Of two pieces: the last word of a line and the first of the next, as in nearly every output, are settled here. */
 function isNoText(raw: string, [a, b]: Range, [c, d]: Range): boolean {
   const text = raw.slice(a, b) + raw.slice(c, d)
-  return !text.includes("%") && !mayRead(text, 0) && !mayRead(text, 1) && !mayRead(text, 2) && !mayRead(text, 3)
+  if (text.includes("%")) return false
+  for (let phase = 0; phase < 4; phase++) if (mayRead(text, phase) || mixedParts(text, phase, false).length) return false
+  return true
 }
 
 /**
@@ -583,8 +609,8 @@ function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask:
 /** Base64 that has a listed value in it: line by line, and as what the lines say together. */
 export function findBase64(raw: string, locate: Locate, mask: string, level = 1): AddressSpan[] {
   if (raw.length < MIN_RUN) return NONE
-  const inside: Locate = level < LEVELS ? (text) => {
-    const found = locate(text)
+  const inside: Locate = level < LEVELS ? (text, edge) => {
+    const found = locate(text, edge)
     const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
