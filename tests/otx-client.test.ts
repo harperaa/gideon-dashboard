@@ -147,6 +147,14 @@ describe("listed values", () => {
     }
   })
 
+  it.each(["1-", "1.", ":", "a:", "::1 ", "203.0.113.", "1 - ", "f", "0.", "[.]", "ip6.arpa", "9.in-addr.arpa "])("a long text of %j is compared in a moment", async (part) => {
+    const { mentionedIn } = await import("@/lib/server/otx/mentions")
+    const started = performance.now()
+    const has = mentionedIn([part.repeat(Math.floor((200 * 1024) / part.length)), pub(9)])
+    expect(has(pub(9))).toBe(true)
+    expect(performance.now() - started).toBeLessThan(5000)
+  })
+
   it("this machine's own addresses are compared in the same way", async () => {
     on = await withOtx({ env: { DASHBOARD_PUBLIC_URL: "https://ip-203-0-113-42.example.net", EXAMPLE_ANY: "0.0.0.0/0" } })
     vi.spyOn(os, "networkInterfaces").mockReturnValue({ en0: [{ address: "2002:cb00:7129::1", family: "IPv6" }] } as never)

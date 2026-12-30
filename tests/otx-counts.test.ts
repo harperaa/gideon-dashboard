@@ -367,19 +367,27 @@ describe("odd answers", () => {
     expect(kept.join()).not.toContain(KEY)
   })
 
-  it("names are cut however they are written, and have no listed value and no part of the key in them", async () => {
-    const mine = pub(9)
-    on = await withOtx({ lists: { ips: [mine], hostnames: ["unlisted-lab.example"] } })
-    const { maskOut } = await import("@/lib/server/always-mask")
-    const hide = (text: string) => [...text].join("\u{e0100}")
-    const name = (text: string) => on.counts.entryOf({ pulse_info: { count: 1, pulses: [{ name: text }] } }, 1).names
+  const hide = (text: string) => [...text].join("\u{e0100}")
+  const name = (text: string) => on.counts.entryOf({ pulse_info: { count: 1, pulses: [{ name: text }] } }, 1).names
+  it("names are cut however they are written", async () => {
+    on = await withOtx()
     const [long] = name(`a\u{e0110}${"\u{e0100}b".repeat(100_000)}\u{e0100}`)
     expect(long.length).toBeLessThanOrEqual(121)
     expect(long).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
+    expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
+  })
+
+  it("names with a listed value in them are not kept", async () => {
+    const mine = pub(9)
+    on = await withOtx({ lists: { ips: [mine], hostnames: ["unlisted-lab.example"] } })
+    const { maskOut } = await import("@/lib/server/always-mask")
     for (const text of [mine, `from ${mine} port`, hide(mine), `\u{e0110}${hide(`from ${mine}`)}`, "at unlisted-lab.example", `${"x".repeat(115)} ${mine}`]) expect(name(text), text).toEqual([])
     expect(name(maskOut(mine)).join()).not.toMatch(/[\u{e0100}-\u{e01ef}]/u) // no reference
+  })
+
+  it("names with the key in them are not kept, also when it would be cut", async () => {
+    on = await withOtx()
     for (const text of [`${"x".repeat(110)}${KEY}`, hide(KEY), `\u{e0110}${hide(KEY)}`]) expect(name(text)).toEqual([])
-    expect(name("caf\u00e9 \u{1f41d} botnet")).toEqual(["caf\u00e9 \u{1f41d} botnet"])
   })
 })
 
