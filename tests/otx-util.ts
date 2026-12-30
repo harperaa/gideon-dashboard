@@ -156,9 +156,9 @@ export type WithOtx = Awaited<ReturnType<typeof withOtx>>
 const realTimeout = globalThis.setTimeout
 export const pause = (ms: number) => new Promise((r) => realTimeout(r, ms))
 /** Waits in real time, whatever the fake clock says. */
-export async function until(done: () => boolean, what = "it to happen") {
-  for (let i = 0; i < 500 && !done(); i++) await pause(5)
-  expect(done(), `waited for ${what}`).toBe(true)
+export async function until(done: () => boolean | Promise<boolean>, what = "it to happen") {
+  for (let i = 0; i < 500 && !(await done()); i++) await pause(5)
+  expect(await done(),`waited for ${what}`).toBe(true)
 }
 /** The clock of the queue. Sockets keep their own. */
 export const fakeClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })

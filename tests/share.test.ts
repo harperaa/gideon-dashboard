@@ -469,7 +469,7 @@ describe("what is offered", () => {
     expect(p).toMatchObject({ left: { flagged: 2, unchecked: 1, recent: 1, incomplete: 1, listed: 3 }, lookups: 1 })
     await until(() => on.otx.seen.length > 0, "a lookup")
     expect(on.otx.seen.map((r) => r.url)).toEqual([`/api/v1/indicators/file/${hash("4")}/general`])
-    await until(() => on.counts.checkedFlags([hash("4")], false).flags.get(hash("4")) === "clear", "the answer")
+    await until(async () => (await on.counts.checkedFlags([hash("4")], false)).flags.get(hash("4")) === "clear", "the answer")
     expect(on.values((await on.preview()).rows)).toContain(hash("4"))
   })
 
@@ -479,8 +479,7 @@ describe("what is offered", () => {
     on = await withShare({ events: [dropped(pub(1), hash("4"))], clearHashes: [] })
     on.server.first = (req) => (req.url!.includes("/file/") ? answer : null)
     await on.preview()
-    const cached = () => fs.existsSync(on.file("otx-counts.json")) && on.counts.checkedFlags([hash("4")], false).waiting === 0
-    await until(() => on.otx.seen.length > 0 && cached(), "the answer")
+    await until(async () => on.otx.seen.length > 0 && (await on.counts.checkedFlags([hash("4")], false)).waiting === 0, "the answer")
     expect(await on.preview()).toMatchObject({ rows: [{ value: pub(1) }], left: { unchecked: 1 } })
   })
 

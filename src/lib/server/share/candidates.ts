@@ -13,6 +13,7 @@ import { LOKI_URL } from "../loki"
 import type { Gate } from "../otx/client"
 import { checkedFlags } from "../otx/counts"
 import { gideonEnv } from "../paths"
+import { slices } from "../slices"
 import { itemKey, sharedValues, today } from "./ledger"
 import { isScanner } from "./scanners"
 
@@ -76,20 +77,29 @@ export interface Candidates {
  * caller has a gate without problems: with one, `pass` refuses everything.
  */
 export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.now()): Promise<Candidates> {
+  const isOwn = await ownEvents()
   const { events, source } = LOKI_URL ? { events: [], source: "loki" } : await loadEvents()
   if (source !== "log") return { rows: [], from: new Map(), left: {}, lookups: 0, noLog: true }
-  const isOwn = await ownEvents()
 
   const ips = new Map<string, Seen>()
   const captures = new Map<string, { e: GideonEvent; file: Artifact; ip: string; at: number }[]>()
   const spelled = new Map<string, string>()
+  const passed = new Set<string>()
   /** The same address however it is written. One that may not go out stays as it is. */
   const ipOf = (e: GideonEvent) => {
     const raw = typeof e.SourceIp === "string" ? e.SourceIp : ""
-    if (!spelled.has(raw)) spelled.set(raw, (raw && pass(raw)) || raw)
+    if (!spelled.has(raw)) {
+      const ip = raw && pass(raw)
+      if (ip) passed.add(ip)
+      spelled.set(raw, ip || raw)
+    }
     return spelled.get(raw)!
   }
+  const slice = slices()
+  // Not for a share that is confirmed: from the log to the request nothing may come in between, such as a purge.
+  const isOver = () => enqueue && slice.isOver()
   for (const e of events) {
+    if (isOver()) await slice.next()
     if (isAnnotation(e)) continue
     const at = Date.parse(e.DateTime) // without a valid time, it still says whose file it is
     const ip = ipOf(e)
@@ -106,8 +116,9 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
   const mine = new Set<string>()
   const scanners = new Set<string>()
   const sources = new Set([...ips.keys(), ...[...captures.values()].flat().map((c) => c.ip)])
-  for (const ip of sources) if (net.isIP(ip) === 0 || pass(ip) === null) mine.add(ip)
+  for (const ip of sources) if (net.isIP(ip) === 0 || !passed.has(ip)) mine.add(ip)
   for (const e of events) {
+    if (isOver()) await slice.next()
     const ip = ipOf(e)
     if (!sources.has(ip) || mine.has(ip)) continue
     if (isOwn(e)) mine.add(ip)
@@ -124,6 +135,7 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
 
   // Files.
   for (const [sha, all] of captures) {
+    if (isOver()) await slice.next()
     const dropped = all.filter(({ file }) => wasDropped(file))
     if (!dropped.length) continue
     const others = dropped.filter(({ ip }) => !scanners.has(ip)).map((c) => c.at)
@@ -158,7 +170,7 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
 
   // Only now, so that nothing is looked up that can't be shared anyway.
   open.sort((a, b) => b.last - a.last)
-  const { flags, waiting } = checkedFlags(open.map((o) => o.value), enqueue)
+  const { flags, waiting } = await checkedFlags(open.map((o) => o.value), enqueue)
   const rows: ShareRow[] = []
   for (const { type, value, until: end } of open) {
     const flag = flags.get(value) ?? "unchecked"

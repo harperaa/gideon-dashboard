@@ -15,6 +15,7 @@ import { removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 import { ownPulses, type OwnPulses } from "../share/ledger"
 import { isStopping, onStop } from "../shutdown"
+import { SLICE_MS } from "../slices"
 import { gate, hasKey, lookupFile, lookupIp, pageOf, type Gate, type Lookup } from "./client"
 import { hiddenInWord, readings } from "./mentions"
 import { countsFile, readFile } from "./store"
@@ -29,9 +30,9 @@ const RETRY_MS = HOUR
 /** The longest wait after requests without an answer, while there is an address that wasn't tried yet. */
 const MAX_REST_MS = 2 * MINUTE
 const SAVE_MS = 10_000
-/** Entries are compared with a changed list for so long at a time. In between, everything else has its turn. */
-const SLICE_MS = 20
 const SWEEP_GAP_MS = 50
+/** So many addresses and hashes are looked up in what is known at a time, when there can be thousands. */
+const READ_PART = 100
 const MAX_ENTRIES = 10_000
 const MAX_QUEUE = 1000
 const MAX_NAMES = 10
@@ -260,9 +261,13 @@ export const knownPulses = (ips: string[], { detail = false } = {}) => orNothing
  * looked up with `enqueue`. `waiting`: how many of them are in the queue. This is the only place
  * that has a hash looked up.
  */
-export function checkedFlags(values: string[], enqueue: boolean): { flags: Map<string, "clear" | "flagged" | "unchecked">; waiting: number } {
-  // Without a key nothing counts, whatever is still there.
-  if (!read(values, false, enqueue)) return { flags: new Map(), waiting: 0 }
+export async function checkedFlags(values: string[], enqueue: boolean): Promise<{ flags: Map<string, "clear" | "flagged" | "unchecked">; waiting: number }> {
+  // A few at a time, and the last ones first: what is read later goes before it in the queue.
+  for (let end = values.length; end > 0; end -= READ_PART) {
+    // Without a key nothing counts, whatever is still there.
+    if (!read(values.slice(Math.max(0, end - READ_PART), end), false, enqueue)) return { flags: new Map(), waiting: 0 }
+    if (enqueue) await new Promise((next) => setImmediate(next)) // else it is for a share, which nothing may come in between of
+  }
   const s = state()
   const now = Date.now()
   const flag = (e: Entry | undefined) => {

@@ -48,7 +48,7 @@ const ERRORS: Record<ShareProblem, [string, number]> = {
  */
 export async function GET() {
   await connection()
-  return NextResponse.json(sharedList(), NO_STORE)
+  return NextResponse.json(await sharedList(), NO_STORE)
 }
 
 export async function POST(req: Request) {

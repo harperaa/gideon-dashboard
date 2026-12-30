@@ -3,10 +3,11 @@
 import { appendAudit, auditFile, type AuditRecord } from "@/lib/purge/core"
 import type { PurgeResult } from "@/lib/purge/kinds"
 import type { SharedList, ShareOutcome } from "@/lib/share"
-import { accountMark, deletePulse, gate, pulseContents, pulsePage, pulsesNamed, readAccount, removeIndicators, type NoChange } from "../otx/client"
+import { accountMark, deletePulse, gate, pulseContents, pulsePage, pulsesNamed, readAccount, removeIndicators, type Gate, type NoChange } from "../otx/client"
 import { markOf } from "../otx/store"
 import { writing } from "../shutdown"
-import { changeShare, isExpired, isListed, isOwing, isWholeDue, LedgerError, owedOf, readLedger, type Item, type Share } from "./ledger"
+import { slices } from "../slices"
+import { changeShare, isExpired, isOwing, isWholeDue, LedgerError, owedOf, readLedger, valuesOf, type Item, type Share } from "./ledger"
 
 /** Why nothing was sent, or, for "gone", "open" and "held", why nothing is done. */
 export type ShareProblem = Exclude<NoChange, "unsure"> | "account" | "withdrawn" | "altered" | "masked" | "choice" | "name" | "changed" | "gone" | "open" | "held"
@@ -207,6 +208,7 @@ const PURGE_MS = 20_000
 /** After a purge: has OTX remove what was purged here. Whatever OTX does, the purge is done. */
 export function removePurged(): Promise<PurgeResult["shared"]> {
   const due = () => readLedger().filter(isOwing)
+  compared = undefined
   let before = false
   try {
     before = due().length > 0
@@ -231,14 +233,32 @@ export function removePurged(): Promise<PurgeResult["shared"]> {
   })
 }
 
-export function sharedList(): SharedList {
+/** Whether the values of the record are on the masking list, as it was at `stamp`. */
+let compared: { stamp: string; listed: Map<string, boolean> } | undefined
+/** A file can have come from many addresses, and the same ones leave many files: each is compared once for every state of the list. */
+async function compare(shares: Share[], { stamp, pass }: Gate): Promise<Map<string, boolean>> {
+  const before = compared?.stamp === stamp ? compared.listed : undefined
+  const listed = new Map<string, boolean>()
+  const slice = slices()
+  for (const v of shares.flatMap((s) => s.items).filter((i) => i.state !== "removed").flatMap(valuesOf)) {
+    if (!listed.has(v)) listed.set(v, before?.get(v) ?? pass(v) === null)
+    if (slice.isOver()) await slice.next()
+  }
+  // Only what was in the record just now, so that nothing stays for long that was purged.
+  compared = { stamp, listed }
+  return listed
+}
+
+export async function sharedList(): Promise<SharedList> {
   let shares: Share[]
+  let listed: Map<string, boolean> | undefined
   try {
-    shares = readLedger()
+    const now = gate({ keyless: true })
+    if (!now.problems.length) listed = await compare(readLedger(), now)
+    shares = readLedger() // as it is by now
   } catch {
     return { pulses: [], damaged: true }
   }
-  const { problems, pass } = gate({ keyless: true })
   return {
     damaged: false,
     pulses: shares.toReversed().map((s) => ({
@@ -246,7 +266,7 @@ export function sharedList(): SharedList {
       page: s.state === "removed" ? undefined : pulsePage(s.pulse),
       items: s.items.map((i) => ({
         n: i.n, type: i.type, value: i.value, until: i.until, state: i.state === "shared" && isExpired(i) ? "expired" : i.state,
-        ...(i.state !== "removed" && !problems.length && isListed(i, pass) && { listed: true as const }),
+        ...(i.state !== "removed" && listed && valuesOf(i).some((v) => listed.get(v)) && { listed: true as const }),
       })),
       purged: s.purged,
       pending: s.state === "removed" ? 0 : owedOf(s),

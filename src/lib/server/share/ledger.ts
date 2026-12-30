@@ -144,9 +144,9 @@ export function addShare(share: Pick<Share, "id" | "account" | "name" | "public"
 
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 export const isExpired = (i: Pick<Item, "until">, now = Date.now()) => i.until !== undefined && i.until <= today(now)
-/** The masking list has it by now, or an address that left the file. */
-export const isListed = (i: Item, pass: (value: string) => string | null) => [i.value, ...(i.from ?? [])].some((v) => pass(v) === null)
-export const itemKey =(i: { type: IndicatorType; value: string }) => `${i.type} ${i.value}`
+/** With one of these on the masking list, it is the operator's by now: itself, or an address that left the file. */
+export const valuesOf = (i: Item) => [i.value, ...(i.from ?? [])]
+export const itemKey = (i: { type: IndicatorType; value: string }) => `${i.type} ${i.value}`
 
 /** By `itemKey`: what is shared now, may be, or was and was taken back. */
 export function sharedValues(): Map<string, "shared" | "removed"> {
