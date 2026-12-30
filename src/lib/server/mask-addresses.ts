@@ -8,6 +8,9 @@
 // - with its octets reversed, as in reverse DNS names: 10.2.0.192 or 10-2-0-192. For a range
 //   that counts only before in-addr.arpa, for any address could be another one reversed.
 // - with escaped separators in it, such as %2E or %3A, %5B.%5D or &#46;.
+// - as programs also take one: as a single number, with hex or octal numbers, or with fewer than
+//   four. A number that could be any other counts only for an address that is listed by itself.
+// - within an IPv6 address that is made from it: 6to4, NAT64 and IPv4-compatible.
 import net from "node:net"
 import { normalizeIp, type AddressSpan } from "@/lib/purge/core"
 
@@ -16,11 +19,17 @@ export interface AddressList {
   has: (ip: string) => boolean
   /** On the list by itself. */
   hasExact: (ip: string) => boolean
+  /** The IPv4 addresses on the list by themselves, as numbers. */
+  numbers: Set<number>
 }
+
+const numberOf = (ip: string) => ip.split(".").reduce((n, octet) => n * 256 + Number(octet), 0)
+const dotted = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".")
 
 export function addressList(entries: string[]): AddressList {
   const all = new net.BlockList()
   const exact = new net.BlockList()
+  const numbers = new Set<number>()
   for (const entry of entries) {
     const [addr, prefix] = entry.split("/")
     const ip = normalizeIp(addr)!
@@ -28,13 +37,14 @@ export function addressList(entries: string[]): AddressList {
     if (prefix === undefined || Number(prefix) === (ip.family === 4 ? 32 : 128)) {
       all.addAddress(ip.addr, family)
       exact.addAddress(ip.addr, family)
+      if (ip.family === 4) numbers.add(numberOf(ip.addr))
     } else all.addSubnet(ip.addr, Number(prefix), family)
   }
   const check = (list: net.BlockList) => (raw: string) => {
     const ip = normalizeIp(raw)
     return ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
   }
-  return { has: check(all), hasExact: check(exact) }
+  return { has: check(all), hasExact: check(exact), numbers }
 }
 
 /** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n, and the same with the backslash as %5C. */
@@ -99,8 +109,69 @@ const RARE_V4 = v4(`(?:${DOT}|${DASH})`, "i")
 const ARPA = new RegExp(`^${DOT}in-addr${DOT}arpa(?![\\w-])`, "i")
 const ARPA_LENGTH = 2 * MAX_DOT + 12
 
-/** Listed IPv4 addresses, in order. `ip` is the address meant, also when it is written in reverse. */
+/** One to four numbers, by themselves or right behind an escape or a colour: in %203405803785 the number starts after the space. */
+function numbers(separator: string) {
+  const one = "(?:0x[0-9a-f]+|\\d+)"
+  return new RegExp(`(?:(?<![0-9a-z]|\\d\\.)|${ESCAPE.source.slice(0, -1)}|\\u001b\\[[\\d;]{0,16}m)(${one}(?:${separator}${one}){0,3})(?![0-9a-z]|${separator}\\d)`, "gi")
+}
+const NUMBERS = numbers(SIMPLE_DOT)
+const RARE_NUMBERS = numbers(DOT)
+/** Without one of these a text has no address in such a form: a hex number, a long one, or one that starts with 0 in front of a separator. */
+const MAY_HAVE_NUMBERS = /0x[0-9a-f]|\d{8}|\d{1,3}[^\w\s]{1,3}(?:2e[^\w\s]{0,3})?\d{3}|(?<!\d)0\d{1,3}[^\w\s]/i
+const SIMPLE_SPLIT = new RegExp(SIMPLE_DOT, "i")
+const RARE_SPLIT = new RegExp(DOT, "i")
+
+/** The address that the numbers stand for, or null when it isn't listed, or they are most likely something else. */
+function fromNumbers(source: string, separator: RegExp, list: AddressList): string | null {
+  const parts = source.split(separator)
+  const isHex = parts.some((p) => /^0x/i.test(p))
+  // findMaskedV4 reads those.
+  if (parts.length === 4 && !isHex && !parts.some((p) => /^0\d/.test(p))) return null
+  let n = 0
+  for (const [i, part] of parts.entries()) {
+    const isOctal = /^0\d/.test(part)
+    if (isOctal && /[89]/.test(part)) return null
+    const value = /^0x/i.test(part) ? parseInt(part, 16) : parseInt(part, isOctal ? 8 : 10)
+    const left = parts.length - 1 - i
+    // The last number has all the bytes that are left.
+    if (value >= (left ? 256 : 256 ** (4 - i))) return null
+    n += value * 256 ** (left ? 3 - i : 0)
+    // 10.1 is a way to write 10.0.0.1, and 10.0.1 as well, but nearly always they are a number and a version.
+    if (!left && !isHex && ((parts.length === 2 && value < 10_000) || (parts.length === 3 && value < 256))) return null
+  }
+  // Four numbers in hex or octal are an address, whatever it is.
+  if (parts.length === 4) return list.has(dotted(n)) ? dotted(n) : null
+  return list.numbers.has(n) ? dotted(n) : null
+}
+
+function findNumbers(text: string, list: AddressList): AddressSpan[] {
+  const out: AddressSpan[] = []
+  if (!MAY_HAVE_NUMBERS.test(text)) return out
+  const isRare = RARE.test(text)
+  for (const m of text.matchAll(isRare ? RARE_NUMBERS : NUMBERS)) {
+    const to = m.index + m[0].length
+    const ip = fromNumbers(m[1], isRare ? RARE_SPLIT : SIMPLE_SPLIT, list)
+    if (ip !== null) out.push({ from: to - m[1].length, to, ip })
+  }
+  return out
+}
+
+/** Listed IPv4 addresses, in order. `ip` is the address meant, also when it is written in reverse or as a number. */
 export function findMaskedV4(text: string, list: AddressList): AddressSpan[] {
+  const found = findDotted(text, list)
+  const more = findNumbers(text, list)
+  if (!found.length || !more.length) return found.length ? found : more
+  const out: AddressSpan[] = []
+  for (let i = 0, k = 0; i < found.length || k < more.length; ) {
+    const isMore = i >= found.length || (k < more.length && more[k].from < found[i].from)
+    const span = isMore ? more[k++] : found[i++]
+    // The same digits can be read in both ways.
+    if (span.from >= (out.at(-1)?.to ?? 0)) out.push(span)
+  }
+  return out
+}
+
+function findDotted(text: string, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
   const { anywhere, here } = RARE.test(text) ? RARE_V4 : V4
   const read = (m: RegExpExecArray): AddressSpan | null => {
@@ -176,6 +247,23 @@ function trimmed(s: string): number {
   return n
 }
 
+/** The listed IPv4 address that an IPv6 one is made from, in 2002:…::/16, 64:ff9b::/96 or ::/96. */
+function within(ip: string, list: AddressList): string | null {
+  if (!/^(?:2002:|0*64:ff9b:|[0:]+:)/i.test(ip)) return null
+  const [bare] = ip.split("%")
+  const tail = bare.slice(bare.lastIndexOf(":") + 1)
+  const n = tail.includes(".") ? numberOf(tail) : 0
+  const hex = tail.includes(".") ? `${bare.slice(0, -tail.length)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}` : bare
+  const [head, rest] = hex.split("::").map((s) => (s ? s.split(":").map((g) => parseInt(g, 16)) : []))
+  const all = rest ? [...head, ...Array<number>(8 - head.length - rest.length).fill(0), ...rest] : head
+  const isEmpty = (from: number) => all.slice(from, 6).every((g) => g === 0)
+  const at = all[0] === 0x2002 ? 1 : (all[0] === 0x64 && all[1] === 0xff9b && isEmpty(2)) || isEmpty(0) ? 6 : -1
+  // ::1 and the like are addresses of their own.
+  if (at < 0 || all[at] < 256) return null
+  const v4 = dotted(all[at] * 65536 + all[at + 1])
+  return list.has(v4) ? `::${v4}` : null
+}
+
 /** Listed IPv6 addresses: each in a run of hex digits and colons, which can have a word before it or a port after it. */
 export function findMaskedV6(raw: string, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
@@ -199,12 +287,16 @@ export function findMaskedV6(raw: string, list: AddressList): AddressSpan[] {
       const next = run.indexOf(":", from)
       const first = next < 0 ? "" : run.slice(from, next)
       const offsets = first ? starts(first, text.slice(Math.max(0, index + from - MAX_ESCAPE), index + from), isGroup, 4) : [0]
+      // One that starts with "::" can have an escape in front of it that looks like a group: \x0a::1.
+      if (first && run[next + 1] === ":" && ESCAPE.test(text.slice(Math.max(0, index + next - MAX_ESCAPE), index + next))) offsets.push(first.length)
       for (const at of offsets) {
         for (const to of tos) {
           const start = from + at
           if (to <= start || to - start > MAX_V6) continue
-          const ip = run.slice(start, to)
-          if (!net.isIPv6(ip) || !list.has(ip)) continue
+          let ip: string | null = run.slice(start, to)
+          if (!net.isIPv6(ip)) continue
+          if (!list.has(ip)) ip = within(ip, list)
+          if (ip === null) continue
           out.push({ from: origin(index + start), to: origin(index + to), ip })
           break search
         }
