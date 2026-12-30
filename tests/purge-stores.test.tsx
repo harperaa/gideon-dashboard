@@ -299,11 +299,12 @@ describe("the data directory", () => {
   it("has no file that the code names and the registry doesn't", async () => {
     const { kept, purged } = await registered()
     const users = fs.readdirSync("src", { recursive: true, encoding: "utf8" })
-      .filter((f) => /\.tsx?$/.test(f) && /DASHBOARD_DATA_DIR|\bdataDir\(/.test(fs.readFileSync(path.join("src", f), "utf8")))
+      .filter((f) => /\.tsx?$/.test(f) && /DASHBOARD_DATA_DIR|\b(?:d|inD)ataDir\(/.test(fs.readFileSync(path.join("src", f), "utf8")))
       .sort()
     // A new module that writes there is looked at by whoever adds it here.
     expect(users.filter((f) => !/^lib\/(?:docs|i18n)\//.test(f))).toEqual([
-      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/otx/store.ts", "lib/server/purge-stores.ts", "lib/server/share/ledger.ts",
+      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/opencti/store.ts", "lib/server/otx/store.ts",
+      "lib/server/owner-check.ts", "lib/server/private-file.ts", "lib/server/purge-stores.ts", "lib/server/share/ledger.ts", "lib/server/share/opencti-ledger.ts",
     ])
     const named = users.flatMap((f) => [...fs.readFileSync(path.join("src", f), "utf8").matchAll(/"([\w-][\w.-]*\.(?:json|jsonl|ndjson|log|key|db|sqlite|txt|csv|ya?ml))"/g)].map((m) => m[1]))
     const config = ["gideon.yaml"] // gideon's, not in this directory
@@ -338,6 +339,10 @@ describe("the data directory", () => {
     counts.queueStatus() // reads it
     const share = { id: "s", service: "otx", pulse: null, name: `Seen with ${IP}`, public: false, tlp: "amber", at: 1, state: "unknown", items: [{ n: 0, type: "ip", value: IP, ref: null, state: "shared" }], purged: 0, pending: [] }
     fs.writeFileSync(path.join(data, "shared.json"), JSON.stringify({ version: 1, shares: [share] }))
+    const [opencti, known] = await Promise.all([import("@/lib/server/opencti/client"), import("@/lib/server/opencti/known")])
+    opencti.setServer("example-token", "https://opencti.example.com")
+    fs.writeFileSync(path.join(data, "opencti-known.json"), JSON.stringify({ version: 1, values: { [IP]: { at: Date.now(), known: false, reports: null, indicators: null, score: null, id: null } } }))
+    known.queueStatus()
     const p = await preview()
     expect((await confirm(p, [...p.rows.keys()])).status).toBe(200)
 

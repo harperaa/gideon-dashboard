@@ -2,8 +2,9 @@
 // log as unchecked JSON, so every field is checked here before anything uses it.
 //
 // File names, types and URLs are attacker-controlled: they are only ever shown as text,
-// never as links. A hash leaves only for OTX: it is looked up there before it is offered for
-// sharing, and sent when the owner shares it (lib/server/share).
+// never as links. A hash leaves only to be looked up: at the OpenCTI server that the owner set
+// (lib/server/opencti), or at OTX before it is offered for sharing. And when the owner shares it
+// (lib/server/share).
 import { isAnnotation } from "@/lib/analysis"
 import type { GideonEvent } from "@/lib/types"
 import { kindOf } from "@/lib/protocols"

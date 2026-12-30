@@ -1,16 +1,15 @@
 // What was shared, and with whom: one record per pulse, in a file of its own (0600). It is what
 // keeps a value from being shared twice, and what a removal goes by. Every change is read,
 // made and written in one turn of the event loop, so two requests can't undo each other's.
-import path from "node:path"
 import fs from "node:fs"
-import { dataDir, distinct, type Ident } from "@/lib/purge/core"
+import { distinct, type Ident } from "@/lib/purge/core"
 import { INDICATOR_TYPES, isTlp, SHARE_TEXT, type IndicatorType, type ShareRow, type Tlp } from "@/lib/share"
-import { allOf, isPulseId, LEDGER_FILE, markOf, readFile } from "../otx/store"
-import { removeUnfinished, writePrivate } from "../private-file"
+import { allOf, isPulseId, LEDGER_FILE, markOf } from "../otx/store"
+import { inDataDir, readFile, removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024
-const ledgerFile = () => path.join(/*turbopackIgnore: true*/ dataDir(), LEDGER_FILE)
+const ledgerFile = () => inDataDir(LEDGER_FILE)
 
 export interface Item {
   n: number
@@ -34,6 +33,8 @@ export interface Share {
    * does the service say what is there and what isn't. Without it, that can't be told.
    */
   account?: string
+  /** A mark of nothing, which tells whether the key for the marks is still the same (`isSameKey`). */
+  key?: string
   /** The last time, it couldn't be asked with a key of that account. */
   otherAccount?: true
   name: string
@@ -83,11 +84,12 @@ const isItem = (v: unknown): v is Item => {
     (i!.until === undefined || /^\d{4}-\d\d-\d\d$/.test(i!.until)) && ["shared", "removing", "removed"].includes(i!.state)
   )
 }
-const isMark = (v: unknown) => typeof v === "string" && /^[\w-]{43}$/.test(v)
+/** What `markOf` makes. */
+export const isMark = (v: unknown): v is string => typeof v === "string" && /^[\w-]{43}$/.test(v)
 const isShare = (v: unknown): v is Share => {
   const s = v as Share | null
   return (
-    (s?.account === undefined || isMark(s.account)) && [s?.purgedName, s?.purgedValues].every((m) => m === undefined || m === null || isMark(m)) &&
+    [s?.account, s?.key].every((m) => m === undefined || isMark(m)) && [s?.purgedName, s?.purgedValues].every((m) => m === undefined || m === null || isMark(m)) &&
     (s?.lost === undefined || (Number.isSafeInteger(s.lost) && s.lost >= 0)) && [undefined, true].includes(s?.otherAccount) && [undefined, true].includes(s?.absent) &&
     typeof s?.id === "string" && s.service === "otx" && (s.pulse === null || isPulseId(s.pulse)) && typeof s.name === "string" && typeof s.public === "boolean" && isTlp(s.tlp) &&
     Number.isFinite(s.at) && ["sending", "unknown", "shared", "removing", "removed"].includes(s.state) && Array.isArray(s.items) && s.items.every(isItem) &&
@@ -99,11 +101,13 @@ const isShare = (v: unknown): v is Share => {
 export class LedgerError extends Error {}
 
 // On globalThis, because route handlers can be bundled separately.
-const g = globalThis as unknown as { __sharing?: Set<string>; __sharePreviews?: Map<string, { rows: ShareRow[]; expiresAt: number }> }
+const g = globalThis as unknown as { __sharing?: Set<string>; __sharePurges?: number; __sharePreviews?: Map<string, { rows: ShareRow[]; expiresAt: number }> }
 /** The records whose request is on its way in this process. */
 export const sending = (g.__sharing ??= new Set())
 /** By token. Kept until they expire, so that a second click hears that the first one counted, or until a purge. */
 export const previews: NonNullable<typeof g.__sharePreviews> = (g.__sharePreviews ??= new Map())
+/** How many purges there were. A preview that began before the last one may have what that was about. */
+export const purges = () => g.__sharePurges ?? 0
 
 /** Throws LedgerError. */
 export function readLedger(): Share[] {
@@ -140,7 +144,7 @@ export function changeShare(id: string, change: (s: Share) => Share | null): Sha
 /** Notes a share before it is sent. */
 export function addShare(share: Pick<Share, "id" | "account" | "name" | "public" | "tlp">, items: Pick<Item, "type" | "value" | "until" | "from">[]): Share {
   const s: Share = {
-    service: "otx", pulse: null, ...share, at: Date.now(), state: "sending", purged: 0, pending: [],
+    service: "otx", pulse: null, ...share, key: markOf("key", share.id, ""), at: Date.now(), state: "sending", purged: 0, pending: [],
     items: items.map((i, n): Item => ({ ...i, n, ref: null, state: "shared" })),
   }
   sending.add(s.id)
@@ -153,15 +157,15 @@ export function addShare(share: Pick<Share, "id" | "account" | "name" | "public"
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 export const isExpired = (i: Pick<Item, "until">, now = Date.now()) => i.until !== undefined && i.until <= today(now)
 /** With one of these on the masking list, it is the operator's by now: itself, or an address that left the file. */
-export const valuesOf = (i: Item) => [i.value, ...(i.from ?? [])]
+export const valuesOf = (i: Pick<Item, "value" | "from">) => [i.value, ...(i.from ?? [])]
 export const itemKey = (i: { type: IndicatorType; value: string }) => `${i.type} ${i.value}`
 
-/** By `itemKey`: what is shared now, may be, or was and was taken back. */
+/** By `itemKey`: what is shared now, may be, or was and was taken back, whether OTX has done that yet or not. */
 export function sharedValues(): Map<string, "shared" | "removed"> {
   const out = new Map<string, "shared" | "removed">()
   for (const s of readLedger()) {
     for (const i of s.items) {
-      if (i.state === "removed") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
+      if (i.state !== "shared" || s.state === "removing") out.set(itemKey(i), out.get(itemKey(i)) ?? "removed")
       else if (!isExpired(i)) out.set(itemKey(i), "shared")
     }
   }
@@ -189,7 +193,7 @@ export function ownPulses(ip: string): OwnPulses {
 // ---- A purge ----
 
 /** A listed hash can be written in either case. */
-const identsOf = ({ text }: Own, i: Item): Ident[] =>
+export const identsOf = ({ text }: Own, i: Pick<Item, "type" | "value" | "from">): Ident[] =>
   distinct([i.value, ...(i.type === "sha256" ? [i.value.toUpperCase()] : []), ...(i.from ?? [])].flatMap((v) => text.identify(v)))
 
 export function countShared(own: Own, hit: (idents: Ident[]) => void) {
@@ -207,7 +211,7 @@ export function countShared(own: Own, hit: (idents: Ident[]) => void) {
 }
 
 /** A purge isn't held up when the key for the marks is damaged. */
-function markOrNull(...of: Parameters<typeof markOf>): string | null {
+export function markOrNull(...of: Parameters<typeof markOf>): string | null {
   try {
     return markOf(...of)
   } catch {
@@ -224,6 +228,7 @@ export const valuesMark = (s: Share): string | null | undefined => (s.purgedValu
  * can't wait or fail for that.
  */
 export function purgeShared(own: Own) {
+  g.__sharePurges = purges() + 1
   previews.clear()
   removeUnfinished(ledgerFile())
   let shares: Share[]

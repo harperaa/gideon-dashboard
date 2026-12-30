@@ -6,7 +6,7 @@ import net from "node:net"
 import { SHARE_TEXT, type ShareRow, type Tlp } from "@/lib/share"
 
 /** The markings that STIX defines, with the IDs it gives them. */
-const MARKINGS: Record<Tlp, string> = {
+export const MARKINGS: Record<Tlp, string> = {
   white: "marking-definition--613f2e26-407d-48c7-9eca-b8e91df99dc9",
   green: "marking-definition--34098fce-860f-48ae-8e50-ebd3cc5e41da",
   amber: "marking-definition--f88d31f6-486f-44da-b317-01333bde0b82",
@@ -14,11 +14,11 @@ const MARKINGS: Record<Tlp, string> = {
 }
 
 /** The values have nothing in them to escape: `pass` let only an address or a hash through. */
-const patternOf = (value: string) =>
+export const patternOf = (value: string) =>
   net.isIPv4(value) ? `[ipv4-addr:value = '${value}']` : net.isIPv6(value) ? `[ipv6-addr:value = '${value}']` : `[file:hashes.'SHA-256' = '${value}']`
 
 /** Null when a single value may not go out: `pass` is the check of ../otx/client, as it is now. */
-export function stixBundle(rows: ShareRow[], tlp: Tlp, day: string, pass: (value: string) => string | null): object | null {
+export function stixBundle(rows: Omit<ShareRow, "to">[], tlp: Tlp, day: string, pass: (value: string) => string | null): object | null {
   if (!rows.length || rows.some(({ type, value }) => pass(value) !== value || (type === "ip") !== (net.isIP(value) > 0))) return null
   const midnight = (d: string) => `${d}T00:00:00.000Z`
   return {

@@ -93,10 +93,21 @@ describe("in a text", () => {
 describe("before anything is sent", () => {
   let on: WithOtx
   afterEach(() => on.close())
-  it("a name with it is refused", async () => {
+  const FORMS = ["node7", "www.node7", "a.b.node7", "www[.]node7", "www(dot)node7", "www%2Enode7", "www.no\u200bde7", "www.node7:8080", "http://www.node7/x", "www.node7.", "www.node7.example.org"]
+  it("to OTX, a name with it is refused", async () => {
     on = await withOtx({ lists: { hostnames: ["node7"] } })
     const { passName } = on.client.gate()
     expect(passName("SSH bots and miners")).toBe(true)
-    for (const text of ["www.node7", "a.b.node7", "www[.]node7", "www(dot)node7", "www%2Enode7", "www.node7:8080", "http://www.node7/x", "www.node7.", "www.node7.example.org"]) expect(passName(`Bots on ${text}`), text).toBe(false)
+    for (const text of FORMS) expect(passName(`Bots on ${text}`), text).toBe(false)
+  })
+  it("in the check for OTX and OpenCTI, each form counts as listed", async () => {
+    on = await withOtx({ lists: { hostnames: ["node7"] } })
+    const { isListed, ownerCheck } = await import("@/lib/server/owner-check")
+    const { list, pass } = ownerCheck(true)
+    expect(isListed("www.example.org", list!)).toBe(false)
+    for (const text of FORMS) {
+      expect(isListed(text, list!), text).toBe(true)
+      expect(pass(text), text).toBeNull()
+    }
   })
 })

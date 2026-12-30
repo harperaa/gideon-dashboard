@@ -7,6 +7,7 @@ import { useDrill } from "@/components/drill/drill"
 import { Fact, GeoLine } from "@/components/drill/parts"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
+import { KnownLine, useKnown } from "@/components/opencti"
 import { PulseCount, usePulses } from "@/components/otx"
 import { Printable } from "@/components/printable"
 import { Button } from "@/components/ui/button"
@@ -15,6 +16,7 @@ import { enrichmentOf } from "@/lib/analysis"
 import { api, useApi } from "@/lib/fetcher"
 import { dateTime, duration } from "@/lib/format"
 import { valueItem } from "@/lib/notebook/items"
+import type { WithKnown } from "@/lib/opencti"
 import type { WithPulses } from "@/lib/otx"
 import type { Sort } from "@/lib/sort"
 import { isOff, THREAD_DEFAULT_SORT, threadParams, type Mark, type Step, type Thread, type ThreadFilter, type ThreadPage, type ThreadsOff } from "@/lib/threads/types"
@@ -48,8 +50,9 @@ export function ThreadView({ filter, onZoom, off }: {
   const drill = useDrill()
   const dt = useMemo(() => dateTime(locale), [locale])
   const [sort, setSort] = useState<Sort>(THREAD_DEFAULT_SORT)
-  const { data, error } = useApi<(Thread & WithPulses) | ThreadsOff>(`/api/threads/attacker?${threadParams(filter)}`, 30_000)
+  const { data, error } = useApi<(Thread & WithPulses & WithKnown) | ThreadsOff>(`/api/threads/attacker?${threadParams(filter)}`, 30_000)
   const pulses = usePulses(data && !isOff(data) ? data.otx : undefined)
+  const known = useKnown(data && !isOff(data) ? data.opencti : undefined)
 
   if (data && isOff(data)) return off
   if (error && !data) return <p role="alert" className="text-sm text-destructive">{t("加载失败：{error}", { error })}</p>
@@ -95,6 +98,7 @@ export function ThreadView({ filter, onZoom, off }: {
             <AddToInvestigation item={valueItem("ip", data.ip, { time: new Date(totals.end).toISOString() })} />
           </div>
           <PulseCount pulses={pulses(data.ip)} />
+          <KnownLine known={known(data.ip)} />
           <ScoreBar score={data.score} />
           <ScoreHelp totals={totals} />
           <StageTrack mask={totals.mask} />

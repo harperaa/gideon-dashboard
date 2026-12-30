@@ -44,6 +44,7 @@ const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00aa\u00ad-\u33ff\ua4f8-\ua
 const HAS_SEQUENCE = new RegExp(SEQUENCE)
 const SEQUENCES = new RegExp(SEQUENCE, "g")
 const SEQUENCE_LAST = new RegExp(`${SEQUENCE}$`)
+const LETTER_LAST = /[A-Za-z]/
 const HIDDEN_ON_TERMINAL = new RegExp(`(?:${SEQUENCE}|[${HIDDEN}])+`, "gu")
 /** Some programs show it as a blank. */
 const MAY_BE_BLANK = new RegExp(`(?![${ZERO_WIDTH}])[${HIDDEN}]`, "u")
@@ -240,6 +241,10 @@ function kindsIn(text: string): number {
   }
   return all
 }
+/** Whether the character with this code can show as nothing by itself. */
+export const showsNothing = (code: number): boolean => (kindsOf(code) & NOTHING) !== 0
+/** Whether the character with this code can be left out in a form of a text, or be another one there. */
+export const mayDiffer = (code: number): boolean => (kindsOf(code) & (HIDES | LOOKS)) !== 0
 const mayBeBlank = (text: string) => (kindsIn(text) & BLANK) !== 0
 
 /** The text with what looks like characters of ASCII as those. */
@@ -520,21 +525,27 @@ interface Span {
 }
 /**
  * Whether a value can start, or end, at a place in a form, though a letter is directly beside it:
- * a character was left out there that can be a blank. Which of them is one, and which is nothing,
- * can be another one for each value, so no single form says it.
+ * a character was left out there that shows as nothing or as a blank. Which of them keeps two values
+ * apart, and which is within one, can be another one for each value, so no single form says it.
  */
 export type Edge = (at: number, side: "start" | "end") => boolean
-/** What looks for values in a text: in order, and `edge` only when the text has such places. */
-export type Find<S extends Span = Span> = (text: string, edge?: Edge) => S[]
+/** What looks for values in a text: in order, and `edge` only when the text has such places. `form`: when it is a form of another text. */
+export type Find<S extends Span = Span> = (text: string, edge?: Edge, form?: PlainForm) => S[]
 /** `outer`: the same for `text` itself, when that is a form too. */
 function edgesOf(text: string, form: PlainForm, outer?: Edge): Edge {
   return (at, side) => {
     // Not the start of what follows: other words can be between them.
     const to = form.end(at)
-    const beside = text.slice(at > 0 ? form.start(at - 1) : 0, to)
+    const from = at > 0 ? form.start(at - 1) : 0
+    const beside = text.slice(from, to)
     // In UTF-16 a NUL is behind every letter, and keeps none of them apart.
     const isWide = beside.length === 2 && beside[1] === "\0" && text[side === "start" ? to + 1 : to - 3] === "\0"
-    return (!isWide && mayBeBlank(beside)) || outer?.(to, side) === true
+    if ((!isWide && (kindsIn(beside) & NOTHING) !== 0) || outer?.(to, side)) return true
+    // Without its ESC the rest of a colour is there, and its letter keeps nothing apart.
+    if (side === "start" && to > 1 && LETTER_LAST.test(text[to - 1]) && hasSequences(text) && SEQUENCE_LAST.test(text.slice(Math.max(0, to - MAX_SEQUENCE), to))) return true
+    // The place can also be before what was left out here.
+    const gap = at > 0 ? from + (text.codePointAt(from)! > 0xffff ? 2 : 1) : 0
+    return gap < to && outer?.(gap, side) === true
   }
 }
 
@@ -561,8 +572,8 @@ export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>,
 function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: Find<S>, edge?: Edge): S[] {
   let out = find(text, edge)
   if (!hasForms(text)) return out
-  const hasEdges = edge !== undefined || (hasKind(text, BLANK) && isGlued(text))
-  for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
+  const hasEdges = edge !== undefined || (hasKind(text, NOTHING) && isGlued(text))
+  for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined, form).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
   // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
   // it. But not what can be a blank: that keeps the mask and what follows apart.
   if (!out.length) return out

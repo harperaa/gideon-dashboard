@@ -38,8 +38,8 @@ const d: Record<string, string> = {
   "服务器环境变量中的遮盖列表有无效的条目：它不是有效的 IP 地址、网段、主机名或用户名。含空格或特殊字符的用户名请改为加入「始终遮盖的值」。":
     "The masking list in the server's environment has an invalid entry: it is no valid IP address, range, host name or username. Put a username with spaces or special characters on the list of always masked values instead.",
   "以前在服务器环境变量中设置过遮盖列表，现在没有了。": "The server's environment had a masking list before, and now it has none.",
-  "仪表盘自身的配置（LLM 或通知渠道）无法读取，因此无法排除其中的地址。":
-    "The dashboard's own settings (LLM or notification channels) can't be read, so the addresses in them can't be excluded.",
+  "仪表盘自身的配置（LLM、通知渠道或 OpenCTI）无法读取，因此无法排除其中的地址。":
+    "The dashboard's own settings (LLM, notification channels or OpenCTI) can't be read, so the addresses in them can't be excluded.",
   "OTX 设置已损坏或无法保存。移除 Key 后重新设置即可。": "The OTX settings are damaged or can't be saved. Remove the key and set it again.",
   "Key 文件已损坏或无法读取。请替换 Key。": "The key file is damaged or can't be read. Replace the key.",
   "这不是生产构建：它只连接本机上的 OTX 替身，而替身没有设置。": "This is not a production build: it only talks to a stand-in for OTX on this machine, and none is set.",

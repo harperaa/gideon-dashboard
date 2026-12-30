@@ -500,6 +500,11 @@ describe("odd answers", () => {
     }
     const wide = (text: string) => [...text].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join("")
     for (const text of [wide(mine), wide("unlisted-lab.example"), `x ${wide(mine)} y`]) expect(name(text), text).toEqual([])
+    // With a colour too, which a terminal doesn't show and a browser shows in part.
+    for (const listed of [mine, "unlisted-lab.example"]) for (const colour of ["\u001b[0m", "\u001b[31m", "\u001b[1;32m"]) {
+      for (const text of [`\u26a0\ufe0f scan ${colour}${listed}`, `${colour}${listed}\u3164`, `\u3164${colour}${listed} x`, `scan \ufe0f${colour}${listed}\u001b[0m`, `\u200b ${colour}${wide(listed)}`]) expect(name(text), text).toEqual([])
+    }
+    expect(name("\u26a0\ufe0f scan of a botnet")).toHaveLength(1)
     // Others stay as they are written.
     for (const text of [`${wide("botnet")} ${wide("7")}`, "one \u2013 two\u2013three \u2122 \u2460"]) expect(name(text)).toEqual([text])
     expect(name(maskOut(mine)).join()).not.toMatch(/[\u{e0100}-\u{e01ef}]/u) // no reference
@@ -625,6 +630,7 @@ describe("an address that is listed later", () => {
     expect(fs.existsSync(file)).toBe(false)
 
     // Nor is anything skipped that is there by then.
+    await on.close()
     await full()
     const text = fs.readFileSync(on.file("otx-counts.json"), "utf8")
     const again = purge()
@@ -725,9 +731,9 @@ describe("the routes", () => {
   it("give what is a name of a property elsewhere as nothing", async () => {
     on = await withOtx()
     for (const ip of ["constructor", "__proto__", "toString"]) expect((await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${ip}`)).otx).toEqual({})
-    const { pulsesFor } = await import("@/lib/otx")
-    for (const ip of ["constructor", "__proto__", "toString"]) expect(pulsesFor({}, ip)).toBeUndefined()
-    expect(pulsesFor(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
+    const { lookedUp } = await import("@/components/use-looked-up")
+    for (const ip of ["constructor", "__proto__", "toString"]) expect(lookedUp({}, ip)).toBeUndefined()
+    expect(lookedUp(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
   })
 
   it("give the counts of the addresses they show, with names and a link for one", async () => {

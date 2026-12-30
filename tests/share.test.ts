@@ -3,8 +3,8 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SharePreview } from "@/lib/share"
 import type { GideonEvent } from "@/lib/types"
-import { json, KEY, LISTS, pub, pulses, SENSOR, until, type Reply } from "./otx-util"
-import { CHOICE, DAY, dropped, hash, HOUR, ran, withShare, type WithShare } from "./share-util"
+import { json, KEY, LISTS, pub, pulses, until, type Reply } from "./otx-util"
+import { CHOICE, DAY, dropped, H, hash, HOUR, LISTED, LISTED_HASHES, listIt, ran, withShare, X, type Listed, type WithShare } from "./share-util"
 import { ev, http, iso } from "./thread-events"
 
 // Sharing to OTX, against a stand-in on this machine. Most tests look at what it received.
@@ -32,7 +32,7 @@ describe("a share", () => {
     const p = await on.preview()
     expect(p).toMatchObject({ problems: [], key: "set", noLog: false, more: 0, left: {}, lookups: 0 })
     expect([...p.rows].sort((a, b) => a.value.localeCompare(b.value))).toEqual([
-      { type: "ip", value: pub(1), until: inDays(30) }, { type: "ip", value: pub(2), until: inDays(30) }, { type: "sha256", value: hash("a") },
+      { type: "ip", value: pub(1), until: inDays(30), to: ["otx"] }, { type: "ip", value: pub(2), until: inDays(30), to: ["otx"] }, { type: "sha256", value: hash("a"), to: ["otx"] },
     ])
     expect(on.otx.seen).toEqual([]) // a preview shares nothing
     expect((await on.confirm(p)).body).toEqual({ result: "shared" })
@@ -98,40 +98,9 @@ describe("a share", () => {
 })
 
 const SECRET_NAME = "node7.unlisted-lab.example"
-type Case = [what: string, change: { env?: string; lists?: Partial<typeof LISTS>; purge?: string }]
-const X = pub(50)
-const purgeList = (key: string, value: string) => ({ purge: `ips:\n  - 203.0.113.190\n${key}:\n  - "${value}"\n` })
-/** Every way in which the address X can be the operator's. */
-const LISTED: Case[] = [
-  ["in the environment", { env: X }],
-  ["a range in the environment", { env: "203.0.113.48/29" }],
-  ["an address", { lists: { ips: [X] } }],
-  ["a range", { lists: { ips: ["203.0.113.48/29"] } }],
-  ["mask-only", { lists: { maskOnlyIps: [SENSOR, X] } }],
-  ["a mask-only range", { lists: { maskOnlyIps: [SENSOR, "203.0.113.48/29"] } }],
-  ["an address under host names", { lists: { hostnames: [X] } }],
-  ["a host name with the address in it", { lists: { hostnames: ["ip-203-0-113-50.example.net"] } }],
-  ["a user name with the address in it", { lists: { usernames: ["user-203.0.113.50"] } }],
-  ["a purged address", { purge: `ips:\n  - ${X}\n` }],
-  ["a purged range", { purge: "ips:\n  - 203.0.113.48/29\n" }],
-  ["a purge string", purgeList("strings", `from ${X} at night`)],
-  ["a purged user agent", purgeList("userAgents", `probe/1.0 (${X})`)],
-  ["a purged user name", purgeList("usernames", X)],
-]
-const H = hash("d")
-const LISTED_HASHES: Case[] = [
-  ["a purge string", purgeList("strings", H)],
-  ["a purge string in capitals", purgeList("strings", H.toUpperCase())],
-  ["a purge string with more", purgeList("strings", `sha256:${H}`)],
-  ["the start of it", purgeList("strings", H.slice(0, 20))],
-]
 
 describe("a value of the operator", () => {
-  const change = ({ env = pub(191), lists = {}, purge = "ips:\n  - 203.0.113.190\n" }: Case[1]) => {
-    vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", env)
-    on.saveLists(lists)
-    fs.writeFileSync(on.file("own.purge.yaml"), purge)
-  }
+  const change = (listed: Listed[1]) => listIt(on, listed)
 
   it.each([["address", X, LISTED], ["hash", H, LISTED_HASHES]] as const)("never leaves: an %s that is listed in any way, before the preview or after it", async (_, value, cases) => {
     on = await withShare({ events: [ran(pub(1)), ran(X), dropped(pub(1), H), dropped(pub(1), hash("a"))], clear: [pub(1), X] })
@@ -323,7 +292,8 @@ describe("the token", () => {
       await refused({ token }).toMatchObject({ problem: expect.stringMatching(/^(?:invalid|file_changed)$/) })
     }
     for (const selected of [[], [-1], [0.5], ["0"], [0, 0], "all", null, [99]]) await refused({ selected }).toMatchObject({ problem: "choice" })
-    for (const to of ["OTX", undefined, "opencti"]) await refused({ to }).toMatchObject({ problem: "choice" })
+    for (const to of ["OTX", undefined, "toString"]) await refused({ to }).toMatchObject({ problem: "choice" })
+    for (const to of ["opencti", "both"]) await refused({ to }).toMatchObject({ problem: "opencti_off" })
     expect(on.otx.seen).toEqual([])
     expect((await on.confirm(b)).status).toBe(200)
   })
@@ -403,7 +373,7 @@ describe("what is offered", () => {
   it("isn't a file from more addresses than the record keeps, and that with all of them", async () => {
     const from = (n: number, sha: string) => Array.from({ length: n }, (_, i) => dropped(pub(i + 1), sha))
     const { p, left } = await offer([...from(101, hash("1")), ...from(100, hash("2"))])
-    expect(p.rows.filter((r) => r.type === "sha256")).toEqual([{ type: "sha256", value: hash("2") }])
+    expect(p.rows.filter((r) => r.type === "sha256")).toEqual([{ type: "sha256", value: hash("2"), to: ["otx"] }])
     expect(left).toMatchObject({ common: 1 })
     await on.confirm(p, { selected: p.rows.flatMap((r, i) => (r.type === "sha256" ? [i] : [])) })
     expect(on.ledger()[0].items[0].from).toHaveLength(100)

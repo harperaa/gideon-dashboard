@@ -114,9 +114,10 @@ describe("stays as it is", () => {
 })
 
 it("masks a value with letters beyond ASCII", async () => {
-  const { findCoded, findBase64 } = await import("@/lib/server/mask-encoded")
+  const { codedFinder, findBase64 } = await import("@/lib/server/mask-encoded")
+  const { findForMasking } = await import("@/lib/purge/hidden-chars")
   const find = (text: string) => [...text.matchAll(/josé/g)].map((m) => ({ from: m.index, to: m.index + 4, ip: "x" }))
-  for (const v of ["jos%C3%A9", "%6Aos%c3%a9", "jos%25C3%25A9", "jos\\u00e9", "jos\\xe9", "jos&#233;"]) expect(findCoded(`你=${v}&`, [find]), v).toEqual([{ from: 2, to: 2 + v.length, ip: "x" }])
+  for (const v of ["jos%C3%A9", "%6Aos%c3%a9", "jos%25C3%25A9", "jos\\u00e9", "jos\\xe9", "jos&#233;"]) expect(codedFinder([{ find, inForms: findForMasking }], 20)(`你=${v}&`), v).toEqual([{ from: 2, to: 2 + v.length, ip: "x" }])
   expect(findBase64(b64Of("an josé: 1"), find, "x")).toHaveLength(1)
 })
 const b64Of = (v: string) => Buffer.from(v).toString("base64")

@@ -26,6 +26,8 @@ const OUTCOMES: Record<ShareOutcome, string> = {
   found: "在 OTX 找到了此脉冲",
   unlike: "OTX 上有同名的脉冲，但其内容与发送的不符，因此没有更改任何内容。请在 OTX 网站上查看。",
   several: "OTX 上有多个与此共享完全相同的脉冲，因此没有更改任何内容。请在 OTX 网站上删除多余的脉冲，只保留一个，然后再次查找。",
+  too_many: "OTX 上有 10 个以上同名的脉冲，无法逐一核对，因此没有更改任何内容。请在 OTX 网站上删除或重命名多余的脉冲，然后再次查找。",
+  incomplete: "OTX 上有一个同名的脉冲是空的，或可能尚未完整列出，因此没有更改任何内容。请在共享 10 分钟之后再次查找。如果它仍是空的，请在 OTX 网站上删除它。",
   absent: "在 OTX 没有找到此脉冲。它可能稍后才出现；请再查找一次，或在 OTX 网站上确认后删除此记录。",
 }
 
@@ -34,6 +36,7 @@ export function SharedPulses({ list, onChanged }: { list: SharedList; onChanged:
   const t = useT()
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<SharedPulse | null>(null)
+  const [forgetting, setForgetting] = useState<SharedPulse | null>(null)
 
   const act = async (body: object) => {
     setBusy(true)
@@ -58,8 +61,28 @@ export function SharedPulses({ list, onChanged }: { list: SharedList; onChanged:
       <CardContent className="grid gap-4">
         {list.damaged && <p role="alert" className="text-sm text-destructive">{t("共享记录文件已损坏。修复之前无法共享或移除任何内容。")}</p>}
         {!list.damaged && list.pulses.length === 0 && <p className="text-sm text-muted-foreground">{t("还没有共享任何内容。")}</p>}
-        {list.pulses.map((p) => <Pulse key={p.id} pulse={p} busy={busy} onAct={act} onRemove={() => setRemoving(p)} />)}
+        {list.pulses.map((p) => <Pulse key={p.id} pulse={p} busy={busy} onAct={act} onRemove={() => setRemoving(p)} onForget={() => setForgetting(p)} />)}
       </CardContent>
+      <AlertDialog open={forgetting !== null} onOpenChange={(open) => !open && setForgetting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("仍要删除此记录？")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("OTX 上可能仍有已清除的内容。删除此记录后，这里不会再提示，也无法再从这里移除它。请先在 OTX 网站上查看您的脉冲。")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                void act({ action: "forget", id: forgetting!.id, anyway: true })
+                setForgetting(null)
+              }}
+            >
+              {t("删除此记录")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={removing !== null} onOpenChange={(open) => !open && setRemoving(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -84,7 +107,7 @@ export function SharedPulses({ list, onChanged }: { list: SharedList; onChanged:
   )
 }
 
-function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: boolean; onAct: (body: object) => void; onRemove: () => void }) {
+function Pulse({ pulse: p, busy, onAct, onRemove, onForget }: { pulse: SharedPulse; busy: boolean; onAct: (body: object) => void; onRemove: () => void; onForget: () => void }) {
   const t = useT()
   const locale = useLocale()
   const waiting = p.pending > 0 || p.state === "removing" || p.items.some((i) => i.state === "removing")
@@ -106,7 +129,8 @@ function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: 
       {p.state === "unknown" && <p role="status" className="text-xs">{t("请求结束时没有明确的回答，因此不清楚 OTX 上是否有此脉冲。不会自动重试。")}</p>}
       {p.purged > 0 && <p className="text-xs">{t("清除时已从此处删除 {n} 项。", { n: p.purged })} {p.pending > 0 && t("OTX 仍需移除 {n} 项。", { n: p.pending })}</p>}
       {p.whole && <p role="status" className="text-xs">{t("名称已被清除，因此找到后须移除整个脉冲。")}</p>}
-      {p.held && <p className="text-xs">{t("确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。")}</p>}
+      {p.held && !p.stuck && <p className="text-xs">{t("确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。")}</p>}
+      {p.stuck && <p className="text-xs text-destructive">{t("用于识别此脉冲的标记已缺失，因此无法再可靠地找到它。OTX 上可能仍有已清除的内容：请在 OTX 网站上查看，然后可以删除此记录。")}</p>}
       {p.otherKey && <p role="status" className="text-xs text-destructive">{t(OUTCOMES.other_key)}</p>}
       {p.items.length > 0 && (
         <details>
@@ -130,7 +154,7 @@ function Pulse({ pulse: p, busy, onAct, onRemove }: { pulse: SharedPulse; busy: 
         {there && waiting && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "retry", id: p.id })}>{t("重试移除")}</Button>}
         {p.state === "shared" && <Button size="sm" variant="outline" disabled={busy} onClick={onRemove}>{t("移除脉冲")}</Button>}
         {p.state === "unknown" && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "check", id: p.id })}>{t("在 OTX 中查找")}</Button>}
-        {p.state === "unknown" && !p.held && <Button size="sm" variant="outline" disabled={busy} onClick={() => onAct({ action: "forget", id: p.id })}>{t("删除此记录")}</Button>}
+        {p.state === "unknown" && (!p.held || p.stuck) && <Button size="sm" variant="outline" disabled={busy} onClick={() => (p.stuck ? onForget() : onAct({ action: "forget", id: p.id }))}>{t("删除此记录")}</Button>}
       </div>
     </section>
   )

@@ -137,7 +137,14 @@ describe("characters that show as nothing", () => {
       expect(seen("a 198.51.100.7192.0.2.10 b")).toBe("a ***.***.***.10 b")
     })
     it("another value stays", () => {
-      for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopz", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopz", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
+      for (const text of ["192.0\u00ad.2.105", "x\u3164case\u00adyopz", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopz", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::101"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
+    })
+    it("another value that starts with a listed one, up to a character that doesn't show, is masked up to there", () => {
+      // The listed value may just as well be followed by another one: too much is masked, never too little.
+      for (const [text, shown] of [["192.0\u00ad.2.10\u200b5", "***.***.***.105"], ["2001:db8\u3164:1234:5678::10\u00ad1", "****:…:101"]]) {
+        expect(visible(seen(text)), JSON.stringify(text)).toBe(shown)
+        expect(lib.resolveText(lib.maskOut(text))).toBe(text)
+      }
     })
   })
 
