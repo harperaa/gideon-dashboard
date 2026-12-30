@@ -57,8 +57,11 @@ async function show(url: string, load: () => Promise<ComponentType>) {
 const showNode = (node: ReactNode) => show("/", async () => function Node() {
   return node
 })
-const counts = () => [...document.querySelectorAll("[data-slot=otx]")].map((e) => e.querySelector("[aria-hidden]")!.textContent)
+const counts = () => [...document.querySelectorAll("[data-slot=otx]")].map((e) => e.querySelector("a, [aria-hidden]")!.textContent)
 const text = () => document.body.textContent!
+const PAGE = `https://otx.alienvault.com/indicator/ip/${ATTACKER}`
+/** Every link that leaves the dashboard. */
+const links = () => [...document.querySelectorAll<HTMLAnchorElement>("a[href*='//']")]
 
 describe("a count", () => {
   it("has a text for every state, which a screen reader gets with its meaning", async () => {
@@ -80,6 +83,22 @@ describe("a count", () => {
     expect(read.some((r) => r!.includes("can't be looked up again"))).toBe(true)
     expect(text()).toContain("Known false positive")
     expect(text()).toContain("Whitelisted")
+    expect(links()).toEqual([]) // the browser makes none by itself
+  })
+
+  it("is a link in every state when the server gives one, and says where it leads", async () => {
+    await start()
+    const { PulseCount } = await import("@/components/otx")
+    const at = Date.now()
+    const states = [{ count: 1234, at }, { count: 0, at }, { count: 7, at, atMost: true as const }, { count: 5, at: at - 3 * 24 * 60 * 60_000, old: true as const }, { count: null }, { count: null, at }]
+    await showNode(<>{states.map((s, i) => <PulseCount key={i} pulses={{ ...s, page: PAGE }} />)}</>)
+    expect(counts()).toEqual(["OTX 1,234", "OTX 0", "OTX ≤ 7", expect.stringMatching(/^OTX 5 \(3 ?d.* ago\)$/), "OTX –", "OTX –"])
+    expect(links().map((a) => a.textContent)).toEqual(counts())
+    for (const a of links()) {
+      expect([a.getAttribute("href"), a.target, a.rel]).toEqual([PAGE, "_blank", "noopener noreferrer"])
+      expect(a.getAttribute("aria-label")).toBe(`${a.textContent}: open in OTX, new tab`)
+      expect(a.title).toMatch(/OTX/)
+    }
   })
 })
 
@@ -98,16 +117,46 @@ describe("on the pages", () => {
     await waitFor(() => expect(counts()).toContain("OTX 3"), SLOW)
     expect(counts().length).toBe(1)
     expect(on.otx.asked()).toEqual([ATTACKER])
+    expect(links().map((a) => [a.getAttribute("href"), a.textContent])).toEqual([[PAGE, "OTX 3"]])
     const all = `${document.documentElement.outerHTML}\n${asked.join("\n")}`
     for (const v of [HIDDEN, SENSOR]) expect(all).not.toContain(v)
     expect(all).not.toMatch(MARKER)
+  })
+
+  it.each([pages[0], pages[2]])("%s: a click on the count opens neither the row nor its panel", async (_, url, load) => {
+    await start()
+    on.otx.reply = json(pulses(0))
+    await show(url, load)
+    await waitFor(() => expect(counts()).toContain("OTX 0"), SLOW)
+    const [link] = links()
+    expect(link.getAttribute("href")).toBe(PAGE)
+    // The browser follows it, for nothing stops that.
+    expect(fireEvent.click(link)).toBe(true)
+    expect(screen.queryByRole("dialog")).toBeNull()
+    fireEvent.click(link.closest("td")!)
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeNull(), SLOW)
+  })
+
+  it("the panel of a session: the count is a link there too", async () => {
+    await start()
+    const { SessionPanel } = await import("@/components/drill/session-panel")
+    await showNode(<SessionPanel id="s-0" />)
+    await waitFor(() => expect(counts()).toEqual(["OTX 3"]), SLOW)
+    expect(links().map((a) => a.getAttribute("href"))).toEqual([PAGE])
+  })
+
+  it.each(pages)("%s: no count and no link while the lists aren't in order", async (_, url, load) => {
+    await start({ env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.999" } })
+    await show(url, load)
+    await waitFor(() => expect(text()).toContain(ATTACKER), SLOW)
+    expect([counts(), links()]).toEqual([[], []])
   })
 
   it.each(pages)("%s: nothing at all without a key", async (_, url, load) => {
     await start({ key: null })
     await show(url, load)
     await waitFor(() => expect(text()).toContain(ATTACKER), SLOW)
-    expect(counts()).toEqual([])
+    expect([counts(), links()]).toEqual([[], []])
     expect(asked.filter((a) => a.includes("/api/otx/"))).toEqual([])
   })
 
@@ -119,7 +168,7 @@ describe("on the pages", () => {
     expect(counts()).toHaveLength(key ? 1 : 0)
   })
 
-  it("the panel of an address: names as plain text, and one link", async () => {
+  it("the panel of an address: names as plain text, and two links to its page", async () => {
     await start()
     on.otx.reply = json(pulses(40, HOSTILE))
     const { IpPanel } = await import("@/components/drill/ip-panel")
@@ -131,8 +180,9 @@ describe("on the pages", () => {
     expect(text()).toContain("36 more") // the last one isn't kept
     expect(text()).not.toMatch(/[\u202e\u0007\u200b]|side a word/)
     expect(document.querySelector("img")).toBeNull()
-    const links = [...document.querySelectorAll<HTMLAnchorElement>("a[href^=http]")]
-    expect(links.map((a) => [a.getAttribute("href"), a.rel, a.target])).toEqual([[`https://otx.alienvault.com/indicator/ip/${ATTACKER}`, "noopener noreferrer", "_blank"]])
+    expect(links().map((a) => [a.getAttribute("href"), a.rel, a.target])).toEqual(Array(2).fill([PAGE, "noopener noreferrer", "_blank"]))
+    expect(links().map((a) => a.textContent!.trim())).toEqual(["Open in OTX", "40"])
+    expect(links()[1].getAttribute("aria-label")).toBe("OTX 40: open in OTX, new tab")
   })
 
   it("the panel of a masked or non-public address: no count and no link", async () => {

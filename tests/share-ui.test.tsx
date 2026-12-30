@@ -17,6 +17,8 @@ const SLOW = { timeout: 20_000 }
 
 let on: WithShare
 let sent: string[]
+/** Requests without an answer yet. */
+const open = new Set<Promise<Response>>()
 beforeEach(() => {
   sent = []
   for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
@@ -24,6 +26,8 @@ beforeEach(() => {
 })
 afterEach(async () => {
   cleanup()
+  // What the page still asked for ends in this test, and not after the last one.
+  while (open.size) await Promise.allSettled(open)
   await on?.close()
   vi.restoreAllMocks()
 })
@@ -32,7 +36,11 @@ async function start(options: Parameters<typeof withShare>[0] = {}) {
   on = await withShare(options)
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.body) sent.push(String(init.body))
-    return on.own.call(String(url), init)
+    const answer = on.own.call(String(url), init)
+    open.add(answer)
+    const done = () => void open.delete(answer)
+    answer.then(done, done)
+    return answer
   })
 }
 async function show(load: () => Promise<ComponentType>) {

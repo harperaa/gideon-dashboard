@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useLocale, useT } from "@/components/i18n"
 import { LoadedFrom } from "@/components/overview/loaded-from"
 import { eventsHref } from "@/lib/filters"
+import { loadedPart } from "@/lib/loaded"
 import { cn } from "cn"
 
 const HOUR = 3600_000
@@ -17,12 +18,11 @@ const UNKNOWN = "rounded-[3px] bg-[repeating-linear-gradient(135deg,var(--muted-
  * `dataFrom`: see StatsExtra. The hours before it say so and link to nothing.
  */
 export function HourHeatmap({ hourly, start, dataFrom }: { hourly: number[]; start: number; dataFrom: number | null }) {
-  const isUnknown = (t: number) => dataFrom === null || t + HOUR <= dataFrom
   const t = useT()
   const noData = t("未加载数据")
   const locale = useLocale()
   const { rows, max } = useMemo(() => {
-    const byDay = new Map<string, { label: string; cells: ({ t: number; count: number } | null)[] }>()
+    const byDay = new Map<string, { label: string; cells: ({ from: number; to: number; count: number } | null)[] }>()
     const dayFmt = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric" })
     let max = 1
     hourly.forEach((count, i) => {
@@ -31,12 +31,16 @@ export function HourHeatmap({ hourly, start, dataFrom }: { hourly: number[]; sta
       const k = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
       let row = byDay.get(k)
       if (!row) byDay.set(k, (row = { label: dayFmt.format(d), cells: Array(24).fill(null) }))
-      row.cells[d.getHours()] = { t: at, count }
-      max = Math.max(max, count)
+      // When the clocks go back, an hour comes twice and has one cell for both.
+      const cell = (row.cells[d.getHours()] ??= { from: at, to: at, count: 0 })
+      cell.to = at + HOUR
+      cell.count += count
+      max = Math.max(max, cell.count)
     })
     return { rows: [...byDay.values()], max }
   }, [hourly, start, locale])
   const hourFmt = useMemo(() => new Intl.DateTimeFormat(locale, { weekday: "short", hour: "2-digit", minute: "2-digit" }), [locale])
+  const swatch = <span aria-hidden className={cn("mr-1.5 inline-block size-3 align-[-2px]", UNKNOWN)} />
 
   return (
     <Card size="sm" className="min-w-0">
@@ -49,22 +53,24 @@ export function HourHeatmap({ hourly, start, dataFrom }: { hourly: number[]; sta
           {rows.map((r) => (
             <div key={r.label} className="contents">
               <div className="truncate pr-1 text-[10px] leading-5 text-muted-foreground">{r.label}</div>
-              {r.cells.map((c, h) =>
-                c && isUnknown(c.t) ? (
-                  <div key={h} data-slot="no-data" title={`${hourFmt.format(new Date(c.t))}: ${noData}`} className={cn("h-5", UNKNOWN)} />
-                ) : c ? (
+              {r.cells.map((c, h) => {
+                if (!c) return <div key={h} className="h-5" />
+                const time = hourFmt.format(new Date(c.from))
+                const loaded = loadedPart(c.from, c.to, dataFrom)
+                if (loaded === "none") return <div key={h} data-slot="no-data" title={`${time}: ${noData}`} className={cn("h-5", UNKNOWN)} />
+                const n = c.count.toLocaleString(locale)
+                const count = loaded === "part" ? t("{n}（仅部分加载）", { n }) : n
+                return (
                   <Link
                     key={h}
-                    href={eventsHref({ from: c.t, to: c.t + HOUR, range: "all" })}
-                    title={`${hourFmt.format(new Date(c.t))}: ${c.count.toLocaleString(locale)}`}
+                    href={eventsHref({ from: c.from, to: c.to, range: "all" })}
+                    title={`${time}: ${count}`}
                     className="h-5 rounded-[3px] ring-foreground/40 transition-shadow hover:ring-1"
                     // Square-root scale so one burst does not wash out the rest of the week.
                     style={{ background: `color-mix(in oklab, var(--chart-1) ${c.count ? Math.round(10 + Math.sqrt(c.count / max) * 90) : 0}%, var(--muted))` }}
                   />
-                ) : (
-                  <div key={h} className="h-5" />
-                ),
-              )}
+                )
+              })}
             </div>
           ))}
         </div>
@@ -74,10 +80,10 @@ export function HourHeatmap({ hourly, start, dataFrom }: { hourly: number[]; sta
             <div key={h} className="text-center">{h % 6 === 0 ? String(h).padStart(2, "0") : ""}</div>
           ))}
         </div>
-        {dataFrom !== null && isUnknown(start) && (
-          <LoadedFrom at={dataFrom}>
-            <span aria-hidden className={cn("mr-1.5 inline-block size-3 align-[-2px]", UNKNOWN)} />
-          </LoadedFrom>
+        {dataFrom === null ? (
+          <p data-slot="nothing-loaded" className="text-xs text-muted-foreground">{swatch}{noData}</p>
+        ) : (
+          loadedPart(start, start + HOUR, dataFrom) === "none" && <LoadedFrom at={dataFrom}>{swatch}</LoadedFrom>
         )}
       </CardContent>
     </Card>

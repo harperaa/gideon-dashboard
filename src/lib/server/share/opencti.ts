@@ -380,8 +380,8 @@ export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
       const now = readOpencti()
       if (before && now.some((s) => stayingOf(s) > (before.staying.get(s.id) ?? 0))) return "left"
       const owed = [...all.map((s) => s.id), ...(before?.owing ?? [])]
-      // The owner dropped its record meanwhile, so nobody knows what became of it.
-      if (owed.some((id) => !now.some((s) => s.id === id))) return "left"
+      // The owner dropped its record meanwhile: something in it stays there, or nobody knows what became of it.
+      if ([...owed, ...(before?.stays ?? [])].some((id) => !now.some((s) => s.id === id))) return "left"
       return owed.length ? "removed" : "none"
     } catch (e) {
       console.error("share: removing what was purged from OpenCTI:", e instanceof LedgerError ? "the record is damaged" : ((e as NodeJS.ErrnoException).code ?? "error"))

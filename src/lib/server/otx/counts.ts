@@ -73,9 +73,9 @@ function view(e: Entry | undefined, due: boolean): Pulses {
   }
 }
 
-/** What is known of these addresses, or undefined while OTX is off. */
+/** What is known of these addresses, with the page of each at OTX, or undefined while OTX is off. */
 const read = (ips: string[], detail: boolean, enqueue: boolean): PulsesByIp | undefined =>
-  lookups.read(ips, enqueue, (e, due, ip, now) => ({ ...view(e, due), ...(detail && { names: e?.names ?? [], page: pageOf(ip, now) }) }))
+  lookups.read(ips, enqueue, (e, due, ip, now) => ({ ...view(e, due), ...(detail && { names: e?.names ?? [] }), page: pageOf(ip, now) }))
 
 /**
  * For the addresses that a page shows, which have to come from the log: never from a request.
@@ -96,7 +96,7 @@ export async function checkedFlags(values: string[], enqueue: boolean): Promise<
   // A few at a time, and the last ones first: what is read later goes before it in the queue.
   for (let end = values.length; end > 0; end -= READ_PART) {
     // Without a key nothing counts, whatever is still there.
-    if (!read(values.slice(Math.max(0, end - READ_PART), end), false, enqueue)) return { flags: new Map(), waiting: 0 }
+    if (!lookups.read(values.slice(Math.max(0, end - READ_PART), end), enqueue, () => true)) return { flags: new Map(), waiting: 0 }
     if (enqueue) await new Promise((next) => setImmediate(next)) // else it is for a share, which nothing may come in between of
   }
   const now = Date.now()

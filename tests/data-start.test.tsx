@@ -2,6 +2,7 @@
 import path from "node:path"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { HourHeatmap } from "@/components/overview/hour-heatmap"
 import type { GideonEvent, Stats } from "@/lib/types"
 import { setup, type Own } from "./always-mask-fixture"
 import { analysis, B, ev, iso } from "./thread-events"
@@ -15,29 +16,41 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {}, prefetch: () => {} }),
 }))
+/** What the timeline was given last. Without a size, nothing is drawn here. */
+const chart = vi.hoisted(() => ({ data: [] as Record<string, number>[] }))
+vi.mock("recharts", async (original) => ({
+  ...(await original<typeof import("recharts")>()),
+  AreaChart: ({ data }: { data: Record<string, number>[] }) => void (chart.data = data),
+}))
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const HOUR = 3600_000
 const DAY = 24 * HOUR
-const NOW = Date.now()
+/** The clock stands still in these tests, in the middle of an hour. */
+const NOW = Math.floor(Date.now() / HOUR) * HOUR + HOUR / 3
 /** An event so long ago. */
 const ago = (ms: number, more: Partial<GideonEvent> = {}) => ev({ DateTime: iso(NOW - ms), ID: `s-${ms}`, Command: "id", ...more })
 /** Oldest first, as in a log: far more than two weeks, with something in each day before. */
 const LONG = [40 * DAY, 10 * DAY, 6 * DAY, 3 * DAY, 30 * HOUR, 5 * HOUR, 90 * 60_000, 10 * 60_000].map((ms) => ago(ms))
 const bytes = (events: GideonEvent[]) => events.reduce((n, event) => n + JSON.stringify({ msg: "New Event", event }).length + 1, 0)
 
-let own: Own
+let own: Own | undefined
 beforeEach(() => {
   for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
   localStorage.setItem("lang", "en")
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+  vi.stubEnv("TZ", "UTC") // whatever the computer's is
 })
 afterEach(() => {
   cleanup()
-  own.cleanup()
+  own?.cleanup()
+  own = undefined
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 const start = async (events: GideonEvent[], env: Record<string, string> = {}) => void (own = await setup({ events, env }))
-const extra = async (range: string, q = "") => (await own.get<Stats>(`/api/stats?range=${range}${q && `&q=${q}`}`)).extra!
+const extra = async (range: string, q = "") => (await own!.get<Stats>(`/api/stats?range=${range}${q && `&q=${q}`}`)).extra!
 
 describe("the time of the oldest loaded event", () => {
   it.each<[string, GideonEvent[], Record<string, string>, number | null]>([
@@ -87,7 +100,7 @@ describe("on the overview", () => {
   const show = async (change: (s: Stats) => Partial<Stats> = (s) => s) => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const res = await own.call(String(url), init)
+      const res = await own!.call(String(url), init)
       return String(url).startsWith("/api/stats") ? Response.json(change((await res.json()) as Stats)) : res
     })
     const [{ SidebarProvider }, { TooltipProvider }, { DrillProvider }, { default: Page }] = await Promise.all([
@@ -110,16 +123,14 @@ describe("on the overview", () => {
     await start(LONG, { GIDEON_LOG_MAX_EVENTS: "5" }) // 3 days
     await show()
     const unknown = slots("no-data")
-    // Four days, and the hour that is begun at either end.
-    expect(unknown.length).toBeGreaterThanOrEqual(4 * 24 - 1)
-    expect(unknown.length).toBeLessThanOrEqual(4 * 24 + 1)
+    expect(unknown).toHaveLength(4 * 24)
     expect(unknown.length + hours().length).toBe((await extra("24h")).hourly.length)
     for (const cell of unknown) {
       expect(cell.title).toMatch(/: No data loaded$/)
       expect(cell.closest("a")).toBeNull()
     }
-    // The hour of the oldest event is known, and an hour without events after it is a 0.
-    expect(hours()[0].title).toMatch(/: 1$/)
+    // Of the hour of the oldest event a part is known, and an hour without events after it is a 0.
+    expect(hours()[0].title).toMatch(/: 1 \(partly loaded\)$/)
     expect(hours()[1].title).toMatch(/: 0$/)
     expect(slots("loaded-from").map((e) => e.textContent)).toEqual([textOf(3 * DAY)])
     expect(heatmap().contains(slots("loaded-from")[0])).toBe(true)
@@ -132,9 +143,33 @@ describe("on the overview", () => {
     await choose("30 days", 2)
     expect(slots("loaded-from").map((e) => e.textContent)).toEqual([textOf(3 * DAY), textOf(3 * DAY)])
     expect(slots("loaded-from").filter((e) => heatmap().contains(e))).toHaveLength(1)
-    expect(slots("no-change").map((e) => [e.textContent, e.title])).toEqual(Array(5).fill(["–", "The previous period isn't fully loaded, so there is nothing to compare with"]))
+    // To screen readers in each tile, and once for all to see.
+    const why = "The previous period isn't fully loaded, so there is nothing to compare with"
+    const parts = slots("no-change").map((e) => [...e.children].map((c) => [c.textContent, c.getAttribute("aria-hidden"), c.className]))
+    expect(parts).toEqual(Array(5).fill([["–", "true", ""], [why, null, "sr-only"]]))
+    expect(slots("no-change-note").map((e) => [e.textContent, e.getAttribute("aria-hidden")])).toEqual([[`– ${why}`, "true"]])
     await choose("24 hours", 1)
-    expect(slots("no-change")).toEqual([])
+    expect([slots("no-change"), slots("no-change-note")]).toEqual([[], []])
+  })
+
+  it("draws nothing before the start, on an axis that has the whole range", async () => {
+    await start(LONG.slice(3)) // 3 days
+    await show()
+    /** Where the line of the first tile begins and ends, of 120. */
+    const line = () => /^M([\d.]+),.*L([\d.]+),[\d.]+$/.exec(document.querySelector("a svg path[fill=none]")!.getAttribute("d")!)!.slice(1).map(Number)
+    const known = () => chart.data.map((row) => Object.keys(row).length > 1)
+    expect(known()).toEqual(Array(25).fill(true))
+    expect(line()).toEqual([0, 120])
+
+    await choose("30 days", 2)
+    await waitFor(() => expect(chart.data).toHaveLength(31))
+    const { timeline } = await own!.get<Stats>("/api/stats?range=30d")
+    expect(chart.data.map((r) => r.t)).toEqual(timeline.map((r) => r.t))
+    // The day of the oldest event is drawn too.
+    const first = timeline.findIndex((r) => Number(r.t) + DAY > NOW - 3 * DAY)
+    expect(known()).toEqual(timeline.map((_, i) => i >= first))
+    expect(chart.data[first].SSH).toBe(1)
+    expect(line()).toEqual([first * 4, 120])
   })
 
   it("nothing is said when all is loaded, and the change is there", async () => {
@@ -154,6 +189,10 @@ describe("on the overview", () => {
     expect(hours()).toEqual([])
     expect(slots("no-data").length).toBeGreaterThanOrEqual(7 * 24)
     expect(slots("loaded-from")).toEqual([])
+    expect(slots("nothing-loaded").map((e) => e.textContent)).toEqual(["No data loaded"])
+    expect(heatmap().contains(slots("nothing-loaded")[0])).toBe(true)
+    expect(chart.data.every((row) => Object.keys(row).join() === "t")).toBe(true)
+    expect(document.querySelector("a svg path[fill=none]")).toBeNull()
   })
 
   it("demo data has its numbers and changes", async () => {
@@ -170,5 +209,35 @@ describe("on the overview", () => {
     await show((s) => ({ ...s, extra: undefined }))
     expect(screen.queryByText("Activity heatmap")).toBeNull()
     expect([slots("loaded-from"), slots("no-data"), slots("no-change")]).toEqual([[], [], []])
+    expect(chart.data.every((row) => Object.keys(row).length > 1)).toBe(true)
+  })
+})
+
+describe("the hour that comes twice when the clocks go back", () => {
+  // In Berlin, 02:00 to 03:00 on 25 October 2026.
+  const MIDNIGHT = Date.parse("2026-10-24T22:00:00Z")
+  const cells = (dataFrom: number) => {
+    vi.stubEnv("TZ", "Europe/Berlin")
+    expect([MIDNIGHT, MIDNIGHT + 3 * HOUR].map((t) => new Date(t).getTimezoneOffset())).toEqual([-120, -60])
+    const { container } = render(<HourHeatmap hourly={Array.from({ length: 25 }, (_, i) => i + 1)} start={MIDNIGHT} dataFrom={dataFrom} />)
+    return [...container.querySelectorAll<HTMLElement>("[title]")]
+  }
+  const period = (cell: HTMLElement) => {
+    const { searchParams } = new URL((cell as HTMLAnchorElement).href)
+    return ["from", "to"].map((k) => (Number(searchParams.get(k)) - MIDNIGHT) / HOUR)
+  }
+
+  it("has both counts in its cell, and a link to both", () => {
+    const day = cells(MIDNIGHT)
+    expect(day).toHaveLength(24)
+    expect(day.slice(1, 4).map((c) => [c.title.split(": ")[1], ...period(c)])).toEqual([["2", 1, 2], ["7", 2, 4], ["5", 4, 5]])
+  })
+
+  it.each([
+    ["in the first", 2.5, "7 (partly loaded)"],
+    ["at the start of the second", 3, "7 (partly loaded)"],
+    ["after both", 4, "No data loaded"],
+  ])("when the oldest event is %s", (_, at, title) => {
+    expect(cells(MIDNIGHT + at * HOUR)[2].title.split(": ")[1]).toBe(title)
   })
 })

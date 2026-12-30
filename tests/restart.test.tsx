@@ -2,6 +2,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { useEffect } from "react"
 import { Toaster, toast } from "sonner"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { PersonaCard } from "@/components/persona-card"
@@ -90,6 +91,33 @@ describe("api", () => {
     expect(screen.getByText("1")).toBeTruthy()
     await pass(16_000)
     expect(screen.getByText("2")).toBeTruthy()
+  })
+
+  it.each<[string, () => Promise<Response>]>([
+    ["an answer", async () => Response.json(1)],
+    ["an error", () => Promise.reject(new TypeError("network error"))],
+  ])("changes nothing when %s comes after the page is gone", async (_, end) => {
+    let answer = () => {}
+    let asked = 0
+    stub(() => new Promise((done, fail) => {
+      asked++
+      answer = () => void end().then(done, fail)
+    }))
+    let reload = async () => {}
+    const Page = () => {
+      const { reload: again } = useApi<number>("/x")
+      useEffect(() => void (reload = again), [again])
+      return null
+    }
+    const { unmount } = render(<Page />)
+    const last = reload()
+    unmount()
+    vi.stubGlobal("window", undefined) // React looks at it for every change of state
+    answer()
+    await expect(last).resolves.toBeUndefined()
+    await expect(reload()).resolves.toBeUndefined()
+    expect(asked).toBe(1)
+    vi.unstubAllGlobals()
   })
 })
 

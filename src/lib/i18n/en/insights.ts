@@ -9,6 +9,7 @@ const d: Record<string, string> = {
   "上一周期的数据未全部加载，因此无法比较": "The previous period isn't fully loaded, so there is nothing to compare with",
   "已加载 {time} 起的事件。更早的事件不会在此显示。": "Events are loaded from {time}. Older ones aren't shown here.",
   "未加载数据": "No data loaded",
+  "{n}（仅部分加载）": "{n} (partly loaded)",
   "点击时间段查看事件": "Click a time slot to see its events",
   "攻击来源地图": "Attack origins",
   "颜色越深事件越多；点击国家查看事件，点击圆点查看攻击者画像": "Darker means more events; click a country for its events, a dot for the attacker profile",
