@@ -37,7 +37,7 @@ export function PurgeBreakdown({ n }: { n: KindCounts }) {
       <li>{t("{n} 个事件（{sessions} 个会话）", { n: n.events, sessions: n.sessions })}</li>
       <li>{t("{n} 条告警记录", { n: n.alerts })}</li>
       <li>{t("{n} 处事件响应笔记", { n: n.notebook })}</li>
-      {n.shared > 0 && <li>{t("{n} 条共享到 OTX 的记录", { n: n.shared })}</li>}
+      {n.shared > 0 && <li>{t("{n} 条共享到 OTX 或 OpenCTI 的记录", { n: n.shared })}</li>}
       {n.files > 0 && <li>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: n.files })}</li>}
     </ul>
   )
@@ -201,7 +201,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
                   <th className="text-right">{t("事件")}</th>
                   <th className="text-right">{t("告警历史记录")}</th>
                   <th className="text-right">{t("事件响应笔记")}</th>
-                  {anyShared && <th className="text-right">{t("共享到 OTX")}</th>}
+                  {anyShared && <th className="text-right">{t("已共享")}</th>}
                   <th className="text-right">{t("合计（去重）")}</th>
                 </tr>
               </thead>
@@ -238,7 +238,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
           <div className="text-sm" aria-live="polite">
             <p className="font-medium">{t("将删除 {n} 条记录（已选 {chosen}/{all} 个标识符）", { n: totalOf(sum), chosen: chosen.size, all: rows.length })}</p>
             <PurgeBreakdown n={sum} />
-            {sum.shared > 0 && <p className="mt-1">{t("其中有内容已共享到 OTX。确认后，仪表盘会先在此处删除，再请 OTX 移除；其他人已复制的内容无法收回。")}</p>}
+            {sum.shared > 0 && <p className="mt-1">{t("其中有内容已共享到 OTX 或 OpenCTI。确认后，仪表盘会先在此处删除，再请对方移除；其他人已复制的内容无法收回。")}</p>}
           </div>
         </>
       ) : (
@@ -265,7 +265,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
 
 function PurgeDone({ result }: { result: PurgeResult }) {
   const t = useT()
-  const { purged, log, shared } = result
+  const { purged, log, shared, opencti } = result
   return (
     <div className="grid gap-2">
       <p>{t("已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。", { alerts: purged.alerts, notebook: purged.notebook })}</p>
@@ -275,6 +275,16 @@ function PurgeDone({ result }: { result: PurgeResult }) {
         <p className="text-destructive">
           {t("OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
           {shared === "other_key" && t("其中有内容需要共享时所用 OTX 账户的 Key。请先在配置页设置它。")}{" "}
+          <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
+        </p>
+      )}
+      {opencti === "removed" && <p>{t("OpenCTI 已移除共享的内容。其他人已复制的内容无法收回。")}</p>}
+      {(opencti === "pending" || opencti === "other_server" || opencti === "left") && (
+        <p className="text-destructive">
+          {t(opencti === "left"
+            ? "部分内容会留在或可能仍在 OpenCTI 上：他人已使用或更改，此用户已看不到，或仍在服务器的回收站中。"
+            : "OpenCTI 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
+          {opencti === "other_server" && t("其中有内容需要共享时所用的服务器和用户。请先在配置页设置它们。")}{" "}
           <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
         </p>
       )}

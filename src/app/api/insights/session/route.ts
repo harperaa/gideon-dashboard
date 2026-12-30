@@ -1,5 +1,6 @@
 import { queryOf } from "@/lib/server/always-mask"
 import { sessionDetail } from "@/lib/server/insights"
+import { knownOf } from "@/lib/server/opencti/known"
 import { pulsesOf } from "@/lib/server/otx/counts"
 import { NextRequest, NextResponse } from "@/lib/server/response"
 import { normalizeQuery } from "@/lib/search"
@@ -16,7 +17,8 @@ export async function GET(req: NextRequest) {
   try {
     const detail = await sessionDetail(id, normalizeQuery(sp.get("q")))
     if (!detail) return NextResponse.json({ error: "not found" }, { status: 404 })
-    return NextResponse.json({ ...detail, otx: await pulsesOf([detail.ip]) })
+    const [otx, opencti] = await Promise.all([pulsesOf([detail.ip]), knownOf({ ips: [detail.ip] })])
+    return NextResponse.json({ ...detail, otx, opencti })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 })
   }

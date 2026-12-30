@@ -3,6 +3,7 @@
 import { useT } from "@/components/i18n"
 import { PageHeader } from "@/components/page-header"
 import { SharePanel } from "@/components/share/share-preview"
+import { SharedOpencti } from "@/components/share/shared-opencti"
 import { SharedPulses } from "@/components/share/shared-pulses"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useApi } from "@/lib/fetcher"
@@ -18,6 +19,7 @@ export default function SharePage() {
         <SharePanel onShared={reload} />
         {error && <p className="text-sm text-destructive">{t(error)}</p>}
         {data ? <SharedPulses list={data} onChanged={reload} /> : !error && <Skeleton className="h-40" />}
+        {data && <SharedOpencti list={data.opencti} onChanged={reload} />}
       </div>
     </>
   )

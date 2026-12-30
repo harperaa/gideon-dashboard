@@ -4,17 +4,18 @@
 import net from "node:net"
 import { ENRICHMENT_MSG, enrichmentOf, isAnnotation } from "@/lib/analysis"
 import { artifactOf, type Artifact } from "@/lib/artifacts"
-import { buildMatcher, loadPurgeList, PurgeFileError } from "@/lib/purge/core"
-import { IP_DAYS, MIN_AGE_HOURS, type LeftOut, type ShareRow } from "@/lib/share"
+import { IP_DAYS, MIN_AGE_HOURS, type LeftOut, type ShareRow, type ShareService } from "@/lib/share"
 import { baseProtocol, loggedStage } from "@/lib/threads/stages"
 import type { GideonEvent } from "@/lib/types"
 import { loadEvents } from "../events"
 import { LOKI_URL } from "../loki"
-import type { Gate } from "../otx/client"
+import { askedAbout } from "../opencti/known"
 import { checkedFlags } from "../otx/counts"
-import { gideonEnv } from "../paths"
 import { slices } from "../slices"
-import { itemKey, sharedValues, today } from "./ledger"
+import type { Gates } from "./gates"
+import { itemKey, LedgerError, sharedValues, today } from "./ledger"
+import { openctiValues } from "./opencti-ledger"
+import { isOperators, ownEvents } from "./own-events"
 import { isScanner } from "./scanners"
 
 const DAY = 24 * 60 * 60_000
@@ -29,7 +30,6 @@ const isPlausible = (at: number, now: number) => at <= now && now - at < MAX_AGE
 const wasDropped = ({ source }: Artifact) => /upload$|^inline_payload$/i.test(source) && !isOperators({ source })
 /** Whether that says something about the address too. Sending a form with a file in it is part of ordinary use of a website. */
 const isHostile = (file: Artifact) => wasDropped(file) && !/^http_upload$/i.test(file.source)
-const isOperators = ({ source }: Pick<Artifact, "source">) => /operator/i.test(source)
 const EMPTY_FILE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 /** A command in a shell. Those of other protocols are part of any visit, or can't be told from noise. */
@@ -50,17 +50,6 @@ function see(all: Map<string, Seen>, key: string, at: number) {
   else Object.assign(s, { first: Math.min(s.first, at), last: Math.max(s.last, at) })
 }
 
-/** Tells the events that a purge would delete: those of the operator's own tests. */
-async function ownEvents(): Promise<(e: GideonEvent) => boolean> {
-  try {
-    const matcher = buildMatcher((await loadPurgeList(gideonEnv("PURGE_FILE"))).ids)
-    return (e) => matcher.identify({ ...e }).length > 0
-  } catch (e) {
-    if (e instanceof PurgeFileError && (e.code === "unset" || e.code === "no_identifiers")) return () => false
-    throw e
-  }
-}
-
 export interface Candidates {
   /** Everything that may be shared, the latest first. */
   rows: ShareRow[]
@@ -73,10 +62,40 @@ export interface Candidates {
 }
 
 /**
- * `enqueue`: look up at OTX what it wasn't asked about in the last day. Throws LedgerError. The
- * caller has a gate without problems: with one, `pass` refuses everything.
+ * Which services something can still be shared to, by `itemKey`: each has its own record. What was
+ * taken back from one isn't offered for the other either. Throws LedgerError for OTX's record; with
+ * a damaged one of OpenCTI's, that one isn't ready.
  */
-export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.now()): Promise<Candidates> {
+function destinations({ checkedBy, opencti }: Gates): (key: string) => ShareService[] | "shared" | "removed" {
+  const isReady = opencti.state === "ready"
+  const atOtx = sharedValues()
+  let atOpencti: ReturnType<typeof openctiValues> = new Map()
+  try {
+    atOpencti = openctiValues()
+  } catch (e) {
+    if (isReady || !(e instanceof LedgerError)) throw e
+  }
+  return (key) => {
+    if (atOtx.get(key) === "removed" || atOpencti.get(key) === "removed") return "removed"
+    const to: ShareService[] = [...(checkedBy === "otx" && !atOtx.has(key) ? ["otx" as const] : []), ...(isReady && !atOpencti.has(key) ? ["opencti" as const] : [])]
+    return to.length ? to : "shared"
+  }
+}
+
+/** What the service that is asked about each value has against it. */
+async function flagsOf(values: string[], { checkedBy }: Gates, enqueue: boolean): Promise<{ flags: Map<string, "clear" | "flagged" | "unchecked" | "unasked">; waiting: number }> {
+  if (checkedBy === "otx") return checkedFlags(values, enqueue)
+  const { asked, waiting } = await askedAbout(values, enqueue)
+  return { flags: new Map(values.map((v) => [v, asked.has(v) ? "clear" : "unasked"])), waiting }
+}
+
+/**
+ * `enqueue`: look up what wasn't asked about in the last day. `atOnce`: for a share that is
+ * confirmed, where nothing may come in between. Throws LedgerError. The caller has gates without
+ * problems: with one, `pass` refuses everything.
+ */
+export async function candidates(on: Gates, { enqueue = false, atOnce = false }: { enqueue?: boolean; atOnce?: boolean }, now = Date.now()): Promise<Candidates> {
+  const { pass } = on
   const isOwn = await ownEvents()
   const { events, source } = LOKI_URL ? { events: [], source: "loki" } : await loadEvents()
   if (source !== "log") return { rows: [], from: new Map(), left: {}, lookups: 0, noLog: true }
@@ -96,8 +115,8 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
     return spelled.get(raw)!
   }
   const slice = slices()
-  // Not for a share that is confirmed: from the log to the request nothing may come in between, such as a purge.
-  const isOver = () => enqueue && slice.isOver()
+  // From the log to the request nothing may come in between, such as a purge.
+  const isOver = () => !atOnce && slice.isOver()
   for (const e of events) {
     if (isOver()) await slice.next()
     if (isAnnotation(e)) continue
@@ -128,8 +147,8 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
 
   const left: Candidates["left"] = {}
   const leave = (why: LeftOut) => void (left[why] = (left[why] ?? 0) + 1)
-  const known = sharedValues()
-  /** What only OTX can still have something against. */
+  const toOf = destinations(on)
+  /** What only the other service can still have something against. */
   const open: (ShareRow & { last: number })[] = []
   const from: Candidates["from"] = new Map()
 
@@ -141,7 +160,7 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
     const others = dropped.filter(({ ip }) => !scanners.has(ip)).map((c) => c.at)
     const hostile = others.filter((at) => isPlausible(at, now)).sort((a, b) => a - b)
     const sources = [...new Set(all.map((c) => c.ip))]
-    const shared = known.get(itemKey({ type: "sha256", value: sha }))
+    const to = toOf(itemKey({ type: "sha256", value: sha }))
     // One capture of the operator's is enough to make it a file of the operator's.
     if (pass(sha) !== sha || all.some(({ e, file, ip }) => !ip || mine.has(ip) || isOperators(file) || isOwn(e))) leave("listed")
     else if (!others.length) leave("scanner")
@@ -149,9 +168,9 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
     else if (sha === EMPTY_FILE || all.some(({ file }) => file.truncated === true || file.size === 0)) leave("incomplete")
     else if (!hostile.length) leave("old")
     else if (now - hostile[0] < MIN_AGE_MS) leave("recent")
-    else if (shared) leave(shared)
+    else if (typeof to === "string") leave(to)
     else {
-      open.push({ type: "sha256", value: sha, last: hostile.at(-1)! })
+      open.push({ type: "sha256", value: sha, to, last: hostile.at(-1)! })
       from.set(sha, sources)
     }
   }
@@ -159,22 +178,22 @@ export async function candidates({ pass }: Gate, enqueue: boolean, now = Date.no
   // Addresses.
   const until = today(now + IP_DAYS * DAY)
   for (const [ip, { first, last }] of ips) {
-    const shared = known.get(itemKey({ type: "ip", value: ip }))
+    const to = toOf(itemKey({ type: "ip", value: ip }))
     if (mine.has(ip)) leave("listed")
     else if (scanners.has(ip)) leave("scanner")
     else if (now - first < MIN_AGE_MS) leave("recent")
     else if (now - last > IP_DAYS * DAY) leave("old")
-    else if (shared) leave(shared)
-    else open.push({ type: "ip", value: ip, until, last })
+    else if (typeof to === "string") leave(to)
+    else open.push({ type: "ip", value: ip, until, to, last })
   }
 
   // Only now, so that nothing is looked up that can't be shared anyway.
   open.sort((a, b) => b.last - a.last)
-  const { flags, waiting } = await checkedFlags(open.map((o) => o.value), enqueue)
+  const { flags, waiting } = await flagsOf(open.map((o) => o.value), on, enqueue)
   const rows: ShareRow[] = []
-  for (const { type, value, until: end } of open) {
-    const flag = flags.get(value) ?? "unchecked"
-    if (flag === "clear") rows.push({ type, value, ...(end && { until: end }) })
+  for (const { type, value, until: end, to } of open) {
+    const flag = flags.get(value) ?? (on.checkedBy === "otx" ? "unchecked" : "unasked")
+    if (flag === "clear") rows.push({ type, value, ...(end && { until: end }), to })
     else leave(flag)
   }
   return { rows, from, left, lookups: waiting, noLog: false }

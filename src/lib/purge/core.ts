@@ -951,6 +951,8 @@ export interface AuditRecord {
   source: "ui" | "cli"
   /** The last four are about sharing, with the number of items under `stores`. */
   action: "confirm" | "apply" | "save" | "share" | "share_unknown" | "unshare" | "stix"
+  /** With whom something was shared, when that isn't OTX. */
+  service?: "opencti"
   /** Number of identifiers per category after a save. */
   identifiers?: Record<Category, number>
   rawLog?: Counts

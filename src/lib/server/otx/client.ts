@@ -2,25 +2,20 @@
 // every value that a request carries goes through `pass` right before it is sent: a value of
 // the operator, or one that might be, never gets out. tests/otx-client.test.ts checks that
 // nothing else in the code names the host or reads the key.
-import { createHash } from "node:crypto"
 import http from "node:http"
 import https from "node:https"
 import net from "node:net"
-import os from "node:os"
 import { Readable } from "node:stream"
-import type { OtxProblem, OtxStatus, OtxTest } from "@/lib/otx"
-import { DEFAULT_IPS, isIp, isIpOrRange } from "@/lib/purge/core"
-import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
+import type { OtxProblem, OtxTest } from "@/lib/otx"
+import { hasHidden } from "@/lib/purge/hidden-chars"
 import { NAME_LENGTH, PUBLIC_TLPS, SHARE_TEXT, type IndicatorType, type Tlp } from "@/lib/share"
-import { listSources, maskOut, resolveText, type ListSources } from "../always-mask"
+import { resolveText, type ListSources } from "../always-mask"
 import { parseObject, readBounded } from "../analyst"
 import { parseRetryAfter } from "../endpoint"
-import { gideonEnv } from "../paths"
+import { attempt, isListed, joinedOf, NONE_SEEN, ownerCheck, seenNow, textsOf } from "../owner-check"
 import { onStop } from "../shutdown"
-import { looksBroken } from "./broken-address"
-import { mentionedIn, mentionsAny, readings } from "./mentions"
-import { publicIp } from "./public-ip"
-import { checkReadable, commonForm, deleteKey, isPulseId, listFile, markOf, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { mentionsAny } from "./mentions"
+import { commonForm, deleteKey, isPulseId, markOf, readKey, readSettings, saveKey, writeSettings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -52,91 +47,10 @@ export interface Gate {
   paused: boolean
   /** Changes with the masking list and with this machine's own addresses. */
   stamp: string
-  /**
-   * The value as it may be sent, or null. Only a public IP address or a SHA-256 hash that is on
-   * no list and isn't this machine's gets through. Always null while there are `problems`.
-   */
+  /** The value as it may be sent, or null: see ../owner-check. Always null while there are `problems`. */
   pass: (value: string) => string | null
   /** Whether a pulse can have this name. The owner typed it, so anything can be in it. */
   passName: (name: string) => boolean
-}
-
-interface Mentions {
-  /** Changes with the texts. */
-  stamp: string
-  has: (ip: string) => boolean
-}
-/** Reading the texts takes a moment, and they are the same most of the time. */
-function remembered() {
-  let last: Mentions | undefined
-  return (stamp: string, texts: () => string[], min?: Parameters<typeof mentionedIn>[1]) => (last = last?.stamp === stamp ? last : { stamp, has: mentionedIn(texts(), min) })
-}
-const mentionedByOwn = remembered()
-const mentionedByList = remembered()
-
-/** This machine's addresses, and those in its environment and in the dashboard's own settings. */
-function ownAddresses(): Mentions {
-  const interfaces = Object.values(os.networkInterfaces()).flatMap((list) => list?.map((a) => a.address) ?? [])
-  const texts = [...interfaces, ...Object.values(process.env).map(String), ownUrls()]
-  // A setting such as 0.0.0.0/0 is no range of the owner's.
-  return mentionedByOwn(createHash("sha256").update(texts.join("\n")).digest("hex"), () => texts, { ipv4: 16, ipv6: 32 })
-}
-
-/** Whether a listed value has something to do with this one. Too much is harmless here, too little isn't. */
-function isListed(value: string, list: ListSources): boolean {
-  if (net.isIP(value)) {
-    if (list.addresses.has(value)) return true
-    const entries = () => [...DEFAULT_IPS, ...[list.env, list.file, list.purge].flatMap((l) => Object.values(l).flat().map(String))]
-    if (mentionedByList(list.stamp, entries).has(value)) return true
-  }
-  // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
-  if (maskOut(value) !== value) return true
-  const { texts, names, whole } = textsOf(list)
-  const v = value.toLowerCase()
-  if (texts.some((t) => v.includes(t.trim()) || t.includes(v)) || names.some((n) => n.includes(v))) return true
-  return !net.isIP(value) && whole.some((t) => t.includes(v) || (/^[0-9a-f]{8,}$/.test(t) && v.includes(t)))
-}
-
-interface Texts {
-  stamp: string
-  /** What is a part of a value, or has one in it, in small letters. */
-  texts: string[]
-  /** What can have a value in it. */
-  names: string[]
-  /** Both without separators, for a hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one. */
-  whole: string[]
-}
-/** The letters and digits alone, without what says that they are hexadecimal. */
-const joinedOf = (text: string) => text.replace(/0x|\\x/g, " ").replace(/[^\p{L}\p{N}]+/gu, "")
-let lastTexts: Texts | undefined
-/** All that is listed besides addresses. Read once for each state of the lists: thousands of values can be compared in a row. */
-function textsOf(list: ListSources): Texts {
-  if (lastTexts?.stamp === list.stamp) return lastTexts
-  // With different characters that don't show, only the letters and digits alone are sure to have
-  // the value. An entry of nothing but those has an empty reading, which is in every value.
-  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? lettersOf(e, false).split("\n") : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
-  const texts = read([...list.purge.strings, ...list.purge.userAgents])
-  const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
-  const whole = [...texts, ...names].map(joinedOf)
-  return (lastTexts = { stamp: list.stamp, texts, names, whole })
-}
-
-/** Entries in the environment are told apart by their form alone, so one with a mistake in it passes for a name. */
-function hasBrokenEntry(): boolean {
-  return envEntries().some((entry) => {
-    if (isIpOrRange(entry)) return false // ./always-mask checks these
-    // Digits and dots alone, or hexadecimal with colons, are meant as an address.
-    if (looksBroken(entry) || /^[\d/]*\.[\d./]*$/.test(entry) || /^[\da-f:./%]*:[\da-f:./%]*$/i.test(entry)) return true
-    return !/^[\p{L}\p{M}\p{N}_.@\\+$-]+$/u.test(entry)
-  })
-}
-const envEntries = () => (process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "").split(",").map((s) => s.trim()).filter(Boolean)
-
-/** How many entries look like a mistyped address, by source. Those among the addresses can't: a file with a wrong one there isn't used at all. */
-export function brokenEntries(): OtxStatus["broken"] {
-  const { file, purge } = listSources()
-  const count = (entries: string[]) => entries.filter(looksBroken).length
-  return { env: count(envEntries()), file: count([...file.hostnames, ...file.usernames]), purge: count([...purge.usernames, ...purge.strings]) }
 }
 
 /** A mask, with or without its reference, or a line break and the like. */
@@ -164,32 +78,6 @@ function keyParts(): string[] {
   return Array.from({ length: Math.max(0, key.length - KEY_PART + 1) }, (_, i) => key.slice(i, i + KEY_PART))
 }
 
-/** The masking list has to be in order, with the sensor's own addresses on it. */
-function listProblems(list: ListSources, seen: Settings["seen"] | undefined, examples: boolean): OtxProblem[] {
-  const out: OtxProblem[] = []
-  if (list.problems.file) out.push("file_bad")
-  if (list.problems.purge) out.push("purge_bad")
-  if (list.env.bad || hasBrokenEntry()) out.push("env_bad")
-  if (seen?.env && !list.there.env) out.push("env_missing")
-  if (seen?.file && !list.there.file) out.push("file_missing")
-  // One that is set has to be there, whether it was before or not.
-  if (!list.there.purge && (seen?.purge || gideonEnv("PURGE_FILE"))) out.push("purge_missing")
-  if (![{ ...list.env, bad: [] }, list.file, list.purge].some((l) => Object.values(l).flat().length)) out.push("no_entries")
-  if (process.env.DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED !== "true") out.push("sensor_unconfirmed")
-  const sensor = [...list.file.maskOnlyIps, ...[...list.file.hostnames, ...list.env.hostnames].filter(isIp)]
-  if (!sensor.some((entry) => publicIp(entry.split("/")[0], examples))) out.push("sensor_unlisted")
-  return out
-}
-
-/** `value`, or the problem that `work` runs into. */
-function attempt<T>(problems: OtxProblem[], problem: OtxProblem, work: () => T): T | undefined {
-  try {
-    return work()
-  } catch {
-    problems.push(problem)
-  }
-}
-
 /**
  * All that decides whether something may be sent, as it is now. `keyless`: also without a key,
  * for a file that the owner gives to others. Which lists there were is remembered then as well.
@@ -202,32 +90,19 @@ export function gate({ keyless = false } = {}): Gate {
   const settings = key || keyless ? attempt(problems, "settings_bad", () => {
     const s = readSettings()
     if (!s && key) throw new Error("missing")
-    return s ?? { seen: { env: false, file: false, purge: false }, paused: false }
+    return s ?? { seen: NONE_SEEN, paused: false }
   }) : null
-  // Each time: ../always-mask doesn't read a file again that looks the same from outside.
-  attempt(problems, "file_bad", () => checkReadable(listFile()))
-  attempt(problems, "purge_bad", () => checkReadable(gideonEnv("PURGE_FILE") ?? ""))
-  const list = attempt(problems, "file_bad", listSources)
-  if (list) {
-    problems.push(...listProblems(list, settings?.seen, to?.standIn ?? false))
-    const { env, file, purge } = list.there
-    const seen = settings?.seen
-    if (seen && ((env && !seen.env) || (file && !seen.file) || (purge && !seen.purge))) {
-      attempt(problems, "settings_bad", () => writeSettings({ ...settings, seen: { env: env || seen.env, file: file || seen.file, purge: purge || seen.purge } }))
-    }
-  }
-  const own = attempt(problems, "config_bad", ownAddresses)
+  const { list, stamp, ...check } = ownerCheck(to?.standIn ?? false, settings?.seen)
+  problems.push(...check.problems)
+  const seen = settings && list && seenNow(settings.seen, list)
+  if (seen) attempt(problems, "settings_bad", () => writeSettings({ ...settings, seen }))
   return {
     set: key !== null,
     passName: (name) => !problems.length && !!list && (name === SHARE_TEXT.name || isNeutral(name, list)),
     problems: [...new Set(problems)],
     paused: settings?.paused ?? false,
-    stamp: `${list?.stamp}\n${own?.stamp}`,
-    pass(value) {
-      if (problems.length || !to || !list || !own) return null
-      const v = /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : publicIp(value, to.standIn)
-      return v === null || (net.isIP(v) && own.has(v)) || isListed(v, list) || (value !== v && isListed(value, list)) ? null : v
-    },
+    stamp,
+    pass: (value) => (problems.length ? null : check.pass(value)),
   }
 }
 
@@ -510,7 +385,7 @@ export const pulsePage = (pulse: string | null) => (isPulseId(pulse) ? `${OTX}/p
 /** Stores a key in place of the one before. */
 export function setKey(key: string) {
   stopRequests()
-  let seen = { env: false, file: false, purge: false }
+  let seen = NONE_SEEN
   try {
     seen = readSettings()?.seen ?? seen
   } catch {
