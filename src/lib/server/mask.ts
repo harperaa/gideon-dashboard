@@ -291,9 +291,32 @@ export function unmaskTree<T>(value: T, used?: Map<string, string>): T {
   return walk(value) as T
 }
 
+/**
+ * YAML text with its values resolved one by one, for the masks that stay in the whole text: a
+ * short username is masked only where it is all of a value.
+ */
+function resolveScalars(raw: string): string {
+  const parts: { from: number; to: number; text: string }[] = []
+  YAML.visit(YAML.parseDocument(raw), {
+    Scalar: (_, node) => {
+      if (typeof node.value !== "string" || !node.range || !hasRef(node.value)) return
+      const text = resolveText(node.value)
+      if (!hasRef(text)) parts.push({ from: node.range[0], to: node.range[1], text: node.type === "PLAIN" && isPlain(text) ? text : JSON.stringify(text) })
+    },
+  })
+  let out = ""
+  let done = 0
+  for (const { from, to, text } of parts) {
+    out += raw.slice(done, from) + text
+    done = to
+  }
+  return out + raw.slice(done)
+}
+
 /** YAML text with the real values. */
 export function unmaskYaml(input: string, used?: Map<string, string>): string {
-  const raw = resolveText(input)
+  let raw = resolveText(input)
+  if (hasRef(raw)) raw = resolveScalars(raw)
   if (hasRef(raw)) throw new StaleMask()
   const quoted: { from: number; to: number; text: string }[] = []
   YAML.visit(YAML.parseDocument(raw), {

@@ -1,12 +1,14 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { hasRef, linkForm, plainMasks, withRef } from "@/lib/mask-ref"
+import { hasRef, linkForm, plainMasks, refParts, withRef } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
 import { ALL_CHARS, CHARS, FILLERS, HOST, LISTS, PLACES, readable, readAs, USER, V4, V6, VALUES, visible } from "./hidden-values"
 
 // Listed values with characters in or beside them that show as nothing, and references that
 // did not come from here. In every answer and page: mask-hidden-outputs.
+
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }))
 
 let own: Own
 let lib: typeof import("@/lib/server/always-mask")
@@ -268,12 +270,99 @@ describe("a mask with something beside it", () => {
     expect(query(`${user} ${ip};0`)).toBe(`${USER} ${ip};0`)
   })
 
-  it("a short username is still put together with other text, as an entry of the notebook is", () => {
-    list({ usernames: ["al"] })
-    const user = lib.maskOut("al")
-    expect(lib.resolveText(`${user} / example`)).toBe("al / example")
-    list({})
-    expect(lib.resolveText(`x ${user}`)).toBe("x al")
+  describe("when its value is masked only where it was", () => {
+    const SHORT = { ips: [V4], maskOnlyIps: ["198.51.100.0/24"], hostnames: ["a-rather-long-name.example.com"], usernames: ["al", USER] }
+    const lines = b64(`export IP=${V4} HOST=${HOST} # and more`).match(/.{8}/g)!
+    /** The text it was in, and the part that is masked there. */
+    const CASES: [string, string, string][] = [
+      ["a reversed address of a range", "77.100.51.198.in-addr.arpa", "77.100.51.198"],
+      ["a cut name in the ID of a canary", "prompt-bait-ssh-a-rather-long-name-examp-0123456789", "a-rather-long-name-examp"],
+      ["a name that can be cut before its listed part", "prompt-bait-ssh-www-a-rather-long-name-e-0123456789", "www-a-rather-long-name-e"],
+      ["a short username", "al", "al"],
+      ...lines.slice(1, 4).map((line, i): [string, string, string] => [`line ${i + 2} of base64`, lines.join("\n"), line]),
+    ]
+    const maskOf = (text: string, value: string) => {
+      const mask = refParts(lib.maskOut(text)).find((p) => p.id && lib.resolveText(p.text) === value)?.text
+      expect(mask, text).toBeDefined()
+      return mask!
+    }
+    const send = (url: string, body: object) => own.post<{ id: string }>(url, body)
+    beforeEach(() => list(SHORT))
+
+    it.each(CASES)("%s", async (_, text, value) => {
+      const mask = maskOf(text, value)
+      // As it was, all of it comes back, and the value by itself too.
+      expect(lib.resolveText(lib.maskOut(text))).toBe(text)
+      for (const own of [mask, linkForm(mask)]) {
+        expect(query(own)).toBe(value)
+        for (const [before, after] of [["", " "], [" ", ""], ["user ", " / example"], ["x ", ""], ["", "\n"], ["a:", ""], [`${lib.maskOut(V4)} · `, " · ssh"]]) {
+          const mixed = `${before}${own}${after}`
+          for (const out of [query(mixed), lib.resolveText(mixed)]) {
+            expect(plainMasks(lib.maskOut(out)), mixed).not.toContain(value)
+            // It can still be told by itself.
+            expect(lib.resolveAll(out)).toBe(`${lib.resolveAll(before)}${value}${after}`)
+          }
+          expect(JSON.stringify((await send("/api/mask", { text: mixed })).body)).not.toContain(value)
+        }
+      }
+    })
+
+    it("not when it is no longer on the list", () => {
+      const masks = CASES.filter(([name]) => !name.includes("base64")).map(([, text, value]) => [maskOf(text, value), value])
+      list({})
+      for (const [mask, value] of masks) for (const m of [mask, linkForm(mask)]) expect(query(`x ${m} y`)).toBe(`x ${value} y`)
+    })
+
+    it("stays in a text of the notebook, and nowhere else in it", async () => {
+      const user = lib.maskOut("al")
+      const session = { type: "session", value: "s-1", snapshot: { title: `203.0.113.5 · ${user} · ssh` } }
+      const { status, body } = await send("/api/notebook", { op: "addItem", title: `Case of ${user}`, item: session, note: `See ${user} there` })
+      expect(status).toBe(200)
+      // A pair has each of its texts by itself, so the file has the real one.
+      expect((await send("/api/notebook", { op: "addItem", investigation: body.id, item: { type: "credential", value: JSON.stringify([user, "example"]) } })).status).toBe(200)
+      expect(own.read("ir-notebook.json")).toContain(JSON.stringify(JSON.stringify(["al", "example"])).slice(1, -1))
+      for (const url of ["/api/notebook", `/api/notebook/investigations/${body.id}`, "/api/notebook/export?format=md&raw=1"]) {
+        const text = await (await own.call(url)).text()
+        expect(plainMasks(text)).toContain("Case of …l")
+        expect(text).not.toMatch(/\bal\b/)
+      }
+      const other = withRef("…l", Buffer.from("example-of-an-id-00000"))
+      for (const bad of [{ op: "create", title: `Case ${other}` }, { op: "addItem", investigation: body.id, item: { type: "command", value: `id ${user}` } }, { op: "removeItem", investigation: body.id, key: `command:id ${user}` }]) {
+        expect((await send("/api/notebook", bad)).status, JSON.stringify(bad)).toBe(400)
+      }
+    })
+
+    it("can be marked in the notebook", async () => {
+      const { segmentsOf } = await import("@/lib/server/notebook/marks")
+      const saved = lib.resolveText(`see ${lib.maskOut("al")} and ${lib.maskOut(V4)}`)
+      const segments = segmentsOf(saved, lib.maskOut(saved))!
+      expect(segments.map((s) => s.mask)).toEqual([false, true, false, true])
+      expect(segments.at(-1)!.end).toBe(saved.length)
+    })
+
+    it("is resolved in YAML where it is all of a value", async () => {
+      const { unmaskYaml, StaleMask } = await import("@/lib/server/mask")
+      const [user, ip] = [lib.maskOut("al"), lib.maskOut(V4)]
+      expect(unmaskYaml(`user: ${user}\nhost: "${user}"\n# of ${ip}\nlist:\n  - ${user}\n  - x\n`)).toBe(`user: al\nhost: "al"\n# of ${V4}\nlist:\n  - al\n  - x\n`)
+      for (const text of [`user: x ${user}\n`, `# ${user}\nuser: x\n`]) expect(() => unmaskYaml(text)).toThrow(StaleMask)
+    })
+
+    it("is sent to the analyst as it is seen", async () => {
+      const asked: string[] = []
+      vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+        asked.push((JSON.parse(String(init.body)) as { question: string }).question)
+        return Response.json({ answer: "x", provider: "p", model: "m" })
+      })
+      await send("/api/analyst/ask", { question: `What did ${lib.maskOut("al")} do at ${lib.maskOut(V4)}?` })
+      expect(asked).toEqual([`What did …l do at ${V4}?`])
+    })
+
+    it("in a damaged file, a purge finds it", async () => {
+      const { readDamaged } = await import("@/lib/server/notebook/store")
+      const name = "ir-notebook.damaged-example.json"
+      fs.writeFileSync(path.join(own.dir, name), `{"title":"${lib.maskOut("al")}`)
+      expect(await readDamaged(name)).toBe('{"title":"al')
+    })
   })
 })
 

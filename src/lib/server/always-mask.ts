@@ -504,20 +504,34 @@ function readableIn(text: string, list: Compiled): { from: number; to: number }[
   return out
 }
 
+/** What can be a line of base64, of which a value may be readable only together with the other lines. A word in lower case is none. */
+const isBase64Line = (value: string) => /^(?:[\w+/-]|%(?:25){0,3}2[bf])+(?:=|%(?:25){0,3}3d){0,2}$/i.test(value) && /[A-Z=]/.test(value)
+
+/**
+ * Whether anything on the list can be the reason for the mask of `value`: in any text, or only
+ * where it was. A username of two letters is masked by itself only, a reversed address of a range
+ * only as a reverse DNS name, and a part of a name only in the ID of a canary.
+ */
+function isListed(value: string, list: Compiled): boolean {
+  const isMaskedIn = (before: string, after: string) => readableIn(before + value + after, list).every((r) => r.to <= before.length || r.from >= before.length + value.length)
+  return (
+    isMaskedIn(" ", " ") || isMaskedIn("", "") || isMaskedIn(" ", ".in-addr.arpa") || isBase64Line(value) ||
+    ["", "-0123456789"].some((hash) => list.canaryIds(`prompt-bait-x-${value}${hash}`).length > 0)
+  )
+}
+
 /**
  * The text with the values that the masks stand for. A mask with something beside it that would
  * leave its value readable stays as it is: 192.0.2.10 is listed, and with a 0 after it, it is
- * another address, which nothing masks.
+ * another address, which nothing masks. A value that is no longer on the list doesn't.
  */
 function resolve(text: string): string {
   const parts: (Part & { stays?: boolean })[] = valueParts(text, valueOf)
   if (parts.length === 1) return parts[0].value ?? text
   if (!parts.some((p) => p.value !== undefined)) return text
   const list = sources().compiled
-  /** Masked in any text, or only as it was here: such as a username of two letters, or a part of an ID. */
-  const isListed = (value: string) => readableIn(` ${value} `, list).every((r) => r.to <= 1 || r.from > value.length) || list.canaryIds(`prompt-bait-x-${value}`).length > 0
-  // Twice, for without the ones that stay, others can have something else beside them.
-  for (let round = 0; round < 2; round++) {
+  // More than once, for without the ones that stay, others can have something else beside them.
+  for (let round = 0; round < 4; round++) {
     const real = (p: (typeof parts)[number]) => (p.stays ? p.text : (p.value ?? p.text))
     const out = parts.map(real).join("")
     const open = readableIn(out, list)
@@ -528,7 +542,7 @@ function resolve(text: string): string {
       const end = at + real(part).length
       if (part.value !== undefined && !part.stays) {
         while (next < open.length && open[next].to <= at) next++
-        if (open[next]?.from < end && isListed(part.value)) {
+        if (open[next]?.from < end && isListed(part.value, list)) {
           part.stays = true
           good = false
         }
@@ -542,6 +556,10 @@ function resolve(text: string): string {
 
 /** The text with the real values in place of the masks that came from here. */
 export const resolveText = (text: string): string => inPair(text, resolve) ?? resolve(text)
+/** With all of them, readable or not. For the purge, which looks for values and shows none. */
+export const resolveAll = (text: string): string => valueParts(text, valueOf).map((p) => p.value ?? p.text).join("")
+/** Whether each mask in the text came from here, so that one which stayed can still be told. */
+export const areOwnMasks = (text: string): boolean => refParts(text).every((p) => !p.id || valueOf(p.id) !== null)
 /** The same for every string of a JSON value. */
 export const resolveTree = <T>(value: T): T => mapStrings(value, resolveText)
 
