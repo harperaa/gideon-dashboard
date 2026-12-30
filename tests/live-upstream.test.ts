@@ -282,6 +282,39 @@ describe("LiveUpstream", () => {
     t.up.stop()
   })
 
+  it("moves on when the abort is lost and closing the body never settles, or fails", async () => {
+    for (const cancel of [() => new Promise<void>(() => {}), () => Promise.reject(new Error("no"))]) {
+      const cancelled = vi.fn(cancel)
+      const deaf = () => new Response(new ReadableStream({ cancel: cancelled }), { headers: { "Content-Type": "text/event-stream" } })
+      const t = setup([deaf])
+      t.up.subscribe(t.listener)
+      await tick(90_000)
+      expect(cancelled).toHaveBeenCalledTimes(1)
+      expect(t.states.at(-1)).toBe("reconnecting")
+      await tick(1_000)
+      expect(t.calls).toHaveLength(2)
+      expect(t.states.at(-1)).toBe("connected")
+      t.up.stop()
+      expect(cancelled).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it("passes on nothing from before a stop()", async () => {
+    let ready = () => {}
+    const t = setup(["stream"], { prepare: (e) => new Promise((r) => (ready = () => r(e))) })
+    t.up.subscribe(t.listener)
+    await tick()
+    t.streams[0].push(`data: ${EVENT(1)}\n\n`)
+    await tick()
+    t.up.stop()
+    t.up.subscribe(t.listener)
+    await tick()
+    ready()
+    await t.up.flushed()
+    expect(t.events).toEqual([])
+    t.up.stop()
+  })
+
   it("reconnects when the stream ends, and reports off when the URL is removed", async () => {
     const t = setup(["stream"])
     t.up.subscribe(t.listener)
