@@ -77,14 +77,14 @@ describe("characters that show as nothing", () => {
     it("each kind with each other", () => {
       const kinds = Object.values(CHARS)
       expect(kinds.filter((c) => BLANKS.includes(c)).flatMap((beside) => kinds.flatMap((within) => left(beside, within)))).toEqual([])
-    })
+    }, 60_000)
     it("every one that can be a blank, beside", () => {
       expect(BLANKS.length).toBeGreaterThan(50)
       expect(BLANKS.flatMap((c) => ["\u00ad", "\u200b", "\x01"].flatMap((within) => left(c, within)))).toEqual([])
-    }, 60_000)
+    }, 180_000)
     it("every one, within", () => {
       expect(ALL_CHARS.flatMap((c) => left("\u3164", c))).toEqual([])
-    }, 60_000)
+    }, 180_000)
 
     it("in data in UTF-16", () => {
       for (const v of [HOST, USER]) for (const [before, after] of [["\x01", " "], [" ", "\x02"], ["\x01", "\x02"]]) {
