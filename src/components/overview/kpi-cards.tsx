@@ -43,7 +43,7 @@ export function KpiCards({ stats }: { stats: Stats }) {
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {ITEMS.map((i) => {
         const value = stats.totals[i.key]
-        const d = delta(value, extra?.prevTotals[i.key])
+        const d = delta(value, extra?.prevTotals?.[i.key])
         const up = d !== null && d > 0
         // A tile's own `q` would replace the global search, so it is dropped while one is active.
         const { q: tileQ, ...params } = i.params ?? {}
@@ -70,11 +70,14 @@ export function KpiCards({ stats }: { stats: Stats }) {
                     "mb-1 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
                     up ? "bg-chart-2/12 text-chart-2" : "bg-chart-1/12 text-chart-1",
                   )}
-                  title={t("对比上一周期：{n}", { n: (extra?.prevTotals[i.key] ?? 0).toLocaleString(locale) })}
+                  title={t("对比上一周期：{n}", { n: (extra?.prevTotals?.[i.key] ?? 0).toLocaleString(locale) })}
                 >
                   {up ? <ArrowUpRightIcon className="size-3" /> : <ArrowDownRightIcon className="size-3" />}
                   {Math.abs(d * 100) >= 1000 ? ">999" : Math.abs(d * 100).toFixed(0)}%
                 </span>
+              )}
+              {extra?.prevTotals === null && (
+                <span data-slot="no-change" className="mb-1 rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground" title={t("上一周期的数据未全部加载，因此无法比较")}>–</span>
               )}
             </div>
             {!!extra?.llmTotals?.[i.key] && (

@@ -13,6 +13,7 @@ import { CredentialsCard } from "@/components/overview/credentials-card"
 import { HourHeatmap } from "@/components/overview/hour-heatmap"
 import { KpiCards } from "@/components/overview/kpi-cards"
 import { LiveFeed } from "@/components/overview/live-feed"
+import { LoadedFrom } from "@/components/overview/loaded-from"
 import { ProtocolCard } from "@/components/overview/protocol-card"
 import { TimelineChart } from "@/components/overview/timeline-chart"
 import { Badge } from "@/components/ui/badge"
@@ -97,6 +98,7 @@ export default function OverviewPage() {
           <OverviewSkeleton />
         ) : (
           <>
+            {!!data.extra?.dataFrom && !data.extra.rangeLoaded && <LoadedFrom at={data.extra.dataFrom} />}
             <KpiCards stats={data} />
 
             <div className="grid gap-4 lg:grid-cols-3">
@@ -146,7 +148,7 @@ export default function OverviewPage() {
                 showShare
               />
               {data.extra ? (
-                <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} />
+                <HourHeatmap hourly={data.extra.hourly} start={data.extra.hourlyStart} dataFrom={data.extra.dataFrom} />
               ) : (
                 <BarList title="Top User-Agent" items={data.topUserAgents} keyLabel="User-Agent" hrefFor={href("ua")} itemFor={item("client")} />
               )}
