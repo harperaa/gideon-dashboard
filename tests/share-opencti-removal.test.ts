@@ -794,7 +794,7 @@ describe("a purge", () => {
       const held = holdExisting()
       const shared = on.to("opencti")
       await until(() => held.isHere, "the question")
-      if (isDown) on.server.first = down
+      if (isDown) on.server.first = () => down
       expect((await on.post<{ outcome: string }>({ action: "remove", id: on.ledger()[0].id })).body.outcome).toBe(isDown ? "pending" : "done")
       held.go()
       expect(await shared).toEqual({ opencti: { ...NONE, left: 1, stopped: "changed" } })
