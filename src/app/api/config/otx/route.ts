@@ -1,9 +1,10 @@
 import type { OtxStatus } from "@/lib/otx"
 import { fail, guardWrite, limiter } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
-import { brokenEntries, gate, removeKey, setKey, testKey } from "@/lib/server/otx/client"
+import { gate, removeKey, setKey, testKey } from "@/lib/server/otx/client"
 import { forgetCounts, queueStatus, resumeCounts } from "@/lib/server/otx/counts"
 import { isKey } from "@/lib/server/otx/store"
+import { brokenEntries } from "@/lib/server/owner-check"
 import { connection, NextResponse } from "@/lib/server/response"
 import { writing } from "@/lib/server/shutdown"
 

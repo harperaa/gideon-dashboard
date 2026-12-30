@@ -29,7 +29,7 @@ const isPlausible = (at: number, now: number) => at <= now && now - at < MAX_AGE
 const wasDropped = ({ source }: Artifact) => /upload$|^inline_payload$/i.test(source) && !isOperators({ source })
 /** Whether that says something about the address too. Sending a form with a file in it is part of ordinary use of a website. */
 const isHostile = (file: Artifact) => wasDropped(file) && !/^http_upload$/i.test(file.source)
-const isOperators = ({ source }: Pick<Artifact, "source">) => /operator/i.test(source)
+export const isOperators = ({ source }: Pick<Artifact, "source">) => /operator/i.test(source)
 const EMPTY_FILE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 /** A command in a shell. Those of other protocols are part of any visit, or can't be told from noise. */
@@ -51,7 +51,7 @@ function see(all: Map<string, Seen>, key: string, at: number) {
 }
 
 /** Tells the events that a purge would delete: those of the operator's own tests. */
-async function ownEvents(): Promise<(e: GideonEvent) => boolean> {
+export async function ownEvents(): Promise<(e: GideonEvent) => boolean> {
   try {
     const matcher = buildMatcher((await loadPurgeList(gideonEnv("PURGE_FILE"))).ids)
     return (e) => matcher.identify({ ...e }).length > 0

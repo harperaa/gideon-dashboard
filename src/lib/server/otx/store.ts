@@ -2,9 +2,8 @@
 import { createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import net from "node:net"
-import path from "node:path"
-import { dataDir, LIST_FILE } from "@/lib/purge/core"
-import { removeUnfinished, writePrivate } from "../private-file"
+import { isSeen, type SeenLists } from "../owner-check"
+import { inDataDir, readFile, removeUnfinished, writePrivate } from "../private-file"
 
 /** The API key and nothing else. It is read by ./client only. */
 export const KEY_FILE = "otx.key"
@@ -16,33 +15,7 @@ export const LEDGER_FILE = "shared.json"
 /** For the marks in that record. Random, and made with the first of them. */
 export const MARKS_KEY_FILE = "shared.key"
 
-const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
 export const countsFile = () => inDataDir(COUNTS_FILE)
-
-/** Null when there is no such file. Throws when it can't be read. */
-export function readFile(file: string): string | null {
-  try {
-    return fs.readFileSync(file, "utf8")
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
-    throw e
-  }
-}
-
-/** Throws when there is such a file and it can't be read. */
-export function checkReadable(file: string) {
-  try {
-    const fd = fs.openSync(file, "r")
-    try {
-      fs.readSync(fd, Buffer.alloc(1))
-    } finally {
-      fs.closeSync(fd)
-    }
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e
-  }
-}
-export const listFile = () => inDataDir(LIST_FILE)
 
 // ---- The key ----
 
@@ -60,10 +33,8 @@ export function readKey(): string | null {
 
 // ---- Settings ----
 
-const SOURCES = ["env", "file", "purge"] as const
 export interface Settings {
-  /** Sources of the masking list that were there once. One that is gone since is a loss, not an empty list. */
-  seen: Record<(typeof SOURCES)[number], boolean>
+  seen: SeenLists
   /** OTX refused the key. */
   paused: boolean
 }
@@ -73,7 +44,7 @@ export function readSettings(): Settings | null {
   const text = readFile(inDataDir(SETTINGS_FILE))
   if (text === null) return null
   const v = JSON.parse(text) as Settings | null
-  if (typeof v?.paused !== "boolean" || !SOURCES.every((k) => typeof v.seen?.[k] === "boolean")) throw new Error("not settings")
+  if (typeof v?.paused !== "boolean" || !isSeen(v.seen)) throw new Error("not settings")
   return v
 }
 export const writeSettings = ({ seen, paused }: Settings) => writePrivate(inDataDir(SETTINGS_FILE), JSON.stringify({ version: 1, seen, paused }))
@@ -113,13 +84,3 @@ export function markOf(purpose: "account" | "name" | "values", record: string, t
 export const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
 /** All that is in a pulse, as one text: the same for the same values in any order and form. */
 export const allOf = (values: Iterable<string>) => JSON.stringify(Array.from(values, commonForm).sort())
-
-// ---- The dashboard's own addresses ----
-
-/** The URLs in the dashboard's own settings, as text: models and notification channels. Throws when they can't be read. */
-export function ownUrls(): string {
-  const alerts = readFile(inDataDir("alerts.json"))
-  // Not the rules: those name attackers.
-  const channels = alerts === null ? null : (JSON.parse(alerts) as { channels?: unknown } | null)?.channels
-  return `${readFile(inDataDir("llm.json")) ?? ""}\n${JSON.stringify(channels ?? null)}`
-}

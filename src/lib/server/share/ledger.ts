@@ -1,16 +1,15 @@
 // What was shared, and with whom: one record per pulse, in a file of its own (0600). It is what
 // keeps a value from being shared twice, and what a removal goes by. Every change is read,
 // made and written in one turn of the event loop, so two requests can't undo each other's.
-import path from "node:path"
 import fs from "node:fs"
-import { dataDir, distinct, type Ident } from "@/lib/purge/core"
+import { distinct, type Ident } from "@/lib/purge/core"
 import { INDICATOR_TYPES, isTlp, SHARE_TEXT, type IndicatorType, type ShareRow, type Tlp } from "@/lib/share"
-import { allOf, isPulseId, LEDGER_FILE, markOf, readFile } from "../otx/store"
-import { removeUnfinished, writePrivate } from "../private-file"
+import { allOf, isPulseId, LEDGER_FILE, markOf } from "../otx/store"
+import { inDataDir, readFile, removeUnfinished, writePrivate } from "../private-file"
 import type { Own } from "../purge-stores"
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024
-const ledgerFile = () => path.join(/*turbopackIgnore: true*/ dataDir(), LEDGER_FILE)
+const ledgerFile = () => inDataDir(LEDGER_FILE)
 
 export interface Item {
   n: number

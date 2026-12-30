@@ -1,6 +1,19 @@
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { dataDir } from "@/lib/purge/core"
+
+export const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
+
+/** Null when there is no such file. Throws when it can't be read. */
+export function readFile(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8")
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw e
+  }
+}
 
 /** Deletes the temp files of writes that a crash cut off. They have what the file was going to have. */
 export function removeUnfinished(file: string): void {
