@@ -11,7 +11,7 @@ import { createCipheriv, createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
-import { linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
+import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
 import { findPlain, hasHidden, plainForms } from "@/lib/purge/hidden-chars"
 import {
@@ -260,6 +260,7 @@ interface Part {
 
 /** The text in parts. What only looks like a mask is text like any other. */
 function partsOf(text: string): Part[] {
+  if (!hasRef(text)) return [{ text }]
   const out: Part[] = []
   let open = ""
   for (const { text: part, id } of refParts(text)) {
@@ -273,27 +274,26 @@ function partsOf(text: string): Part[] {
   return [...out, { text: open }]
 }
 
-/** The parts with a mask in place of each value that `find` finds, in the text as it is and without what shows as nothing. */
+/** The parts with a mask in place of each value that `find` finds. */
 function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): Part[] {
-  return parts.flatMap((part) => {
-    const spans = part.value === undefined ? findPlain(part.text, find) : []
-    if (!spans.length) return part
-    const out: Part[] = []
+  // Nearly always nothing is found, and then nothing is made.
+  let out: Part[] | null = null
+  for (const [i, part] of parts.entries()) {
+    const spans = part.value === undefined ? find(part.text) : []
+    if (!spans.length) {
+      out?.push(part)
+      continue
+    }
+    out ??= parts.slice(0, i)
     let done = 0
     for (const { from, to, ip } of spans) {
       const value = part.text.slice(from, to)
       out.push({ text: part.text.slice(done, from) }, { text: reference(value, mask(ip)), value })
       done = to
     }
-    return [...out, { text: part.text.slice(done) }]
-  })
-}
-
-function maskWords(parts: Part[], text: string, words: Word[]): Part[] {
-  if (!words.length) return parts
-  const lower = [text, ...plainForms(text).map((f) => f.text)].join("\n").toLowerCase()
-  for (const { needle, find, mask } of words) if (lower.includes(needle)) parts = maskParts(parts, find, mask)
-  return parts
+    out.push({ text: part.text.slice(done) })
+  }
+  return out ?? parts
 }
 
 const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)$/
@@ -307,22 +307,33 @@ const itself = (mask: string) => mask
 function maskedParts(text: string, list: Compiled, words = true): Part[] {
   let out = partsOf(text)
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
+  // In the text as it is, and without what shows as nothing. Nearly every text has none of that, which is settled once.
+  const hidden = hasHidden(text)
+  const mask = (find: Finder, by: (ip: string) => string) => {
+    out = maskParts(out, hidden ? (part) => findPlain(part, find) : find, by)
+  }
+  let lower: string | undefined
+  const maskWords = (words: Word[]) => {
+    if (!words.length) return
+    lower ??= (hidden ? [text, ...plainForms(text).map((f) => f.text)].join("\n") : text).toLowerCase()
+    for (const word of words) if (lower.includes(word.needle)) mask(word.find, word.mask)
+  }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
-  if (BAIT.test(text) || hasHidden(text)) out = maskParts(out, list.canaryIds, itself)
+  if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
   // With the names in any case: what is encoded is no word of the dashboard.
-  const inCoded = (part: string) => findPlain(part, (form) => findCoded(form, list.all))
   const locate = (decoded: string) => {
     const found: AddressSpan[] = []
     for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of inCoded(decoded)) found.push(span)
+    for (const span of findPlain(decoded, (form) => findCoded(form, list.all))) found.push(span)
     return found
   }
-  out = maskParts(out, (part) => findBase64(part, locate, BASE64_MASK), itself)
-  out = maskParts(out, inCoded, itself)
-  if (words) out = maskWords(out, text, list.first)
-  out = maskParts(out, (part) => findMaskedV6(part, list.addresses), v6Mask)
-  out = maskParts(out, (part) => findMaskedV4(part, list.addresses), v4Mask)
-  return words ? maskWords(out, text, list.words) : out
+  mask((part) => findBase64(part, locate, BASE64_MASK), itself)
+  mask((part) => findCoded(part, list.all), itself)
+  if (words) maskWords(list.first)
+  mask((part) => findMaskedV6(part, list.addresses), v6Mask)
+  mask((part) => findMaskedV4(part, list.addresses), v4Mask)
+  if (words) maskWords(list.words)
+  return out
 }
 function maskText(text: string, list: Compiled, words = true): string {
   const parts = maskedParts(text, list, words)

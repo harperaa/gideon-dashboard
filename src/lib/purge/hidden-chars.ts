@@ -17,6 +17,8 @@ const HIDDEN = "\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb"
 /** Vowels and final consonants of Korean that is written letter by letter: like an accent, they go with what is before them. */
 const JAMO = "\\u1161-\\u1175\\u11a8-\\u11c2"
 const ANY = new RegExp(`[${HIDDEN}\\p{M}${JAMO}]`, "u")
+/** None of them is before the soft hyphen. Most texts have nothing from there on, and this says so sooner. */
+const MAYBE = /[\u00ad-\uffff]/
 const HIDDEN_RUN = new RegExp(`[${HIDDEN}]+`, "gu")
 const HIDDEN_HERE = new RegExp(`[${HIDDEN}\\p{M}]+`, "uy")
 /** A letter with its marks. Of more than these nobody makes a letter, and to put them in order would take too long. */
@@ -86,7 +88,7 @@ const within = (outer: PlainForm, inner: PlainForm | null): PlainForm =>
   inner ? { text: inner.text, start: (i) => outer.start(inner.start(i)), end: (i) => outer.end(inner.end(i)) } : outer
 
 /** Whether the text has any of these characters. */
-export const hasHidden = (text: string): boolean => ANY.test(text)
+export const hasHidden = (text: string): boolean => MAYBE.test(text) && ANY.test(text)
 
 /**
  * The same text without the characters that show as nothing, accents composed (NFC): for a
