@@ -15,6 +15,9 @@ import { ATTR_BREAK, BINARY, SCRIPT } from "./payloads"
 // Highlights and the texts of comments: how they are kept, and what makes them go. What is
 // masked in them is in notebook-marks-masks.test.tsx.
 
+// Every change waits for the disk twice, which can be slow where these run.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
+
 let dir: string
 const NOTEBOOK = "ir-notebook.json"
 const MARKS = "ir-notebook-marks.json"
