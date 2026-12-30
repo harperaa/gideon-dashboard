@@ -513,6 +513,31 @@ describe("an address that is listed later", () => {
     expect(await known(pub(1))).toEqual({ count: null })
   })
 
+  it("is never shown while a full cache is still compared with the list, and is dropped from the file soon", async () => {
+    on = await withOtx()
+    const entry: Entry = { at: Date.now(), count: 1, names: [], falsePositive: false, whitelisted: false, flagsKnown: true }
+    const others = Array.from({ length: 1500 }, (_, i) => `2001:db8::${(i + 1).toString(16)}`)
+    fs.writeFileSync(on.file("otx-counts.json"), JSON.stringify({ version: 1, ips: Object.fromEntries([pub(3), ...others, pub(1), pub(2)].map((ip) => [ip, entry])) }))
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    fakeClock()
+    on.saveLists({ ips: [pub(1), pub(3)] })
+    const all = [pub(1), pub(2), pub(3)]
+    expect(Object.keys((await on.counts.knownPulses(all))!)).toEqual([pub(2)])
+    expect(Object.keys(saved())).toContain(pub(1)) // not yet
+    await pass(60)
+    // Another change in between, and then lists that can't be read: nothing of the others is lost.
+    on.saveLists({ ips: [pub(1)] })
+    expect(Object.keys((await on.counts.knownPulses(all))!)).toEqual([pub(2), pub(3)])
+    fs.writeFileSync(on.file("owner-identifiers.json"), "{")
+    await pass(60)
+    expect(await on.counts.knownPulses(all)).toBeUndefined()
+    on.saveLists({ ips: [pub(1)] })
+    expect(Object.keys((await on.counts.knownPulses(all))!)).toEqual([pub(2), pub(3)])
+    for (let i = 0; i < 12; i++) await pass(60)
+    await pass(10_000)
+    expect(Object.keys(saved())).toEqual([...others, pub(2)])
+  })
+
   it("is dropped too when it becomes one of the dashboard's own", async () => {
     await lookedUp()
     fs.writeFileSync(on.file("llm.json"), JSON.stringify({ global: { host: `http://${pub(1)}:11434` } }))

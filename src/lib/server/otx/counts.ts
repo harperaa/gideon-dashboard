@@ -27,6 +27,9 @@ const RETRY_MS = HOUR
 /** The longest wait after requests without an answer, while there is an address that wasn't tried yet. */
 const MAX_REST_MS = 2 * MINUTE
 const SAVE_MS = 10_000
+/** So many entries are compared with a changed list at once, which takes some hundredths of a second. */
+const SWEEP_PART = 200
+const SWEEP_GAP_MS = 50
 const MAX_ENTRIES = 10_000
 const MAX_QUEUE = 1000
 const MAX_NAMES = 10
@@ -64,6 +67,7 @@ interface State {
   busy: boolean
   timer?: ReturnType<typeof setTimeout>
   saveTimer?: ReturnType<typeof setTimeout>
+  sweepTimer?: ReturnType<typeof setTimeout>
   /** No request before this: what OTX asked for, and the rate. */
   nextAt: number
   /** After a request without an answer: when it ended, and how long to wait for the next one. See readyAt. */
@@ -127,6 +131,7 @@ function saveSoon(s: State) {
 function clearTimers(s: State) {
   clearTimeout(s.timer)
   clearTimeout(s.saveTimer)
+  clearTimeout(s.sweepTimer)
   s.timer = undefined
   s.saveTimer = undefined
 }
@@ -162,14 +167,35 @@ function view(e: Entry | undefined, now: number): Pulses {
   }
 }
 
-/** Drops what may no longer be asked: the masking list or this machine's own addresses changed since the entry was made. */
-function sweep(s: State, { stamp, pass }: Gate) {
-  if (s.stamp === stamp) return
-  s.stamp = stamp
-  setQueue(s, [...s.queue].filter((ip) => pass(ip) !== null))
+/**
+ * Drops what may no longer be asked: the masking list or this machine's own addresses changed since
+ * the entry was made. No page waits for all of them: `read` and `lookupIp` compare each address
+ * themselves, so the rest of a long list is done in the background, a few at a time.
+ */
+function sweep(s: State, now: Gate) {
+  if (s.stamp === now.stamp) return
+  s.stamp = now.stamp
+  clearTimeout(s.sweepTimer)
+  sweepPart(s, now, [...s.queue, ...s.entries.keys()], 0)
+}
+function sweepPart(s: State, now: Gate, ips: string[], from: number) {
+  const to = from + SWEEP_PART
   let dropped = false
-  for (const ip of s.entries.keys()) if (pass(ip) === null) dropped = s.entries.delete(ip)
-  if (dropped) save(s)
+  for (const ip of ips.slice(from, to)) {
+    if (now.pass(ip) !== null) continue
+    leaveQueue(s, ip)
+    if (s.entries.delete(ip)) dropped = true
+  }
+  const isLast = to >= ips.length
+  if (dropped && isLast) save(s)
+  else if (dropped) saveSoon(s)
+  if (isLast) return
+  s.sweepTimer = setTimeout(() => {
+    const next = gate()
+    // While something is wrong with the lists nothing gets through, which says nothing about an entry.
+    if (next.stamp === s.stamp && next.set && !next.problems.length) sweepPart(s, next, ips, to)
+    else s.stamp = "" // the next page starts over
+  }, SWEEP_GAP_MS).unref()
 }
 
 /** What is known of these addresses, or undefined while OTX is off. */

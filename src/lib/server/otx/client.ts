@@ -85,17 +85,32 @@ function isListed(value: string, list: ListSources): boolean {
   }
   // For names and what else is listed. It leaves alone what looks like a hash, so more follows.
   if (maskOut(value) !== value) return true
+  const { texts, names, whole } = textsOf(list)
+  const v = value.toLowerCase()
+  if (texts.some((t) => v.includes(t.trim()) || t.includes(v)) || names.some((n) => n.includes(v))) return true
+  return !net.isIP(value) && whole.some((t) => t.includes(v) || (/^[0-9a-f]{8,}$/.test(t) && v.includes(t)))
+}
+
+interface Texts {
+  stamp: string
+  /** What is a part of a value, or has one in it, in small letters. */
+  texts: string[]
+  /** What can have a value in it. */
+  names: string[]
+  /** Both without separators, for a hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one. */
+  whole: string[]
+}
+let lastTexts: Texts | undefined
+/** All that is listed besides addresses. Read once for each state of the lists: thousands of values can be compared in a row. */
+function textsOf(list: ListSources): Texts {
+  if (lastTexts?.stamp === list.stamp) return lastTexts
   // With different characters that don't show, only the letters and digits alone are sure to have
   // the value. An entry of nothing but those has an empty reading, which is in every value.
-  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim())
+  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
   const texts = read([...list.purge.strings, ...list.purge.userAgents])
   const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
-  const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
-  if (texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))) return true
-  if (net.isIP(value)) return false
-  // A hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one.
-  const whole = [...texts, ...names].map((t) => t.replace(/0x|\\x/gi, " ").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase())
-  return whole.some((t) => t.includes(value) || (/^[0-9a-f]{8,}$/.test(t) && value.includes(t)))
+  const whole = [...texts, ...names].map((t) => t.replace(/0x|\\x/g, " ").replace(/[^\p{L}\p{N}]+/gu, ""))
+  return (lastTexts = { stamp: list.stamp, texts, names, whole })
 }
 
 /** Entries in the environment are told apart by their form alone, so one with a mistake in it passes for a name. */
@@ -166,7 +181,7 @@ export function gate(): Gate {
     pass(value) {
       if (problems.length || !to || !list || !own) return null
       const v = /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : publicIp(value, to.standIn)
-      return v === null || (net.isIP(v) && own.has(v)) || isListed(value, list) || isListed(v, list) ? null : v
+      return v === null || (net.isIP(v) && own.has(v)) || isListed(v, list) || (value !== v && isListed(value, list)) ? null : v
     },
   }
 }
