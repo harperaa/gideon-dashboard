@@ -167,9 +167,20 @@ function findDecoded({ text, at }: { text: string; at: (i: number) => number }, 
     // Both are in order.
     const both: AddressSpan[] = []
     let next = 0
-    for (const { from, to, ip } of more) {
-      while (next < out.length && out[next].to <= at(from)) both.push(out[next++])
-      if (next >= out.length || out[next].from >= at(to)) both.push({ from: at(from), to: at(to), ip })
+    for (const span of more) {
+      const from = at(span.from)
+      const to = at(span.to)
+      while (next < out.length && out[next].to <= from) both.push(out[next++])
+      if (next >= out.length || out[next].from >= to) both.push({ from, to, ip: span.ip })
+      // Of one that is partly in another, the rest would stay. Then both have one mask.
+      else if (from < out[next].from || to > out[next].to) {
+        const s = { from: Math.min(from, out[next].from), to: Math.max(to, out[next].to), ip: to > out[next].to ? span.ip : out[next].ip }
+        while (next + 1 < out.length && out[next + 1].from < s.to) {
+          next++
+          if (out[next].to > s.to) [s.to, s.ip] = [out[next].to, out[next].ip]
+        }
+        out[next] = s
+      }
     }
     out = both.concat(out.slice(next))
   }

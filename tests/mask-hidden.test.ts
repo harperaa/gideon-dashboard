@@ -116,6 +116,26 @@ describe("characters that show as nothing", () => {
       }))))
       expect(left).toEqual([])
     })
+    it("two values of any kind with only something between them that doesn't show", () => {
+      list({ ips: ["198.51.100.0/24", "2001:db8:5::/48", V4], hostnames: ["face.example.com"], usernames: [USER, "abe"] })
+      const values = ["198.51.100.7", "2001:db8:5::1", "::c000:20a", V4, "face.example.com", USER, "abe"]
+      // What is left of one that isn't masked as a whole.
+      const parts = /\d\.\d|[\da-f]:|example|cas|ops|be/
+      const left = values.flatMap((a) => values.flatMap((b) => ["\u3164", "\x01", "\u200b", "\u00ad", "\u0335"].flatMap((c) => {
+        // Letters with nothing but such a character between them are one word, and another name.
+        if (/[a-z]$/.test(a) && /^[a-z\d]/.test(b) && !"\u3164\x01".includes(c)) return []
+        const text = `see ${a}${c}${b} there`
+        const out = lib.maskOut(text)
+        const shown = visible(plainMasks(out)).slice(4, -6)
+        return parts.test(shown.replaceAll("…yops", "…")) || lib.resolveText(out) !== text || lib.resolveText(linkForm(out)) !== text ? [`${a} ${b} ${JSON.stringify(c)}: ${shown}`] : []
+      })))
+      expect(left).toEqual([])
+    })
+    it("addresses with nothing between them", () => {
+      list({ ips: ["198.51.100.0/24", V4] })
+      for (const c of ["", "\x01", "\u3164", "\u200b"]) expect(visible(seen(`a 198.51.100.7${c}198.51.100.7192.0.2.10 b`)), JSON.stringify(c)).not.toMatch(/\d\.\d/)
+      expect(seen("a 198.51.100.7192.0.2.10 b")).toBe("a ***.***.***.10 b")
+    })
     it("another value stays", () => {
       for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopsy", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopsy", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
     })

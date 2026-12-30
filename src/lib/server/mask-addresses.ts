@@ -385,22 +385,28 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
     return null
   }
   let at = 0
-  /** The last address ended within a run of digits, where another one can start. */
-  let within = false
+  /**
+   * Where another address can start within the last number of the one before it: when that ended in
+   * a run of digits, at each of them, for the one could as well be shorter, and else at an edge.
+   */
+  let places: number[] = []
   for (;;) {
-    const re: RegExp = within ? here : anywhere
-    re.lastIndex = at
+    const place = places.shift()
+    const re: RegExp = place === undefined ? anywhere : here
+    re.lastIndex = place ?? at
     const m = re.exec(text)
     if (!m) {
-      if (!within) return out
-      within = false
+      if (place === undefined) return out
       continue
     }
     const span = read(m)
-    if (span) add(out, span)
-    // The address can start at a later number: "1.2.100.64.0.1".
-    at = !span ? m.index + m[1].length : edge ? nextPlace(m.index + m[0].length - m[4].length, span.to, edge) : span.to
-    within = span !== null && /\d/.test(text[at] ?? "")
+    if (span) {
+      add(out, span)
+      at = span.to
+      const isGlued = /\d/.test(text[at] ?? "")
+      places = []
+      for (let i = m.index + m[0].length - m[4].length + 1; i <= at; i++) if (isGlued || (i < at && edge?.(i, "start"))) places.push(i)
+    } else if (place === undefined) at = m.index + m[1].length // It can start at a later number: "1.2.100.64.0.1".
   }
 }
 
@@ -431,8 +437,6 @@ function decoded(raw: string): { text: string; at: (i: number) => number } {
 const isGroup = (s: string) => s.length <= 4
 /** Longer than any address with its zone. */
 const MAX_V6 = 64
-/** Longer than an IPv4 address in most of its forms. */
-const MAX_V4 = 80
 /** The length without colons and dots at the end, or without dots only. */
 function trimmed(s: string, colons = true): number {
   let n = s.length
@@ -457,27 +461,7 @@ export function findMaskedV6(raw: string, list: AddressList, edge?: Edge): Addre
   if (raw.indexOf(":", raw.indexOf(":") + 1) <= 0 && !raw.includes("%") && !raw.includes("\\") && !raw.includes("&")) return []
   const { text, at: origin } = decoded(raw)
   const found = findInRuns(text, origin, list)
-  return edge ? withV4(both(found, findV6AtEdges(text, origin, list, edge)), raw, list, edge) : found
-}
-
-/**
- * The spans, each with the IPv4 address that starts in its last group, behind a place where a
- * blank can be. Those are looked for later, and the first digits would be gone.
- */
-function withV4(spans: AddressSpan[], raw: string, list: AddressList, edge: Edge): AddressSpan[] {
-  const out: AddressSpan[] = []
-  for (const span of spans) {
-    let { to, ip } = span
-    // Only if its other digits are directly behind the span, which is rare.
-    const goesOn = to < raw.length && /[\da-fx.%\\[&]/i.test(raw[to])
-    for (let at = Math.max(span.from + 1, span.to - 4); goesOn && at < span.to; at++) {
-      const v4 = edge(at, "start") ? findMaskedV4(raw.slice(at, at + MAX_V4), list, behind(at, edge))[0] : undefined
-      // The mask shows the end of the last one, not what both say together.
-      if (v4?.from === 0 && at + v4.to > to) [to, ip] = [at + v4.to, v4.ip]
-    }
-    add(out, { from: span.from, to, ip })
-  }
-  return out
+  return edge ? both(found, findV6AtEdges(text, origin, list, edge)) : found
 }
 
 /** The listed address that `text` is, or that one is made from which it is. */

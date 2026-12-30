@@ -52,6 +52,8 @@ interface Compiled {
   accents: boolean
   /** All of these, for a text without references. */
   all: Finder[]
+  /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
+  next: { v6: Finder[]; v4: Finder[] }
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
 }
@@ -116,8 +118,10 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     }
   })
   const inAddresses = [masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask)].map((find): Finder => (text, edge) => findAsciiForMasking(text, find, edge))
-  const all = [...inWords(first), ...inAddresses, ...inWords(others)]
-  return { addresses, canaryIds, first, words: others, accents, all, clean: new Set() }
+  const last4 = inAddresses[1]
+  const inOthers = inWords(others)
+  const all = [...inWords(first), ...inAddresses, ...inOthers]
+  return { addresses, canaryIds, first, words: others, accents, all, next: { v6: [last4, ...inOthers], v4: inOthers }, clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -307,6 +311,36 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
   return out ?? parts
 }
 
+/**
+ * The spans, each together with what `next` finds that starts or ends in it. Without a character
+ * that shows as nothing, the end of an address and the start of what is behind it can look like
+ * one address. Then both have one mask: of the other value the rest would stay, or be what the
+ * mask shows.
+ */
+function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
+  if (!spans.some((s) => hasForms(text.slice(s.from, s.to)))) return spans
+  const others = next.flatMap((find) => find(text))
+  if (!others.length) return spans
+  const out: AddressSpan[] = []
+  let isOwn = false
+  const isFound = new Set(spans)
+  for (const s of [...spans, ...others].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1)
+    if (last && s.from < last.to) {
+      // The mask shows the end of the last one.
+      out[out.length - 1] = { from: last.from, to: Math.max(last.to, s.to), ip: s.to >= last.to ? s.ip : last.ip }
+      isOwn ||= isFound.has(s)
+      continue
+    }
+    // What has nothing to do with these is found when it is its turn.
+    if (last && !isOwn) out.pop()
+    out.push(s)
+    isOwn = isFound.has(s)
+  }
+  if (!isOwn) out.pop()
+  return out
+}
+
 /** A time as every record has one. Nothing listed fits in it. */
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
@@ -342,8 +376,12 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)
   mask((part, edge) => findCoded(part, list.all, edge), itself)
   if (words) maskWords(list.first)
-  mask((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask)
-  mask((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask)
+  const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
+    if (!hidden) return mask(find, by)
+    out = maskParts(out, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next), itself)
+  }
+  maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
+  maskAddresses((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask, words ? list.next.v4 : [])
   if (words) maskWords(list.words)
   return out
 }
