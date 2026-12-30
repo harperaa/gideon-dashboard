@@ -48,8 +48,8 @@ interface Compiled {
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
-  /** Whether any of them is not in ASCII. */
-  accents: boolean
+  /** For a text, and whether it has more than one form: whether a word can be in it. */
+  wordsIn: (text: string, hidden: boolean) => (word: Word) => boolean
   /** All of these, for a text without references. */
   all: Finder[]
   /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
@@ -102,26 +102,28 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const others = sorted.filter((w) => !hasAddress(w))
   const masked = (find: Finder, mask: (value: string) => string): Finder => (text, edge) => find(text, edge).map((s) => ({ ...s, ip: mask(s.ip) }))
   // Each text is given to all of them.
-  let last = { text: "", hidden: false, letters: "" }
-  const lettersIn = (text: string) => {
-    if (last.text !== text) {
-      const hidden = hasForms(text)
-      last = { text, hidden, letters: hidden ? lettersOf(text, accents) : text.toLowerCase() }
-    }
-    return last
+  const hasBlank = words.some((w) => /\s/.test(w.needle))
+  const wordsIn: Compiled["wordsIn"] = (text, hidden) => {
+    const lower = text.toLowerCase()
+    const letters = hidden ? lettersOf(text, accents, !hasBlank) : ""
+    return (word) => lower.includes(word.needle) || (hidden && letters.includes(word.letters))
   }
-  const inWords = (list: Word[]) => list.map(({ needle, letters, find, mask }): Finder => {
-    const all = masked(find, mask)
+  let last: { text: string; hidden: boolean; has: (word: Word) => boolean } = { text: "", hidden: false, has: () => false }
+  const inWords = (list: Word[]) => list.map((word): Finder => {
+    const all = masked(word.find, word.mask)
     return (text, edge) => {
-      const found = lettersIn(text)
-      return !found.letters.includes(found.hidden ? letters : needle) ? [] : found.hidden ? findForMasking(text, all, edge) : all(text, edge)
+      if (last.text !== text) {
+        const hidden = hasForms(text)
+        last = { text, hidden, has: wordsIn(text, hidden) }
+      }
+      return !last.has(word) ? [] : last.hidden ? findForMasking(text, all, edge) : all(text, edge)
     }
   })
   const inAddresses = [masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask)].map((find): Finder => (text, edge) => findAsciiForMasking(text, find, edge))
   const last4 = inAddresses[1]
   const inOthers = inWords(others)
   const all = [...inWords(first), ...inAddresses, ...inOthers]
-  return { addresses, canaryIds, first, words: others, accents, all, next: { v6: [last4, ...inOthers], v4: inOthers }, clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all, next: { v6: [last4, ...inOthers], v4: inOthers }, clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -358,11 +360,11 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
     out = maskParts(out, hidden ? (part) => inForms(part, find) : find, by)
   }
-  let lower: string | undefined
+  let has: ((word: Word) => boolean) | undefined
   const maskWords = (words: Word[]) => {
     if (!words.length) return
-    lower ??= hidden ? lettersOf(text, list.accents) : text.toLowerCase()
-    for (const word of words) if (lower.includes(hidden ? word.letters : word.needle)) mask(word.find, word.mask, findForMasking)
+    has ??= list.wordsIn(text, hidden)
+    for (const word of words) if (has(word)) mask(word.find, word.mask, findForMasking)
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)

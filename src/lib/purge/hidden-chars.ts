@@ -39,9 +39,8 @@ const HIDDEN = `\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb${CONTROLS}`
 /** Vowels and final consonants of Korean that is written letter by letter: like an accent, they go with what is before them. */
 const JAMO = "\\u1161-\\u1175\\u11a8-\\u11c2"
 const ANY = new RegExp(`[${HIDDEN}\\p{M}${JAMO}]`, "u")
-/** Every text with one of them has one of these, and most texts have none, which this says sooner. */
-const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00aa\u00ad-\uffff]/
-const HIDDEN_RUN = new RegExp(`[${HIDDEN}]+`, "gu")
+/** Every text with one of them, or with a look-alike, has one of these, and most texts have none, which this says sooner. Not Chinese characters and Korean syllables. */
+const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00aa\u00ad-\u33ff\ua4f8-\uabff\ud7b0-\uffff]/
 const HAS_SEQUENCE = new RegExp(SEQUENCE)
 const SEQUENCES = new RegExp(SEQUENCE, "g")
 const SEQUENCE_LAST = new RegExp(`${SEQUENCE}$`)
@@ -74,6 +73,12 @@ const nothing = () => ""
 function replaced(text: string, re: RegExp, by: (match: string) => string): PlainForm | null {
   const out = by === nothing ? text.replace(re, "") : text.replace(re, by)
   if (out === text) return null
+  return formOf(text, out, (add) => {
+    for (const m of text.matchAll(re)) add(m.index, m[0], by(m[0]))
+  })
+}
+/** The form `out` of `text`. `each` gives every place where they differ, in order. */
+function formOf(text: string, out: string, each: (add: (at: number, match: string, piece: string) => void) => void): PlainForm {
   // Of each piece: where it starts in the new text and in the original. Only when something is
   // found: an attacker chooses the texts, and in nearly all of them nothing is.
   const to: number[] = []
@@ -89,13 +94,13 @@ function replaced(text: string, re: RegExp, by: (match: string) => string): Plai
       whole.push(isWhole)
       length += size
     }
-    for (const m of text.matchAll(re)) {
-      const piece = by(m[0])
-      if (piece === m[0]) continue
-      add(m.index - done, done, false)
-      add(piece.length, m.index, true)
-      done = m.index + m[0].length
-    }
+    each((at, match, piece) => {
+      // One character for another moves nothing.
+      if (piece === match || (piece.length === 1 && match.length === 1)) return
+      add(at - done, done, false)
+      add(piece.length, at, true)
+      done = at + match.length
+    })
     add(text.length - done, done, false)
   }
   const pieceOf = (i: number) => {
@@ -161,85 +166,255 @@ const ALIKE_FROM: [number, string][] = [
   [0x24eb, "11 12 13 14 15 16 17 18 19 20 1 2 3 4 5 6 7 8 9 10 0"], [0x2776, "1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10"],
   ...[0x1f150, 0x1f170, 0x1f1e6].map((from): [number, string] => [from, "a b c d e f g h i j k l m n o p q r s t u v w x y z"]),
 ]
-interface Alike {
-  as: Map<string, string>
-  any: RegExp
-  /**
-   * Those that a value can have. Without one of them, others such as a full-width comma say nothing.
-   * Nor does a dot or dash at the end of a word, or with a Chinese one behind it: that is in every sentence.
-   */
-  inValue: RegExp
-}
-let alike: Alike | null = null
-/** Made when the first text needs it. */
-function alikes(): Alike {
+let alike: Map<number, string> | null = null
+/** What each of them looks like. Made when the first text needs it. */
+function alikes(): Map<number, string> {
   if (alike) return alike
-  const as = new Map<string, string>()
+  const as = new Map<number, string>()
   for (const [from, to] of ALIKE_IN) for (let n = from; n <= to; n++) {
-    const c = String.fromCodePoint(n)
     // In brackets is one way to draw it: (1).
-    const plain = c.normalize("NFKC").replace(/^\((.+)\)$/, "$1")
-    if (/^[!-~]+$/.test(plain)) as.set(c, plain)
+    const plain = String.fromCodePoint(n).normalize("NFKC").replace(/^\((.+)\)$/, "$1")
+    if (/^[!-~]+$/.test(plain)) as.set(n, plain)
   }
-  for (const [plain, all] of Object.entries(ALIKE)) for (const c of all) as.set(c, plain)
-  for (const [from, all] of ALIKE_FROM) for (const [i, plain] of all.split(" ").entries()) as.set(String.fromCodePoint(from + i), plain)
-  const oneOf = (chars: string[]) => `[${chars.join("")}]`
-  const all = [...as.keys()]
-  const like = (re: RegExp) => oneOf(all.filter((c) => re.test(as.get(c)!)))
-  return (alike = { as, any: new RegExp(oneOf(all), "gu"), inValue: new RegExp(`${like(/[A-Za-z0-9]/)}|${like(/^[.:_-]$/)}(?![\\s\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]|$)`, "u") })
-}
-/** The text with what looks like characters of ASCII as those, or null when it has none that a value can have. */
-function inAscii(text: string): PlainForm | null {
-  const { as, any, inValue } = alikes()
-  return inValue.test(text) ? replaced(text, any, (c) => as.get(c)!) : null
+  for (const [plain, all] of Object.entries(ALIKE)) for (const c of all) as.set(c.codePointAt(0)!, plain)
+  for (const [from, all] of ALIKE_FROM) for (const [i, plain] of all.split(" ").entries()) as.set(from + i, plain)
+  return (alike = as)
 }
 
-/** The last text that has no other form: one text is searched for many values. */
-let single = ""
-/** Whether the text can be read in more ways than one: with a character that `hasHidden` looks for, or one that looks like another. */
-export function hasForms(text: string): boolean {
-  if (text === single) return false
-  if (MAYBE.test(text) && (ANY.test(text) || alikes().inValue.test(text))) return true
-  single = text
-  return false
+/** That it is known what kinds of character this one is. */
+const SEEN = 1
+/** Can show as nothing, or only on the one before it. */
+const HIDES = 2
+/** Some programs show it as a blank. */
+const BLANK = 4
+/** An accent or the like: one of those that hide, but not by itself. */
+const MARK = 8
+/** Looks like one or more characters of ASCII. */
+const LOOKS = 16
+/** The same, with a letter or digit among them. */
+const LETTER = 32
+/** Looks like what is between the parts of an address or name. */
+const POINT = 64
+/** What no value goes on with: a blank, or a Chinese or Japanese character. */
+const ENDS = 128
+/** One of `HIDDEN`. */
+const NOTHING = 256
+/** The kinds of every character, once they are known. A scan for all of them at once is much faster than an expression for each. */
+let table: Uint16Array | null = null
+const IS_HIDDEN = new RegExp(`[${HIDDEN}]`, "u")
+const IS_MARK =new RegExp(`[\\p{M}${JAMO}]`, "u")
+const IS_END = /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+function kindsOf(code: number): number {
+  table ??= new Uint16Array(0x110000)
+  if (table[code]) return table[code]
+  const c = String.fromCodePoint(code)
+  const looks = alikes().get(code)
+  return (table[code] =
+    SEEN | (IS_HIDDEN.test(c) ? NOTHING : 0) | (ANY.test(c) ? HIDES : 0) | (MAY_BE_BLANK.test(c) ? BLANK : 0) | (IS_MARK.test(c) ? MARK : 0) | (IS_END.test(c) ? ENDS : 0) |
+    (looks === undefined ? 0 : LOOKS | (/[A-Za-z0-9]/.test(looks) ? LETTER : 0) | (/^[.:_-]$/.test(looks) ? POINT : 0)))
+}
+/**
+ * Whether the look-alike of these kinds that ends before `next` is one that a value can have.
+ * Without one of them, others such as a full-width comma say nothing. Nor does a dot or dash at
+ * the end of a word, or with a Chinese one behind it: that is in every sentence.
+ */
+const isInValue = (text: string, kind: number, next: number) =>
+  (kind & LETTER) !== 0 || ((kind & POINT) !== 0 && next < text.length && !(kindsOf(text.codePointAt(next)!) & ENDS))
+/** The kinds of all characters of the text, LETTER also for a POINT that a value can have. */
+function kindsIn(text: string): number {
+  let all = 0
+  for (let i = 0; i < text.length; ) {
+    const code = text.codePointAt(i)!
+    const kind = kindsOf(code)
+    i += code > 0xffff ? 2 : 1
+    all |= kind
+    if (kind & POINT && isInValue(text, kind, i)) all |= LETTER
+  }
+  return all
+}
+const mayBeBlank = (text: string) => (kindsIn(text) & BLANK) !== 0
+
+/** The text with what looks like characters of ASCII as those. */
+function inAscii(text: string): PlainForm {
+  const as = alikes()
+  return edited(text, (add) => {
+    for (let i = 0; i < text.length; i++) {
+      const code = text.codePointAt(i)!
+      if (kindsOf(code) & LOOKS) add(i, String.fromCodePoint(code), as.get(code)!)
+      if (code > 0xffff) i++
+    }
+  })
+}
+/** The text without what shows as nothing. `blanks`: with a blank for each run of it that can show as one. */
+function withoutHidden(text: string, blanks: boolean): PlainForm {
+  return edited(text, (add) => {
+    let from = -1
+    let run = 0
+    for (let i = 0; i < text.length; ) {
+      const code = text.codePointAt(i)!
+      const kind = kindsOf(code)
+      if (kind & NOTHING) {
+        if (from < 0) from = i
+        run |= kind
+      } else if (from >= 0) {
+        add(from, text.slice(from, i), blanks && run & BLANK ? " " : "")
+        from = -1
+        run = 0
+      }
+      i += code > 0xffff ? 2 : 1
+    }
+    if (from >= 0) add(from, text.slice(from), blanks && run & BLANK ? " " : "")
+  })
+}
+/** The form of the text with all that `each` gives replaced. */
+function edited(text: string, each: Parameters<typeof formOf>[2]): PlainForm {
+  let out = ""
+  let done = 0
+  each((at, match, piece) => {
+    out += text.slice(done, at) + piece
+    done = at + match.length
+  })
+  return formOf(text, out + text.slice(done), each)
 }
 
-/** The last text that has none. */
+/** What is known of a text: one text is searched for many values. Each only when it is asked for. */
+interface Known {
+  text: string
+  kinds?: number
+  sequence?: boolean
+  words?: PlainForm | null
+  ascii?: PlainForm[]
+  all?: PlainForm[]
+}
+/** Of the last text, and of the one before it: what is encoded in a text is searched in between. */
+let last: Known = { text: "" }
+let before: Known = last
+function knownOf(text: string): Known {
+  if (last.text === text) return last
+  const known = before.text === text ? before : { text }
+  before = last
+  return (last = known)
+}
+/** The last text that has nothing of what this file is about. */
 let clean = ""
-/** Whether the text has any character that can show as nothing, or only on the one before it. */
-export function hasHidden(text: string): boolean {
-  if (text === clean) return false
-  if (MAYBE.test(text) && ANY.test(text)) return true
+function isClean(text: string): boolean {
+  if (text === clean) return true
+  if (MAYBE.test(text)) return false
   clean = text
-  return false
+  return true
 }
 
-/** The last text and its forms: one text is searched for many values. `all` only when a name asks for them. */
-let last: { text: string; shown: PlainForm[]; ascii: PlainForm[]; all?: PlainForm[] } | null = null
+const hasKind = (text: string, kind: number): boolean => !isClean(text) && ((knownOf(text).kinds ??= kindsIn(text)) & kind) !== 0
+/** Whether the text can be read in more ways than one: with a character that `hasHidden` looks for, or one that looks like another. */
+export const hasForms = (text: string): boolean => hasKind(text, HIDES | LETTER)
+/** Whether the text has any character that can show as nothing, or only on the one before it. */
+export const hasHidden = (text: string): boolean => hasKind(text, HIDES)
+const hasSequences = (text: string) => (knownOf(text).sequence ??= HAS_SEQUENCE.test(text))
+
 const NONE: PlainForm[] = []
 const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.text !== text && forms.findIndex((g) => g.text === f.text) === i)
 
-function formsOf(text: string): NonNullable<typeof last> {
-  if (last?.text === text) return last
-  // Beside a look-alike a value can end that goes on in ASCII, so the text as it is counts as well.
-  const folded = inAscii(text)
-  const shown = folded ? [...shownOf(text), ...shownOf(folded.text).map((f) => within(folded, f))] : shownOf(text)
-  return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
+const isBlank = (code: number) => code === 32 || code === 9
+/** Base64 goes on over a line break, also when that is written as \n or the like, and with blanks or a ">" beside it. */
+const BREAK_BEFORE = /(?:[\r\n>;]|\\[rn]|0[ad])$/i
+const BREAK_BEHIND = /^[\r\n\\%&]/
+/**
+ * The words of the text that have a character of the kinds that this file is about, with one blank
+ * behind each, or null when that is most of it. A value without a blank can only be in another form
+ * in one of them, and in most texts with such characters they are few. Line breaks end no word.
+ */
+function wordsOf(text: string): PlainForm | null {
+  const known = knownOf(text)
+  return known.words === undefined ? (known.words = findWords(text)) : known.words
+}
+function findWords(text: string): PlainForm | null {
+  const from: number[] = []
+  const to: number[] = []
+  let out = ""
+  /** Whether the blanks from `a` to `b` keep two words apart. */
+  const isGap = (a: number, b: number) => !BREAK_BEFORE.test(text.slice(Math.max(0, a - 2), a)) && !BREAK_BEHIND.test(text.slice(b, b + 1))
+  let done = 0
+  for (let hit = 0; hit < text.length; ) {
+    const code = text.codePointAt(hit)!
+    const kind = kindsOf(code)
+    const next = hit + (code > 0xffff ? 2 : 1)
+    if (!(kind & HIDES) && !isInValue(text, kind, next)) {
+      hit = next
+      continue
+    }
+    let a = hit
+    while (a > done) {
+      if (!isBlank(text.charCodeAt(a - 1))) {
+        a--
+        continue
+      }
+      let b = a - 1
+      while (b > done && isBlank(text.charCodeAt(b - 1))) b--
+      if (isGap(b, a)) break
+      a = b
+    }
+    let b = hit
+    while (b < text.length) {
+      if (!isBlank(text.charCodeAt(b))) {
+        b++
+        continue
+      }
+      let end = b + 1
+      while (end < text.length && isBlank(text.charCodeAt(end))) end++
+      if (isGap(b, end)) break
+      b = end
+    }
+    const word = text.slice(a, b + 1)
+    from.push(a)
+    to.push(out.length)
+    out += word
+    hit = done = b + 1
+    if (out.length > text.length * 0.75) return null
+  }
+  const start = (i: number) => {
+    let low = 0
+    let high = to.length - 1
+    while (low < high) {
+      const mid = (low + high + 1) >> 1
+      if (to[mid] <= i) low = mid
+      else high = mid - 1
+    }
+    return from[low] + i - to[low]
+  }
+  return { text: out, start, end: (i) => (i ? start(i - 1) + 1 : from[0]) }
 }
 
-/** The text without what shows as nothing, in one to four ways. */
-function shownOf(text: string): PlainForm[] {
-  if (!hasHidden(text)) return [{ text, ...SAME }]
+/** The text in every way in which it can be read. Beside a look-alike a value can end that goes on in ASCII, so what it is counts as well. */
+function readingsOf(text: string, kinds: number): PlainForm[] {
+  if (!(kinds & LETTER)) return shownOf(text, kinds)
+  const folded = inAscii(text)
+  return [...shownOf(text, kinds), ...shownOf(folded.text, kinds).map((f) => within(folded, f))]
+}
+/** The forms for what is written in ASCII. */
+function asciiForms(text: string): PlainForm[] {
+  const known = knownOf(text)
+  if (known.ascii) return known.ascii
+  const words = wordsOf(text)
+  const part = words?.text ?? text
+  const kinds = kindsIn(part)
+  const forms = distinct(part, readingsOf(part, kinds).map((f) => (kinds & MARK ? within(f, replaced(f.text, ON_ASCII, nothing)) : f)))
+  return (known.ascii = words ? forms.map((f) => within(words, f)) : forms)
+}
+
+/** The text without what shows as nothing, in one to four ways. `kinds`: of its characters. */
+function shownOf(text: string, kinds: number): PlainForm[] {
+  if (!(kinds & HIDES)) return [{ text, ...SAME }]
   const withoutSequences = HAS_SEQUENCE.test(text) ? text.replace(SEQUENCES, "") : text
   // With nothing else in it, as most output of a terminal, there is one way to read it: a "[" stays before what is behind an ESC, so the text itself says the rest.
-  const runs = withoutSequences === text ? [HIDDEN_RUN] : ANY.test(withoutSequences) ? [HIDDEN_RUN, HIDDEN_ON_TERMINAL] : [HIDDEN_ON_TERMINAL]
-  return runs.flatMap((run) => {
-    const mayBeBlank = (part: string) => MAY_BE_BLANK.test(run === HIDDEN_ON_TERMINAL ? part.replace(SEQUENCES, "") : part)
-    return [
-      replaced(text, run, nothing) ?? { text, ...SAME },
-      ...(mayBeBlank(text) ? [replaced(text, run, (part) => (mayBeBlank(part) ? " " : "")) ?? { text, ...SAME }] : []),
-    ]
-  })
+  const plain = () => (kinds & BLANK ? [withoutHidden(text, false), withoutHidden(text, true)] : [withoutHidden(text, false)])
+  if (withoutSequences === text) return plain()
+  const hasBlank = (part: string) => mayBeBlank(part.replace(SEQUENCES, ""))
+  const left = kindsIn(withoutSequences)
+  return [
+    ...(left & HIDES ? plain() : []),
+    replaced(text, HIDDEN_ON_TERMINAL, nothing) ?? { text, ...SAME },
+    ...(left & BLANK ? [replaced(text, HIDDEN_ON_TERMINAL, (part) => (hasBlank(part) ? " " : "")) ?? { text, ...SAME }] : []),
+  ]
 }
 
 /**
@@ -255,24 +430,25 @@ function shownOf(text: string): PlainForm[] {
  */
 export function formsForMasking(text: string): readonly PlainForm[] {
   if (!hasForms(text)) return NONE
-  const known = formsOf(text)
-  return (known.all ??= distinct(text, [
-    ...known.shown.flatMap((f) => {
-      const same = composed(f)
-      return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing)), f]
-    }),
-    ...known.ascii,
-  ]))
+  const known = knownOf(text)
+  const kinds = known.kinds!
+  return (known.all ??= distinct(text, readingsOf(text, kinds).flatMap((f) => {
+    if (!(kinds & MARK)) return [f]
+    const same = composed(f)
+    return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing)), f, within(f, replaced(f.text, ON_ASCII, nothing))]
+  })))
 }
 
 /**
  * The letters and digits of a text without anything that can be left out in one of its forms, in
  * lower case, and look-alikes as what they look like. A name is in a form only when what this makes of the name is in what it makes of
  * the text: a quick way to tell that it isn't. `accents`: also for names that are not in ASCII,
- * which takes longer. Both have to be made in the same way.
+ * which takes longer. Both have to be made in the same way. `words`: only of the words that have
+ * another form, for names without a blank in them. In the rest they are as they are.
  */
-export function lettersOf(text: string, accents: boolean): string {
-  if (MAYBE.test(text)) text = inAscii(text)?.text ?? text
+export function lettersOf(text: string, accents: boolean, words = false): string {
+  if (words) text = wordsOf(text)?.text ?? text
+  if (MAYBE.test(text) && kindsIn(text) & LETTER) text = inAscii(text).text
   const letters = (s: string) => (accents ? s.toLowerCase().normalize("NFD") : s.toLowerCase()).replace(LEFT_OUT, "")
   return HAS_SEQUENCE.test(text) ? `${letters(text)}\n${letters(text.replace(SEQUENCES, ""))}` : letters(text)
 }
@@ -292,11 +468,12 @@ export type Find<S extends Span = Span> = (text: string, edge?: Edge) => S[]
 /** `outer`: the same for `text` itself, when that is a form too. */
 function edgesOf(text: string, form: PlainForm, outer?: Edge): Edge {
   return (at, side) => {
-    const to = at < form.text.length ? form.start(at) : text.length
+    // Not the start of what follows: other words can be between them.
+    const to = form.end(at)
     const beside = text.slice(at > 0 ? form.start(at - 1) : 0, to)
     // In UTF-16 a NUL is behind every letter, and keeps none of them apart.
     const isWide = beside.length === 2 && beside[1] === "\0" && text[side === "start" ? to + 1 : to - 3] === "\0"
-    return (!isWide && MAY_BE_BLANK.test(beside)) || outer?.(to, side) === true
+    return (!isWide && mayBeBlank(beside)) || outer?.(to, side) === true
   }
 }
 
@@ -318,16 +495,17 @@ function united<S extends Span>(a: S[], b: S[]): S[] {
 /** What `find` finds in the text and in all its forms for masking, as places in the text. `find` gives them in order. */
 export const findForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, formsForMasking(text), find, edge)
 /** The same for what is written in ASCII only: addresses, escapes and base64. It has fewer forms. */
-export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, hasForms(text) ? formsOf(text).ascii : NONE, find, edge)
+export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>, edge?: Edge): S[] => findIn(text, hasForms(text) ? asciiForms(text) : NONE, find, edge)
 
 function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: Find<S>, edge?: Edge): S[] {
   let out = find(text, edge)
   if (!hasForms(text)) return out
-  const hasEdges = edge !== undefined || MAY_BE_BLANK.test(text)
-  const hasSequence = HAS_SEQUENCE.test(text)
+  const hasEdges = edge !== undefined || hasKind(text, BLANK)
   for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
   // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
   // it. But not what can be a blank: that keeps the mask and what follows apart.
+  if (!out.length) return out
+  const hasSequence = hasSequences(text)
   return out.map((s) => {
     let to = s.to
     while (to > s.from + 1) {
