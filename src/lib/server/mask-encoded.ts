@@ -5,7 +5,7 @@
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
-import { findPlain, hasHidden } from "@/lib/purge/hidden-chars"
+import { findForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
 export type Finder = (text: string) => AddressSpan[]
@@ -16,14 +16,14 @@ const NONE: AddressSpan[] = []
 
 const PERCENT = "%(?:25){0,3}"
 const BACKSLASH = `(?:\\\\|${PERCENT}5c)`
-/** An encoded letter, digit, "-" or "_". What is encoded otherwise, such as %2F, the finders for plain text know. */
-const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23)|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|u\\{)|&(?:amp;)?#`, "i")
+/** An encoded letter, digit, "-", "_" or control character. What is encoded otherwise, such as %2F, the finders for plain text know. */
+const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9ac-f]|7f)|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|u\\{)|&(?:amp;)?#`, "i")
 /** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, and %31. */
 const TOKEN = new RegExp(
   [
     `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
-    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u(?:([0-9a-f]{8}|[0-9a-f]{4})|\\{0{0,5}([1-9a-f][0-9a-f]{1,5})\\}))`,
-    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}([1-9]\\d{1,6})|x0{0,4}([1-9a-f][0-9a-f]{1,5}))(?:;|${PERCENT}3b)`,
+    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u(?:([0-9a-f]{8}|[0-9a-f]{4})|\\{0{0,5}([0-9a-f]{1,6})\\}))`,
+    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))(?:;|${PERCENT}3b)`,
     `${PERCENT}([0-7][0-9a-f])`,
   ].join("|"),
   "gi",
@@ -50,7 +50,8 @@ function decodeOnce(raw: string): { text: string; from: number[] } {
       const parts = [...bytes.matchAll(BYTE)]
       const values = Buffer.from(parts.map((p) => parseInt(p[1], 16)))
       let chars = values.toString("utf8")
-      const isText = !chars.includes("\ufffd")
+      // U+FFFD can be in the text itself.
+      const isText = !chars.includes("\ufffd") || Buffer.from(chars).equals(values)
       if (!isText && all[0] === "%") continue
       // With a backslash, each can also be a character by itself.
       if (!isText) chars = values.toString("latin1")
@@ -95,7 +96,7 @@ export function findCoded(raw: string, finders: Finder[], level = 1): AddressSpa
   const { text, at } = decode(raw)
   let out: AddressSpan[] = []
   // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
-  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findPlain(t, (form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
+  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findForMasking(t,(form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
   for (const find of [...finders, ...within]) {
     const more = find(text)
     if (!more.length) continue
@@ -145,10 +146,8 @@ const VALUE = new Uint8Array(128)
 VALUE["-".charCodeAt(0)] = 62
 VALUE["_".charCodeAt(0)] = 63
 const IN_PIECE = VALUE.map((n, code) => (n || code === "A".charCodeAt(0) ? 1 : 0))
-/** Characters of a text. NUL, for UTF-16 has it between them. */
-const READABLE = new Uint8Array(256)
-for (let i = 0x20; i < 0x7f; i++) READABLE[i] = 1
-for (const c of "\0\t\n\r\x1b") READABLE[c.charCodeAt(0)] = 1
+/** Characters of a text: ASCII with its control characters, for a value can have those in it. UTF-16 has a NUL between them. */
+const READABLE = new Uint8Array(256).fill(1, 0, 0x80)
 
 /** Whether the four characters from `i` on are three of a readable text. */
 function groupReadable(s: string, i: number): boolean {
@@ -509,7 +508,7 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
   if (raw.length < MIN_RUN) return NONE
   const inside: Locate = level < LEVELS ? (text) => {
     const found = locate(text)
-    const deeper = findPlain(text, (form) => findBase64(form, locate, mask, level + 1))
+    const deeper = findForMasking(text,(form) => findBase64(form, locate, mask, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
   const alone = inLines(raw, inside, mask)

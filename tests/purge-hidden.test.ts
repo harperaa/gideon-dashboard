@@ -5,7 +5,7 @@ import { itemKey, type Notebook } from "@/lib/notebook/types"
 import { buildMatcher, buildTextMatcher, runCli, type Identifiers } from "@/lib/purge/core"
 import type { PurgeCount, PurgePreview } from "@/lib/purge/kinds"
 import { setup, type Own } from "./always-mask-fixture"
-import { CHARS, PLACES, USER, V4, V6 } from "./hidden-values"
+import { ALL_CHARS, CHARS, FILLERS, PLACES, readAs, USER, V4, V6 } from "./hidden-values"
 import { B, ev, iso } from "./thread-events"
 
 // A purge of one's own data finds a listed value with characters in it that show as nothing,
@@ -13,32 +13,74 @@ import { B, ev, iso } from "./thread-events"
 
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }))
 
-const TEXT = "my-marker-text"
+const TEXT = "my-marker-7"
 const AGENT = "example-agent/2"
 const ids: Identifiers = { ips: [V4, V6], usernames: [USER, "josé", "al"], userAgents: [AGENT], strings: [TEXT] }
-const MARKS = ["acute accent", "overlay", "keycap", "Khmer vowel"]
-const HIDDEN = Object.entries(CHARS).filter(([name]) => !MARKS.includes(name) || name === "Khmer vowel")
+const LISTED = [V4, V6, USER, AGENT, TEXT]
+const inside = PLACES.inside
+/** Where a character is, within a value of the list and beside it, with and without something behind that. */
+const AROUND: ((v: string, c: string) => string)[] = [
+  inside, PLACES["in every gap"], (v, c) => c + v, (v, c) => v + c, (v, c) => `x${c}${v}`, (v, c) => `${v}${c}x`, (v, c) => `${v}${c}5`, (v, c) => `x${c}${v}${c}x`, (v, c) => `${c}${inside(v, c)}${c}y`,
+]
+const FIELDS = [["User", USER], ["UserAgent", AGENT], ["Command", TEXT]] as const
 
 describe("the matcher", () => {
   const events = buildMatcher(ids)
   const text = buildTextMatcher(ids)
 
-  it.each(HIDDEN)("%s", (_, c) => {
-    for (const [where, put] of Object.entries(PLACES)) {
-      expect(events.identify({ User: put(USER, c) }), where).toEqual([{ type: "usernames", value: USER }])
-      expect(events.identify({ UserAgent: `x ${put(AGENT, c)}` }), where).toEqual([{ type: "userAgents", value: AGENT }])
-      expect(events.identify({ Command: `echo ${put(TEXT, c)}` }), where).toEqual([{ type: "strings", value: TEXT }])
-      for (const [type, v] of [["ips", V4], ["ips", V6], ["usernames", USER], ["userAgents", AGENT], ["strings", TEXT]] as const) {
-        const note = `from ${put(v, c)} and on`
-        expect(text.identify(note), where).toEqual([{ type, value: v }])
-        expect(text.replace(note).replaceAll(c, ""), where).toBe("from [purged] and on")
+  it("selects what it selects in the text that a person reads, for every character there is", () => {
+    const wrong: string[] = []
+    const known = new Map<string, string>()
+    /** What is selected in `put` with a plain character. */
+    const expected = (key: string, get: () => unknown) => {
+      if (!known.has(key)) known.set(key, JSON.stringify(get()))
+      return known.get(key)
+    }
+    for (const c of ALL_CHARS) {
+      const plain = readAs(c)
+      const check = (key: string, get: (c: string) => unknown) => {
+        if (JSON.stringify(get(c)) !== expected(`${key}/${plain}`, () => get(plain))) wrong.push(`U+${c.codePointAt(0)!.toString(16)} ${key}`)
       }
-      expect(text.match(put("al", c))).toBe(true)
+      for (const [n, put] of AROUND.entries()) {
+        for (const v of LISTED) {
+          check(`note ${n} ${v}`, (c) => text.identify(`a ${put(v, c)} b`))
+          // What is replaced is all of the value and nothing else. A few marks have another form in NFC, and go with the digit they are on.
+          if (c.normalize("NFC") === c && text.replace(`a ${put(v, c)} b`).replaceAll(c, plain) !== text.replace(`a ${put(v, plain)} b`)) wrong.push(`U+${c.codePointAt(0)!.toString(16)} replaced ${n} ${v}`)
+        }
+        for (const [field, v] of FIELDS) check(`event ${n} ${field}`, (c) => events.identify({ [field]: put(v, c) }))
+      }
+      for (const v of [V4, V6]) check(`source ${v}`, (c) => events.identify({ SourceIp: inside(v, c) }))
+    }
+    expect(wrong).toEqual([])
+    // Not all of it is nothing.
+    expect(new Set(known.values()).size).toBeGreaterThan(5)
+  }, 60_000)
+
+  it("a character that takes up no width is ignored within a value, and nothing else is", () => {
+    for (const [name, c] of Object.entries(CHARS)) {
+      const isMatch = [...c].every((x) => readAs(x) === "")
+      for (const v of LISTED) expect(text.match(`a ${inside(v, c)} b`), `${name} in ${v}`).toBe(isMatch)
+      for (const [field, v] of FIELDS) expect(events.match({ [field]: inside(v, c) }).length, `${name} in ${v}`).toBe(isMatch ? 1 : 0)
+      expect(text.match(inside("al", c)), name).toBe(isMatch)
     }
   })
 
-  it("an accent makes another name, but no other address", () => {
-    for (const name of MARKS.slice(0, 2)) expect(text.identify(`at ${PLACES.inside(V4, CHARS[name])} now`)).toEqual([{ type: "ips", value: V4 }])
+  it("what is more than a value without those is something else", () => {
+    for (const other of [`${USER}\u200bx`, `x\u200d${USER}`, `${V4}\u200b5`, `1\u{e0101}${V4}`]) expect(text.match(`a ${other} b`), JSON.stringify(other)).toBe(false)
+  })
+
+  it("a listed value with such characters in it is found, and too little of one selects nothing", () => {
+    for (const listed of ["my\u200b-marker", "👨\u200d👩\u200d👧"]) {
+      const own = { ips: [], usernames: [listed], userAgents: [listed], strings: [listed] }
+      expect(buildTextMatcher(own).identify(`a ${listed} b`).map((i) => i.type)).toEqual(["usernames", "userAgents", "strings"])
+      expect(buildMatcher(own).match({ User: listed, UserAgent: listed, Command: listed })).toEqual(["usernames", "userAgents", "strings"])
+    }
+    const short = { ips: [], usernames: ["\u200b\u200b\u200b", "a\u200b\u200b"], userAgents: ["a\u200b\u200b"], strings: ["\u200b\u200b\u200b", "a\u200b\u200b"] }
+    expect(buildTextMatcher(short).match("a cat")).toBe(false)
+    expect(buildMatcher(short).match({ User: "", UserAgent: "a cat", Command: "a cat" })).toEqual([])
+  })
+
+  it("an accent makes something else of it, composed or not", () => {
     for (const form of ["NFC", "NFD"]) {
       expect(text.identify(`by ${"josé".normalize(form)} now`)).toEqual([{ type: "usernames", value: "josé" }])
       expect(events.identify({ User: "josé".normalize(form) })).toEqual([{ type: "usernames", value: "josé" }])
@@ -51,7 +93,7 @@ describe("the matcher", () => {
 
   it("selects nothing that isn't listed", () => {
     for (const c of ["", ...Object.values(CHARS)]) {
-      for (const other of [`192.0.${c}2.100`, `1${c}92.0.2.1`, `x${USER.slice(0, 4)}${c}${USER.slice(4)}`, `${USER.slice(0, 4)}${c}${USER.slice(4)}x`, `2001:db8:1234:5678:${c}:11`, `my-marker${c}text`, `al${c}ice`]) {
+      for (const other of [`192.0.${c}2.100`, `1${c}92.0.2.1`, `x${USER.slice(0, 4)}${c}${USER.slice(4)}`, `${USER.slice(0, 4)}${c}${USER.slice(4)}x`, `2001:db8:1234:5678:${c}:11`, `my-marker${c}8`, `al${c}ice`]) {
         expect(text.match(`a ${other} b`), JSON.stringify(other)).toBe(false)
         expect(events.match({ User: other, Command: other })).toEqual([])
       }
@@ -73,28 +115,90 @@ describe("the preview, the purge and the command line tool", () => {
   }
   const history = [{ id: "a", at, ruleId: "r", ruleName: `Of ${PLACES.inside(USER, z)}`, severity: "info", window: "5m", thresholdOp: "gte", threshold: 1, groupBy: "User", groups: [{ key: PLACES.inside(USER, z), count: 1 }, { key: "root", count: 1 }], deliveries: [] }]
 
-  beforeEach(async () => {
-    for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
+  const start = async (events: typeof mine, stores: Record<string, unknown> = {}) => {
     const root = path.join(process.cwd(), ".tmp")
     fs.mkdirSync(root, { recursive: true })
-    own = await setup({ events: [...mine, ...others], root, env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" } })
+    own = await setup({ events, root, env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" } })
     fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, ips: [V4, V6], hostnames: [], usernames: [USER] }))
-    fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), `strings:\n  - ${TEXT}\n`)
-    fs.writeFileSync(path.join(own.dir, "ir-notebook.json"), JSON.stringify(notebook))
-    fs.writeFileSync(path.join(own.dir, "alert-history.json"), JSON.stringify(history))
+    fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), `userAgents:\n  - ${AGENT}\nstrings:\n  - ${TEXT}\n`)
+    fs.writeFileSync(path.join(own.dir, "ir-notebook.json"), JSON.stringify(stores.notebook ?? { version: 1, bookmarks: [], investigations: [] }))
+    fs.writeFileSync(path.join(own.dir, "alert-history.json"), JSON.stringify(stores.history ?? []))
+  }
+  const count = () => own.get<PurgeCount>("/api/purge/count")
+  const host = async (args: string[]) => {
+    const said: string[] = []
+    expect(await runCli(args, process.env, { out: (s) => said.push(s), err: (s) => said.push(s) }), said.join("")).toBe(0)
+    return [...said.join("").matchAll(/: (\d+) matching/g)].reduce((n, m) => n + Number(m[1]), 0)
+  }
+  beforeEach(() => {
+    for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
   })
   afterEach(() => {
     own.cleanup()
     vi.restoreAllMocks()
   })
 
-  it("select the same", async () => {
-    const count = () => own.get<PurgeCount>("/api/purge/count")
-    const host = async (args: string[]) => {
-      const said: string[] = []
-      expect(await runCli(args, process.env, { out: (s) => said.push(s), err: (s) => said.push(s) })).toBe(0)
-      return [...said.join("").matchAll(/: (\d+) matching/g)].reduce((n, m) => n + Number(m[1]), 0)
+  describe("every character there is, in and beside a value of each kind", () => {
+    const matcher = buildMatcher(ids)
+    const PLACED = [inside, AROUND[3], AROUND[5], AROUND[7]]
+    /** The three of the review first: they read as a name with a blank in it. */
+    const REVIEW = [{ User: `case\u3164yops` }, { User: `case\uffa0yops` }, { Command: `echo my-m\u3164arker-7`, UserAgent: `example\uffa0-agent/2` }]
+    const all = [
+      ...REVIEW.map((fields) => ({ fields, listed: false })),
+      ...ALL_CHARS.flatMap((c) => [
+        ...FIELDS.flatMap(([field, v]) => PLACED.map((put) => ({ fields: { [field]: put(v, c) }, listed: matcher.match({ [field]: put(v, readAs(c)) }).length > 0 }))),
+        { fields: { SourceIp: inside(V4, c) }, listed: readAs(c) === "" }, { fields: { SourceIp: inside(V6, c) }, listed: readAs(c) === "" },
+      ]),
+    ]
+    const events = all.map(({ fields }, i) => ev({ ID: `s-${i}`, DateTime: iso(T), SourceIp: B, ...fields }))
+    const listed = all.filter((e) => e.listed).length
+    const lines = () => own.read("events.log").split("\n")
+    /** The log as it was, without the lines of the listed ones. */
+    const kept = (before: string[]) => before.filter((_, i) => !all[i]?.listed)
+
+    it("the preview counts them, and the purge of the dashboard deletes them", async () => {
+      await start(events)
+      const before = lines()
+      expect(before).toHaveLength(all.length + 1)
+      expect(listed).toBeGreaterThan(1000)
+      expect(await count()).toMatchObject({ events: listed })
+      const { body: p } = await own.post<PurgePreview>("/api/purge", { action: "preview" })
+      const { body } = await own.post("/api/purge", { action: "confirm", previewToken: p.token, selected: [...p.rows.keys()] })
+      expect(body).toMatchObject({ purged: { events: listed } })
+      expect(await host(["--apply", "--confirmed", "--writer-stopped"])).toBe(listed)
+      expect(lines().join("\n") === kept(before).join("\n")).toBe(true)
+      expect(await count()).toMatchObject({ total: 0 })
+    }, 120_000)
+
+    it("the command line tool counts and deletes the same", async () => {
+      await start(events)
+      const before = lines()
+      expect(await host([])).toBe(listed)
+      expect(lines().join("\n") === before.join("\n")).toBe(true)
+      expect(await host(["--apply", "--all", "--writer-stopped"])).toBe(listed)
+      expect(lines().join("\n") === kept(before).join("\n")).toBe(true)
+      for (let i = 0; i < REVIEW.length; i++) expect(lines()[i]).toBe(before[i])
+    }, 120_000)
+  })
+
+  it("notes and alerts keep what isn't listed", async () => {
+    // A blank within each value, in a note, an item, a rule, a group and an error.
+    const texts = FILLERS.concat("\x01", "\u0301", "\u00ad").flatMap((c) => LISTED.map((v) => `of ${inside(v, c)} now`))
+    const stores = {
+      notebook: { ...notebook, investigations: [{ ...notebook.investigations[0], title: texts[0], items: texts.map(item) }] },
+      history: texts.map((t, i) => ({ ...history[0], id: String(i), ruleName: t, groups: [{ key: inside(USER, FILLERS[i % 2]), count: 1 }], deliveries: [{ channelId: "c", ok: false, error: t }] })),
     }
+    await start(others, stores)
+    const files = () => ["events.log", "ir-notebook.json", "alert-history.json"].map(own.read)
+    const before = files()
+    expect(await count()).toMatchObject({ total: 0 })
+    expect((await own.post<PurgePreview>("/api/purge", { action: "preview" })).body.rows).toEqual([])
+    await host(["--apply", "--all", "--writer-stopped"])
+    expect(files()).toEqual(before)
+  })
+
+  it("select the same", async () => {
+    await start([...mine, ...others], { notebook, history })
     expect(await count()).toMatchObject({ events: 2, sessions: 2, alerts: 2, notebook: 2 })
     expect(await host([])).toBe(2)
     const { body: p } = await own.post<PurgePreview>("/api/purge", { action: "preview" })

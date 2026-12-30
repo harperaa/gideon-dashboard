@@ -3,7 +3,7 @@ import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { hasRef, linkForm, plainMasks, withRef } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
-import { CHARS, HOST, LISTS, PLACES, readable, USER, V4, V6, VALUES, visible } from "./hidden-values"
+import { CHARS, FILLERS, HOST, LISTS, PLACES, readable, USER, V4, V6, VALUES, visible } from "./hidden-values"
 
 // Listed values with characters in or beside them that show as nothing, and references that
 // did not come from here. In every answer and page: mask-hidden-outputs.
@@ -45,9 +45,24 @@ describe("characters that show as nothing", () => {
     }
   })
 
+  it("one that can show as a blank keeps a value apart from what is behind or before it", () => {
+    const texts: Record<string, string> = {}
+    const { inside } = PLACES
+    for (const c of [...FILLERS, "\u115f", "\u1160", "\x01", "\u2028", "\ufffd"]) {
+      for (const [kind, v] of Object.entries(VALUES)) {
+        for (const [n, text] of [`${v}${c}x`, `x${c}${v}`, `${v}${c}5`, `5${c}${v}`, `x${c}${v}${c}x`, `${inside(v, "\u200b")}${c}5`, `5${c}${inside(v, "\u200b")}`, `x${c}${inside(v, "\u{e0101}")}${c}x`, `a ${inside(v, c)} b`, `${c}${inside(v, c)}${c}`].entries()) {
+          texts[`${kind} ${n} U+${c.charCodeAt(0).toString(16)}`] = text
+        }
+      }
+      expect(seen(`${V4}${c}5 ${inside(V4, "\u200b")}${c}5`)).toBe(`***.***.***.10${c}5 ***.***.***.10${c}5`)
+      expect(seen(`x${c}${HOST}`)).toBe(`x${c}****.com`)
+    }
+    expect(problems(texts)).toEqual([])
+  })
+
   it("text without a listed value stays as it is", () => {
     for (const text of [
-      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopsy", "a\u{e0110}b\u{e0101}c",
+      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopsy", "a\u{e0110}b\u{e0101}c", "\x16\x03\x01\0\ufffd\x01\0\x9f\x03", "192.0.\x012.100", "case\u3164yop", "\x1b[31mred\x1b[0m",
     ]) expect(lib.maskOut(text)).toBe(text)
   })
 
@@ -83,7 +98,7 @@ describe("the same in encoded text", () => {
     "\\U": (s) => [...s].map((c) => `\\U${c.codePointAt(0)!.toString(16).padStart(8, "0")}`).join(""),
     "&#;": (s) => [...s].map((c) => `&#${c.codePointAt(0)};`).join(""), "&#x;": (s) => [...s].map((c) => `&#x${c.codePointAt(0)!.toString(16)};`).join(""),
   }
-  const SOME = ["zero-width space", "soft hyphen", "override", "variation selector 16", "variation selector 18", "variation selector 33", "tag letter", "overlay", "Hangul filler"]
+  const SOME = ["zero-width space", "soft hyphen", "override", "variation selector 16", "variation selector 18", "variation selector 33", "tag letter", "overlay", "Hangul filler", "NUL", "start of heading", "unit separator", "delete", "next line", "line separator", "replacement character", "hieroglyph control"]
 
   it.each(Object.entries(FORMS))("only the character: %s", (_, encode) => {
     const left = SOME.flatMap((name) => Object.values(VALUES).flatMap((v) => {
@@ -115,6 +130,17 @@ describe("the same in encoded text", () => {
 
   it("an escape with one in it", () => {
     for (const text of ["192%2\u200bE0.2.10", "%31%3\u200b9%32.0.2.10", "%31%25E2%2580%258B%39%32.0.2.10", "%25%E2%80%8B31%2539%2532.0.2.10", "\\x3\u200b1\\x392.0.2.10"]) expect(seen(text), text).toContain("***.***.***.10")
+  })
+})
+
+describe("a text that starts like a time", () => {
+  it("is masked, and a time is not", () => {
+    list({ ...LISTS, usernames: [USER, "2026"] })
+    for (const text of [`2026-01-01T${V4}Z`, `2026-01-01T${V4}+01:00`, `2026-01-01T10:${V4}Z`, `2026-01-01T10:20:30.${V4}Z`]) {
+      expect(seen(text), text).toContain("***.***.***.10")
+      expect(lib.resolveText(lib.maskOut(text))).toBe(text)
+    }
+    for (const time of ["2026-01-01T10:20:30Z", "2026-01-01T10:20:30.123Z", "2026-01-01T10:20:30.123456789+01:00"]) expect(lib.maskOut(time)).toBe(time)
   })
 })
 
@@ -199,7 +225,7 @@ describe("a mask with something beside it", () => {
 
 describe("a text that was cut when it was saved", () => {
   it("doesn't end in a part of a value", () => {
-    for (const c of ["\u200b", "\u00ad", "\u{e0101}", "\u{e0041}", "\ufe0f", "\u0335"]) {
+    for (const c of ["\u200b", "\u00ad", "\u{e0101}", "\u{e0041}", "\ufe0f", "\u0335", "\x01", "\0", "\ufffd", "\u3164"]) {
       for (const v of Object.values(VALUES)) {
         const text = PLACES["in every gap"](v, c)
         for (let n = 4 * (1 + c.length); n < text.length; n += 1 + c.length) {
@@ -219,7 +245,7 @@ describe("time", () => {
   }
   it("grows with the length of the text and no faster", () => {
     const parts: Record<string, string> = {
-      "hidden characters": "\u200b\u{e0101}\u{e0110}", "in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
+      "hidden characters": "\u200b\u{e0101}\u{e0110}", "control characters": "\x01\0\ufffd", "bytes of a protocol": "\x16\x03\x01\0\ufffd\x01\0\x9f\x03 a.example 1.2 ", fillers: "\u3164a", "values between fillers": `${V4}\u3164`,"in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
       accents: "a\u0301\u0316\u0335", "accents only": "\u0301\u0316", values: `${V4.replace(".", ".\u200b")} `, "in base64": b64("192.0.\u200b2.1 "), "base64 of other bytes": b64(Buffer.from(Array.from({ length: 6000 }, (_, i) => (i * i * 31 + (i >> 3) * 7) & 255))), percent: "%E2%80%8B1", words: "casey\u200bop ",
     }
     for (const [name, part] of Object.entries(parts)) {

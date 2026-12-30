@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findPlain, hasHidden, plainForms } from "@/lib/purge/hidden-chars"
+import { findForMasking, formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type MaskLists,
@@ -105,7 +105,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     return (text: string) => (text.toLowerCase().includes(needle) ? all(text) : [])
   })
   const inAddresses = [masked((text) => findMaskedV6(text, addresses), v6Mask), masked((text) => findMaskedV4(text, addresses), v4Mask)]
-  const all = [...inWords(first), ...inAddresses, ...inWords(others)].map((find): Finder => (text) => findPlain(text, find))
+  const all = [...inWords(first), ...inAddresses, ...inWords(others)].map((find): Finder => (text) => findForMasking(text, find))
   return { addresses, canaryIds, first, words: others, all, clean: new Set() }
 }
 
@@ -296,7 +296,8 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
   return out ?? parts
 }
 
-const TIME = /^\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)$/
+/** A time as every record has one. Nothing listed fits in it. */
+const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
 
 const BAIT = /bait-/i
@@ -310,12 +311,12 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   // In the text as it is, and without what shows as nothing. Nearly every text has none of that, which is settled once.
   const hidden = hasHidden(text)
   const mask = (find: Finder, by: (ip: string) => string) => {
-    out = maskParts(out, hidden ? (part) => findPlain(part, find) : find, by)
+    out = maskParts(out, hidden ? (part) => findForMasking(part, find) : find, by)
   }
   let lower: string | undefined
   const maskWords = (words: Word[]) => {
     if (!words.length) return
-    lower ??= (hidden ? [text, ...plainForms(text).map((f) => f.text)].join("\n") : text).toLowerCase()
+    lower ??= (hidden ? [text, ...formsForMasking(text).map((f) => f.text)].join("\n") : text).toLowerCase()
     for (const word of words) if (lower.includes(word.needle)) mask(word.find, word.mask)
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
@@ -324,7 +325,7 @@ function maskedParts(text: string, list: Compiled, words = true): Part[] {
   const locate = (decoded: string) => {
     const found: AddressSpan[] = []
     for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findPlain(decoded, (form) => findCoded(form, list.all))) found.push(span)
+    for (const span of findForMasking(decoded,(form) => findCoded(form, list.all))) found.push(span)
     return found
   }
   mask((part) => findBase64(part, locate, BASE64_MASK), itself)
@@ -407,7 +408,7 @@ export function wholeWords(text: string, max: number): string {
     return wordEnd(text.slice(0, end))
   }
   // The word can have characters in it that show as nothing. What is in front of it stays.
-  return text.slice(0, Math.min(endOf(text), ...plainForms(text).map((f) => {
+  return text.slice(0, Math.min(endOf(text), ...formsForMasking(text).map((f) => {
     const end = endOf(f.text)
     return end < f.text.length ? f.start(end) : text.length
   })))

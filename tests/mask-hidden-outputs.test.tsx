@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { linkForm } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 import type { Own } from "./always-mask-fixture"
-import { CHARS, LISTS, PLACES, readable, V4, VALUES } from "./hidden-values"
+import { CHARS, FILLERS, LISTS,PLACES, readable, V4, VALUES } from "./hidden-values"
 import { checkLive, maskedPages, startMasked } from "./mask-checks"
 import { eventsOf, FILE, outputs, pages, report } from "./mask-outputs"
 import { analysis, B, canary, http, iso, SHA } from "./thread-events"
@@ -29,6 +29,8 @@ const RUN = "\u{e0105}".repeat(28)
 const GROUPS: Record<string, ((v: string) => string)[]> = {
   "zero-width and direction": ["zero-width space", "zero-width joiner", "BOM", "soft hyphen", "left-to-right mark", "override", "isolate", "Arabic letter mark"].map((n) => (v) => PLACES.inside(v, CHARS[n])),
   "selectors, tags and fillers": ["variation selector 16", "variation selector 18", "variation selector 33", "tag letter", "grapheme joiner", "Hangul filler", "invisible plus"].map((n) => (v) => PLACES["beside a separator"](v, CHARS[n])),
+  "control characters": ["start of heading", "NUL", "unit separator", "delete", "next line", "line separator", "replacement character", "hieroglyph control"].map((n) => (v) => PLACES.inside(v, CHARS[n])),
+  "a filler or control character beside a value": [...FILLERS, "\x01"].flatMap((c) => [(v: string) => `${v}${c}x`, (v: string) => `x${c}${v}`, (v: string) => `${PLACES.inside(v, "\u200b")}${c}5`]),
   marks: ["overlay", "acute accent"].map((n) => (v) => PLACES["in every gap"](v, CHARS[n])),
 }
 /** What looks like a mask and is none. */
