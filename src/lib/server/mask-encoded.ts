@@ -53,6 +53,8 @@ const LOOSE_TOKENS = [
 const LOOSE_TOKEN = new RegExp([...TOKENS, ...LOOSE_TOKENS].join("|"), "gi")
 const LOOSE = new RegExp(`(?:\\\\|5[cC])(?:[0-3][0-7]{2}|0|e\\[)|(?:&(?:amp;)?|26)(?:(?:#|%(?:25){0,3}23)[xX]?[0-9a-fA-F]+(?!;|[0-9a-fA-F]|%(?:25){0,3}3[bB])|[sS][hH][yY])|=(?:[c-fC-F][0-9a-fA-F]=[89abAB]|AD|0[0-8BCEF]|1[A-F]|7F|\\r?\\n|\\\\{1,4}[rn])|(?<!%(?:25){0,3}[89a-fA-F][0-9a-fA-F])%(?:25){0,3}[89abAB][0-9a-fA-F]`)
 const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || text.includes("&") || text.includes("%")) && LOOSE.test(text)
+/** \0 with two digits behind it that can be its own, or a part of what follows: \0113. Not \033[ and \000, which are always one. */
+const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
 
 const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
@@ -80,8 +82,8 @@ interface Decoded {
   /** Whether bytes were left as they are, for they are no text. */
   isBroken: boolean
 }
-/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. */
-function decodeOnce(raw: string, loose: boolean): Decoded {
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. */
+function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
@@ -121,7 +123,9 @@ function decodeOnce(raw: string, loose: boolean): Decoded {
       const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
       const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
-      const c = code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
+      const isNul = nul && m.groups?.low?.[0] === "0"
+      if (isNul) to -= 2
+      const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
       if (c === null) continue
       keep(m.index)
       text += c
@@ -133,10 +137,10 @@ function decodeOnce(raw: string, loose: boolean): Decoded {
   return { text, from, isBroken }
 }
 
-function decode(raw: string, loose: boolean): { text: string; at: (i: number) => number; isBroken: boolean } {
-  let { text, from, isBroken } = decodeOnce(raw, loose)
+function decode(raw: string, loose: boolean, nul = false): { text: string; at: (i: number) => number; isBroken: boolean } {
+  let { text, from, isBroken } = decodeOnce(raw, loose, nul)
   for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
-    const next = decodeOnce(text, loose)
+    const next = decodeOnce(text, loose, nul)
     const outer = from
     from = next.from.map((i) => outer[i])
     text = next.text
@@ -154,7 +158,9 @@ export function findCoded(raw: string, finders: Finder[], edge?: Edge, level = 1
     out = findDecoded(strict, [], finders, edge, level)
     again ||= strict.isBroken || isLoose(strict.text)
   }
-  return again ? findDecoded(decode(raw, true), out, finders, edge, level) : out
+  if (!again) return out
+  out = findDecoded(decode(raw, true), out, finders, edge, level)
+  return MAY_BE_NUL.test(raw) ? findDecoded(decode(raw, true, true), out, finders, edge, level) : out
 }
 
 /** `out` with what is found in the decoded text beside it. */

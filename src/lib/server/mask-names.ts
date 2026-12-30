@@ -13,7 +13,7 @@
 // to a fixed length, so the time grows with the length of the text and no faster.
 import type { AddressSpan } from "@/lib/purge/core"
 import { hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
-import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL } from "./mask-addresses"
+import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL, SHORT_ESCAPE } from "./mask-addresses"
 
 const MAX_LABELS = 8
 const MAX_LABEL = 63
@@ -51,7 +51,7 @@ function besideOf(name: string, isUser: boolean): Beside {
 function isGlued(text: string, at: number, free: RegExp, edge?: Edge): boolean {
   const before = (length: number) => text.slice(Math.max(0, at - length), at)
   const letter = LETTER_BEFORE.exec(before(2))
-  return letter !== null && !free.test(letter[0]) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
+  return letter !== null && !free.test(letter[0]) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !SHORT_ESCAPE.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
 }
 const LETTER_AFTER = /^[\p{L}\p{N}]/u
 function endsAt(text: string, at: number, free: RegExp, edge?: Edge): boolean {
