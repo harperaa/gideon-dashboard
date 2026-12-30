@@ -1,8 +1,10 @@
+import type { OpenctiOutcome, SharedList, ShareResult } from "@/lib/share"
 import { fail, guardWrite, limiter } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 import type { TokenProblem } from "@/lib/server/purge"
 import { connection, NextResponse } from "@/lib/server/response"
 import { LedgerError } from "@/lib/server/share/ledger"
+import { openctiCheck, openctiForget, openctiList, openctiRemove, openctiRetry } from "@/lib/server/share/opencti"
 import { sharedList, ShareError, shareCheck, shareForget, shareRemove, shareRetry, type ShareProblem } from "@/lib/server/share/remove"
 import { shareConfirm, sharePreview, ShareTokenError, type Confirmation } from "@/lib/server/share/share"
 
@@ -32,35 +34,71 @@ const ERRORS: Record<ShareProblem, [string, number]> = {
   altered: ["OTX 创建的脉冲与所选的公开设置或 TLP 标记不符，而且 OTX 尚未移除它。请在「已共享的内容」中重试移除", 502],
   masked: ["没有生成文件：遮盖列表中的值也出现在文件的固定文字中（例如 TLP 标记），遮盖会损坏文件。请选择其他标记，或更改该条目", 409],
   held: ["其中有内容已被清除，但 OTX 上可能仍有。请在共享 10 分钟之后用同一 OTX 账户的 Key 查找；确认没有之后才能删除此记录", 409],
+  opencti_off: ["没有发送请求：OpenCTI 未设置、未通过测试，或安全检查未通过", 409],
+  opencti_down: ["没有共享任何内容：OpenCTI 没有响应", 502],
+  opencti_rights: ["没有共享任何内容：OpenCTI 的令牌或版本不满足共享的要求。请在核心配置页测试连接", 409],
+  opencti_damaged: ["OpenCTI 的共享记录文件已损坏。修复之前无法共享到 OpenCTI，也无法从那里移除任何内容。", 500],
+}
+const textOf = (problem: ShareProblem | undefined) => problem && st(ERRORS[problem][0])
+
+async function confirm(body: Confirmation): Promise<ShareResult | { bundle: object }> {
+  const { bundle, result, problem, opencti, openctiProblem } = await shareConfirm(body)
+  return bundle ? { bundle } : { result, error: textOf(problem), opencti, openctiError: textOf(openctiProblem) }
+}
+
+/** The actions on what was shared to OpenCTI. */
+async function onOpencti(body: { action?: unknown; id?: unknown; n?: unknown; anyway?: unknown }): Promise<OpenctiOutcome | undefined | null> {
+  try {
+    switch (body.action) {
+      case "forget":
+        await openctiForget(body.id, body.anyway)
+        return undefined
+      case "remove":
+        return await openctiRemove(body.id, body.n)
+      case "retry":
+        return await openctiRetry(body.id)
+      case "check":
+        return await openctiCheck(body.id)
+      default:
+        return null
+    }
+  } catch (e) {
+    throw e instanceof LedgerError ? new ShareError("opencti_damaged") : e
+  }
 }
 
 /**
- * Sharing indicators to AlienVault OTX, and taking them back. Behind the proxy's Basic auth. The
- * browser names rows and items by number and never by value.
+ * Sharing indicators to AlienVault OTX and to an OpenCTI server, and taking them back. Behind the
+ * proxy's Basic auth. The browser names rows and items by number and never by value.
  *   GET                                                    -> SharedList: what was shared
  *   POST { action: "preview" }                             -> SharePreview, with a token that counts once
- *   POST { action: "confirm", token, selected, choice, to: "otx" }   shares these rows -> { result }
+ *   POST { action: "confirm", token, selected, choice, to: "otx" | "opencti" | "both" }  shares these rows -> ShareResult
  *   POST { action: "confirm", token, selected, choice, to: "stix" }  -> { bundle }, and sends nothing
+ * About what was shared; with `service: "opencti"` for that one, where "forget" always needs `anyway`:
  *   POST { action: "remove", id, n? }                      one item of a pulse, or all of it -> { outcome }
  *   POST { action: "retry", id }                           what still has to be removed -> { outcome }
  *   POST { action: "check", id }                           whether an unclear request came through -> { outcome }
- *   POST { action: "forget", id }                          drops the record of one that didn't
+ *   POST { action: "forget", id, anyway? }                 drops the record of one that didn't. `anyway`: see shareForget
  */
 export async function GET() {
   await connection()
-  return NextResponse.json(await sharedList(), NO_STORE)
+  return NextResponse.json({ ...(await sharedList()), opencti: await openctiList() } satisfies SharedList, NO_STORE)
 }
 
 export async function POST(req: Request) {
   const refused = guardWrite(req, allow)
   if (refused) return refused
-  const body = (await req.json().catch(() => null)) as ({ action?: unknown; id?: unknown; n?: unknown } & Confirmation) | null
+  const body = (await req.json().catch(() => null)) as ({ action?: unknown; service?: unknown; id?: unknown; n?: unknown; anyway?: unknown } & Confirmation) | null
   try {
+    if (body?.service === "opencti") {
+      const outcome = await onOpencti(body)
+      return outcome === null ? fail(st("请求无效"), 400) : NextResponse.json({ outcome }, NO_STORE)
+    }
     switch (body?.action) {
       case "preview":
         return NextResponse.json(await sharePreview(), NO_STORE)
       case "confirm":
-        return NextResponse.json(await shareConfirm(body), NO_STORE)
+        return NextResponse.json(await confirm(body), NO_STORE)
       case "remove":
         return NextResponse.json({ outcome: await shareRemove(body.id, body.n) }, NO_STORE)
       case "retry":
@@ -68,7 +106,7 @@ export async function POST(req: Request) {
       case "check":
         return NextResponse.json({ outcome: await shareCheck(body.id) }, NO_STORE)
       case "forget":
-        await shareForget(body.id)
+        await shareForget(body.id, body.anyway)
         return NextResponse.json({}, NO_STORE)
       default:
         return fail(st("请求无效"), 400)

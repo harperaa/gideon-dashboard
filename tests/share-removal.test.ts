@@ -848,8 +848,8 @@ describe("a purge", () => {
       expect(on.ledger()[0]).not.toHaveProperty("purgedValues")
     })
 
-    it.each<[string, Reply]>([["is an error", json({}, 503)], ["is another shape", json({ results: "x" })], ["is empty", json({ count: 0, next: null, results: [] })]])(
-      "waits while what is in one of them %s, though another fits", async (_, answer) => {
+    it.each<[string, Reply, ShareOutcome]>([["is an error", json({}, 503), "pending"], ["is another shape", json({ results: "x" }), "pending"], ["is empty", json({ count: 0, next: null, results: [] }), "incomplete"]])(
+      "waits while what is in one of them %s, though another fits", async (_, answer, outcome) => {
         await start(pub(1), pub(2))
         const id = await lose()
         const { id: unread } = other(pub(60))
@@ -857,7 +857,7 @@ describe("a purge", () => {
         await purge()
         on.server.first = (req) => (req.url!.includes(unread) ? answer : null)
         const changes = on.server.changes().length
-        expect(await act("check", id)).toBe("pending")
+        expect(await act("check", id)).toBe(outcome)
         expect(on.server.changes()).toHaveLength(changes)
         expect(await first()).toMatchObject({ state: "unknown", pending: 1 })
         on.server.first = null
@@ -872,11 +872,11 @@ describe("a purge", () => {
       list(pub(1))
       await purge()
       const after = since()
-      expect(await act("check", id)).toBe("pending")
+      expect(await act("check", id)).toBe("too_many")
       expect(after().map((r) => r.url).filter((url) => url.includes("/indicators"))).toEqual([])
       for (const o of others) on.server.all.delete(o.id)
       other(pub(2))
-      expect(await act("check", id)).toBe("pending")
+      expect(await act("check", id)).toBe("incomplete")
       expect(contents()).toEqual([[pub(1), pub(2)], [pub(2)]])
       on.age(11 * 60_000)
       expect(await act("check", id)).toBe("found")
@@ -914,7 +914,67 @@ describe("a purge", () => {
       expect(on.ledger()[0].purgedValues).toBeNull()
       expect(await act("check", id)).toBe("unlike")
       expect(contents()).toEqual([[pub(1), pub(2), pub(3)]])
-      expect(await first()).toMatchObject({ pending: 2, held: true })
+      expect(await first()).toMatchObject({ pending: 2, held: true, stuck: true })
+      // However long ago it was: nothing says that this isn't ours.
+      on.age(11 * 60_000)
+      expect(await act("check", id)).toBe("unlike")
+      // Only after a warning, for OTX still has it.
+      expect(await act("forget", id)).toBe(409)
+      expect((await on.post({ action: "forget", id, anyway: "yes" })).status).toBe(409)
+      expect((await on.post({ action: "forget", id, anyway: true })).status).toBe(200)
+      expect(on.ledger()).toEqual([])
+    })
+
+    it.each<[string, () => void]>([
+      ["is gone", () => fs.rmSync(on.file("shared.key"))], ["is damaged", () => fs.writeFileSync(on.file("shared.key"), "x")], ["is another one", () => fs.writeFileSync(on.file("shared.key"), "0".repeat(64))],
+    ])("lets the record go after a warning when the key for the marks %s", async (_, lose_) => {
+      await start(pub(1), pub(2))
+      const id = await lose()
+      list(pub(1))
+      await purge()
+      expect(await first()).toMatchObject({ held: true })
+      expect(await first()).not.toHaveProperty("stuck")
+      expect((await on.post({ action: "forget", id, anyway: true })).status).toBe(409) // it can still be found
+      lose_()
+      const key = fs.existsSync(on.file("shared.key"))
+      expect(await first()).toMatchObject({ held: true, stuck: true })
+      expect(fs.existsSync(on.file("shared.key"))).toBe(key) // looking makes none
+      expect(await act("check", id)).toBe("other_key")
+      expect(await first()).toMatchObject({ stuck: true })
+      expect(await act("forget", id)).toBe(409)
+      expect((await on.post({ action: "forget", id, anyway: true })).status).toBe(200)
+      expect(on.ledger()).toEqual([])
+      expect(contents()).toEqual([[pub(1), pub(2)]])
+    })
+
+    it("isn't held up for ever by another pulse with that name, when all of them were read", async () => {
+      await start(pub(1), pub(2))
+      const id = await lose()
+      on.server.all.clear()
+      other(pub(2), pub(60))
+      list(pub(1))
+      await purge()
+      expect(await act("check", id)).toBe("unlike") // too early to be sure
+      expect(await act("forget", id)).toBe(409)
+      on.age(11 * 60_000)
+      on.server.first = (req) => (req.url!.includes("/indicators") ? json({}, 503) : null)
+      expect(await act("check", id)).toBe("pending")
+      expect(await act("forget", id)).toBe(409)
+      on.server.first = null
+      for (let i = 0; i < 2; i++) expect(await act("check", id)).toBe("absent")
+      expect(contents()).toEqual([[pub(2), pub(60)]])
+      expect(await act("forget", id)).toBe(200)
+    })
+
+    it("isn't said to be absent when OTX made it with another visibility", async () => {
+      await start(pub(1), pub(2))
+      const id = await lose()
+      ;[...on.server.all.values()][0].public = true
+      list(pub(1))
+      await purge()
+      on.age(11 * 60_000)
+      expect(await act("check", id)).toBe("unlike")
+      expect(await first()).toMatchObject({ pending: 1, held: true })
     })
 
     it("keeps the record when there is a pulse after all", async () => {
@@ -946,6 +1006,20 @@ describe("a purge", () => {
     expect(on.server.created()).toEqual([])
   })
 
+  it("leaves none of a preview either that is being made at the time", async () => {
+    on = await withShare()
+    const { sharePreview } = await import("@/lib/server/share/share")
+    const { previews, purgeShared } = await import("@/lib/server/share/ledger")
+    const { ownOf } = await import("@/lib/server/purge-stores")
+    const made = sharePreview()
+    on.saveLists({ ips: [pub(1)] })
+    purgeShared(ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+    const p = await made
+    expect(on.values(p.rows)).toEqual([pub(2)])
+    expect([...previews.keys()]).toEqual([p.token])
+    expect([...previews.values()].flatMap((v) => on.values(v.rows))).toEqual([pub(2)])
+  })
+
   it("covers a name that is listed later, a leftover of the file, and one that is damaged", async () => {
     on = await withShare()
     const p = await on.preview()
@@ -973,7 +1047,7 @@ it("neither shares nor removes anything while the record is damaged", async () =
   const after = since()
   for (const text of ["", "{", "[]", '{"shares":[{}]}', good.replace('"service":"otx"', '"service":"x"'), good.replace(/"pulse":"\w+"/, '"pulse":"../x"')]) {
     fs.writeFileSync(on.file("shared.json"), text)
-    expect(await on.list(), text.slice(0, 20)).toEqual({ pulses: [], damaged: true })
+    expect(await on.list(), text.slice(0, 20)).toEqual({ pulses: [], damaged: true, opencti: { shares: [], damaged: false, canDelete: null } })
     expect((await on.post({ action: "preview" })).status).toBe(500)
     expect(await act("remove", id)).toBe(500)
     expect(on.own.read("shared.json")).toBe(text) // it isn't started over

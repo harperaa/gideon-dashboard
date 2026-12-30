@@ -9,11 +9,14 @@ export async function register() {
     const { loginWarnings } = await import("./lib/server/login")
     for (const w of loginWarnings()) console.warn(`[login] ${w}`)
 
-    const { cleanUp } = await import("./lib/server/otx/store")
-    try {
-      cleanUp()
-    } catch (e) {
-      console.error("otx: temp files could not be deleted:", (e as NodeJS.ErrnoException).code ?? "error")
+    const otx = await import("./lib/server/otx/store")
+    const opencti = await import("./lib/server/opencti/store")
+    for (const [name, { cleanUp }] of Object.entries({ otx, opencti })) {
+      try {
+        cleanUp()
+      } catch (e) {
+        console.error(`${name}: temp files could not be deleted:`, (e as NodeJS.ErrnoException).code ?? "error")
+      }
     }
 
     const { startAlertEngine } = await import("./lib/server/alerts/engine")

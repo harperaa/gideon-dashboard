@@ -95,6 +95,15 @@ const d: Record<string, string> = {
     "OTX has a pulse with this name, but not with what was sent in it, so nothing was changed. Have a look on the OTX website.",
   "OTX 上有多个与此共享完全相同的脉冲，因此没有更改任何内容。请在 OTX 网站上删除多余的脉冲，只保留一个，然后再次查找。":
     "OTX has several pulses that are exactly like this share, so nothing was changed. Delete the extra ones on the OTX website, keep one, then look for it again.",
+  "OTX 上有 10 个以上同名的脉冲，无法逐一核对，因此没有更改任何内容。请在 OTX 网站上删除或重命名多余的脉冲，然后再次查找。":
+    "OTX has more than 10 pulses with this name, too many to compare, so nothing was changed. Delete or rename the ones you don't need on the OTX website, then look for it again.",
+  "OTX 上有一个同名的脉冲是空的，或可能尚未完整列出，因此没有更改任何内容。请在共享 10 分钟之后再次查找。如果它仍是空的，请在 OTX 网站上删除它。":
+    "OTX has a pulse with this name that is empty, or may not be listed in full yet, so nothing was changed. Look for it again 10 minutes after the share. If it is still empty then, delete it on the OTX website.",
+  "仍要删除此记录？": "Delete this record anyway?",
+  "OTX 上可能仍有已清除的内容。删除此记录后，这里不会再提示，也无法再从这里移除它。请先在 OTX 网站上查看您的脉冲。":
+    "OTX may still have what was purged. Once this record is deleted, nothing here says so any more, and it can't be removed from here. Look through your pulses on the OTX website first.",
+  "用于识别此脉冲的标记已缺失，因此无法再可靠地找到它。OTX 上可能仍有已清除的内容：请在 OTX 网站上查看，然后可以删除此记录。":
+    "The marks to know this pulse by are missing, so it can't be found for certain any more. OTX may still have what was purged. Have a look on the OTX website, then you can delete this record.",
   "名称已被清除，因此找到后须移除整个脉冲。": "Its name was purged, so the whole pulse has to go once it is found.",
   "确认 OTX 上没有它之后，才能删除此记录。请在共享 10 分钟之后查找。": "This record can be deleted once it is certain that OTX doesn't have it. Look for it 10 minutes after the share or later.",
   "没有发送任何内容：OTX 没有说明此 Key 属于哪个账户，因此之后无法可靠地移除": "Nothing was sent: OTX doesn't say which account the key belongs to, so it could not be removed for certain later",
@@ -109,9 +118,6 @@ const d: Record<string, string> = {
     "The pulse isn't at OTX. It may show up later: look again, or make sure on the OTX website and then delete this record.",
 
   // the purge
-  "{n} 条共享到 OTX 的记录": "{n} record(s) of what was shared to OTX",
-  "其中有内容已共享到 OTX。确认后，仪表盘会先在此处删除，再请 OTX 移除；其他人已复制的内容无法收回。":
-    "Some of this was shared to OTX. Once you confirm, it is deleted here first, and then OTX is asked to remove it. Copies that others made can't be recalled.",
   "OTX 已移除共享的内容。其他人已复制的内容无法收回。": "OTX removed what was shared. Copies that others made can't be recalled.",
   "其中有内容需要共享时所用 OTX 账户的 Key。请先在配置页设置它。": "Some of it needs a key of the OTX account it was shared with. Set that on the Config page first.",
   "OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。":

@@ -35,7 +35,7 @@ Gideon 蜜罐的 Web 仪表盘：攻击数据可视化、服务配置可视化�
 - **诱饵令牌**：虚假密钥，一旦有人使用你就会知道。
 - **实时事件流**：新事件即时显示，可选语音提醒。
 - **暴露面**：gideon 的全部监听，并对有风险的设置给出警告。
-- **共享**：检查后把攻击者的 IP 和文件哈希发布到 AlienVault OTX，或保存为 STIX 2.1 文件。
+- **共享**：检查后把攻击者的 IP 和文件哈希发布到 AlienVault OTX 或你的 OpenCTI 服务器，或保存为 STIX 2.1 文件。
 - **蜜罐服务与诱饵内容**：可视化编辑蜜罐及其诱饵。
 - **基础设施构建器**：用一份配置描述整个诱饵环境。
 - **LLM 模型**：在一处选择所有 LLM 服务使用的模型。
@@ -352,11 +352,12 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 保留最近 500 条告警历史，记录每次推送是否成功。
   - 内置模板：诱饵令牌被使用、登录成功、恶意载荷下载、单 IP 高频扫描、MCP 客户端连接或调用工具、蜜罐停摆。
 - **暴露面**：只读列出 gideon 配置的全部监听，分为面向攻击者的诱饵和操作员控制面（实时事件流、分析员问答、引爆 API、样本上传 API、诱饵令牌 API、Prometheus，以及声明了部署工具的 MCP 服务）。已启用的控制面监听不在本机或没有令牌、端口冲突时会给出警告。结果只来自配置文件，不会连接或扫描任何端口，也只显示令牌是否存在；不包括防火墙和容器端口映射。
-- **共享**（`/share`）：把 IP 地址和 SHA-256 作为一个脉冲发布到 [AlienVault OTX](https://otx.alienvault.com)，或保存为 STIX 2.1 文件。从不自动进行。需要日志文件数据源、OTX Key 和正常的遮盖列表（见下文的 **AlienVault OTX**）；保存文件同样需要 Key，因为每一项都要先在 OTX 核对。
+- **共享**（`/share`）：把 IP 地址和 SHA-256 作为一个脉冲发布到 [AlienVault OTX](https://otx.alienvault.com)，作为指标发送到你的 OpenCTI 服务器，或同时发送到两者，也可以保存为 STIX 2.1 文件。从不自动进行。需要日志文件数据源、正常的遮盖列表，以及 OTX Key 或 OpenCTI 服务器（见下文的 **AlienVault OTX** 和 **OpenCTI**）；保存文件需要 OTX Key，因为其中每一项都要先在 OTX 核对。
   - **可共享的内容**：通过 SSH 或 Telnet 执行过命令或投放过文件的公网 IP，以及这些文件的哈希。首次证据至少在 48 小时之前。访问、登录尝试或分析员的结论都不够。
   - **不列出的内容**：列表中的一切、已知的研究扫描器、不完整的文件，以及 OTX 标为误报、在其白名单中或过去 24 小时内没有查询过的 IP 和哈希。生成预览时，缺少的结果会在后台查询，稍后重新预览即可。页面会说明未列出的数量和原因。
   - **预览**：显示将要发送的确切内容。由你勾选各行，并选择名称、TLP 标记和是否公开；默认不公开，TLP 为 amber。不发送命令、凭据、URL 或传感器的任何信息，时间只精确到天。
   - **共享之后**：IP 在 30 天后到期。页面列出已共享的内容，并可按 OTX 自己的编号移除单项或整个脉冲，这需要同一 OTX 账户的 Key。OTX 没有明确回答时，页面会说明，而不会自动重试。其他人已复制的内容无法收回。
+  - **OpenCTI**：每一项成为一个指标，始终标记为 TLP amber，每次最多 50 项。服务器上已有且令牌的用户能看到的会跳过。没有 OTX Key 时，改为要求每一项在过去 24 小时内有 OpenCTI 的查询结果，预览会说明没有核对 OTX 的标记。移除时只删除由仪表盘创建且他人没有使用或更改过的内容；令牌权限允许时，也从服务器的回收站中清除。此用户已看不到的内容不算作已移除。每个服务的结果分别保存：其中一个失败时，可以只向它重新共享。
 
 </details>
 
@@ -452,6 +453,12 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - **如何理解**：`0` 表示 OTX 没有记录；`–` 表示尚未查询或没有有效的回答；带有时间的数字是 OTX 没有响应时的上次结果。被遮盖的地址和非公网地址没有数字。「已知误报」和「在白名单中」是 OTX 自己的标记。
   - 自己从这里共享的脉冲不计入数字。OTX 没有列出全部脉冲时，数字显示为「≤」。
   - 页面从不等待查询：查询在后台进行，每分钟最多 30 次，结果保留 24 小时。这个数字不影响分数、判断和告警，分析员也不会收到它。
+- **OpenCTI**（设置服务器之前关闭）：在来源 IP 或捕获文件旁显示你的 OpenCTI 是否认识它，以及相关报告和指标的数量与评分。显示位置与 OTX 数字相同，另外还有「捕获文件」页面和文件的详情面板。两个服务互不依赖。
+  - **设置方法**：与 OTX 一样，遮盖列表必须正常，包括 `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true`。然后在核心配置页面输入服务器的 `https://` 地址和 API 令牌，点击「保存并测试」。测试成功后才开始查询。两者都以 `0600` 权限保存在 `DASHBOARD_DATA_DIR` 中，之后不会再显示，地址也一样。支持 OpenCTI 7.x，针对 7.261229.0 及更新版本编写；版本未经测试时卡片会说明。令牌的角色需要 **Allow token usage** 和 **Access knowledge** 权限，共享还需要更多权限，见[安全指南](docs/SECURITY-DEPLOYMENT.md)。
+  - **发送的内容**：你打开的页面上的公网来源 IP 和文件的 SHA-256；除非你在那里共享，不发送日志中的其他内容。列表中的值、非公网地址、你上传的文件以及列表中的地址也留下过的文件从不发送。只有使用日志文件数据源时才查询文件。
+  - **如何理解**：「无记录」表示 OpenCTI 不认识该值；`–` 表示尚未查询或没有有效的回答。与 OTX 数字一样，它不影响分数、判断和告警，分析员也不会收到它。
+  - 「在 OpenCTI 中打开」经由仪表盘跳转，因此页面上没有服务器地址；打开的页面会显示它。
+  - **共享**（见上文）需要 7.261229.0 及之后的 7.x 版本，以及可以创建知识的令牌。卡片会说明是否可用。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
 </details>
@@ -601,7 +608,9 @@ systemctl daemon-reload && systemctl enable --now gideon-restart.path
 | 告警历史 | 由仪表盘直接删除：移除匹配的告警分组，分组全部被移除的记录整条删除。规则名称和发送错误中的匹配替换为 `[purged]` |
 | 事件与统计缓存 | 由仪表盘清空 |
 | 来自 AlienVault OTX 的数量和脉冲名称 | 由仪表盘直接删除，不计数。地址加入列表后，即使不清除也会从中移除 |
+| OpenCTI 对地址和文件的了解 | 同上。列表中的地址留下过的文件，其哈希也会移除 |
 | 共享到 AlienVault OTX 的内容 | 由仪表盘直接删除，随后按编号请 OTX 移除。OTX 没有响应时清除仍会完成：只保留编号，可在「共享」页面重试。其他人已复制的内容无法收回 |
+| 共享到 OpenCTI 的内容 | 同上。他人使用或更改过的内容，以及令牌无法从服务器回收站中清除的内容，会留在那里。结果会说明这一点，也会说明哪些内容已看不到 |
 | 事件响应笔记，包括保存的分析员回答 | 由仪表盘直接处理：移除值或保存的 IP 匹配的项和书签。其他位置（其余保存的信息、标题、笔记、评论和回答）中的匹配替换为 `[purged]`。你的评论和清空后的调查会保留。被移除的项和被改动的文字中的高亮会移除；它们不含文字，因此不计数。损坏的笔记本文件副本也会处理 |
 | gideon 的报告，以及其中不含你的地址的分析 | **不清除** |
 | 告警规则 | **不清除。** 它们属于配置 |
@@ -675,7 +684,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `DASHBOARD_ALLOW_NO_AUTH` | 设为 `1` 时，在 `pnpm dev` 下可以不登录访问，仅限监听本机回环地址时；生产环境忽略 | — |
 | `DASHBOARD_HOST` | `pnpm dev` 和 `pnpm start` 的监听地址。请在环境中设置，写在 `.env.local` 中无效 | `127.0.0.1`（Docker 镜像为 `0.0.0.0`） |
 | `PORT` | 监听端口。请在环境中设置，写在 `.env.local` 中无效 | `3000` |
-| `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置和事件响应笔记（`ir-notebook.json` 和 `ir-notebook-marks.json`），以及共享记录（`shared.json`）的存储目录 | `./data` |
+| `DASHBOARD_DATA_DIR` | 告警规则、告警历史、LLM 设置和事件响应笔记（`ir-notebook.json` 和 `ir-notebook-marks.json`），以及共享记录（`shared.json`、`shared-opencti.json` 和 `shared.key`）的存储目录 | `./data` |
 | `DASHBOARD_PUBLIC_URL` | 告警消息里链接的前缀 | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | 「暴露面」页面显示的公开入口说明，纯文本，不会被访问或变成链接 | — |
 | `DASHBOARD_LANG` | 告警通知和服务端消息的语言：`en` 或 `zh` | `en` |
@@ -685,7 +694,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | `GIDEON_RESTART_TRIGGER` | 「应用并重启」写入的触发文件 | — |
 | `DASHBOARD_OWNER_IDENTIFIERS` | 你自己的 IP、CIDR、主机名和用户名，以逗号分隔；在所有视图中遮盖（见「始终遮盖的值」） | — |
 | `DASHBOARD_OWNER_DEFAULTS` | 设为 `false` 时不再遮盖共享地址 100.64.0.0/10 | `true` |
-| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | 正好为 `true` 时，确认传感器的全部公网地址和主机名都已在「始终遮盖的值」中。没有它就不会向 AlienVault OTX 发送任何内容 | — |
+| `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED` | 正好为 `true` 时，确认传感器的全部公网地址和主机名都已在「始终遮盖的值」中。没有它就不会向 AlienVault OTX 或 OpenCTI 发送任何内容 | — |
+| `DASHBOARD_OPENCTI_ALLOWED_PRIVATE_ADDRESSES` | OpenCTI 服务器可以使用的内网地址：私有或共享（`100.64.0.0/10`）地址空间内的地址和范围，以逗号分隔。只要有其他条目，全部无效 | 无 |
 | `GIDEON_PURGE_FILE` | 「清除自己的测试数据」的标识符 YAML（见 [`purge.example.yaml`](purge.example.yaml)）。所在目录必须可写：确认清除的原始日志内容通过其中的 `purge-run.json` 交给宿主机 | — |
 | `GIDEON_PURGE_TRIGGER` | 确认时写入的触发文件，由宿主机清除原始日志；还需要下一项设置 | — |
 | `GIDEON_PURGE_TRIGGER_ENABLED` | 设为 `true` 时允许仪表盘写入清除触发文件。仅在宿主机使用 `--confirmed` 运行命令行工具时设置 | `false` |

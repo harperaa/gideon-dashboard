@@ -13,13 +13,15 @@ import insights from "./insights"
 import mcp from "./mcp"
 import monitor from "./monitor"
 import notebook from "./notebook"
+import opencti from "./opencti"
 import otx from "./otx"
 import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
 import sessions from "./sessions"
 import share from "./share"
+import shareOpencti from "./share-opencti"
 import trail from "./trail"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...gate, ...trail, ...mcp, ...infra, ...sessions, ...attack, ...notebook, ...otx, ...share, ...docs }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...gate, ...trail, ...mcp, ...infra, ...sessions, ...attack, ...notebook, ...otx, ...opencti, ...share, ...shareOpencti, ...docs }
 export default en

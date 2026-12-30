@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import fs from "node:fs"
 import type { ComponentType } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { SharedList } from "@/lib/share"
@@ -146,6 +147,7 @@ it("shows a name as plain text, whatever is in it", async () => {
   const { SharedPulses } = await import("@/components/share/shared-pulses")
   const list: SharedList = {
     damaged: false,
+    opencti: { shares: [], damaged: false, canDelete: null },
     pulses: [{ id: "1", service: "otx", name: "<img src=x onerror=alert(1)> [a](https://example.com) \u202eleft\u0007", public: false, tlp: "amber", at: Date.now(), state: "shared", items: [{ n: 0, type: "ip", value: pub(1), state: "shared", listed: true }], purged: 2, pending: 1 }],
   }
   await show(async () => function List() {
@@ -159,6 +161,30 @@ it("shows a name as plain text, whatever is in it", async () => {
   expect(await button("Try removal again")).toBeTruthy()
 })
 
+it("deletes a record whose pulse can't be found any more only after a warning", async () => {
+  await start({ events: [ran(pub(1)), ran(pub(2))] })
+  on.server.first = (req, body) => (req.url === "/api/v1/pulses/create" ? (on.server.create(body), json({}, 500)) : null)
+  await on.share()
+  on.saveLists({ ips: [pub(1)] })
+  const { purgeShared } = await import("@/lib/server/share/ledger")
+  const { ownOf } = await import("@/lib/server/purge-stores")
+  purgeShared(ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+  fs.rmSync(on.file("shared.key"))
+  await page()
+  await waitFor(() => expect(text()).toContain("The marks to know this pulse by are missing"), SLOW)
+  expect(text()).not.toContain("This record can be deleted once it is certain")
+  await click("Delete this record")
+  await waitFor(() => expect(text()).toContain("OTX may still have what was purged. Once this record is deleted"), SLOW)
+  await click("Cancel")
+  expect(on.ledger()).toHaveLength(1)
+  expect(sent.join()).not.toContain("forget")
+  await click("Delete this record")
+  const dialog = await screen.findByRole("alertdialog", {}, SLOW)
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete this record" }))
+  await waitFor(() => expect(text()).toContain("Nothing has been shared yet."), SLOW)
+  expect(on.ledger()).toEqual([])
+})
+
 it("is what the purge dialog tells about, before and after", async () => {
   await start()
   await on.share()
@@ -167,8 +193,8 @@ it("is what the purge dialog tells about, before and after", async () => {
   await show(async () => (await import("@/components/purge-button")).PurgeButton)
   await click(/^Purge own test data \(\d+\)$/)
   const dialog = await screen.findByRole("dialog", {}, SLOW)
-  await waitFor(() => expect(dialog.textContent).toContain("Some of this was shared to OTX."), SLOW)
-  expect(dialog.textContent).toContain("Copies that others made can't be recalled.")
+  await waitFor(() => expect(dialog.textContent).toContain("Some of this was shared to OTX or OpenCTI."), SLOW)
+  expect(dialog.textContent).toContain("copies that others made can't be taken back.")
   const go = within(dialog).getAllByRole<HTMLButtonElement>("button").find((b) => /^(?:Purge|Delete|Confirm)/.test(b.textContent!))!
   fireEvent.click(go)
   await waitFor(() => expect(on.ledger()[0].purged).toBe(2), SLOW)

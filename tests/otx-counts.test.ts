@@ -621,6 +621,7 @@ describe("an address that is listed later", () => {
     expect(fs.existsSync(file)).toBe(false)
 
     // Nor is anything skipped that is there by then.
+    await on.close()
     await full()
     const text = fs.readFileSync(on.file("otx-counts.json"), "utf8")
     const again = purge()
@@ -721,9 +722,9 @@ describe("the routes", () => {
   it("give what is a name of a property elsewhere as nothing", async () => {
     on = await withOtx()
     for (const ip of ["constructor", "__proto__", "toString"]) expect((await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${ip}`)).otx).toEqual({})
-    const { pulsesFor } = await import("@/lib/otx")
-    for (const ip of ["constructor", "__proto__", "toString"]) expect(pulsesFor({}, ip)).toBeUndefined()
-    expect(pulsesFor(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
+    const { lookedUp } = await import("@/components/use-looked-up")
+    for (const ip of ["constructor", "__proto__", "toString"]) expect(lookedUp({}, ip)).toBeUndefined()
+    expect(lookedUp(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
   })
 
   it("give the counts of the addresses they show, with names and a link for one", async () => {
