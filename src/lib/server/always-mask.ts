@@ -23,7 +23,7 @@ import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mas
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
 import { findBase64, findCoded, isLineGap, type Finder, type Locate } from "./mask-encoded"
-import { nameFinder, userFinder } from "./mask-names"
+import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 
 const KEY_FILE = "mask.key"
@@ -66,11 +66,6 @@ interface Sources {
   problems: { file?: unknown; purge?: unknown }
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-/** Finds what a regular expression matches. */
-const finder = (source: string) => (text: string): AddressSpan[] =>
-  [...text.matchAll(new RegExp(source, "giu"))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: m[0] }))
-
 function compile(lists: MaskLists, texts: string[]): Compiled {
   // An address among the host names is matched as an address. It is on that list so that no
   // purge selects it (see loadPurgeList), which is what `maskOnlyIps` is for as well.
@@ -94,9 +89,9 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   // One or two letters are in too many words, so those only count as a whole value.
   for (const u of each(lists.usernames)) {
-    words.push({ text: u, needle: u.toLowerCase(), find: [...u].length < 3 ? finder(`^${escape(u)}$`) : userFinder(u), mask: tail })
+    words.push({ text: u, needle: u.toLowerCase(), find: [...u].length < 3 ? textFinder(u, true) : userFinder(u), mask: tail })
   }
-  for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
+  for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: textFinder(s), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
   const accents = words.some((w) => /[^\x00-\x7f]/.test(w.needle))
   const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length).map((w) => ({ ...w, letters: lettersOf(w.needle, accents) }))

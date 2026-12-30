@@ -177,8 +177,9 @@ function formsOf(text: string): NonNullable<typeof last> {
  * Every form in which the text can be read, for masking, or none when it has none of these characters:
  * - without all that can show as nothing, accents composed
  * - that without general marks which make no letter with what they are on, such as a stroke
+ * - with the marks as they are, for a search that knows which of them a name has
  * - without all marks on ASCII characters, for addresses and names that are written with those
- * - the same three with a blank for what can show as one
+ * - the same four with a blank for what can show as one
  * - all of these as a terminal shows them, without the colours and the like
  * Accents that are part of a word stay in the first two. A name to look for has to be in NFC.
  */
@@ -188,7 +189,7 @@ export function formsForMasking(text: string): readonly PlainForm[] {
   return (known.all ??= distinct(text, [
     ...known.shown.flatMap((f) => {
       const same = composed(f)
-      return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing))]
+      return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing)), f]
     }),
     ...known.ascii,
   ]))

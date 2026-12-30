@@ -9,7 +9,7 @@
 // Each place where the name itself stands is looked at once, and what is around it only up
 // to a fixed length, so the time grows with the length of the text and no faster.
 import type { AddressSpan } from "@/lib/purge/core"
-import type { Edge, Find } from "@/lib/purge/hidden-chars"
+import { hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
 import { DOT, ESCAPE, MAX_DOT, MAX_ESCAPE, OCTAL } from "./mask-addresses"
 
 const MAX_LABELS = 8
@@ -34,13 +34,54 @@ const endsAt = (text: string, at: number, edge?: Edge) => !LETTER_AFTER.test(tex
 const after = (text: string, at: number) => at + (text.codePointAt(at)! > 0xffff ? 2 : 1)
 
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+/** Accents and the like, which are of no one script. The vowel signs of a script are letters of its words. */
+const GENERAL_MARK = "(?=\\p{M})\\p{Script=Inherited}"
+const SYLLABLE = /^[\uac00-\ud7a3]/
+
+/**
+ * A regular expression for `name` in a text that has marks: with each letter as one character or
+ * as several, its marks in any order, and any number of others on it. A letter without a mark
+ * that it has in the name is another one.
+ */
+export function withMarks(name: string): string {
+  return (name.normalize("NFC").match(/[^]\p{M}*/gu) ?? []).map((letter) => {
+    const isSyllable = SYLLABLE.test(letter)
+    const [base, ...marks] = isSyllable ? [...letter] : [...new Set(letter.normalize("NFD"))]
+    const more = `(?:${/^[\x20-\x7e]$/.test(base) ? "\\p{M}" : [GENERAL_MARK, ...marks].join("|")})*`
+    const having = (list: string[]) => list.map((mark) => `(?=${more}${mark})`).join("") + more
+    // Korean can be written letter by letter, and all of a syllable but its last letter can be one character.
+    if (isSyllable) {
+      const all = base.normalize("NFD")
+      return `(?:${[...new Set([base, all.slice(0, 2).normalize("NFC") + all.slice(2), all])].join("|")})${having(marks)}`
+    }
+    // Some of its marks can be in the character already.
+    const ways = [`${literal(base)}${having(marks)}`]
+    for (let n = 1; n < 2 ** Math.min(marks.length, 4); n++) {
+      const one = (base + marks.filter((_, i) => n & (1 << i)).join("")).normalize("NFC")
+      if ([...one].length === 1) ways.push(`${one}${having(marks.filter((_, i) => !(n & (1 << i))))}`)
+    }
+    return ways.length > 1 ? `(?:${ways.join("|")})` : ways[0]
+  }).join("")
+}
+/** `source`, made with `letters` for the name in it. Only a text with marks is searched with those, which takes longer. */
+function expressions(source: (letters: (name: string) => string) => string): (text: string) => RegExp {
+  const plain = source(literal)
+  let marked: string | undefined
+  return (text) => new RegExp(hasHidden(text) ? (marked ??= source(withMarks)) : plain, "giu")
+}
+
+/** A function that finds `text` anywhere, or, with `whole`, where it is all there is. */
+export function textFinder(text: string, whole = false): Find<AddressSpan> {
+  const expression = expressions((letters) => (whole ? `^${letters(text)}$` : letters(text)))
+  return (all) => [...all.matchAll(expression(all))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: m[0] }))
+}
 
 /** A function that finds the username `name` where no letter or digit is directly beside it. */
 export function userFinder(name: string): Find<AddressSpan> {
-  const source = literal(name)
+  const expression = expressions((letters) => letters(name))
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = new RegExp(source, "giu")
+    const re = expression(text)
     for (let m = re.exec(text); m; m = re.exec(text)) {
       const to = m.index + m[0].length
       if (endsAt(text, to, edge) && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: m[0] })
@@ -53,7 +94,7 @@ export function userFinder(name: string): Find<AddressSpan> {
 /** A function that finds `name` in a text, in order. `ip` of a span is the text found. */
 export function nameFinder(name: string): Find<AddressSpan> {
   const labels = name.split(".")
-  const source = labels.map(literal).join(DOT)
+  const expression = expressions((letters) => labels.map(letters).join(DOT))
 
   /** Whether the name that starts at `from` is not the end of a longer one. */
   const startsAt = (text: string, from: number, edge?: Edge): boolean => {
@@ -84,7 +125,7 @@ export function nameFinder(name: string): Find<AddressSpan> {
 
   return (text, edge) => {
     const out: AddressSpan[] = []
-    const re = new RegExp(source, "giu")
+    const re = expression(text)
     for (let m = re.exec(text); m; m = re.exec(text)) {
       const to = m.index + m[0].length
       if (!endsAt(text, to, edge) || !startsAt(text, m.index, edge)) {

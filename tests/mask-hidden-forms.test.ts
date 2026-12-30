@@ -111,6 +111,50 @@ describe("other ways to write a character that shows as nothing", () => {
   })
 })
 
+describe("names with accents", () => {
+  const NAMES = ["josé.müller", "김철수", "राजेश", "nguyễn", "caseyops"]
+  const HOSTS = ["büro.example.com", "host.example.com"]
+  const NOISE = ["\u0316", "\u0335", "\u0302", "\u20e3"]
+  beforeEach(() => list({ usernames: NAMES, hostnames: HOSTS }))
+  const all = [...NAMES, ...HOSTS].flatMap((n) => [n.normalize("NFC"), n.normalize("NFD")])
+  /** With `marks` behind the character at `i`, or behind the marks that it has. */
+  const put = (name: string, i: number, marks: string) => [...name].map((c, n) => (n === i ? c + marks : c)).join("")
+
+  it("with any number of others on one letter", () => {
+    const texts: Record<string, string> = {}
+    for (const n of all) for (const count of [1, 31, 500]) for (const mark of [...NOISE, NOISE.join("")]) for (let i = 0; i < [...n].length; i++) {
+      // Between the letters of a Korean syllable there is no place for one.
+      if (/[\u1100-\u11ff]/.test(n)) continue
+      texts[`${n} ${count} ${escape(mark)} ${i}`] = `a ${put(n, i, mark.repeat(count))} b`
+    }
+    expect(unmasked(texts)).toEqual([])
+  })
+  it("with some on every letter, and something else that is hidden", () => {
+    const texts: Record<string, string> = {}
+    for (const n of all.filter((n) => !/[\u1100-\u11ff]/.test(n))) for (const mark of NOISE) for (const c of ["", "\u200b", "\u3164", "\x1b[1m"]) texts[`${n} ${escape(mark + c)}`] = `a ${[...n].map((l) => l + mark).join("")} ${inside(n, c + mark)} b`
+    expect(unmasked(texts)).toEqual([])
+  })
+  it("with its marks in another order, or some of them in the letter", () => {
+    for (const e of ["\u1ec5", "e\u0302\u0303", "\u00ea\u0303", "\u1ebd\u0302", "e\u0303\u0302", `e${"\u0335".repeat(40)}\u0303\u0302`]) expect(seen(`a nguy${e}n b`), escape(e)).toMatch(/^a …\S+ b$/)
+    for (const s of ["\uae40", "\uae30\u11b7", "\u1100\u1175\u11b7"]) expect(seen(`a ${s}\u0301철수 b`), escape(s)).toMatch(/^a …\S+ b$/)
+  })
+  it("other names stay", () => {
+    for (const n of ["jose.muller", "josè.müller", "jose\u0300.müller", "josé.muller\u0301", "राजश", "राजि\u0301श", "nguyen", "nguye\u0302n", "기철수", "buro.example.com", "caseyópsy", "caseyo\u0301psy"]) same(`a ${n} b`)
+  })
+  it("long runs of marks take time in proportion", () => {
+    const ms = (text: string) => {
+      const started = performance.now()
+      lib.maskOut(text)
+      return performance.now() - started
+    }
+    for (const part of ["\u0301", "\u0301\u0308", "u\u0308", `josu${"\u0308\u0301".repeat(100)}`, `jose\u0301.mu${"\u0308".repeat(300)}`, "josé.mu\u0308\u0308lle ", "e\u0302"]) {
+      const of = (n: number) => `josé.müller caseyops ${part.repeat(Math.ceil(n / part.length))}`
+      ms(of(20_000))
+      expect(ms(of(200_000)), escape(part)).toBeLessThan(Math.max(ms(of(25_000)), 5) * 30)
+    }
+  }, 60_000)
+})
+
 describe("in what a terminal shows", () => {
   const COLOURS = ["\x1b[31m", "\x1b[0m", "\x1b[m", "\x1b[1;4;38;5;120m", "\x1b[K", "\x1b(B\x1b[m"]
 
