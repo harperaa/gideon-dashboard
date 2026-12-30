@@ -9,7 +9,7 @@ import net from "node:net"
 import os from "node:os"
 import { Readable } from "node:stream"
 import type { OtxProblem, OtxTest } from "@/lib/otx"
-import { DEFAULT_IPS, isIp } from "@/lib/purge/core"
+import { DEFAULT_IPS, isIp, isIpOrRange } from "@/lib/purge/core"
 import { hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
 import { listSources, maskOut, type ListSources } from "../always-mask"
 import { parseObject, readBounded } from "../analyst"
@@ -18,7 +18,7 @@ import { gideonEnv } from "../paths"
 import { onStop } from "../shutdown"
 import { mentionedIn, readings } from "./mentions"
 import { publicIp } from "./public-ip"
-import { deleteKey, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
+import { checkReadable, deleteKey, listFile, ownUrls, readKey, readSettings, saveKey, writeSettings, type Settings } from "./store"
 
 const OTX = "https://otx.alienvault.com"
 /** With the time for reading the answer. No page waits for it. */
@@ -91,7 +91,21 @@ function isListed(value: string, list: ListSources): boolean {
   const texts = read([...list.purge.strings, ...list.purge.userAgents])
   const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
   const has = (a: string, b: string) => a.toLowerCase().includes(b.trim().toLowerCase())
-  return texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))
+  if (texts.some((t) => has(value, t) || has(t, value)) || names.some((n) => has(n, value))) return true
+  if (net.isIP(value)) return false
+  // A hash in groups, such as ab:cd:ef or 0xab, 0xcd, or a longer part of one.
+  const whole = [...texts, ...names].map((t) => t.replace(/0x|\\x/gi, " ").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase())
+  return whole.some((t) => t.includes(value) || (/^[0-9a-f]{8,}$/.test(t) && value.includes(t)))
+}
+
+/** Entries in the environment are told apart by their form alone, so one with a mistake in it passes for a name. */
+function hasBrokenEntry(raw: string): boolean {
+  return raw.split(",").map((s) => s.trim()).filter(Boolean).some((entry) => {
+    if (isIpOrRange(entry)) return false // ./always-mask checks these
+    // Digits and dots alone, or hexadecimal with colons, are meant as an address.
+    if (/^[\d/]*\.[\d./]*$/.test(entry) || /^[\da-f:./%]*:[\da-f:./%]*$/i.test(entry)) return true
+    return !/^[\p{L}\p{M}\p{N}_.@\\+$-]+$/u.test(entry)
+  })
 }
 
 /** The masking list has to be in order, with the sensor's own addresses on it. */
@@ -99,7 +113,7 @@ function listProblems(list: ListSources, seen: Settings["seen"] | undefined, exa
   const out: OtxProblem[] = []
   if (list.problems.file) out.push("file_bad")
   if (list.problems.purge) out.push("purge_bad")
-  if (list.env.bad) out.push("env_bad")
+  if (list.env.bad || hasBrokenEntry(process.env.DASHBOARD_OWNER_IDENTIFIERS ?? "")) out.push("env_bad")
   if (seen?.env && !list.there.env) out.push("env_missing")
   if (seen?.file && !list.there.file) out.push("file_missing")
   // One that is set has to be there, whether it was before or not.
@@ -131,6 +145,9 @@ export function gate(): Gate {
     if (!s) throw new Error("missing")
     return s
   }) : null
+  // Each time: ../always-mask doesn't read a file again that looks the same from outside.
+  attempt(problems, "file_bad", () => checkReadable(listFile()))
+  attempt(problems, "purge_bad", () => checkReadable(gideonEnv("PURGE_FILE") ?? ""))
   const list = attempt(problems, "file_bad", listSources)
   if (list) {
     problems.push(...listProblems(list, settings?.seen, to?.standIn ?? false))

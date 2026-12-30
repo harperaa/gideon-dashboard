@@ -33,21 +33,151 @@ export function hiddenInWord(text: string): boolean {
 
 const canonical = (ip: string) => (net.isIPv6(ip) ? new net.SocketAddress({ address: ip.split("%")[0], family: "ipv6" }).address : ip)
 const familyOf = (ip: string) => (net.isIPv4(ip) ? "ipv4" : "ipv6")
-const HEX = "(?<![0-9a-f])"
-const NO_HEX = "(?![0-9a-f])"
 const grouped = (hex: string) => hex.match(/.{4}/g)!.join(":")
 
-/** Every reading of the text as an address, forwards and backwards. */
-function addressesIn(text: string): Set<string> {
-  const out = new Set<string>()
-  const add = (ip: string) => {
-    if (net.isIP(ip)) out.add(canonical(ip))
-    return false // so that the search goes on with the next reading
+/** Smaller prefixes, which are larger ranges, don't count. */
+interface Min {
+  ipv4: number
+  ipv6: number
+}
+/** The addresses and ranges in some texts. */
+class Found {
+  named = new Set<string>()
+  ranges = new net.BlockList()
+  private known = new Set<string>()
+  private min: Min
+  constructor(min: Min) {
+    this.min = min
   }
-  const both = (octets: (string | number)[]) => {
+  add(ip: string) {
+    if (net.isIP(ip)) this.named.add(canonical(ip))
+  }
+  /** Forwards and backwards. */
+  addBoth(octets: (string | number)[]) {
     const numbers = octets.map(Number)
-    add(numbers.join("."))
-    add(numbers.reverse().join("."))
+    this.add(numbers.join("."))
+    this.add(numbers.reverse().join("."))
+  }
+  addNumber(n: number) {
+    if (n < 2 ** 32) this.addBoth([Math.floor(n / 2 ** 24), (n >>> 16) & 255, (n >>> 8) & 255, n & 255])
+  }
+  addSubnet(ip: string, prefix: number) {
+    if (!net.isIP(ip)) return
+    const family = familyOf(ip)
+    if (prefix < this.min[family] || prefix > (family === "ipv4" ? 32 : 128) || this.isKnown(`${ip}/${prefix}`)) return
+    this.ranges.addSubnet(ip, prefix, family)
+  }
+  addSpan(from: string, to: string) {
+    if (!net.isIP(from) || net.isIP(from) !== net.isIP(to) || this.isKnown(`${from}-${to}`)) return
+    const family = familyOf(from)
+    const start = (ip: string) => (family === "ipv4" ? ip.split(".").map(Number) : bytesOf(canonical(ip))).slice(0, this.min[family] / 8).join()
+    if (start(from) !== start(to)) return
+    try {
+      this.ranges.addRange(from, to, family)
+    } catch {
+      // the other way round
+    }
+  }
+  private isKnown(range: string) {
+    const known = this.known.has(range)
+    this.known.add(range)
+    return known
+  }
+}
+
+/** More than this between two numbers, and they don't belong together. */
+const MAX_GAP = 6
+/** What says in which base a number is, or that it is a character: 0xcb, 0o313, \xcb, %cb, &#203. */
+const MARK = /(?:(?<![0-9a-z])0[xo]|\\x|\\u00|%|&#x?)(?=[0-9a-f])/gi
+const BASES: [RegExp, number][] = [[/^\d{1,4}$/, 10], [/^[0-7]{1,6}$/, 8], [/^[0-9a-f]{1,4}$/i, 16]]
+/** Four numbers as addresses. `hex`: they can be hexadecimal, which short words look like too. */
+function ofFour(parts: string[], hex: boolean): string[] {
+  return BASES.flatMap(([form, base]) => {
+    if (!parts.every((p) => form.test(p)) || (base === 16 && !(hex && (parts.every((p) => p.length === 2) || parts.some((p) => /\d/.test(p)))))) return []
+    const numbers = parts.map((p) => parseInt(p, base))
+    return numbers.some((n) => n > 255) ? [] : [numbers.join("."), numbers.reverse().join(".")]
+  })
+}
+/**
+ * Numbers in a row that are an address, with anything between them and in any base. `each` gets
+ * the addresses they can be, and where they end. `loose`: other digits can stand right before the
+ * first and right after the last one.
+ */
+function numbersIn(text: string, loose: boolean, each: (ips: string[], to: number) => void) {
+  const runs = [...text.matchAll(/[0-9a-f]+/gi)]
+  const isLetter = (at: number) => /\p{L}/u.test(text[at] ?? "")
+  const starts = (run: string) => [run, ...(loose ? [1, 2, 3, 4].filter((n) => n < run.length).map((n) => run.slice(-n)) : [])]
+  const ends = (run: string) => [run, ...(loose ? [1, 2, 3, 4].filter((n) => n < run.length).map((n) => run.slice(0, n)) : [])]
+  const seen = new Set<string>()
+  const sixes = [...text.matchAll(/[0-9a-f:-]{6,}|(?<![0-9a-f])[0-9a-f]{1,4}([^0-9a-f\n]{1,6})(?:[0-9a-f]{1,4}\1){6}[0-9a-f]{1,4}(?![0-9a-f])/gi)]
+    .filter(([m, gap]) => gap || (m.length <= 45 && net.isIPv6(m.replaceAll("-", ":"))))
+    .map((m) => ({ from: m.index, to: m.index + m[0].length }))
+  // How many before this one belong to it, and how many of those without a letter in between.
+  let near = 0
+  let plain = 0
+  for (const [i, run] of runs.entries()) {
+    const before = runs[i - 1]
+    const gap = before ? text.slice(before.index + before[0].length, run.index) : "\n"
+    const isNear = gap.length <= MAX_GAP && !gap.includes("\n")
+    near = isNear ? near + 1 : 0
+    plain = isNear && !/\p{L}/u.test(gap) ? plain + 1 : 0
+    const to = run.index + run[0].length
+    const last = (n: number) => runs.slice(i - n + 1, i + 1).map((r) => r[0])
+    const isWord = (n: number) => loose || (!isLetter(runs[i - n + 1].index - 1) && !isLetter(to))
+    if (near >= 3) {
+      const [a, b, c, d] = last(4)
+      const isBytes = [a, b, c, d].every((p) => p.length === 2) && /\d/.test(a + b + c + d)
+      const hex = plain >= 3 && (isBytes || isWord(4))
+      const key = [a, b, c, d, hex, text.slice(to, to + 6)].join()
+      if (!seen.has(key)) {
+        seen.add(key)
+        const ips = starts(a).flatMap((first) => ends(d).flatMap((end) => ofFour([first, b, c, end], hex)))
+        if (ips.length) each(ips, to)
+      }
+    }
+    // cb00:7109. In an IPv6 address they are found by insideOf, and here would stand for all that begin like it.
+    while (sixes[0]?.to < to) sixes.shift()
+    if (plain >= 1 && !(sixes[0]?.from <= before.index) && isWord(2)) {
+      const [a, b] = last(2)
+      if (a.length >= 4 && b.length >= 4 && (loose || a.length + b.length === 8)) each(ofFour([...(a.slice(-4) + b.slice(0, 4)).match(/../g)!], true), to)
+    }
+    if (plain >= 7) {
+      const groups = last(8)
+      if (groups.slice(1, 7).every((s) => s.length <= 4)) each(starts(groups[0]).flatMap((first) => ends(groups[7]).map((end) => [first, ...groups.slice(1, 7), end].join(":"))), to)
+    }
+    if (plain >= 15) {
+      const pairs = last(16)
+      if (pairs.slice(1, 15).every((s) => s.length === 2)) each([grouped(pairs[0].slice(-2).padStart(2, "0") + pairs.slice(1, 15).join("") + pairs[15].slice(0, 2).padStart(2, "0"))], to)
+    }
+  }
+}
+
+/** Every number in the text with so many digits, without zeros before it. `loose`: also as a part of a longer one. */
+function digitsIn(text: string, digits: string, min: number, max: number, loose: boolean): string[] {
+  if (!loose) return [...text.matchAll(new RegExp(`(?<![${digits}])0*([${digits}]{${min},${max}})(?![${digits}])`, "gi"))].map((m) => m[1])
+  return [...text.matchAll(new RegExp(`[${digits}]{${min},}`, "gi"))].flatMap(([run]) => {
+    const out: string[] = []
+    for (let n = min; n <= max; n++) for (let at = 0; at + n <= run.length; at++) out.push(run.slice(at, at + n))
+    return out
+  })
+}
+
+/** An address of two to four numbers as programs read it: the last one fills what is left. 0xcb.0.0161.9, 203.0.28937. */
+const PROGRAM_FORM = /(?<![\w.])(?:0x[0-9a-f]{1,8}|\d{1,12})(?:\.(?:0x[0-9a-f]{1,8}|\d{1,12})){1,3}(?!\w|\.\w)/gi
+function asPrograms(text: string): number | null {
+  const numbers = text.split(".").map((p) => (/^0x/i.test(p) ? parseInt(p, 16) : /^0[0-7]+$/.test(p) ? parseInt(p, 8) : Number(p)))
+  const last = numbers.pop()!
+  const room = 256 ** (4 - numbers.length)
+  // Of two numbers, small ones are a version more likely.
+  if (numbers.some((n) => n > 255) || last >= room || (numbers.length === 1 && last < 256)) return null
+  return numbers.reduce((sum, n, i) => sum + n * 256 ** (3 - i), last)
+}
+
+/** Every reading of the text as an address, forwards and backwards. */
+function addressesIn(text: string, loose: boolean, found: Found) {
+  const add = (ip: string) => {
+    found.add(ip)
+    return false // so that the search goes on with the next reading
   }
   const every = { has: add, hasExact: add }
   findMaskedV4(text, every)
@@ -59,51 +189,84 @@ function addressesIn(text: string): Set<string> {
       for (let to = from + 3; to <= Math.min(parts.length, from + 9); to++) add(parts.slice(from, to).join(":"))
     }
   }
-  // As one number, with and without separators in it.
-  for (const [hex] of text.matchAll(new RegExp(`${HEX}[0-9a-f]{32}${NO_HEX}`, "gi"))) add(grouped(hex))
-  for (const [hex] of text.matchAll(new RegExp(`(?<![1-9a-f])[0-9a-f]{8}${NO_HEX}`, "gi"))) both(hex.match(/../g)!.map((h) => parseInt(h, 16)))
-  for (const [digits] of text.matchAll(/(?<!\d)\d{12}(?!\d)/g)) both(digits.match(/.{3}/g)!)
-  for (const [digits] of text.matchAll(/(?<!\d)\d{8,10}(?!\d)/g)) {
-    const n = Number(digits)
-    if (n < 2 ** 32) both([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255])
+  for (const [form] of text.matchAll(PROGRAM_FORM)) {
+    const n = asPrograms(form)
+    if (n !== null) found.addNumber(n)
   }
-  return out
+  // As one number, with and without separators in it.
+  for (const hex of digitsIn(text, "0-9a-f", 32, 32, loose)) add(grouped(hex))
+  for (const hex of digitsIn(text, "0-9a-f", 8, 8, loose)) found.addNumber(parseInt(hex, 16))
+  for (const digits of digitsIn(text, "0-9", 12, 12, loose)) found.addBoth(digits.match(/.{3}/g)!)
+  for (const digits of digitsIn(text, "0-9", 8, 10, loose)) found.addNumber(Number(digits))
+  for (const digits of digitsIn(text, "0-7", 9, 11, loose)) found.addNumber(parseInt(digits, 8))
 }
 
-/** Every range in the text: with a prefix, from one address to another, with a star, or as a zone of reverse DNS. */
-function rangesIn(text: string, min: { ipv4: number; ipv6: number }): net.BlockList {
-  const out = new net.BlockList()
-  const add = (ip: string, prefix: number) => {
-    if (!net.isIP(ip)) return
-    const family = familyOf(ip)
-    if (prefix >= min[family] && prefix <= (family === "ipv4" ? 32 : 128)) out.addSubnet(ip, prefix, family)
-  }
+/** How long the prefix of a netmask is, or of a wildcard such as 0.0.0.255. Null when it is another address. */
+function prefixOf(mask: string): number | null {
+  const octets = mask.split(".").map(Number)
+  if (octets[0] !== 255 && octets[0] !== 0) return null
+  const bits = octets.map((n) => n.toString(2).padStart(8, "0")).join("")
+  const end = bits.search(bits[0] === "1" ? "0" : "1")
+  return end < 0 ? 32 : end
+}
+
+/** Every range in the text: with a prefix or a mask, from one address to another, with a star or without its end, or as a zone of reverse DNS. */
+function rangesIn(text: string, loose: boolean, bare: boolean, found: Found) {
   const plain = (v4: string) => v4.split(/[.-]/).map(Number).join(".")
   const V4 = "\\d{1,3}(?:[.-]\\d{1,3}){3}"
+  const V6 = "[0-9a-f:]{0,45}:[0-9a-f:.]{0,45}"
+  const TO = " ?(?:-|–|—|~|\\.\\.|to) ?"
+  /** Not in the middle of a longer number or address. */
+  const start = loose ? "" : "(?<![\\d.-])"
+  const end = loose ? "" : "(?!\\d)"
+  const each = (source: string, work: (...groups: string[]) => void) => {
+    for (const [, ...groups] of text.matchAll(new RegExp(source, "gi"))) work(...groups)
+  }
+  const addZone = (octets: string[]) => found.addSubnet([...octets.map(Number), 0, 0, 0].slice(0, 4).join("."), 8 * octets.length)
   // Not the version in "agent-192-0-2-1/1.0".
-  for (const [, ip, prefix] of text.matchAll(new RegExp(`(${V4})/(\\d{1,2})(?!\\d|\\.\\d)`, "g"))) add(plain(ip), Number(prefix))
-  for (const [, ip, prefix] of text.matchAll(/(?<![0-9a-f:.])([0-9a-f:]{0,45}:[0-9a-f:.]{0,45})\/(\d{1,3})(?!\d)/gi)) add(ip, Number(prefix))
-  for (const [, from, to] of text.matchAll(new RegExp(`(${V4}) ?(?:-|–|\\.\\.|to) ?(${V4})`, "gi"))) {
-    if (!net.isIPv4(plain(from)) || !net.isIPv4(plain(to)) || (min.ipv4 && plain(from).split(".", 2).join() !== plain(to).split(".", 2).join())) continue
-    try {
-      out.addRange(plain(from), plain(to), "ipv4")
-    } catch {
-      // the other way round
-    }
-  }
-  for (const [, start] of text.matchAll(/(?<![\d.-])((?:\d{1,3}[.-]){1,3})[*x](?![a-z\d])/gi)) {
-    const octets = start.split(/[.-]/).filter(Boolean)
-    add([...octets.map(Number), 0, 0, 0].slice(0, 4).join("."), 8 * octets.length)
-  }
-  for (const [, zone] of text.matchAll(/(?<![\d.])((?:\d{1,3}\.){1,3})in-addr\.arpa/gi)) {
-    const octets = zone.split(".").filter(Boolean).map(Number).reverse()
-    add([...octets, 0, 0, 0].slice(0, 4).join("."), 8 * octets.length)
-  }
-  for (const [, zone] of text.matchAll(/((?:[0-9a-f]\.){1,32})ip6\.arpa/gi)) {
+  each(`(${V4})/(\\d{1,2})${loose ? "" : "(?!\\d|\\.\\d)"}`, (ip, prefix) => found.addSubnet(plain(ip), Number(prefix)))
+  each(`${loose ? "" : "(?<![0-9a-f:.])"}(${V6})/(\\d{1,3})${end}`, (ip, prefix) => found.addSubnet(ip, Number(prefix)))
+  each(`(${V4})(?:/| |netmask |mask ){1,3}(${V4})`, (ip, mask) => {
+    const prefix = net.isIPv4(plain(mask)) ? prefixOf(plain(mask)) : null
+    if (prefix !== null) found.addSubnet(plain(ip), prefix)
+  })
+  each(`(${V4})${TO}(${V4})`, (from, to) => found.addSpan(plain(from), plain(to)))
+  each(`(?<![0-9a-f:.])(${V6})${TO}(${V6})`, (from, to) => found.addSpan(from, to))
+  // 203.0.113.1-20, and with a range in any place: 203.0.110-115.0-255
+  each(`(${V4})${TO}(\\d{1,3})(?![\\d-]|\\.\\d)`, (from, to) => found.addSpan(plain(from), [...plain(from).split(".").slice(0, 3), Number(to)].join(".")))
+  each(`${start}((?:\\d{1,3}(?:-\\d{1,3})?\\.){3}\\d{1,3}(?:-\\d{1,3})?)${loose ? "" : "(?!\\d|\\.\\d)"}`, (text) => {
+    if (!text.includes("-")) return
+    const parts = text.split(".").map((part) => part.split("-").map(Number))
+    found.addSpan(parts.map((p) => p[0]).join("."), parts.map((p) => p.at(-1)).join("."))
+  })
+  each(`${start}((?:\\d{1,3}[.-]){1,3})[*x](?![a-z\\d])`, (octets) => addZone(octets.split(/[.-]/).filter(Boolean)))
+  each(`${start}((?:\\d{1,3}[.-]){3})(?!\\d)`, (octets) => addZone(octets.split(/[.-]/).filter(Boolean)))
+  // Three numbers alone are a version more likely where nobody meant to list anything.
+  if (bare) each("(?<![\\w./-])(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})(?![\\w-]|\\.\\w)", (octets) => addZone(octets.split(".")))
+  each(`${loose ? "" : "(?<![\\d.])"}((?:\\d{1,3}\\.){1,3})in-addr\\.arpa`, (zone) => addZone(zone.split(".").filter(Boolean).reverse()))
+  each("((?:[0-9a-f]\\.){1,32})ip6\\.arpa", (zone) => {
     const digits = zone.split(".").filter(Boolean).reverse().join("")
-    add(grouped(digits.padEnd(32, "0")), 4 * digits.length)
+    found.addSubnet(grouped(digits.padEnd(32, "0")), 4 * digits.length)
+  })
+}
+
+/** All of these in a text. */
+function search(text: string, loose: boolean, bare: boolean, found: Found) {
+  // Also without what stands around the separators: 203 . 0 . 113 . 9, 203(dot)0(dot)113(dot)9.
+  const tight = text.replace(/[ \t([{<]{0,3}\bdot\b[ \t)\]}>]{0,3}/gi, ".").replace(/[ \t]{0,3}([.:/])[ \t]{0,3}/g, "$1")
+  for (const form of new Set([text, tight])) {
+    addressesIn(form, loose, found)
+    rangesIn(form, loose, bare, found)
   }
-  return out
+  for (const form of new Set([text, text.replace(MARK, " ")])) {
+    numbersIn(form, loose, (ips, to) => {
+      const [, prefix] = /^ ?\/ ?(\d{1,2})(?!\d|\.\d)/.exec(form.slice(to, to + 7)) ?? []
+      for (const ip of ips) {
+        found.add(ip)
+        if (prefix) found.addSubnet(ip, Number(prefix))
+      }
+    })
+  }
 }
 
 // ---- IPv4 inside IPv6 ----
@@ -130,15 +293,27 @@ function as6(ip: string): string[] {
 }
 
 /**
+ * With the dot of 203[.]0[.]113[.]9 as a dot, and an underscore as a dash. Each text is read alone,
+ * so that two never become one where a line break counts as not shown.
+ */
+const plainText = (texts: string[]) => texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
+
+function searchAll(texts: string[], min: Min): Found {
+  const found = new Found(min)
+  const bare = min.ipv4 === 0
+  search(plainText(texts), false, bare, found)
+  // One that doesn't show can be all that stands between an address and a digit beside it.
+  const hidden = texts.filter(hasHidden)
+  if (hidden.length) search(plainText(hidden), true, bare, found)
+  return found
+}
+
+/**
  * Tells of an address, in its common spelling, whether one of the texts mentions it or a range that
  * has it. `min`: larger ranges than these don't count, such as the 0.0.0.0/0 in a setting.
  */
-export function mentionedIn(texts: string[], min = { ipv4: 0, ipv6: 0 }): (ip: string) => boolean {
-  // Each text is read alone, so that two never become one where a line break counts as not shown.
-  // Then the dot of 203[.]0[.]113[.]9, and the underscore as a dash.
-  const text = texts.flatMap(readings).join("\n").normalize("NFKC").replace(/[[({\\]+([.:-])[\])}]*/g, "$1").replace(/_/g, "-")
-  const named = addressesIn(text)
-  const ranges = rangesIn(text, min)
+export function mentionedIn(texts: string[], min: Min = { ipv4: 0, ipv6: 0 }): (ip: string) => boolean {
+  const { named, ranges } = searchAll(texts, min)
   const inside = new Set<string>()
   const meant = new Set<string>()
   for (const ip of named) {

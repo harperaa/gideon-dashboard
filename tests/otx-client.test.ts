@@ -79,6 +79,10 @@ describe("listed values", () => {
     ["a hash with one such character in it and another beside it", { purge: `strings:\n  - "a\u3164${HASH.slice(0, 9)}\u00ad${HASH.slice(9)}"\n` }, HASH],
     ["an address with one in it and another beside it", { purge: `strings:\n  - "7\u3164203.0\u00ad.113.9"\n` }, pub(9)],
     ["the same under usernames", { lists: { usernames: ["7\u3164203.0\u00ad.113.9"] } }, pub(9)],
+    ["a hash in pairs with colons", { purge: `strings:\n  - "${HASH.match(/../g)!.join(":")}"\n` }, HASH],
+    ["a hash in groups with blanks", { purge: `strings:\n  - "file ${HASH.match(/.{8}/g)!.join(" ").toUpperCase()}"\n` }, HASH],
+    ["a hash in bytes, as a user agent", { purge: `userAgents:\n  - "${HASH.match(/../g)!.map((b) => `0x${b}`).join(", ")}"\n` }, HASH],
+    ["a part of a hash with dashes, as a username", { lists: { usernames: [HASH.slice(0, 16).match(/../g)!.join("-")] } }, HASH],
     ["a hash between Hangul fillers", { purge: `strings:\n  - "a\u3164${HASH}\u3164b"\n` }, HASH],
     ["a hash as a username", { lists: { usernames: [HASH] } }, HASH],
     ["an address in the dashboard's environment", { env: { DASHBOARD_PUBLIC_URL: `https://${pub(9)}:3000` } }, pub(9)],
@@ -111,32 +115,48 @@ describe("listed values", () => {
     ["dashes", "ip-203-0-113-9.example.net"], ["underscores", "ip_203_0_113_9.example.net"], ["reverse DNS", "9.113.0.203.in-addr.arpa"], ["dashes, backwards", "9-113-0-203.static.example.net"],
     ["leading zeros", "203.000.113.009"], ["zeros without dots", "h203000113009.example.net"], ["hexadecimal", "ip-cb007109.example.net"], ["one number", "3405803785"],
     ["6to4", "2002:cb00:7109::1"], ["NAT64", "64:ff9b::cb00:7109"], ["mapped", "::ffff:cb00:7109"], ["IPv4-compatible", "::cb00:7109"], ["inside a global IPv6 address", "2001:db8:5::cb00:7109"], ["decimal in an IPv6 address", "2001:db8:5::203:0:113:9"],
+    ["octal parts", "0313.0.0161.011"], ["octal parts with blanks", "0313 0 0161 011"], ["octal parts with a prefix", "0o313-0o0-0o161-0o11"], ["one octal number", "031300070411"], ["one octal number with a prefix", "0o31300070411"],
+    ["one hexadecimal number with a prefix", "0xcb007109"], ["bytes with blanks", "cb 00 71 09"], ["bytes with a prefix", "0xcb 0x00 0x71 0x09"], ["bytes with a prefix and commas", "0xcb, 0x00, 0x71, 0x09"], ["bytes with a prefix and dots", "0xcb.0x00.0x71.0x09"],
+    ["bytes with dashes", "cb-00-71-09"], ["bytes with colons", "cb:00:71:09"], ["bytes with colons, backwards", "09:71:00:cb"], ["bytes without zeros", "cb.0.71.9"], ["two groups", "cb00:7109"], ["escaped bytes", "\\xcb\\x00\\x71\\x09"], ["encoded bytes", "%cb%00%71%09"],
+    ["mixed bases", "0xcb.0.0161.9"], ["three numbers", "203.0.28937"], ["two numbers", "203.28937"], ["the letter x", "203x0x113x9"], ["blanks around the dots", "203 . 0 . 113 . 9"], ["commas", "203, 0, 113, 9"], ["slashes", "203/0/113/9"], ["words for the dots", "203 dot 0 (dot) 113[dot]9"],
   ]
   const IN_TEXT: [string, string][] = [
     ["brackets", "203[.]0[.]113[.]9"], ["a user agent", "probe-203-0-113-9/1.0"], ["invisible characters", "203.0.\u200b113.\u{e0101}9"], ["marks on the digits", "203\u0301.0.1\u03351\u20dd3.9"],
     ["Hangul fillers", "203.0\u3164.113.\uffa09"], ["words with Hangul fillers for blanks", "7\u3164203.0.113.9\u31647"], ["control characters", "203.0\u0085.113\ufffd.9"],
-    ["a range", "203.0.113.0/28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
+    ["dashes, with one character inside and another before a digit", "203-0\u00ad-113-9\u31647"], ["the same within a number", "7\u3164203-0-11\u00ad3-9\u31647"], ["bytes in the same way", "7\u3164cb-0\u00ad0-71-09\u31647"], ["one number in the same way", "7\u3164cb\u00ad007109\u31647"], ["a range in the same way", "7\u3164203.0\u00ad.113.0/28\u31647"],
+    ["a range", "203.0.113.0/28"], ["a range with blanks", "203.0.113.0 / 28"], ["a range from one to another", "203.0.113.1 - 203.0.113.30"], ["a range of the last number", "203.0.113.1-20"], ["the same in words", "203.0.113.1 to 20"], ["ranges of more numbers", "203.0.110-113.1-20"],
+    ["a netmask", "203.0.113.0/255.255.255.240"], ["a netmask after a blank", "203.0.113.0 netmask 255.255.255.240"], ["a wildcard", "203.0.113.0 0.0.0.15"], ["octal parts of a range", "0313.0.0161.0/28"],
+    ["the beginning, with dashes", "203-0-113-"], ["the beginning, with dots", "at 203.0.113. and more"], ["three numbers of four", "203.0.113"], ["a star", "203.0.113.*"], ["a zone", "113.0.203.in-addr.arpa"], ["a 6to4 range", "2002:cb00:7109::/48"],
   ]
   const NOTATIONS6: [string, string][] = [
     ["dashes in full", `${FULL6}.example.net`], ["dashes, shortened", "ip-2001-db8-7--9.example.net"], ["no separators", "h20010db8000700000000000000000009"],
     ["reverse DNS", `${FULL6.replaceAll("-", "").split("").reverse().join(".")}.ip6.arpa`], ["a zone of reverse DNS", `${"20010db80007".split("").reverse().join(".")}.ip6.arpa`],
+    ["blanks", FULL6.replaceAll("-", " ")], ["bytes", FULL6.replaceAll("-", "").match(/../g)!.join(":")], ["a range from one to another", "2001:db8:7::1 - 2001:db8:7::ff"],
   ]
+  /** These have all of 203.0.113.0/24, so there is no other address in it to let through. */
+  const WHOLE = /\*|^113\.|203.0.113(?:[.-](?!\d)|$)/
   const as = (text: string): [string, Parameters<typeof withOtx>[0]][] => [
     ["a host name", { lists: { hostnames: [text] } }], ["a username", { lists: { usernames: [text] } }], ["the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: `${pub(191)},${text}` } }],
-    ["a purge string", { purge: `strings:\n  - "${text}"\n` }], ["a purge username", { purge: `usernames:\n  - "${text}"\n` }], ["a purge user agent", { purge: `userAgents:\n  - "${text}"\n` }],
+    // In JSON, a backslash is one in YAML too.
+    ["a purge string", { purge: `strings:\n  - ${JSON.stringify(text)}\n` }], ["a purge username", { purge: `usernames:\n  - ${JSON.stringify(text)}\n` }], ["a purge user agent", { purge: `userAgents:\n  - ${JSON.stringify(text)}\n` }],
+    ["the dashboard's own environment", { env: { EXAMPLE_SETTING: text } }],
   ]
   it.each([
     ...NOTATIONS.map(([name, text]) => [name, text, pub(9)] as const), ...IN_TEXT.map(([name, text]) => [name, text, pub(9)] as const), ...NOTATIONS6.map(([name, text]) => [`IPv6: ${name}`, text, MINE6] as const),
   ])("a list has the address in another notation: %s", async (_, text, value) => {
     let checked = 0
     for (const [where, options] of as(text)) {
+      // There, three numbers alone are taken for a version.
+      if (where.startsWith("the dashboard") && text === "203.0.113") continue
+      if (where === "the environment" && text.includes(",")) continue // that is several entries
       on = await withOtx(options)
       // Not every category takes every text; one that is refused can't be on a list.
       if (!on.client.gate().problems.length) {
         checked++
         expect(await on.client.lookupIp(value), where).toEqual({ kind: "refused" })
         expect(on.otx.seen, where).toEqual([])
-        for (const other of ["2001:db8:77::1", ...(/\*|^113\./.test(text) ? [] : [pub(77)])]) expect(on.client.gate().pass(other), where).toBe(other)
+        // In bytes, 20:01:0d:b8 is an IPv4 address as well, and every address of the examples begins with it.
+        for (const other of [...(text.startsWith("20:01:") ? [] : ["2001:db8:77::1"]), ...(WHOLE.test(text) ? [] : [pub(77)])]) expect(on.client.gate().pass(other), where).toBe(other)
       }
       await on.close()
     }
@@ -244,6 +264,18 @@ describe("lists that are not in order", () => {
     ["a damaged purge file", {}, (o) => fs.writeFileSync(o.file("own.purge.yaml"), "ips: [1"), ["purge_bad"]],
     ["a purge file that is gone", {}, (o) => fs.rmSync(o.file("own.purge.yaml")), ["purge_missing"]],
     ["an invalid entry in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.0/99" } }, () => {}, ["env_bad"]],
+    ["an address with a mistake in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113.7,203.0.113.999" } }, () => {}, ["env_bad"]],
+    ["a part of an address in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "203.0.113." } }, () => {}, ["env_bad"]],
+    ["an IPv6 address with a mistake in the environment", { env: { DASHBOARD_OWNER_IDENTIFIERS: "2001:db8:::9" } }, () => {}, ["env_bad"]],
+    ["an entry in the environment that is nothing", { env: { DASHBOARD_OWNER_IDENTIFIERS: "example-user, bad entry!" } }, () => {}, ["env_bad"]],
+    ["a list that may not be read any more", {}, (o) => {
+      expect(o.client.gate().problems).toEqual([]) // it is in memory by now
+      fs.chmodSync(o.file("owner-identifiers.json"), 0o000)
+    }, ["file_bad"]],
+    ["a purge file that may not be read any more", {}, (o) => {
+      expect(o.client.gate().problems).toEqual([])
+      fs.chmodSync(o.file("own.purge.yaml"), 0o000)
+    }, ["purge_bad"]],
     ["an environment without its list", {}, () => vi.stubEnv("DASHBOARD_OWNER_IDENTIFIERS", ""), ["env_missing"]],
     ["no confirmation for the sensor", { env: { DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED: "" } }, () => {}, ["sensor_unconfirmed"]],
     ["another confirmation", { env: { DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED: "TRUE" } }, () => {}, ["sensor_unconfirmed"]],
