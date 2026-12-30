@@ -117,6 +117,22 @@ describe("the queue", () => {
     expect(Object.keys(saved())).toHaveLength(10_000)
   })
 
+  it("can read the largest file it writes", async () => {
+    on = await withOtx()
+    // Each character takes four bytes, or six with the escape that JSON has for a half of one.
+    for (const c of ["\u{1f41d}", "\ud83d", "\"", "\u0e01"]) {
+      const entry = on.counts.entryOf(pulses(1_000_000, Array<string>(50).fill(c.repeat(500))), Date.now())
+      expect(entry.names.length, c).toBeGreaterThan(0)
+      const one = JSON.stringify({ "2001:0db8:ffff:ffff:ffff:ffff:ffff:ffff": entry })
+      expect(10_000 * (Buffer.byteLength(one) + 1), c).toBeLessThan(32 * 1024 * 1024)
+    }
+    const entry = on.counts.entryOf(pulses(10, Array<string>(10).fill("\u{1f41d}".repeat(500))), Date.now())
+    const file = JSON.stringify({ version: 1, ips: Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`2001:db8:ffff:ffff:ffff:ffff:ffff:${(i + 1).toString(16)}`, entry])) })
+    fs.writeFileSync(on.file("otx-counts.json"), file)
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    expect(await known("2001:db8:ffff:ffff:ffff:ffff:ffff:1")).toMatchObject({ count: 10 })
+  })
+
   it.each(["{", "[]", "null", `{"ips":{"${pub(1)}":{"at":"x","count":0}}}`, `{"ips":{"${pub(1)}":{"at":1,"count":-1,"names":[],"falsePositive":false,"whitelisted":false,"flagsKnown":true}}}`])("starts over with a damaged cache: %s", async (text) => {
     on = await withOtx()
     fs.writeFileSync(on.file("otx-counts.json"), text)
@@ -227,6 +243,69 @@ describe("when OTX doesn't answer", () => {
     await pass(MINUTE)
     expect(on.otx.asked().filter((ip) => ip === pub(5))).toHaveLength(1)
     expect(await known(pub(5))).toMatchObject({ count: 1 })
+  })
+
+  /**
+   * A page with these addresses, loaded again every `every` ms, or once. The first `slow` of them
+   * never get an answer. Gives after how many minutes all others have a count.
+   */
+  async function minutesFor({ slow, others, every, reply = endless, step = 2000 }: { slow: number; others: number; every?: number; reply?: typeof endless; step?: number }) {
+    on = await withOtx()
+    fakeClock()
+    const ips = Array.from({ length: slow + others }, (_, i) => pub(i + 1))
+    const isSlow = (url: string) => ips.slice(0, slow).some((ip) => url.includes(`/${ip}/`))
+    const times: number[] = []
+    on.otx.reply = (req, res) => {
+      times.push(Date.now())
+      ;(isSlow(req.url!) ? reply : json(pulses(1)))(req, res)
+    }
+    const started = Date.now()
+    let loaded = -Infinity
+    const isDone = async () => Object.values((await on.counts.knownPulses(ips.slice(slow)))!).every((p) => p.count === 1)
+    while (Date.now() - started < HOUR && !(await isDone())) {
+      if (Date.now() - loaded >= (every ?? Infinity)) {
+        loaded = Date.now()
+        await on.counts.pulsesOf(ips)
+      }
+      await pass(step)
+    }
+    expect(await isDone()).toBe(true)
+    expect(Math.min(...times.slice(1).map((t, i) => t - times[i]))).toBeGreaterThanOrEqual(2000)
+    return (Date.now() - started) / MINUTE
+  }
+  const reset: typeof endless = (req) => void req.socket.destroy()
+
+  it.each([["takes too long", endless], ["is cut off", reset]])("one address that always %s doesn't hold up the others, with a page that loads again every 15 s", async (_, reply) => {
+    expect(await minutesFor({ slow: 1, others: 10, every: 15_000, reply })).toBeLessThan(3)
+  }, 60_000)
+
+  it.each([["take too long", endless], ["are cut off", reset]])("nor do four that always %s, every 10 min", async (_, reply) => {
+    expect(await minutesFor({ slow: 4, others: 10, every: 10 * MINUTE, reply, step: 5000 })).toBeLessThan(12)
+  }, 60_000)
+
+  it("nor do ten in a page that is loaded once", async () => {
+    expect(await minutesFor({ slow: 10, others: 5, step: 5000 })).toBeLessThan(25)
+  }, 90_000)
+
+  it("waits for a new address no longer than two minutes, but still as long as a 429 says", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = reset
+    await one(pub(1))
+    await pass(0)
+    for (const minutes of [1, 2, 4, 8]) await pass(minutes * MINUTE)
+    await requests(5)
+    await one(pub(2)) // the next try of the first one is 16 minutes away
+    expect(await on.config()).toMatchObject({ down: true, retryAt: Date.now() + 2 * MINUTE })
+    on.otx.reply = json("", 429, { "Retry-After": "600" })
+    await pass(2 * MINUTE)
+    await requests(6)
+    expect(on.otx.asked().at(-1)).toBe(pub(2))
+    await one(pub(3))
+    await pass(10 * MINUTE - 1000)
+    expect(on.otx.seen).toHaveLength(6)
+    await pass(1000)
+    await requests(7)
   })
 
   it("remembers tries only of what waits: not of what was cut off, listed or purged", async () => {
@@ -505,6 +584,10 @@ describe("an address that is listed later", () => {
 describe("the routes", () => {
   it("leave a mask out, whatever is written after it", async () => {
     on = await withOtx({ lists: { ips: [pub(9)] } })
+    on.otx.reply = json(pulses(3))
+    await one(pub(77))
+    await requests(1)
+    await until(() => !waiting().busy)
     const { maskOut } = await import("@/lib/server/always-mask")
     const { linkForm } = await import("@/lib/mask-ref")
     const mask = maskOut(pub(9))
@@ -512,9 +595,18 @@ describe("the routes", () => {
     expect(link).toMatch(/^m:.*;0$/)
     for (const ip of [link, `${linkForm(mask)};1`, `${mask}2`, linkForm(mask)]) {
       const { otx } = await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${encodeURIComponent(`${ip},${pub(77)}`)}`)
-      expect(otx, ip).toEqual({ [pub(77)]: { count: null } })
+      expect(otx, ip).toEqual({ [pub(77)]: { count: 3, at: expect.any(Number) } })
     }
-    expect(on.own.sent.join("\n")).not.toMatch(/203\.0\.113\.9/)
+    expect(on.own.sent.join("\n")).not.toMatch(/203\.0\.113\.9(?!\d)/)
+  })
+
+  it("give the same for a listed address as for one that nothing is known of", async () => {
+    on = await withOtx({ lists: { ips: [pub(9)] } })
+    for (const detail of ["", "&detail=1"]) {
+      const [listed, unknown] = [await on.own.get(`/api/otx/counts?ips=${pub(9)}${detail}`), await on.own.get(`/api/otx/counts?ips=${pub(8)}${detail}`)]
+      expect(listed).toEqual({ otx: {} })
+      expect(unknown).toEqual(listed)
+    }
   })
 
   it("give what is a name of a property elsewhere as nothing", async () => {
