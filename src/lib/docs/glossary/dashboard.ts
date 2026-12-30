@@ -47,7 +47,7 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   {
     id: "share", group: "dashboard", term: ["共享到 OTX（脉冲、STIX）", "Share to OTX (pulse, STIX)"], places: ["share", "purge"],
     labels: ["共享", "共享到 OTX", "脉冲名称", "公开共享", "公开", "不公开", "下载 STIX 2.1 文件", "已共享的内容", "已共享", "结果不明", "等待移除", "已移除", "已到期", "有效期至", "{n} 条共享到 OTX 的记录"],
-    def: ["把执行过命令或投放过文件的公网 IP，以及这些文件的 SHA-256，作为一个脉冲发布到 OTX，或下载为 STIX 2.1 文件。只有在你检查预览并确认后才会发送，且从不包含你列出的值。IP 在 30 天后到期。「结果不明」表示 OTX 没有明确回答，脉冲可能存在，也可能不存在。", "Publishes public IPs that ran a command or dropped a file, and the SHA-256 of those files, as a pulse at OTX, or saves them as a STIX 2.1 file. Nothing is sent before you check a preview and confirm it, and values you listed never are. IPs expire after 30 days. “Outcome unknown” means OTX gave no clear answer, so the pulse may exist or not."],
+    def: ["把执行过命令或投放过文件的公网 IP，以及这些文件的 SHA-256，作为一个脉冲发布到 OTX，或下载为 STIX 2.1 文件。只有在你检查预览并确认后才会发送，且从不包含你列出的值。每一项都要先在 OTX 核对，因此两者都需要 Key。IP 在 30 天后到期。「结果不明」表示 OTX 没有明确回答，脉冲可能存在，也可能不存在。", "Publishes public IPs that ran a command or dropped a file, and the SHA-256 of those files, as a pulse at OTX, or saves them as a STIX 2.1 file. Nothing is sent before you check a preview and confirm it, and values you listed never are. Everything is checked at OTX first, so both need a key. IPs expire after 30 days. “Outcome unknown” means OTX gave no clear answer, so the pulse may exist or not."],
     why: ["别人可以据此阻止同样的来源。但一个错误的条目也会让无辜的人被阻止，而且已被复制的内容无法收回，所以先检查每一行。", "Others can block the same sources with it. A wrong entry gets innocent people blocked too, and copies can't be recalled, so check each row first."],
     also: "publish pulse push upload export stix taxii indicator remove pending ioc",
   },
