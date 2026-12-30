@@ -137,13 +137,13 @@ describe("characters that show as nothing", () => {
       expect(seen("a 198.51.100.7192.0.2.10 b")).toBe("a ***.***.***.10 b")
     })
     it("another value stays", () => {
-      for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopsy", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopsy", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
+      for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopz", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopz", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
     })
   })
 
   it("text without a listed value stays as it is", () => {
     for (const text of [
-      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopsy", "a\u{e0110}b\u{e0101}c", "\x16\x03\x01\0\ufffd\x01\0\x9f\x03", "192.0.\x012.100", "case\u3164yop", "\x1b[31mred\x1b[0m",
+      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopz", "a\u{e0110}b\u{e0101}c", "\x16\x03\x01\0\ufffd\x01\0\x9f\x03", "192.0.\x012.100", "case\u3164yop", "\x1b[31mred\x1b[0m",
     ]) expect(lib.maskOut(text)).toBe(text)
   })
 
@@ -301,11 +301,11 @@ describe("a mask with something beside it", () => {
   })
 
   describe("when its value is masked only where it was", () => {
-    const SHORT = { ips: [V4], maskOnlyIps: ["198.51.100.0/24"], hostnames: ["a-rather-long-name.example.com"], usernames: ["al", USER] }
+    const SHORT = { ips: [V4], maskOnlyIps: ["172.16.0.0/12"], hostnames: ["a-rather-long-name.example.com"], usernames: ["al", USER] }
     const lines = b64(`export IP=${V4} HOST=${HOST} # and more`).match(/.{8}/g)!
     /** The text it was in, and the part that is masked there. */
     const CASES: [string, string, string][] = [
-      ["a reversed address of a range", "77.100.51.198.in-addr.arpa", "77.100.51.198"],
+      ["a reversed address of a large range", "77.0.16.172.in-addr.arpa", "77.0.16.172"],
       ["a cut name in the ID of a canary", "prompt-bait-ssh-a-rather-long-name-examp-0123456789", "a-rather-long-name-examp"],
       ["a name that can be cut before its listed part", "prompt-bait-ssh-www-a-rather-long-name-e-0123456789", "www-a-rather-long-name-e"],
       ["a short username", "al", "al"],

@@ -76,8 +76,16 @@ describe("a range on the list", () => {
     ["7\\.100\\.51\\.198\\.in-addr\\.arpa", "[198.51.100.7]\\.in-addr\\.arpa"],
   ])("%s", (text, out) => expect(seen(text)).toBe(out))
 
-  it.each(["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet", "7.101.51.198.in-addr.arpa"])("leaves %s: reversed counts only before in-addr.arpa", (text) => {
-    expect(seen(text)).toBe(text)
+  it("reversed, up to 65,536 addresses", () => {
+    for (const range of ["198.51.100.0/24", "198.51.0.0/16"]) for (const [text, out] of [["7.100.51.198", "[198.51.100.7]"], ["host-7-100-51-198.example.net", "host-[198.51.100.7].example.net"], ["7.100.51.198.in-addr.arpanet", "[198.51.100.7].in-addr.arpanet"]]) {
+      expect(seen(text, addressList([range])), range).toBe(out)
+    }
+    for (const text of ["7.101.51.198", "7.101.51.198.in-addr.arpa", "7.100.51.1980"]) expect(seen(text), text).toBe(text)
+  })
+  it("reversed, of a larger one only before in-addr.arpa", () => {
+    const wide = addressList(["198.50.0.0/15"])
+    for (const text of ["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet"]) expect(seen(text, wide), text).toBe(text)
+    expect(seen("7.100.51.198.in-addr.arpa", wide)).toBe("[198.51.100.7].in-addr.arpa")
   })
 
   it("of one address counts as that address", () => {

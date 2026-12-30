@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { plainMasks } from "@/lib/mask-ref"
 import { buildMatcher, buildTextMatcher, type Identifiers } from "@/lib/purge/core"
+import { userFinder } from "@/lib/server/mask-names"
 import type { Own } from "./always-mask-fixture"
 import { BASE64, CODED, ESCAPED_IN_BASE64, GLUED, headers, PLAIN, USER } from "./encoded-values"
 import { LISTS, startMasked } from "./mask-checks"
@@ -76,7 +77,12 @@ it("base64 of only letters and digits, as the name of a field", () => {
 
 it("a username directly after an escape", () => {
   for (const before of ["%2F", "%3D", "%20", "%252F", "\\n", "\\x0a", "%5Cn", "&#47;"]) expect(shown(`a=${before}${USER}&b=1`), before).toBe(`a=${before}…yops&b=1`)
-  for (const text of [`2F${USER}`, `not${USER}`, `${USER}2`, `%2Fx${USER}`]) expect(shown(text), text).toBe(text)
+  // Within a longer word only one of eight or more characters counts.
+  for (const [before, after] of [["2F", ""], ["not", ""], ["", "2"], ["%2Fx", ""]]) {
+    expect(shown(before + USER + after)).toBe(`${before}…yops${after}`)
+    expect(userFinder("casey")(`${before}casey${after}`), before + after).toEqual([])
+  }
+  for (const before of ["%2F", "\\n", "\\x0a", "&#47;"]) expect(userFinder("casey")(`${before}casey`), before).toHaveLength(1)
 })
 
 describe("stays as it is", () => {
@@ -84,12 +90,8 @@ describe("stays as it is", () => {
   const same = (text: string) => expect(lib.maskOut(text), text).toBe(text)
 
   it("another value, encoded in the same ways", () => {
-    for (const v of ["192.0.2.100", "192.0.2.1", "198.51.100.63", "203.0.113.10", "2001:db8:1234:5678::11", "nothost.example.com", "host.example.org", "example.com", "caseyopsy", "acaseyops", "somebody"]) {
-      for (const [name, write] of Object.entries({ ...CODED, ...BASE64 })) {
-        // As beside a host name, what follows an escape is taken for a value of its own.
-        if (v === "acaseyops" && write(v).endsWith(USER)) continue
-        expect(lib.maskOut(`a=${write(v)}&b=1`), `${name}: ${v}`).toBe(`a=${write(v)}&b=1`)
-      }
+    for (const v of ["192.0.2.100", "192.0.2.1", "198.51.100.63", "203.0.113.10", "2001:db8:1234:5678::11", "nothost.example.com", "host.example.org", "example.com", "caseyop", "caseyopz", "aseyops", "somebody"]) {
+      for (const [name, write] of Object.entries({ ...CODED, ...BASE64 })) expect(lib.maskOut(`a=${write(v)}&b=1`), `${name}: ${v}`).toBe(`a=${write(v)}&b=1`)
       for (const h of headers(v)) same(h)
     }
   })

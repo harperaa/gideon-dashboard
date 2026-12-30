@@ -19,7 +19,7 @@ import {
   type AddressSpan, type Identifiers, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
-import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
+import { addressList, findMaskedV4, findMaskedV6, findV6Alone, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
 import { findBase64, findCoded, isLineGap, type Finder, type Locate } from "./mask-encoded"
@@ -59,6 +59,8 @@ interface Compiled {
   hasOdd: boolean
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
+  /** The same for names that a client chose, such as those of headers, which can be a listed name too. */
+  cleanNames: Set<string>
 }
 
 interface Sources {
@@ -128,7 +130,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const last4 = inAddresses[1]
   const inOthers = inWords(others)
   const all = [...inWords(first), ...inAddresses, ...inOthers]
-  return { addresses, canaryIds, first, words: others, wordsIn, all, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set(), cleanNames: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -378,7 +380,9 @@ const THREE = /[ -~]{3}/
 /** `words`: also the names, not only the addresses. */
 function maskedParts(text: string, list: Compiled, words = true): Part[] {
   let out = partsOf(text)
-  if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
+  if (text.length < 2 || TIME.test(text)) return out
+  // Nothing listed is written so, but for an IPv6 address without its colons.
+  if (HASH.test(text)) return text.length === 32 ? maskParts(out, (part) => findV6Alone(part, list.addresses), v6Mask) : out
   // In the text as it is, and in its other forms. Nearly every text has none of those, which is settled once.
   const hidden = hasForms(text)
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
@@ -503,10 +507,16 @@ export function wholeWords(text: string, max: number): string {
 /**
  * Fields whose values are the dashboard's own words, such as {"source": "demo"}. A username
  * can be the same word, and must not change what the page is told. Only a single word is
- * one of those: gideon has fields by these names too, such as the URL in Artifact.Source.
+ * one of those: gideon has fields by these names too, such as Protocol. What a client chose
+ * is never one: see `isForeign`.
  */
 const OWN_WORDS = new Set("source kind type state status severity op view stage protocol code level field groupby window confidence canarytype canaryaction driver reasons".split(" "))
 const isOwnWord = (field: string, v: string) => (OWN_WORDS.has(field.toLowerCase()) && /^[\w-]+$/.test(v)) || (field === "id" && isDriverId(v))
+/**
+ * Whether all in `field` of a record comes from outside, names and values alike: the headers of a
+ * request, by name, and where a file came from. gideon chooses the names in Metadata itself.
+ */
+const isForeign = (parent: string, field: string) => field === "HeadersMap" || (parent === "Artifact" && field === "Source")
 const FIELD_NAME = /^[\w$]+$/
 /** How many names of fields are remembered as clean, and how long they are at most: a sender can choose some. */
 const MAX_CLEAN = 2000
@@ -536,21 +546,22 @@ function inPair(text: string, fn: (part: string) => string): string | null {
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
   const maskValue = (text: string, words: boolean) => maskText(inPair(text, (part) => maskText(part, list)) ?? text, list, words)
-  // A key that could be the name of a field is one: no record here is keyed by username.
-  const maskField = (k: string) => {
-    if (list.clean.has(k)) return k
-    const out = maskValue(k, !FIELD_NAME.test(k))
-    if (out === k && k.length <= MAX_CLEAN_LENGTH && list.clean.size < MAX_CLEAN) list.clean.add(k)
+  // A key that could be the name of a field is one, unless a client chose it: no other record here is keyed by username.
+  const maskField = (k: string, foreign: boolean) => {
+    const clean = foreign ? list.cleanNames : list.clean
+    if (clean.has(k)) return k
+    const out = maskValue(k, foreign || !FIELD_NAME.test(k))
+    if (out === k && k.length <= MAX_CLEAN_LENGTH && clean.size < MAX_CLEAN) clean.add(k)
     return out
   }
-  const walk = (v: unknown, field: string): unknown => {
-    if (typeof v === "string") return maskValue(v, !isOwnWord(field, v))
-    if (Array.isArray(v)) return v.map((x) => walk(x, field))
+  const walk = (v: unknown, field: string, foreign: boolean): unknown => {
+    if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v))
+    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign))
     if (!v || typeof v !== "object") return v
-    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field)
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k), walk(x, k)]))
+    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, foreign)
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, foreign), walk(x, k, foreign || isForeign(field, k))]))
   }
-  return walk(value, "") as T
+  return walk(value, "", false) as T
 }
 
 /** Where a text can still be read when it is shown, in order. */
