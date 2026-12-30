@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ComponentType } from "react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { MARKER } from "./always-mask-fixture"
-import { RIGHTS, SERVER } from "./opencti-util"
+import { refusal, RIGHTS, SERVER } from "./opencti-util"
 import { json, pub, type Reply } from "./otx-util"
 import { withBoth, type WithBoth } from "./share-opencti-util"
 import { DAY, hash, ran } from "./share-util"
@@ -223,4 +223,19 @@ it("the card in Config says whether sharing is possible, after a test that write
   await says("The token lacks the permission Delete knowledge")
   expect(text()).toContain("The test writes nothing, so it can't check")
   expect(on.cti.received()).not.toContain("mutation")
+})
+
+it.each<[string, boolean, number]>([
+  ["one that it read as missing", true, 2], ["none when it is there", false, 3], ["none when it couldn't be read", false, 0],
+])("on a version that can't be shared to, the card names a missing right only when it was read: %s", async (_, isNamed, rights) => {
+  await start()
+  on.cti.version = "7.260224.0"
+  on.cti.me = { capabilities: RIGHTS.slice(0, rights || 3), api_tokens: [] }
+  if (!rights) on.cti.on = (name) => (name === "Rights" ? refusal("GRAPHQL_VALIDATION_FAILED") : null)
+  await show(async () => (await import("@/components/opencti-card")).OpenctiCard)
+  await click(/^Test/)
+  await says("older ones aren't tested")
+  expect(text().includes("Delete knowledge")).toBe(isNamed)
+  expect(text()).not.toContain("couldn't be read")
+  expect((await on.list()).opencti.canDelete).toBe(rights ? !isNamed : null)
 })

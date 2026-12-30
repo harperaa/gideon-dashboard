@@ -457,8 +457,10 @@ export async function readRights(): Promise<(SharingRights & { hasTrash: boolean
     return { user: me.id, blocks, canDelete: hasRight(capabilities, "KNOWLEDGE_KNUPDATE_KNDELETE"), hasTrash }
   })
   if (found === "down") return "down"
-  const { hasTrash, ...sharing } = typeof found === "string" ? { user: null, blocks: ["unknown" as const], canDelete: false, hasTrash: true } : found
   const settings = readSettings()
+  // An older version may not know the question, and then the version is what is wrong.
+  const unread: SharingBlock = settings?.version && !isTested(settings.version) ? "version" : "unknown"
+  const { hasTrash, ...sharing } = typeof found === "string" ? { user: null, blocks: [unread], canDelete: false, hasTrash: true } : found
   if (settings) writeSettings({ ...settings, sharing })
   return { blocks: sharing.blocks, canDelete: sharing.canDelete, hasTrash }
 }
@@ -543,9 +545,9 @@ export async function testServer(): Promise<OpenctiResult> {
   // The question of a lookup, about nothing.
   const none = await ask(KNOWN, { types: ["IPv4-Addr"], value: filter("value", "none"), pattern: filter("pattern", "none") })
   if (typeof none === "string") return older(none)
-  // Lookups work, whatever comes of the next question. An older version may not know what is in it.
+  // Lookups work, whatever comes of the next question.
   const sharing = isTested(version) ? null : { user: null, blocks: ["version" as const], canDelete: false }
   setPaused(null, { version, expiresAt: expiryOf(me.api_tokens), sharing })
-  if (!sharing) await readRights()
+  await readRights()
   return "ok"
 }

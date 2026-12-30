@@ -67,8 +67,8 @@ export interface OpenctiStatus {
   tested: boolean
   /** When the token expires, if the server said so. */
   expiresAt: number | null
-  /** Null until a test succeeds. */
-  sharing: SharingRights | null
+  /** Null until a test succeeds. `canDelete` is null when it couldn't be read. */
+  sharing: { blocks: SharingBlock[]; canDelete: boolean | null } | null
 }
 
 /** What is known of one address or file. `known` is null when it wasn't looked up yet, or got no valid answer. */
