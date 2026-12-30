@@ -847,6 +847,24 @@ describe("a purge", () => {
       expect(await removePurgedOpencti()).toBe("none")
     })
 
+    it("a purge says that something stays when the owner drops its record meanwhile", async () => {
+      on = await withBoth({ events: [ran(pub(1))] })
+      await on.to("opencti")
+      on.cti.find(pub(1)).links = 1
+      const [{ id: record }] = on.record()
+      expect(await on.act("remove", record)).toBe("kept")
+      const [{ purgeOpencti }, { removePurgedOpencti, openctiForget }, { ownOf }] = await Promise.all([import("@/lib/server/share/opencti-ledger"), import("@/lib/server/share/opencti"), import("@/lib/server/purge-stores")])
+      purgeOpencti(ownOf({ ips: [pub(1)], usernames: [], userAgents: [], strings: [] }))
+      expect(on.record()[0]).toMatchObject({ purged: 1, pending: [], lost: [], kept: 1 })
+      // Without the server, the record can be dropped.
+      ;(await on.load()).client.removeServer()
+      await openctiForget(record, true)
+      expect(on.record()).toEqual([])
+      expect(await removePurgedOpencti()).toBe("left")
+      expect(on.cti.there()).toEqual([pub(1)])
+      expect(await removePurgedOpencti()).toBe("none")
+    })
+
     it("a share to both waits for each, and a second one doesn't share anything twice", async () => {
       on = await withBoth({ events: TWO })
       const held = holdShare()

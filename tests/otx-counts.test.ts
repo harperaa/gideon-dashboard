@@ -1,5 +1,6 @@
 import fs from "node:fs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { PulsesByIp } from "@/lib/otx"
 import type { Entry } from "@/lib/server/otx/counts"
 import { endless, fakeClock, json, KEY, pause, pub, pulses, SENSOR, until, withOtx, type WithOtx } from "./otx-util"
 import { cpu } from "./perf/timed"
@@ -24,8 +25,16 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-const one = async (ip: string, detail = false) => (await on.counts.pulsesOf([ip], { detail }))?.[ip]
-const known = async (ip: string) => (await on.counts.knownPulses([ip]))?.[ip]
+const pageOf = (ip: string) => `https://otx.alienvault.com/indicator/ip/${ip}`
+/** What is known of one, which always has its page. */
+function rest(ip: string, all: PulsesByIp | undefined) {
+  if (!all?.[ip]) return undefined
+  const { page, ...known } = all[ip]
+  expect(page).toBe(pageOf(ip))
+  return known
+}
+const one = async (ip: string, detail = false) => rest(ip, await on.counts.pulsesOf([ip], { detail }))
+const known = async (ip: string) => rest(ip, await on.counts.knownPulses([ip]))
 /** Moves the clock, and gives the sockets a moment. */
 async function pass(ms: number) {
   await vi.advanceTimersByTimeAsync(ms)
@@ -47,7 +56,7 @@ describe("the queue", () => {
     on = await withOtx()
     on.otx.reply = endless
     const started = performance.now()
-    expect(await on.counts.pulsesOf([pub(1), "10.0.0.1", SENSOR, "x"])).toEqual({ [pub(1)]: { count: null } })
+    expect(await on.counts.pulsesOf([pub(1), "10.0.0.1", SENSOR, "x"])).toEqual({ [pub(1)]: { count: null, page: pageOf(pub(1)) } })
     expect(performance.now() - started).toBeLessThan(1000)
     await requests(1)
     expect(await one(pub(1))).toEqual({ count: null })
@@ -535,7 +544,7 @@ describe("an address that is listed later", () => {
   it("has no count any more, and is dropped from the file", async () => {
     await lookedUp()
     on.saveLists({ ips: [pub(1)] })
-    expect(await on.counts.knownPulses([pub(1), pub(2)])).toEqual({ [pub(2)]: { count: 4, at: expect.any(Number) } })
+    expect(await on.counts.knownPulses([pub(1), pub(2)])).toEqual({ [pub(2)]: { count: 4, at: expect.any(Number), page: pageOf(pub(2)) } })
     expect(Object.keys(saved())).toEqual([pub(2)])
     on.saveLists({})
     expect(await known(pub(1))).toEqual({ count: null })
@@ -705,7 +714,7 @@ describe("the routes", () => {
     expect(link).toMatch(/^m:.*;0$/)
     for (const ip of [link, `${linkForm(mask)};1`, `${mask}2`, linkForm(mask)]) {
       const { otx } = await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${encodeURIComponent(`${ip},${pub(77)}`)}`)
-      expect(otx, ip).toEqual({ [pub(77)]: { count: 3, at: expect.any(Number) } })
+      expect(otx, ip).toEqual({ [pub(77)]: { count: 3, at: expect.any(Number), page: pageOf(pub(77)) } })
     }
     expect(on.own.sent.join("\n")).not.toMatch(/203\.0\.113\.9(?!\d)/)
   })
@@ -727,15 +736,15 @@ describe("the routes", () => {
     expect(lookedUp(JSON.parse(`{"__proto__":{"count":1}}`), "count")).toBeUndefined()
   })
 
-  it("give the counts of the addresses they show, with names and a link for one", async () => {
+  it("give the counts of the addresses they show, each with its link, and names for one", async () => {
     const at = Date.now() - 9000
     on = await withOtx({ events: [ev({ DateTime: iso(at), ID: "s-1", SourceIp: pub(1), Command: "id" }), ev({ DateTime: iso(at), ID: "s-2", SourceIp: "198.51.100.20", Command: "id" })] })
     on.otx.reply = json(pulses(2, ["<b>One</b>", "Two"], { validation: [{ source: "whitelist" }] }))
     const urls = ["/api/events?range=all&withStats=1", "/api/threads?range=all", "/api/threads?range=all&view=sessions", `/api/threads/attacker?range=all&ip=${pub(1)}`, "/api/insights/session?id=s-1"]
     await on.own.get(urls[1])
     await requests(1)
-    const count = { count: 2, at: expect.any(Number), whitelisted: true }
-    const detail = { ...count, names: ["<b>One</b>", "Two"], page: `https://otx.alienvault.com/indicator/ip/${pub(1)}` }
+    const count = { count: 2, at: expect.any(Number), whitelisted: true, page: pageOf(pub(1)) }
+    const detail = { ...count, names: ["<b>One</b>", "Two"] }
     for (const url of urls) expect((await on.own.get<{ otx?: object }>(url)).otx, url).toEqual({ [pub(1)]: count })
     expect((await on.own.get<{ otx: object }>(`/api/insights/ip?ip=${pub(1)}`)).otx).toEqual({ [pub(1)]: detail })
     expect((await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${pub(1)}&detail=1`)).otx).toEqual({ [pub(1)]: detail })

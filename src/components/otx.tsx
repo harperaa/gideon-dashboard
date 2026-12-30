@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { ArrowUpRightIcon } from "lucide-react"
 import { Section } from "@/components/drill/parts"
 import { useLocale, useT } from "@/components/i18n"
@@ -42,6 +43,24 @@ function Flags({ pulses }: { pulses: Pulses }) {
   )
 }
 
+/** A count that opens the address's page at OTX, and not the row or panel that it is in. */
+function PageLink({ page, count, title, children }: { page: string; count: string; title: string; children: ReactNode }) {
+  const t = useT()
+  return (
+    <a
+      href={page}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={title}
+      aria-label={t("OTX {count}：在 OTX 中打开，新标签页", { count })}
+      className="underline decoration-dotted underline-offset-2 hover:text-foreground hover:decoration-solid"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </a>
+  )
+}
+
 /** Beside a source IP: in how many OTX pulses it is. Nothing for one that is masked or not public. */
 export function PulseCount({ pulses }: { pulses: Pulses | undefined }) {
   if (!pulses) return null
@@ -49,10 +68,17 @@ export function PulseCount({ pulses }: { pulses: Pulses | undefined }) {
 }
 function Shown({ pulses }: { pulses: Pulses }) {
   const { count, age, title } = useTexts(pulses)
+  const shown = pulses.old ? `${count} (${age})` : count
   return (
     <span data-slot="otx" className="inline-flex flex-wrap items-center gap-1 font-sans text-[11px] whitespace-nowrap text-muted-foreground tabular-nums" title={title}>
-      <span aria-hidden>OTX {count}{pulses.old && ` (${age})`}</span>
-      <span className="sr-only">OTX {count}: {title}</span>
+      {pulses.page ? (
+        <PageLink page={pulses.page} count={shown} title={title}>OTX {shown}</PageLink>
+      ) : (
+        <>
+          <span aria-hidden>OTX {shown}</span>
+          <span className="sr-only">OTX {count}: {title}</span>
+        </>
+      )}
       <Flags pulses={pulses} />
     </span>
   )
@@ -77,7 +103,7 @@ function Details({ pulses }: { pulses: Pulses }) {
       )}
     >
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-medium tabular-nums">{t("OTX 脉冲")}: {count}</span>
+        <span className="font-medium tabular-nums">{t("OTX 脉冲")}: {pulses.page ? <PageLink page={pulses.page} count={count} title={title}>{count}</PageLink> : count}</span>
         <Flags pulses={pulses} />
       </div>
       <p className="text-xs text-muted-foreground">{title}</p>

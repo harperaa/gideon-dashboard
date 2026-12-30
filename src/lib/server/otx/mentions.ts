@@ -190,8 +190,10 @@ function asPrograms(text: string): number | null {
 const OPEN = "[\"'`<({[]*"
 const CLOSE = "[\"'`>)}\\]]*"
 const NUMBER = "(?:0x[0-9a-f]{1,8}|\\d{1,11})"
+/** Up to 32 it can be meant as the prefix of a range, 192.0.2.0:24 for 192.0.2.0/24. */
+const PORT = "(?::(?!0*(?:[12]?\\d|3[0-2])(?!\\d))\\d{1,5})?"
 /** One address and nothing else, but for a word before it (`ip-192.0.2.1`), quotes or brackets, a port and a full stop. */
-const WHOLE = new RegExp(`^(?:\\p{L}+[ :=@_-] ?)?${OPEN}(${NUMBER}(?:\\.${NUMBER}){3})${CLOSE}(?::\\d{1,5})?${CLOSE}\\.?$`, "iu")
+const WHOLE = new RegExp(`^(?:\\p{L}+[ :=@_-] ?)?${OPEN}(${NUMBER}(?:\\.${NUMBER}){3})${CLOSE}${PORT}${CLOSE}\\.?$`, "iu")
 /** The address in its one spelling, with ::ffff:192.0.2.1 as IPv4. Null when it is none, or a range. */
 export function plainAddress(text: string): string | null {
   const ip = net.isIP(text) ? canonical(text) : ""

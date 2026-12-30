@@ -40,7 +40,7 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   {
     id: "otx", group: "config", term: ["AlienVault OTX（脉冲数）", "AlienVault OTX (pulse count)"], places: ["core", "sessions", "thread", "profile", "events"],
     labels: ["AlienVault OTX", "OTX API Key", "OTX 脉冲", "已知误报", "在白名单中", "在 OTX 中打开"],
-    def: ["OTX 是公开的威胁情报社区，其中的一份报告称为脉冲（pulse）。来源 IP 旁的数字是包含它的脉冲数：0 表示没有记录，– 表示尚未查询或没有有效的回答。「已知误报」和「在白名单中」是 OTX 自己的标记。被遮盖的地址和非公网地址从不查询，也不显示数字。", "OTX is a public community for threat intelligence, and a report in it is called a pulse. The number beside a source IP is how many pulses it is in: 0 means no record, – not looked up yet or no valid answer. “Known false positive” and “Whitelisted” are OTX's own marks. Masked and non-public addresses are never looked up and have no number."],
+    def: ["OTX 是公开的威胁情报社区，其中的一份报告称为脉冲（pulse）。来源 IP 旁的数字是包含它的脉冲数：0 表示没有记录，– 表示尚未查询或没有有效的回答。点击数字会在新标签页中打开该 IP 的 OTX 页面。「已知误报」和「在白名单中」是 OTX 自己的标记。被遮盖的地址和非公网地址从不查询，也不显示数字。", "OTX is a public community for threat intelligence, and a report in it is called a pulse. The number beside a source IP is how many pulses it is in: 0 means no record, – not looked up yet or no valid answer. It is a link to the IP's page at OTX, in a new tab. “Known false positive” and “Whitelisted” are OTX's own marks. Masked and non-public addresses are never looked up and have no number."],
     why: ["很多脉冲说明别人也见过此 IP；0 不代表它无害。任何人都可以发布脉冲，因此这个数字不影响关注分数、自动化判断、告警或分析员。", "Many pulses mean others have seen this IP too. 0 doesn't mean it is harmless. Anyone can publish a pulse, so the number changes no score, automation verdict or alert, and the analyst doesn't get it."],
     also: "threat intelligence reputation lookup pulse open threat exchange api key",
   },

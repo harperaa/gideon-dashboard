@@ -334,7 +334,7 @@ describe("lists that are not in order", () => {
 
   describe("an entry that only writes a listed address in another way", () => {
     const yaml = (key: string, entries: string[]) => `${key}:\n${entries.map((e) => `  - ${JSON.stringify(e)}\n`).join("")}`
-    const OTHERS = ["203.0.113.009", "ip-203.0.113.9", "me@203.0.113.9", "203.0.113.9:22", "(203.0.113.9)", "203[.]0[.]113[.]9", "203.0.113.9.", "0xcb.0.0x71.9", "203.0.113.9\u200b", "2001:db8::9."]
+    const OTHERS = ["203.0.113.009", "ip-203.0.113.9", "me@203.0.113.9", "203.0.113.9:33", "(203.0.113.9):2222", "(203.0.113.9)", "203[.]0[.]113[.]9", "203.0.113.9.", "0xcb.0.0x71.9", "203.0.113.9\u200b", "2001:db8::9."]
     /** Where the two addresses can be listed. */
     const places: [string, { lists?: object; purge?: string; env?: Record<string, string> }][] = [
       ["the addresses", { lists: { ips: ["203.0.113.9", "2001:DB8:0::9"] } }], ["the addresses that are only masked", { lists: { maskOnlyIps: ["203.0.113.7", "203.0.113.9", "2001:db8::9"] } }],
@@ -361,7 +361,7 @@ describe("lists that are not in order", () => {
     })
 
     it("is counted when it could name another one, has a mistake in it or names more", async () => {
-      const wrong = ["203.0.113.999", "203.0.113", "203.0.113.", "203.O.113.9", "203.0.113.9l", "l203.0.113.9", "203.0.113.09x", "203.0.113.9-20", "203.0.113.9*", "203.0.113.010", "203.0.113.9.1", "1.203.0.113.9", "2001:db8:::9", "2001:db8::9::", "2001:db8:0:0:0:0:0:0:9"]
+      const wrong = ["203.0.113.999", "203.0.113", "203.0.113.", "203.O.113.9", "203.0.113.9l", "l203.0.113.9", "203.0.113.09x", "203.0.113.9-20", "203.0.113.9*", "203.0.113.010", "203.0.113.9.1", "1.203.0.113.9", "203.0.113.9:0", "203.0.113.9:8", "203.0.113.9:24", "203.0.113.9:032", "(203.0.113.9):32", "2001:db8:::9", "2001:db8::9::", "2001:db8:0:0:0:0:0:0:9"]
       on = await withOtx({ lists: { ips: ["203.0.113.9", "203.0.113.10", "203.0.0.113", "2001:db8::9"], usernames: wrong }, purge: yaml("strings", wrong) })
       expect(await on.config()).toMatchObject({ problems: [], broken: { file: wrong.length, purge: wrong.length } })
     })
