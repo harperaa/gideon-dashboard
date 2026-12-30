@@ -45,11 +45,15 @@ class Found {
   named = new Set<string>()
   ranges = new net.BlockList()
   private known = new Set<string>()
+  private spelled = new Set<string>()
   private min: Min
   constructor(min: Min) {
     this.min = min
   }
   add(ip: string) {
+    // A long text has the same ones many times, and reading an address takes longer than this.
+    if (this.spelled.has(ip)) return
+    this.spelled.add(ip)
     if (net.isIP(ip)) this.named.add(canonical(ip))
   }
   /** Forwards and backwards. */
