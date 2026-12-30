@@ -1,0 +1,225 @@
+// Text without the characters that show as nothing, and where each part of it is in the
+// original. For code that looks for a value in text from outside: the search is made in this
+// text, and what is found is replaced in the original, with all that is in it.
+//
+// There are two forms of it, for two purposes. They are not interchangeable:
+//
+// - WIDE, to HIDE a value: `findForMasking`, `findAsciiForMasking` for addresses, and what they
+//   are made of (`formsForMasking`, `hasHidden`, `lettersOf`). For the masking, and for all else
+//   that must not let a listed value out, such as what is sent to another service. Hiding too much is harmless, so it
+//   reads a text in every way in which a person could: without all that Unicode calls
+//   default-ignorable, control characters, U+FFFD and combining marks. What some programs show
+//   as a blank is read both ways, as nothing and as a blank.
+// - NARROW, to DELETE a record: `formForPurge`. For the purge and its command line tool, and
+//   nothing else. A record that isn't listed must never be selected, so there is one form only,
+//   the text as a person reads it: without what is certain to take up no width. All else stays
+//   and counts as a character: blanks such as the Hangul fillers, control characters, accents,
+//   and whatever shows in some programs or fonts, such as the soft hyphen.
+//
+// The command line tool runs this file as it is (see ./core): it imports nothing and has only
+// erasable TypeScript.
+
+/**
+ * Takes up no width and changes nothing of what is around it: zero-width spaces and joiners, the
+ * BOM, marks, embeddings and isolates of the writing direction, invisible operators, variation
+ * selectors, tags and the grapheme joiner. Not U+202E, for what is behind it reads backwards.
+ */
+const ZERO_WIDTH =
+  "\\u034f\\u061c\\u180b-\\u180d\\u180f\\u200b-\\u200f\\u202a-\\u202d\\u2060-\\u2064\\u2066-\\u206f\\ufe00-\\ufe0f\\ufeff\\u{e0001}\\u{e0020}-\\u{e007f}\\u{e0100}-\\u{e01ef}"
+/** Control characters but for the tab, line breaks and ESC, line separators, U+FFFD, and the controls of hieroglyphs. */
+const CONTROLS = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1a\\x1c-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ufffd\\u{13430}-\\u{1343f}"
+/** All that can show as nothing. The characters of a mask's reference (lib/mask-ref) are among them. */
+const HIDDEN = `\\p{Default_Ignorable_Code_Point}\\ufff9-\\ufffb${CONTROLS}`
+/** Vowels and final consonants of Korean that is written letter by letter: like an accent, they go with what is before them. */
+const JAMO = "\\u1161-\\u1175\\u11a8-\\u11c2"
+const ANY = new RegExp(`[${HIDDEN}\\p{M}${JAMO}]`, "u")
+/** Every text with one of them has one of these, and most texts have none, which this says sooner. */
+const MAYBE = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f-\x9f\u00ad-\uffff]/
+const HIDDEN_RUN = new RegExp(`[${HIDDEN}]+`, "gu")
+/** Some programs show it as a blank. */
+const MAY_BE_BLANK = new RegExp(`(?![${ZERO_WIDTH}])[${HIDDEN}]`, "u")
+/** What would stand on a mask in front of it, or be read as a part of it. */
+const HIDDEN_HERE = new RegExp(`(?:(?!${MAY_BE_BLANK.source})[${HIDDEN}\\p{M}])+`, "uy")
+const LEFT_OUT = new RegExp(`[${HIDDEN}\\p{M}\\s]+`, "gu")
+const HIDDEN_LAST =new RegExp(`[${HIDDEN}]$`, "u")
+const FOR_PURGE =new RegExp(`[${ZERO_WIDTH}\\p{M}${JAMO}]`, "u")
+const ZERO_WIDTH_RUN = new RegExp(`[${ZERO_WIDTH}]+`, "gu")
+/** A letter with its marks. Of more than these nobody makes a letter, and to put them in order would take too long. */
+const CLUSTER = new RegExp(`[^\\p{M}${JAMO}][\\p{M}${JAMO}]{1,30}(?![\\p{M}${JAMO}])`, "gu")
+const ON_ASCII = /(?<=[\x20-\x7e])\p{M}+/gu
+/** Accents, strokes and the like, which are of no one script. The vowel signs of a script are letters of its words. */
+const GENERAL_MARKS = /(?:(?=\p{M})\p{Script=Inherited})+/gu
+
+export interface PlainForm {
+  text: string
+  /** Where the character at `i` is in the original. */
+  start: (i: number) => number
+  /** Where a part that ends before `i` ends there, with the left out characters behind it. */
+  end: (i: number) => number
+}
+
+const nothing = () => ""
+
+/** `text` with each match of `re` replaced. What is in place of a match is taken as a whole. */
+function replaced(text: string, re: RegExp, by: (match: string) => string): PlainForm | null {
+  const out = by === nothing ? text.replace(re, "") : text.replace(re, by)
+  if (out === text) return null
+  // Of each piece: where it starts in the new text and in the original. Only when something is
+  // found: an attacker chooses the texts, and in nearly all of them nothing is.
+  const to: number[] = []
+  const from: number[] = []
+  const whole: boolean[] = []
+  const locate = () => {
+    let length = 0
+    let done = 0
+    const add = (size: number, at: number, isWhole: boolean) => {
+      if (!size) return
+      to.push(length)
+      from.push(at)
+      whole.push(isWhole)
+      length += size
+    }
+    for (const m of text.matchAll(re)) {
+      const piece = by(m[0])
+      if (piece === m[0]) continue
+      add(m.index - done, done, false)
+      add(piece.length, m.index, true)
+      done = m.index + m[0].length
+    }
+    add(text.length - done, done, false)
+  }
+  const pieceOf = (i: number) => {
+    if (!to.length) locate()
+    let low = 0
+    let high = to.length - 1
+    while (low < high) {
+      const mid = (low + high + 1) >> 1
+      if (to[mid] <= i) low = mid
+      else high = mid - 1
+    }
+    return low
+  }
+  return {
+    text: out,
+    start: (i) => {
+      const n = pieceOf(i)
+      return whole[n] ? from[n] : from[n] + i - to[n]
+    },
+    end: (i) => {
+      if (i >= out.length) return text.length
+      const n = pieceOf(i)
+      return !whole[n] ? from[n] + i - to[n] : i === to[n] ? from[n] : (from[n + 1] ?? text.length)
+    },
+  }
+}
+
+const SAME: Omit<PlainForm, "text"> = { start: (i) => i, end: (i) => i }
+const within = (outer: PlainForm, inner: PlainForm | null): PlainForm =>
+  inner ? { text: inner.text, start: (i) => outer.start(inner.start(i)), end: (i) => outer.end(inner.end(i)) } : outer
+
+/** With each accent and its letter as one character (NFC). */
+const composed = (form: PlainForm) => within(form, replaced(form.text, CLUSTER, (c) => c.normalize("NFC")))
+
+// ---- Narrow: to delete a record ----
+
+/**
+ * The text as a person reads it, for the purge: without what is certain to take up no width,
+ * accents composed. Null when it has none of either. A search in it stands for one in the text:
+ * what is found in the text only, such as a name with a joiner and more letters behind it, is
+ * something else to its reader.
+ */
+export function formForPurge(text: string): PlainForm | null {
+  if (!MAYBE.test(text) || !FOR_PURGE.test(text)) return null
+  return composed(replaced(text, ZERO_WIDTH_RUN, nothing) ?? { text, ...SAME })
+}
+
+// ---- Wide: to hide a value ----
+
+/** The last text that has none: one text is searched for many values. */
+let clean = ""
+/** Whether the text has any character that can show as nothing, or only on the one before it. */
+export function hasHidden(text: string): boolean {
+  if (text === clean) return false
+  if (MAYBE.test(text) && ANY.test(text)) return true
+  clean = text
+  return false
+}
+
+/** The last text and its forms: one text is searched for many values. `all` only when a name asks for them. */
+let last: { text: string; shown: PlainForm[]; ascii: PlainForm[]; all?: PlainForm[] } | null = null
+const NONE: PlainForm[] = []
+const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.text !== text && forms.findIndex((g) => g.text === f.text) === i)
+
+function formsOf(text: string): NonNullable<typeof last> {
+  if (last?.text === text) return last
+  const shown = [replaced(text, HIDDEN_RUN, nothing) ?? { text, ...SAME }]
+  if (MAY_BE_BLANK.test(text)) shown.push(replaced(text, HIDDEN_RUN, (run) => (MAY_BE_BLANK.test(run) ? " " : "")) ?? { text, ...SAME })
+  return (last = { text, shown, ascii: distinct(text, shown.map((f) => within(f, replaced(f.text, ON_ASCII, nothing)))) })
+}
+
+/**
+ * Every form in which the text can be read, for masking, or none when it has none of these characters:
+ * - without all that can show as nothing, accents composed
+ * - that without general marks which make no letter with what they are on, such as a stroke
+ * - without all marks on ASCII characters, for addresses and names that are written with those
+ * - the same three with a blank for what can show as one
+ * Accents that are part of a word stay in the first two. A name to look for has to be in NFC.
+ */
+export function formsForMasking(text: string): readonly PlainForm[] {
+  if (!hasHidden(text)) return NONE
+  const known = formsOf(text)
+  return (known.all ??= distinct(text, [
+    ...known.shown.flatMap((f) => {
+      const same = composed(f)
+      return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing))]
+    }),
+    ...known.ascii,
+  ]))
+}
+
+/**
+ * The letters and digits of a text without anything that can be left out in one of its forms, in
+ * lower case. A name is in a form only when what this makes of the name is in what it makes of
+ * the text: a quick way to tell that it isn't. `accents`: also for names that are not in ASCII,
+ * which takes longer. Both have to be made in the same way.
+ */
+export const lettersOf = (text: string, accents: boolean) => (accents ? text.toLowerCase().normalize("NFD") : text.toLowerCase()).replace(LEFT_OUT, "")
+
+interface Span {
+  from: number
+  to: number
+}
+const lengthOf = (s: Span) => s.to - s.from
+
+/** Both lists in order. Of spans that overlap, one with all of them is left, with what the longest says. */
+function united<S extends Span>(a: S[], b: S[]): S[] {
+  if (!a.length || !b.length) return a.length ? a : b
+  const out: S[] = []
+  for (let i = 0, k = 0; i < a.length || k < b.length; ) {
+    const s = k >= b.length || (i < a.length && a[i].from <= b[k].from) ? a[i++] : b[k++]
+    const before = out.at(-1)
+    if (before && s.from < before.to) out[out.length - 1] = { ...(lengthOf(s) > lengthOf(before) ? s : before), from: before.from, to: Math.max(before.to, s.to) }
+    else out.push(s)
+  }
+  return out
+}
+
+/** What `find` finds in the text and in all its forms for masking, as places in the text. `find` gives them in order. */
+export const findForMasking = <S extends Span>(text: string, find: (text: string) => S[]): S[] => findIn(text, formsForMasking(text), find)
+/** The same for what is written in ASCII only: addresses, escapes and base64. It has fewer forms. */
+export const findAsciiForMasking = <S extends Span>(text: string, find: (text: string) => S[]): S[] => findIn(text, hasHidden(text) ? formsOf(text).ascii : NONE, find)
+
+function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: (text: string) => S[]): S[] {
+  let out = find(text)
+  if (!hasHidden(text)) return out
+  for (const form of forms) out = united(out, find(form.text).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
+  // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
+  // it. But not what can be a blank: that keeps the mask and what follows apart.
+  return out.map((s) => {
+    let to = s.to
+    while (to > s.from + 1 && HIDDEN_LAST.test(text.slice(to - 2, to))) to -= text.charCodeAt(to - 1) >> 10 === 0x37 ? 2 : 1
+    HIDDEN_HERE.lastIndex = to
+    to += HIDDEN_HERE.exec(text)?.[0].length ?? 0
+    return to === s.to ? s : { ...s, to }
+  })
+}
