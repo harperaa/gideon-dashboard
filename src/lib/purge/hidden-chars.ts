@@ -358,7 +358,14 @@ function wordsOf(text: string): PlainForm | null {
   const known = knownOf(text)
   return known.words === undefined ? (known.words = findWords(text)) : known.words
 }
-function findWords(text: string): PlainForm | null {
+const CHINESE = /[\u3041-\u9fff]/
+/** A Chinese or Japanese character that says nothing in ASCII: what is written in ASCII ends there. */
+const isOther = (unit: number) => unit > 0x3040 && unit < 0xa000 && (kindsOf(unit) & (ENDS | HIDES | LOOKS)) === ENDS
+/** The same for names or, without what stands before one, for addresses that are written in ASCII. A word ends at a Chinese character too. */
+const asciiWordsOf = (text: string, what: "names" | "addresses") => (CHINESE.test(text) ? findWords(text, what) : wordsOf(text))
+/** Whether a full-width colon or the like only stands before a word, as in every other line of a Chinese log. No address starts with one colon. */
+const isBefore = (text: string, code: number, at: number, next: number) => at > 0 && alikes().get(code) === ":" && isOther(text.charCodeAt(at - 1)) && /[0-9A-Za-z]/.test(text.charAt(next))
+function findWords(text: string, ascii?: "names" | "addresses"): PlainForm | null {
   const from: number[] = []
   const to: number[] = []
   let out = ""
@@ -374,7 +381,7 @@ function findWords(text: string): PlainForm | null {
     const code = text.codePointAt(hit)!
     const kind = kindsOf(code)
     const next = hit + (code > 0xffff ? 2 : 1)
-    if (!(kind & HIDES) && !isInValue(text, kind, next)) {
+    if (!(kind & HIDES) && (!isInValue(text, kind, next) || (ascii === "addresses" && isBefore(text, code, hit, next)))) {
       hit = next
       continue
     }
@@ -387,7 +394,9 @@ function findWords(text: string): PlainForm | null {
     }
     let a = hit
     while (a > done) {
-      if (!isBlank(text.charCodeAt(a - 1))) {
+      const unit = text.charCodeAt(a - 1)
+      if (ascii && isOther(unit)) break
+      if (!isBlank(unit)) {
         a--
         continue
       }
@@ -398,7 +407,9 @@ function findWords(text: string): PlainForm | null {
     }
     let b = hit
     while (b < text.length) {
-      if (!isBlank(text.charCodeAt(b))) {
+      const unit = text.charCodeAt(b)
+      if (ascii && isOther(unit)) break
+      if (!isBlank(unit)) {
         b++
         continue
       }
@@ -436,7 +447,7 @@ function readingsOf(text: string, kinds: number): PlainForm[] {
 function asciiForms(text: string): PlainForm[] {
   const known = knownOf(text)
   if (known.ascii) return known.ascii
-  const words = wordsOf(text)
+  const words = asciiWordsOf(text, "addresses")
   const part = words?.text ?? text
   const kinds = kindsIn(part)
   const forms = distinct(part, readingsOf(part, kinds).map((f) => (kinds & MARK ? within(f, replaced(f.text, ON_ASCII, nothing)) : f)))
@@ -489,7 +500,7 @@ export function formsForMasking(text: string): readonly PlainForm[] {
  * another form, for names without a blank in them. In the rest they are as they are.
  */
 export function lettersOf(text: string, accents: boolean, words = false): string {
-  if (words) text = wordsOf(text)?.text ?? text
+  if (words) text = (accents ? wordsOf(text) : asciiWordsOf(text, "names"))?.text ?? text
   if (MAYBE.test(text) && kindsIn(text) & LETTER) text = inAscii(text).text
   const letters = (s: string) => {
     const bare = s.toLowerCase().replace(LEFT_OUT, "")

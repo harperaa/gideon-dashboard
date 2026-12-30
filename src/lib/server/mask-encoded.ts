@@ -302,6 +302,62 @@ const NUL = 3
 const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
   b === 0 ? NUL : "\t\n\r".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
 
+// Every run of base64 is asked for parts as below, and most bytes of other data have none. A table
+// says so much sooner than a look at each byte: for each state of the part so far, and each byte
+// behind it, it has the next state.
+
+/** The state in which all bytes so far are in one part, of which fewer are enough. From here on, all are. */
+const ALL = 96
+/** The state with which it can be such a part. */
+const MIXED = 2 * ALL
+const PART_STEPS = (() => {
+  const steps = new Uint8Array((MIXED + 1) * 256).fill(MIXED)
+  const lengths = MIN_TEXT + 2
+  /** `length`: of the part, in bytes. `has`: 1 with a control character, 2 with one beyond ASCII. `more`: how many bytes of a character are still to come. */
+  const state = (length: number, has: number, more: number) => (Math.min(length, lengths - 1) * 3 + has) * 4 + more
+  for (let from = 0; from < MIXED; from++) {
+    const isAll = from >= ALL
+    const more = from % 4
+    const has = Math.floor(from / 4) % 3
+    const length = Math.floor((from % ALL) / 12)
+    for (let b = 0; b < 256; b++) {
+      const goes = more > 0 && (b & 0xc0) === 0x80
+      const kind = goes ? 0 : KIND[b]
+      // Another byte in a character that isn't complete ends the part, and can start the next.
+      const isSame = goes || (!more && kind > 0)
+      const n = (isSame ? length : 0) + (goes || kind ? 1 : 0)
+      const now = goes ? (more === 1 ? 2 : has) : Math.max(isSame ? has : 0, kind === CONTROL ? 1 : 0)
+      const least = isAll && isSame ? MIN_CHARS : MIN_TEXT
+      const isMixed = (now === 1 && n > least) || (now === 2 && n >= least)
+      const next = goes ? state(n, now, more - 1) : kind ? state(n, now, kind >= 4 ? kind - 3 : 0) : 0
+      steps[(from << 8) | b] = isMixed ? MIXED : (isAll && isSame ? ALL : 0) + next
+    }
+  }
+  return steps
+})()
+/** What the characters of the last run stand for: it is read from four of them on. */
+let sixBits = new Uint8Array(256)
+let sixBitsOf = ""
+/** False only when `mixedParts` has nothing for it, which has to be long enough for one. */
+function mayMix(s: string, phase: number): boolean {
+  if (s !== sixBitsOf) {
+    if (sixBits.length < s.length) sixBits = new Uint8Array(2 * s.length)
+    for (let i = 0; i < s.length; i++) sixBits[i] = VALUE[s.charCodeAt(i)]
+    sixBitsOf = s
+  }
+  let state = ALL
+  let i = phase
+  for (; i + 3 < s.length; i += 4) {
+    const four = (sixBits[i] << 18) | (sixBits[i + 1] << 12) | (sixBits[i + 2] << 6) | sixBits[i + 3]
+    state = PART_STEPS[(PART_STEPS[(PART_STEPS[(state << 8) | (four >> 16)] << 8) | ((four >> 8) & 0xff)] << 8) | (four & 0xff)]
+    if (state === MIXED) return true
+  }
+  // One or two bytes more.
+  if (i + 1 < s.length) state = PART_STEPS[(state << 8) | (sixBits[i] << 2) | (sixBits[i + 1] >> 4)]
+  if (i + 2 < s.length) state = PART_STEPS[(state << 8) | ((sixBits[i + 1] & 15) << 4) | (sixBits[i + 2] >> 2)]
+  return state === MIXED
+}
+
 /**
  * The parts of what `s` says from character `phase` on that are readable but for control
  * characters in them, or, unless all readable parts are looked at anyway (`readable`), for
@@ -313,7 +369,7 @@ function mixedParts(s: string, phase: number, readable: boolean): Range[] {
   let out = NOWHERE
   // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT. But all of one can be a value.
   const short = s.length - phase < MIN_MIXED
-  if (short && phase) return out
+  if (short ? phase : !mayMix(s, phase)) return out
   let start = 0
   let shown = 0
   let controls = 0

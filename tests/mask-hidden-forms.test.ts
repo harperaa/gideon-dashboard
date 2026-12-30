@@ -100,6 +100,18 @@ describe("other ways to write a character that shows as nothing", () => {
   it("octal that was written byte by byte", () => {
     for (const c of ["\u200b", "\u00ad", "\u{e0101}", "\u3164", "\u2028", "\x02", "\x7f"]) for (const v of Object.values(VALUES)) expect(unmasked({ [`${c} ${v}`]: `x ${inside(v, utf8(c, (n) => `\\${octal(n)}`))} y` })).toEqual([])
   })
+  it("in a Chinese text", () => {
+    const texts: Record<string, string> = {}
+    for (const v of [...Object.values(VALUES), "::1"]) {
+      // Directly beside a letter, a name is another one.
+      const isName = v === HOST || v === USER
+      const forms = [v, `${v[0]}\u200b${v.slice(1)}`, `${v}\u3164`, ALIKE["full-width"](v), ALIKE["middle dot and ratio"](v), `x=${b64(`录：${v}`)}`, `x=${b64(inside(v, "\u200b"))}`]
+      for (const [i, form] of forms.entries()) for (const before of ["录：", "か：", "录 ", "录\u200b：", ...(isName ? [] : ["录"])]) for (const after of ["：80", "。か", "，", ...(isName ? [] : ["录"])]) texts[`${v} ${i} ${before} ${after}`] = `系统${before}${form}${after}登录 12`
+    }
+    list({ ...LISTS, ips: [...LISTS.ips, "::1"] })
+    expect(unmasked(texts)).toEqual([])
+    for (const text of ["系统：12 登录：80。", "用户：root 来自：198.51.100.7：22", "密码１２３，时间：１２：３０"]) same(text)
+  })
   it("only the value is in the mask", () => {
     expect(seen(`a=${inside(V4, "&shy;")}&b=${inside(USER, "%u200B")};c`)).toBe("a=***.***.***.10&b=…yops;c")
     // With one behind it that has no width.
