@@ -1,8 +1,8 @@
 // AlienVault OTX: the key on the core config page, and the counts beside source IPs.
 const d: Record<string, string> = {
   // the card
-  "在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。":
-    "Shows beside a source IP how many OTX pulses it is in. Once a key is set, the public source IPs in the log are sent to otx.alienvault.com to look them up; values on the masking list never are. Nothing is sent without a key.",
+  "在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询，文件哈希只在生成共享预览时发送；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。":
+    "Shows beside a source IP how many OTX pulses it is in. Once a key is set, the public source IPs in the log are sent to otx.alienvault.com to look them up, and file hashes only when you make a preview for sharing; values on the masking list never are. Nothing is sent without a key.",
   "只保存在服务器上，之后不会再显示": "Stored on the server only, and never shown again",
   "保存 Key": "Save key",
   "测试 Key": "Test key",

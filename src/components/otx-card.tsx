@@ -68,7 +68,7 @@ export function OtxCard() {
       <CardHeader>
         <CardTitle>AlienVault OTX</CardTitle>
         <CardDescription>
-          {t("在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。")}
+          {t("在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询，文件哈希只在生成共享预览时发送；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。")}
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
@@ -81,7 +81,7 @@ export function OtxCard() {
                 <p className="text-destructive">{t("不会向 OTX 发送任何内容，原因：")}</p>
                 <ul className="list-disc space-y-1 pl-5 text-xs">{status.problems.map((p) => <li key={p}>{t(OTX_PROBLEMS[p])}</li>)}</ul>
               </>
-            ) : (
+            ) : !broken.length && (
               <p className="text-xs text-muted-foreground">{t("遮盖列表正常，传感器的地址也已确认在其中。")}</p>
             )}
             {broken.length > 0 && (

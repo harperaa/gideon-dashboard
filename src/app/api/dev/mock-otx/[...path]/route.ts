@@ -84,7 +84,7 @@ export async function GET(req: NextRequest, { params }: Context) {
   if (path === "api/v1/users/me") return NextResponse.json({ username: "example-user", user_id: req.headers.get("x-otx-api-key") === "other-key" ? 2 : 1, pulse_count: 0 })
   const ip = /^api\/v1\/indicators\/(?:IPv[46]|file)\/([0-9a-f.:]+)\/general$/.exec(decodeURIComponent(path))?.[1]
   if (!ip) return fail("not found", 404)
-  const n = parseInt(/[0-9a-f]+$/.exec(ip)?.[0] ?? "0", 16) % 8
+  const n = parseInt(/[0-9a-f]{1,4}$/.exec(ip)?.[0] ?? "0", 16) % 8
   if (n === 7) return NextResponse.json({ indicator: ip, pulse_info: { count: "many" } })
   const count = [0, 1, 4, 0, 23, 2, 1337][n]
   return NextResponse.json({

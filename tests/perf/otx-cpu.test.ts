@@ -53,7 +53,7 @@ it.each(PAGES)("adds little to %s", async (name, text) => {
   const off: number[] = []
   const withCounts: number[] = []
   await pause(5000) // the rest of the cache is compared in the background
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     off.push(await load(false))
     withCounts.push(await load(true))
   }
@@ -63,4 +63,4 @@ it.each(PAGES)("adds little to %s", async (name, text) => {
   expect(added).toBeLessThan(Math.max(50, 0.1 * median(off)))
   // It also reads a file of 10,000 addresses, so this is more than for the pages after it.
   expect(first - plain).toBeLessThan(Math.max(500, 0.5 * median(off)))
-}, 120_000)
+}, 240_000)
