@@ -84,6 +84,10 @@ const d: Record<string, string> = {
   "需要共享时所用的服务器和用户：现在设置的不同，或无法确认。内容可能仍在那里。": "This needs the server and the user it was shared with: another one is set now, or that can't be confirmed. It may still be there.",
   "OpenCTI 没有响应；内容仍标记为等待移除，可以重试。": "OpenCTI didn't answer; it stays marked as waiting for removal, and you can retry.",
   "在 OpenCTI 找到了结果不明的条目": "Found at OpenCTI what had an unclear result",
+  "在 OpenCTI 找到了结果不明的条目，但到期日期与设定的不同，或无法确认。": "Found at OpenCTI what had an unclear result, but its expiry date isn't the one that was set, or couldn't be confirmed.",
+  "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，因此已将其移除。可以重新共享。": "Found at OpenCTI, but without a confirmed marking TLP:AMBER, so it was removed. It can be shared again.",
+  "在 OpenCTI 找到了条目，但没有确认的 TLP:AMBER 标记，而且尚未完全移除。请查看各项的状态，并重试移除。":
+    "Found at OpenCTI, but without a confirmed marking TLP:AMBER, and not all of it is removed yet. See the state of each item, and retry the removal.",
   "在 OpenCTI 没有找到。它可能稍后才出现；请在共享 10 分钟之后再查找一次。": "Not found at OpenCTI. It may show up later; look again 10 minutes after sharing.",
   "用于识别其中一些内容的标记已缺失，因此无法查找它们。它们可能仍在 OpenCTI 上。": "The marks to know some of these by are missing, so they can't be looked for. OpenCTI may still have them.",
   "此用户在那段时间内创建的指标太多，无法逐一核对，也没有找到这些内容。请在 OpenCTI 中查看。":

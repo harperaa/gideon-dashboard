@@ -212,9 +212,13 @@ export interface SharedList {
 /**
  * What came of asking OpenCTI to remove or to look for something. "refused": it has it still.
  * "no_right": the token may not delete. "unlike": for some of it there is no mark to know it by.
- * "too_many": the token's user created more in that time than is looked at.
+ * "too_many": the token's user created more in that time than is looked at. "undated": found, but it
+ * doesn't expire on the day it was meant to. "unmarked": found without TLP:AMBER and removed, and
+ * "unmarked_left": not all of that is gone yet.
  */
-export type OpenctiOutcome = "done" | "trash" | "kept" | "refused" | "no_right" | "other_server" | "pending" | "found" | "absent" | "unlike" | "too_many"
+export type OpenctiOutcome =
+  | "done" | "trash" | "kept" | "refused" | "no_right" | "other_server" | "pending"
+  | "found" | "undated" | "unmarked" | "unmarked_left" | "absent" | "unlike" | "too_many"
 
 /**
  * What came of asking OTX to remove or to look for something. "pending": it can be asked again.

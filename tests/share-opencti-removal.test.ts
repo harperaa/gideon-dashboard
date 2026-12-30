@@ -118,8 +118,79 @@ describe("a request that ends without a clear answer", () => {
     expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, shared: 2 } })
   })
 
+  describe("and is found, but not as it was meant to be", () => {
+    /** Shares one address without a clear answer, and gives the record's ID. `server`: what OpenCTI did to it. */
+    const lose = async (server: (i: FakeIndicator) => void) => {
+      on = await withBoth({ events: [ran(pub(1))] })
+      createdBut(json({}, 500))
+      await on.to("opencti")
+      on.cti.on = null
+      server(on.cti.find(pub(1)))
+      return on.record()[0].id
+    }
+    const isUnmarked = (i: FakeIndicator) => void (i.objectMarking = [])
+
+    it("without TLP:AMBER: it is removed, and can be shared again", async () => {
+      const record = await lose(isUnmarked)
+      expect(await on.act("check", record)).toBe("unmarked")
+      expect([on.cti.there(), on.cti.trash, on.record()]).toEqual([[], [], []])
+      expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, shared: 1 } })
+    })
+
+    it("with another marking only: the same", async () => {
+      const record = await lose((i) => void (i.objectMarking = [{ standard_id: `marking-definition--${id(5)}` }]))
+      expect(await on.act("check", record)).toBe("unmarked")
+      expect(on.cti.there()).toEqual([])
+    })
+
+    it("without TLP:AMBER, and it can't be removed: it never counts as shared, and the removal can be tried again", async () => {
+      const record = await lose(isUnmarked)
+      on.cti.on = (name) => (name === "Remove" ? down : null)
+      expect(await on.act("check", record)).toBe("unmarked_left")
+      expect(states()).toEqual({ [pub(1)]: "removing" })
+      on.cti.on = null
+      expect(await on.act("retry", record)).toBe("done")
+      expect(on.cti.there()).toEqual([])
+    })
+
+    it("without TLP:AMBER, and somebody has used it: it stays there and says so", async () => {
+      const record = await lose((i) => {
+        isUnmarked(i)
+        i.links = 1
+      })
+      expect(await on.act("check", record)).toBe("unmarked_left")
+      expect(states()).toEqual({ [pub(1)]: "kept" })
+      expect(on.cti.there()).toEqual([pub(1)])
+    })
+
+    const OWN_DATE = "2031-01-01T00:00:00.000Z"
+    const isDated = (i: FakeIndicator) => void (i.valid_until = OWN_DATE)
+
+    it("with a date of the server's own: it gets the one it was meant to have", async () => {
+      const record = await lose(isDated)
+      const meant = on.record()[0].items[0].ends!
+      expect(Date.parse(meant)).toBeGreaterThan(Date.now() + 28 * DAY)
+      const after = since()
+      expect(await on.act("check", record)).toBe("found")
+      expect(after.names()).toEqual(["Rights", "Created", "Expire", "One"])
+      expect(after.text()).not.toMatch(/203\.0\.113/)
+      expect([on.cti.find(pub(1)).valid_until, on.record()[0].items[0].until]).toEqual([meant, meant])
+    })
+
+    it.each<[string, (name: string) => Reply | null, string | undefined]>([
+      ["it stays", (name) => (name === "Expire" ? refusal("FUNCTIONAL_ERROR") : null), OWN_DATE],
+      ["it can't be read back", (name) => (name === "One" ? down : null), undefined],
+    ])("with a date of the server's own, and %s: says so", async (_, answer, until) => {
+      const record = await lose(isDated)
+      on.cti.on = answer
+      expect(await on.act("check", record)).toBe("undated")
+      expect(on.record()[0].items[0]).toMatchObject({ state: "shared" })
+      expect(on.record()[0].items[0].until).toBe(until)
+    })
+  })
+
   it.each<[string, Partial<FakeIndicator>]>([
-    ["somebody else's", { creators: [{ id: OTHER }] }], ["one that others created too", { creators: [{ id: US }, { id: OTHER }] }], ["one of another value", { creators: [{ id: US }], pattern: patternOf(pub(99)) }],
+    ["somebody else's",{ creators: [{ id: OTHER }] }], ["one that others created too", { creators: [{ id: US }, { id: OTHER }] }], ["one of another value", { creators: [{ id: US }], pattern: patternOf(pub(99)) }],
     ["one with more in its pattern", { creators: [{ id: US }], pattern: `${patternOf(pub(1))} OR ${patternOf(pub(99))}` }], ["one of another time", { creators: [{ id: US }], created_at: new Date(Date.now() - 3 * DAY).toISOString() }],
   ])("isn't mixed up with %s", async (_, more) => {
     on = await withBoth({ events: TWO })

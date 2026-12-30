@@ -152,6 +152,21 @@ it("says so when the result is unclear, looks for it, and drops a record of anot
   await waitFor(() => expect(on.record()).toEqual([]), SLOW)
 })
 
+it("says that something found without TLP:AMBER was removed", async () => {
+  await start({ events: [ran(pub(1), {}, 3 * DAY)] })
+  on.cti.on = (name, { variables }) => (name === "Share" ? (on.cti.add({ ...(variables.input as Record<string, unknown>), objectMarking: [] }), json({}, 500)) : null)
+  await on.to("opencti")
+  await show(async () => {
+    const [{ default: Page }, { Toaster }] = await Promise.all([import("@/app/share/page"), import("sonner")])
+    return function WithToasts() {
+      return <><Page /><Toaster /></>
+    }
+  })
+  await click("Look for it in OpenCTI")
+  await says("without a confirmed marking TLP:AMBER, so it was removed")
+  expect(on.cti.there()).toEqual([])
+})
+
 it("is what the purge dialog tells about", async () => {
   await start()
   await on.to("opencti")

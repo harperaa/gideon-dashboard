@@ -71,7 +71,7 @@ async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] |
     return
   }
   const until = row.until && `${row.until}T00:00:00.000Z`
-  const n = noteSending(own.id, { type, value, ...(from && { from }) })
+  const n = noteSending(own.id, { type, value, ...(from && { from }), ...(until && { ends: until }) })
   const made = await addIndicator(own, { type, value, until }, stamp)
   if (made === "unsure") {
     noteItem(own.id, n, { state: "unknown" })
@@ -97,24 +97,36 @@ async function shareOne(own: Own, row: ShareRow, stamp: string, from: string[] |
     return "unsure"
   }
   if (!made.isAmber) {
-    // More people may see it than the owner chose, so it doesn't stay.
     noteItem(own.id, n, { ref: made.id, state: "removing" })
     out.failed++
-    const outcome = await settle(own.id, Date.now() + REMOVE_MS)
-    // It was never shared the way it was meant to be, so it can be again.
-    if (outcome === "done") changeOpencti(own.id, (s) => ({ ...s, items: s.items.filter((i) => i.n !== n) }))
+    const outcome = await settleUnmarked(own.id, [n], Date.now() + REMOVE_MS)
     return outcome === "done" || outcome === "trash" ? undefined : "marking"
   }
   noteItem(own.id, n, { ref: made.id, state: "shared", until: made.until ?? undefined })
   done.shared.push(row)
   if (!until) return
-  // Creating it can have set a date of the server's own. What counts is what it says afterwards.
-  const set = await setExpiry(own, made.id, until)
-  const now = await readIndicator(own, made.id)
+  const { isSet, isDown } = await putExpiry(own, n, made.id, until)
+  if (!isSet) out.undated++
+  if (isDown) return "down"
+}
+
+/** Creating it can have set a date of the server's own. What counts is what it says after this. */
+async function putExpiry(own: Own, n: number, ref: string, until: string) {
+  const set = await setExpiry(own, ref, until)
+  const now = await readIndicator(own, ref)
   const said = typeof now === "string" ? undefined : (now.it?.until ?? undefined)
   noteItem(own.id, n, { until: said })
-  if (said !== until) out.undated++
-  if (typeof now === "string" || set === "down" || set === "unsure") return "down"
+  return { isSet: said === until, isDown: typeof now === "string" || set === "down" || set === "unsure" }
+}
+
+/**
+ * Has these removed, for OpenCTI doesn't say that they are TLP:AMBER: more people may see them than
+ * the owner chose. They were never shared the way they were meant to be, so they can be again.
+ */
+async function settleUnmarked(id: string, ns: number[], end: number) {
+  const outcome = await settle(id, end)
+  changeOpencti(id, (s) => ({ ...s, items: s.items.filter((i) => i.state !== "removed" || !ns.includes(i.n)) }))
+  return outcome
 }
 
 // ---- Taking it back ----
@@ -238,6 +250,7 @@ const isUnclear = (s: OpenctiShare) => s.lost.length > 0 || s.items.some((i) => 
 /**
  * After a request without a clear answer: whether the token's user has created it. Only the time is
  * sent for this. What was purged here since is known by a mark of its own, and then it is removed.
+ * What is found has to be as `shareOne` wants it: TLP:AMBER, or it is removed, and with its date.
  */
 export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
   inTurn(async () => {
@@ -255,20 +268,29 @@ export const openctiCheck = (id: unknown): Promise<OpenctiOutcome> =>
 
     const refs = new Set(readOpencti().flatMap((x) => [...x.items.map((i) => i.ref), ...x.pending.map((d) => d.ref)]))
     let found = false
+    const unmarked: number[] = []
+    const undated: { n: number; ref: string; ends: string }[] = []
     for (const r of list.all) {
       if (!r.isOurs || refs.has(r.id)) continue
       // As it is now: it can have been purged since.
       const { items, lost } = find(s.id)
-      const at = items.find((i) => i.state === "unknown" && patternOf(i.value) === r.pattern) ?? (lost.length ? lost.find((l) => l.mark === markOf("values", s.id, r.pattern)) : undefined)
+      const item = items.find((i) => i.state === "unknown" && patternOf(i.value) === r.pattern)
+      const at = item ?? (lost.length ? lost.find((l) => l.mark === markOf("values", s.id, r.pattern)) : undefined)
       if (!at) continue
       found = true
-      noteItem(s.id, at.n, { ref: r.id, state: "shared", until: r.until ?? undefined })
+      if (item && !r.isAmber) unmarked.push(item.n)
+      else if (item?.ends && item.ends !== r.until) undated.push({ n: item.n, ref: r.id, ends: item.ends })
+      noteItem(s.id, at.n, { ref: r.id, state: item && !r.isAmber ? "removing" : "shared", until: r.until ?? undefined })
     }
     // It never arrived, so it can be shared again. What has no mark can't be looked for.
     if (list.isComplete && Date.now() - s.at > SETTLED_MS) changeOpencti(s.id, (x) => ({ ...x, lost: x.lost.filter((l) => l.mark === null), items: x.items.filter((i) => i.state !== "unknown") }))
     const now = readOpencti().find((x) => x.id === s.id)
-    if (now && dueOf(now).length) await settle(s.id, Date.now() + REMOVE_MS)
-    if (found) return "found"
+    const end = Date.now() + REMOVE_MS
+    const outcome = now && dueOf(now).length ? await settleUnmarked(s.id, unmarked, end) : "done"
+    let isUndated = false
+    for (const { n, ref, ends } of undated) if (Date.now() > end || !(await putExpiry(s, n, ref, ends)).isSet) isUndated = true
+    if (unmarked.length) return outcome === "done" ? "unmarked" : "unmarked_left"
+    if (found) return isUndated ? "undated" : "found"
     return !list.isComplete ? "too_many" : now?.lost.some((l) => l.mark === null) ? "unlike" : "absent"
   })
 

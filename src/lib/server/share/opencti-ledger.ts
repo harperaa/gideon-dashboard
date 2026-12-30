@@ -29,6 +29,8 @@ export interface Lost {
 export interface OpenctiItem extends Pick<Item, "n" | "type" | "value" | "from">, Omit<Due, "ref"> {
   /** OpenCTI's ID of it. Null while it isn't known. */
   ref: string | null
+  /** When it is meant to expire. Not there for a hash. */
+  ends?: string
   /** When it expires, as OpenCTI said it last. */
   until?: string
   /** See OPENCTI_STATES in lib/share. */
@@ -59,7 +61,7 @@ const isItem = (v: unknown): v is OpenctiItem => {
   return (
     isCount(i?.n) && Object.hasOwn(INDICATOR_TYPES, i!.type) && typeof i!.value === "string" && (i!.ref === null || isEntryId(i!.ref)) && [undefined, true].includes(i!.deleted) &&
     (i!.from === undefined || (Array.isArray(i!.from) && i!.from.every((ip) => typeof ip === "string"))) &&
-    (i!.until === undefined || Number.isFinite(Date.parse(i!.until))) && STATES.includes(i!.state)
+    [i!.ends, i!.until].every((d) => d === undefined || Number.isFinite(Date.parse(d))) && STATES.includes(i!.state)
   )
 }
 const isShare = (v: unknown): v is OpenctiShare => {
@@ -118,7 +120,7 @@ export function endOpencti(id: string) {
 }
 
 /** Notes an item before it is sent. Gives its number. */
-export function noteSending(id: string, item: Pick<OpenctiItem, "type" | "value" | "from">): number {
+export function noteSending(id: string, item: Pick<OpenctiItem, "type" | "value" | "from" | "ends">): number {
   let n = -1
   changeOpencti(id, (s) => {
     n = s.next
