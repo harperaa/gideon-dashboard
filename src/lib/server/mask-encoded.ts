@@ -203,6 +203,7 @@ export type Locate = (text: string) => { from: number; to: number }[]
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
+const MIN_MIXED = Math.ceil(((MIN_TEXT + 1) * 8) / 6)
 const SHOWN = 1
 const CONTROL = 2
 const NUL = 3
@@ -217,6 +218,8 @@ const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
  */
 function mixedParts(s: string, phase: number): Range[] {
   let out = NOWHERE
+  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT.
+  if (s.length - phase < MIN_MIXED) return out
   let start = 0
   let shown = 0
   let controls = 0

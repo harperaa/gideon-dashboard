@@ -1,8 +1,9 @@
 import fs from "node:fs"
 import path from "node:path"
+import { gunzipSync, gzipSync } from "node:zlib"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { itemKey, type Notebook } from "@/lib/notebook/types"
-import { buildMatcher, buildTextMatcher, runCli, type Identifiers } from "@/lib/purge/core"
+import { buildMatcher, buildTextMatcher, rewriteLogFile, runCli, scanLogFile, type Identifiers } from "@/lib/purge/core"
 import type { PurgeCount, PurgePreview } from "@/lib/purge/kinds"
 import { setup, type Own } from "./always-mask-fixture"
 import { ALL_CHARS, CHARS, FILLERS, PLACES, readAs, USER, V4, V6 } from "./hidden-values"
@@ -97,6 +98,31 @@ describe("the matcher", () => {
         expect(text.match(`a ${other} b`), JSON.stringify(other)).toBe(false)
         expect(events.match({ User: other, Command: other })).toEqual([])
       }
+    }
+  })
+})
+
+describe("the lines of a log that stay", () => {
+  it.each(["events.log", "events.log.1.gz"])("are the same bytes: %s", async (name) => {
+    const root = path.join(process.cwd(), ".tmp")
+    fs.mkdirSync(root, { recursive: true })
+    const dir = fs.mkdtempSync(path.join(root, "log-"))
+    try {
+      const line = (user: string) => JSON.stringify({ msg: "New Event", event: { User: user, Command: "a\u2028b\u2029c\x85" } })
+      const mine = Buffer.from(`${line(USER)}\n`)
+      // A line break of Windows, one within a line, bytes that are no UTF-8, and separators that JSON leaves as they are.
+      const others = [Buffer.from(`${line("root")}\r\n`), Buffer.from("plain\rtext\n"), Buffer.from([0x61, 0xff, 0xc3, 0x0a]), Buffer.from("\n"), Buffer.from(`${line("case\u3164yops")}\n`)]
+      const file = path.join(dir, name)
+      const gzip = name.endsWith(".gz")
+      const all = Buffer.concat([mine, ...others.flatMap((o) => [o, mine])])
+      fs.writeFileSync(file, gzip ? gzipSync(all) : all)
+      const f = { path: file, current: !gzip, gzip }
+      expect((await scanLogFile(f, buildMatcher(ids))).total).toBe(6)
+      expect((await rewriteLogFile(f, buildMatcher(ids))).total).toBe(6)
+      const after = fs.readFileSync(file)
+      expect((gzip ? gunzipSync(after) : after).equals(Buffer.concat(others))).toBe(true)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
     }
   })
 })

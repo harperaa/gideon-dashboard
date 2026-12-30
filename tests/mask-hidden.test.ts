@@ -80,6 +80,11 @@ describe("characters that show as nothing", () => {
     }
   })
 
+  it("names with a blank in them, also when it is another one", () => {
+    list({ usernames: ["my name", "élan vital"] })
+    for (const text of ["my name", "my\u3164name", "m\x01y na\u200bme", "élan\u3164vital", "e\u0301lan \x01vital"]) expect(seen(`a ${text} b`), JSON.stringify(text)).toMatch(/^a …\S+ b$/)
+  })
+
   it("in keys, in pairs and in the ID of a canary", () => {
     const z = "\u200b"
     const out = lib.maskOut({ [`192.0.${z}2.10`]: 1, pair: JSON.stringify([`casey${z}ops`, `host.${z}example.com`]), id: `prompt-bait-ssh-host-${z}example-com-22-0123456789` })
@@ -245,7 +250,7 @@ describe("time", () => {
   }
   it("grows with the length of the text and no faster", () => {
     const parts: Record<string, string> = {
-      "hidden characters": "\u200b\u{e0101}\u{e0110}", "control characters": "\x01\0\ufffd", "bytes of a protocol": "\x16\x03\x01\0\ufffd\x01\0\x9f\x03 a.example 1.2 ", fillers: "\u3164a", "values between fillers": `${V4}\u3164`,"in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
+      "hidden characters": "\u200b\u{e0101}\u{e0110}", "control characters": "\x01\0\ufffd", "bytes of a protocol": "\x16\x03\x01\0\ufffd\x01\0\x9f\x03 a.example 1.2 ", "other bytes": Buffer.from(Array.from({ length: 6000 }, () => Math.floor(Math.random() * 256))).toString("utf8"), "escapes in escapes": "%3\u200b1%01%25%E2%80%8B31\x01\u3164 ", fillers: "\u3164a", "values between fillers": `${V4}\u3164`,"in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
       accents: "a\u0301\u0316\u0335", "accents only": "\u0301\u0316", values: `${V4.replace(".", ".\u200b")} `, "in base64": b64("192.0.\u200b2.1 "), "base64 of other bytes": b64(Buffer.from(Array.from({ length: 6000 }, (_, i) => (i * i * 31 + (i >> 3) * 7) & 255))), percent: "%E2%80%8B1", words: "casey\u200bop ",
     }
     for (const [name, part] of Object.entries(parts)) {
