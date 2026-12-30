@@ -561,6 +561,8 @@ describe("overview page", () => {
       services: top,
       baitReads: top,
       extra: {
+        dataFrom: now - 60 * 24 * 3600_000,
+        rangeLoaded: true,
         prevTotals: { events: 5, uniqueIps: 2, sessions: 1, credentials: 1, commands: 1 },
         spark: { events: [1, 2], uniqueIps: [1, 1], sessions: [0, 1], credentials: [1, 2], commands: [0, 2] },
         llmTotals: { events: 2, uniqueIps: 1, sessions: 1, credentials: 0, commands: 1 },

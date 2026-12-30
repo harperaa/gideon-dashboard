@@ -51,7 +51,17 @@ function totalsOf(events: GideonEvent[]): Record<TotalsKey, number> {
   return { events: events.length, uniqueIps: ips.size, sessions: sessions.size, credentials, commands }
 }
 
+/** Time of the oldest of these events (newest first), or null. gideon writes year 1 when there is no time, and that sorts last. */
+export function oldestTime(events: GideonEvent[]): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const t = Date.parse(events[i].DateTime)
+    if (t > 0) return t
+  }
+  return null
+}
+
 function extraStats(
+  dataFrom: number | null,
   all: GideonEvent[],
   events: GideonEvent[],
   range: RangeKey,
@@ -63,15 +73,17 @@ function extraStats(
 ): StatsExtra {
   const { ms, bucket } = RANGES[range]
 
-  // Previous period of the same length, for KPI deltas.
+  // Previous period of the same length, for KPI deltas. A part of it says nothing about the change.
   const prevFrom = now - 2 * ms
   const prevTo = now - ms
-  const prevTotals = totalsOf(
-    all.filter((e) => {
-      const t = Date.parse(e.DateTime)
-      return t >= prevFrom && t < prevTo
-    }),
-  )
+  const prevTotals = dataFrom !== null && dataFrom <= prevFrom
+    ? totalsOf(
+        all.filter((e) => {
+          const t = Date.parse(e.DateTime)
+          return t >= prevFrom && t < prevTo
+        }),
+      )
+    : null
 
   // Per-bucket KPI series.
   const spark: StatsExtra["spark"] = { events: [], uniqueIps: [], sessions: [], credentials: [], commands: [] }
@@ -154,6 +166,8 @@ function extraStats(
   }
 
   return {
+    dataFrom,
+    rangeLoaded: dataFrom !== null && dataFrom <= prevTo,
     prevTotals,
     spark,
     statuses: top(events.map((e) => e.Status), 6),
@@ -173,12 +187,16 @@ function extraStats(
   }
 }
 
-/** Traffic numbers: events gideon added about other events (analyses, IP enrichment) don't count. */
+/**
+ * Traffic numbers: events gideon added about other events (analyses, IP enrichment) don't count.
+ * `dataFrom`: see StatsExtra; to be given when `logged` isn't all that is loaded.
+ */
 export function computeStats(
   logged: GideonEvent[],
   range: RangeKey,
   meta: { source: "log" | "demo"; logFile: string },
   geo: Map<string, GeoInfo> | null = null,
+  dataFrom = oldestTime(logged),
 ): Stats {
   const now = Date.now()
   const all = logged.filter((e) => !isAnnotation(e)).map(withText)
@@ -215,6 +233,6 @@ export function computeStats(
     topUserAgents: top(events.map((e) => e.UserAgent), 8),
     services: top(events.map((e) => e.Description), 10),
     baitReads: top(events.map(baitTemplateOf), BAIT_READS),
-    extra: extraStats(all, events, range, now, start, timeline.length, geo, topIps),
+    extra: extraStats(dataFrom, all, events, range, now, start, timeline.length, geo, topIps),
   }
 }
