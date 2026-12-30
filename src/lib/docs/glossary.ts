@@ -50,6 +50,7 @@ export const PLACES: Record<PlaceId, { title: Text; href?: string }> = {
   rules: { title: ["告警 → 规则和渠道", "Alerts → Rules and channels"], href: "/alerts" },
   history: { title: ["告警 → 历史", "Alerts → History"], href: "/alerts" },
   exposure: { title: ["暴露面", "Exposure"], href: "/exposure" },
+  share: { title: ["共享", "Share"], href: "/share" },
   services: { title: ["蜜罐服务", "Services"], href: "/services" },
   editor: { title: ["蜜罐服务 → 编辑", "Services → Edit"], href: "/services" },
   persona: { title: ["蜜罐服务 → 公司画像", "Services → Company persona"], href: "/services" },

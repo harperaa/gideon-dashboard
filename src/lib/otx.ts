@@ -18,12 +18,21 @@ export const OTX_PROBLEMS = {
 } as const
 export type OtxProblem = keyof typeof OTX_PROBLEMS
 
+/** Where an entry can be that looks like a mistyped address. Only one in the environment stops everything. */
+export const BROKEN_ENTRIES = {
+  env: "服务器环境变量：{n} 个。更正之前不会向 OTX 发送任何内容。",
+  file: "始终遮盖的值：{n} 个",
+  purge: "清除标识符文件：{n} 个",
+} as const
+
 /** GET /api/config/otx. Nothing of the key is ever in it. */
 export interface OtxStatus {
   /** A key is stored. */
   set: boolean
   /** Nothing is sent while there is one. */
   problems: OtxProblem[]
+  /** How many entries of the masking list look like a mistyped address, by where they are. */
+  broken: Record<keyof typeof BROKEN_ENTRIES, number>
   /** OTX refused the key: nothing is sent until it is tested or replaced. */
   paused: boolean
   /** The last request got no answer. */
@@ -41,6 +50,8 @@ export interface Pulses {
   at?: number
   /** The count is older than it should be, because OTX could not be asked again. */
   old?: true
+  /** One of our own pulses may be in it, so it can be lower. */
+  atMost?: true
   falsePositive?: true
   whitelisted?: true
   /** For one address only: some names, which anyone can choose, and the address's page at OTX. */

@@ -141,7 +141,7 @@ Refer to each one as `${NAME:?message}`, as in [the example below](#compose-exam
 
 Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top level of the compose file. A file-based Compose secret keeps the owner and mode it has on the host, so a 0600 file must belong to the container's user.
 
-**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook. With an OTX key set, `otx.key` (the key), `otx.json` (its state) and `otx-counts.json` (what was looked up) are there too, all with mode 0600. They need no backup: leave them out of it, so that the key isn't in there.
+**Protect the data directory.** `DASHBOARD_DATA_DIR` holds `alerts.json` with the channel secrets, and the dashboard doesn't restrict that file's mode. Give the directory mode 0700. It also holds `ir-notebook.json` (mode 0600) with your investigations, which can include captured credentials. It is the only copy of your notes, so back it up, and protect the backup too. Back up `ir-notebook-marks.json` (mode 0600) with it: it has your highlights and the places of your comments, as positions and keyed hashes without any text. The key is in the same file, so someone who has the file can test guesses of short values, such as an address. Protect it like the notebook. With an OTX key set, `otx.key` (the key), `otx.json` (its state) and `otx-counts.json` (what was looked up) are there too, all with mode 0600. They need no backup: leave them out of it, so that the key isn't in there. `shared.json` (mode 0600) has what you shared to OTX, with OTX's IDs and, for each file, the addresses that left it. When you list one of those later, a purge removes the file's hash too. `shared.key` (mode 0600) belongs to it: a random key for the marks in it that tell which OTX account a pulse was shared with. The account's name or number isn't stored. When a purge takes something out of a share before OTX's ID of it is known, the record also gets one mark of all addresses and hashes that were sent, and one of the name if that was purged, to find the pulse by. The marks are deleted once the pulse is found or the record is deleted. Someone who has both files can test guesses of an address with them, so protect them like the notebook. Do back these two up, always together: without them, the dashboard can't remove anything from OTX, and without `shared.json` it would offer the same things again.
 
 **Rotate secrets** on a schedule, when an operator leaves, and after any suspected leak:
 
@@ -151,7 +151,7 @@ Remove `DASHBOARD_PASSWORD` from `environment`, and define the secret at the top
 | gideon tokens | Change the token in gideon and in `.env`, restart gideon, then recreate the dashboard. The feature fails in between |
 | LLM API key | Create a new key at the provider, save it on the LLM page (needs `GIDEON_ENV_FILE`) or in gideon's `.env`, restart gideon, then revoke the old key |
 | Alert channels | Create a new webhook or secret at the provider, save it on the Alerts page, then revoke the old one |
-| OTX API key | Get a new key in your OTX account settings, save it with **Replace key** on the Core config page, choose **Test key**, and make sure that OTX no longer accepts the old one. No restart is needed. **Remove key** deletes it with everything that was looked up, and ends all requests at once |
+| OTX API key | Get a new key in your OTX account settings, save it with **Replace key** on the Core config page, choose **Test key**, and make sure that OTX no longer accepts the old one. No restart is needed. **Remove key** deletes it with everything that was looked up, and ends all requests at once. The record of what you shared stays, but removing something from OTX needs a key of the same account |
 
 Variables are read when the process starts, and `docker compose restart` keeps the old ones. Recreate the container.
 
@@ -177,12 +177,22 @@ For all of them except Loki:
 - URLs that contain credentials, a query or a fragment are refused.
 - Logs name the address and the status code, never the token or gideon's error text.
 
-**AlienVault OTX** is the one service on the internet that the dashboard asks about what is in the log. It is off until an API key is set:
+**AlienVault OTX** is the one service on the internet that the dashboard asks about what is in the log, and the only one it can share indicators with. It is off until an API key is set:
 
 - Requests go to `https://otx.alienvault.com` only, on port 443 and over IPv4, with the key in the header `X-OTX-API-KEY`. Redirects aren't followed. An answer may take 15 s, with the time for reading it, and have 4 MiB. The dashboard's name, version and address aren't in the request, but OTX sees the public address it comes from, and which account asks.
-- **What is sent**: the public source IP addresses that a page shows, one at a time and at most 30 a minute. A count is kept for 24 h, for up to 10,000 addresses. After an error or without an answer the next try waits 1 minute, then longer, up to an hour. The address with the fewest tries goes first, and while one that wasn't tried yet waits, the pause is 2 minutes at most. After a 429 it waits as long as OTX asks. A refused key stops all lookups until it is tested or replaced.
+- **What is sent to look something up**: the public source IP addresses that a page shows, and the SHA-256 of the files that a preview on the Share page could offer. One goes at a time, and at most 30 a minute. An answer is kept for 24 h, for up to 10,000 addresses and hashes. After an error or without an answer the next try waits 1 minute, then longer, up to an hour. The one with the fewest tries goes first, then the one that has waited longest, and while one that wasn't tried yet waits, the pause is 2 minutes at most. After a 429 it waits as long as OTX asks. A refused key stops all lookups until it is tested or replaced.
+- **What is sent when you share**: only what you check and confirm on the Share page. That is public IP addresses that ran a command or dropped a file, the SHA-256 of those files, the day an address expires, a name, the TLP marking, whether it is public, and fixed texts that are the same for everyone. No commands, credentials, URLs, session text, exact times, ports or names of services. Nothing is shared by itself.
+  - Left out are: evidence less than 48 hours old, known research scanners, addresses and hashes that OTX calls false positives or has on its whitelist, those without a valid answer from OTX in the last 24 hours, incomplete files, and files that you uploaded or that a listed address left too.
+  - The browser names rows of the preview by number, never by value. A confirmation works once, expires after 5 minutes, and is void when a list or the log says something else by then.
+  - A pulse is not public unless you choose so, and a public one can only have TLP white or green. **What is public can be copied at once, and removing it doesn't undo that.**
+  - Removing something sends only OTX's own IDs, so an address that you list later isn't sent again to have it removed. A purge does the same for what it deletes. If OTX doesn't answer, the IDs are kept as "removal pending" and the Share page has a button to try again.
+  - Removing, and looking for a pulse, needs a key of the account it was shared with. OTX is asked whose key it is before each share and removal. With a key of another account nothing changes, and the page says so.
+  - A share that ends without a clear answer isn't repeated. The page says so and lets you look for it. Only a pulse with exactly what was sent is taken for it, also after a purge. If there are several, nothing is changed, and you delete the extra ones on the OTX website. An answer that isn't exactly as OTX documents it counts as unclear, never as success.
+- **The STIX 2.1 file** has the same contents and passes the same checks. It is made on the server and goes to your browser only.
 - **What is never sent**: an address that isn't public, or that has an IPv4 address inside an IPv6 one; anything on the list of always masked values or in `GIDEON_PURGE_FILE`; this machine's own addresses; and addresses in the dashboard's environment, LLM settings and alert channels. An address counts however it is written there, for example in a host name such as `ip-192-0-2-1.example.com`, backwards as in reverse DNS, inside an IPv6 address, as a range, or in decimal, octal or hexadecimal numbers. When in doubt it isn't sent, so a few addresses that have nothing to do with yours may show no count. One function checks this right before each request.
 - **If the lists aren't in order, nothing is sent**: when a file is damaged, too large, unreadable or gone, or an entry in `DASHBOARD_OWNER_IDENTIFIERS` is invalid, such as an address with a mistake in it. This is checked again before every request. The card on the Core config page says which. After you delete a list on purpose, remove the key and set it again.
+- **Mistyped addresses**: the card warns when an entry looks like an IP address but isn't one, such as `203.0.113.999` or `203.0.113`. Such an entry protects nothing. The card says where it is and how many there are, not what it says. In the environment it also stops all sending.
+- **After a change of a list**, everything that is stored is compared with it again. A page compares what it shows at once, and the rest follows in the background in short steps, so live events and other pages don't wait. A purge finishes the comparison before it says it is done. If it is cut off, the next page after a start compares everything. Reading the lists and writing the stored counts can't be split, which takes well under a tenth of a second for 10,000 entries.
 - **The sensor's own addresses** have to be on the list, because attackers' data can name them. Nothing is sent before the environment has `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` (see below) and the list has at least one public address under **Mask-only IP addresses** or **Hostname**.
 - Logs say that OTX refused the key, or stopped or started answering. They never have the key, an address or the text of an answer.
 
@@ -200,7 +210,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 | `GIDEON_PURGE_FILE` | Read. Written by the identifiers editor |
 | `purge-run.json` next to it | Written when a purge of the log is confirmed, with the confirmed identifiers, mode `0600`. The purge command removes them from it when it is done |
 | `GIDEON_RESTART_TRIGGER`, `GIDEON_PURGE_TRIGGER` | Written, to ask the host for a restart or a purge (the second only with `GIDEON_PURGE_TRIGGER_ENABLED=true`) |
-| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, purge audit log, OTX key and counts |
+| `DASHBOARD_DATA_DIR` | Read and written: alert rules and history, LLM settings, IR notebook, audit log, OTX key and counts, what was shared |
 
 **Raw samples:**
 
@@ -343,6 +353,7 @@ Limits per minute:
 | Purge: save identifiers | — | 10 |
 | OTX key: set, test or remove | — | 10 |
 | OTX lookups, by the dashboard itself | — | 30 |
+| Share: preview, confirm, remove, look for | — | 20 |
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
 - Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
@@ -350,12 +361,12 @@ Limits per minute:
 - **The Documentation page's chat** uses the same analyst API, token and rate limit. It sends the question with matching parts of the documentation, and no session or file data.
 - **Re-running an analysis** asks gideon to analyse a stored file again, after the operator confirms it in a dialog. It uses the analyst API and its token, and can cost a request to the model. gideon only queues the file, and its model gets the static report, not the file. It needs a gideon version with this endpoint and a running `gideon analyze`; otherwise the dashboard says so.
 - **The dashboard can't start a detonation.** It edits gideon's detonation settings and shows results found in the log.
-- **Only purges are audited** (time, source and counts). No record is kept of who changed the configuration, uploaded a file, re-ran an analysis or asked a question.
+- **Only purges and shares are audited** (time, action and counts, never values). No record is kept of who changed the configuration, uploaded a file, re-ran an analysis or asked a question.
 
 **Everything from an attacker is untrusted**: user names, passwords, commands, URLs, headers, file names, file types, session IDs, and the strings and indicators in a static analysis.
 
 - The UI renders it as text, never as HTML or Markdown. Many views also make control characters and invisible or direction-changing characters visible.
-- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard. The one exception is AlienVault OTX, and only with a key set: public source IPs are looked up there, and the panel of such an IP has a link to its page at OTX. Opening it shows your browser's address to OTX.
+- Addresses found in attacker data are never turned into links, and hashes aren't sent to lookup sites. Some values, such as an IP, link to a filtered view **inside** the dashboard. The one exception is AlienVault OTX, and only with a key set: public source IPs are looked up there, the hashes of files only when you make a preview on the Share page, and the panel of such an IP has a link to its page at OTX. Opening it shows your browser's address to OTX.
 - **Text from OTX is untrusted too**: anyone can publish a pulse. At most 10 names of 120 characters are shown per address, as text without links. A name with the key or a listed value in it isn't kept. The counts and names change no score, verdict or alert, and the analyst doesn't get them.
 - **Model output is untrusted too.** The analyst reads attacker input, which can contain instructions meant for it. Its answers and analyses are shown as text, without links.
 - Alert messages for chat services are cut to one line per value and escaped. The generic webhook sends event data as it is.
@@ -364,6 +375,7 @@ Limits per minute:
 
 - Give access only to people you would let edit the honeypot's files. There is no read-only role; read-only mounts are the closest thing to one.
 - Don't act on an analysis alone. Check it against the events before you block, report or publish anything.
+- Before you share, open the thread of each address and make sure that it isn't your own test, a customer or a service many people use. Others may block what you share.
 - Don't copy commands or URLs from an event into a terminal or browser on your workstation.
 - Upload only samples you may store, and handle them as live malware before and after.
 - Treat the receiver of a generic webhook as a consumer of hostile data. Set a signing secret and check `X-Gideon-Signature`.

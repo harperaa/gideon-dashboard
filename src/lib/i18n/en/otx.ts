@@ -1,8 +1,8 @@
 // AlienVault OTX: the key on the core config page, and the counts beside source IPs.
 const d: Record<string, string> = {
   // the card
-  "在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。":
-    "Shows beside a source IP how many OTX pulses it is in. Once a key is set, the public source IPs in the log are sent to otx.alienvault.com to look them up; values on the masking list never are. Nothing is sent without a key.",
+  "在来源 IP 旁显示它出现在多少个 OTX 脉冲中。设置 Key 后，日志中的公网来源 IP 会发送到 otx.alienvault.com 查询，文件哈希只在生成共享预览时发送；遮盖列表中的值从不发送。没有 Key 时不发送任何内容。":
+    "Shows beside a source IP how many OTX pulses it is in. Once a key is set, the public source IPs in the log are sent to otx.alienvault.com to look them up, and file hashes only when you make a preview for sharing; values on the masking list never are. Nothing is sent without a key.",
   "只保存在服务器上，之后不会再显示": "Stored on the server only, and never shown again",
   "保存 Key": "Save key",
   "测试 Key": "Test key",
@@ -44,6 +44,12 @@ const d: Record<string, string> = {
   "Key 文件已损坏或无法读取。请替换 Key。": "The key file is damaged or can't be read. Replace the key.",
   "这不是生产构建：它只连接本机上的 OTX 替身，而替身没有设置。": "This is not a production build: it only talks to a stand-in for OTX on this machine, and none is set.",
 
+  // entries that look like a mistyped address
+  "有些条目看起来像写错的 IP 地址，因此原本要遮盖的地址没有被遮盖：": "Some entries look like a mistyped IP address, so the address that was meant isn't masked:",
+  "服务器环境变量：{n} 个。更正之前不会向 OTX 发送任何内容。": "In the server's environment: {n}. Nothing is sent to OTX until it is corrected.",
+  "始终遮盖的值：{n} 个": "Always masked values: {n}",
+  "清除标识符文件：{n} 个": "In the file with the purge identifiers: {n}",
+
   // the counts
   "OTX 脉冲": "OTX pulses",
   "包含此 IP 的 OTX 脉冲数，查询于{age}": "OTX pulses with this IP, looked up {age}",
@@ -54,6 +60,7 @@ const d: Record<string, string> = {
   "在白名单中": "Whitelisted",
   "在 OTX 中打开": "Open in OTX",
   "还有 {n} 个": "{n} more",
+  "最多为此数：其中可能有自己共享的脉冲。": "It can be lower: a pulse shared from here may be among them.",
 }
 
 export default d

@@ -8,7 +8,7 @@ export type Text = readonly [zh: string, en: string]
 
 /** Where the UI shows a term. */
 export type PlaceId =
-  | "overview" | "events" | "event" | "replay" | "profile" | "sessions" | "thread" | "attack" | "artifacts" | "analyst" | "notebook" | "rules" | "history" | "exposure"
+  | "overview" | "events" | "event" | "replay" | "profile" | "sessions" | "thread" | "attack" | "artifacts" | "analyst" | "notebook" | "rules" | "history" | "exposure" | "share"
   | "services" | "editor" | "persona" | "decoys" | "canaries" | "infra" | "llm" | "core" | "purge" | "header" | "voice" | "docs"
 
 export type GroupId = "events" | "sessions" | "files" | "analysis" | "detonation" | "source" | "notebook" | "alerts" | "bait" | "services" | "config" | "exposure" | "dashboard"

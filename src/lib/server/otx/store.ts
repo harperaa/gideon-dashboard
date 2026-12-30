@@ -1,5 +1,7 @@
 // The files of the OTX integration in the data directory, all 0600.
+import { createHmac, randomBytes } from "node:crypto"
 import fs from "node:fs"
+import net from "node:net"
 import path from "node:path"
 import { dataDir, LIST_FILE } from "@/lib/purge/core"
 import { removeUnfinished, writePrivate } from "../private-file"
@@ -9,6 +11,10 @@ export const KEY_FILE = "otx.key"
 const SETTINGS_FILE = "otx.json"
 /** What was looked up. A purge store: see ../purge-stores. */
 export const COUNTS_FILE = "otx-counts.json"
+/** What was shared (../share/ledger). A purge store too. */
+export const LEDGER_FILE = "shared.json"
+/** For the marks in that record. Random, and made with the first of them. */
+export const MARKS_KEY_FILE = "shared.key"
 
 const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(), name)
 export const countsFile = () => inDataDir(COUNTS_FILE)
@@ -42,6 +48,8 @@ export const listFile = () => inDataDir(LIST_FILE)
 
 /** What can stand in a header. Nothing is trimmed: a line break is a mistake to hear about. */
 export const isKey = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{8,256}$/.test(v)
+
+export const isPulseId = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{24}$/.test(v)
 
 /** Null when none is set. Throws when the file is damaged. */
 export function readKey(): string | null {
@@ -85,8 +93,26 @@ export function deleteKey() {
 
 /** When the server starts, before anything here writes. A key that a crash left behind must not outlive its removal. */
 export function cleanUp() {
-  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE]) removeUnfinished(inDataDir(name))
+  for (const name of [KEY_FILE, SETTINGS_FILE, COUNTS_FILE, LEDGER_FILE, MARKS_KEY_FILE]) removeUnfinished(inDataDir(name))
 }
+
+/**
+ * A keyed hash that tells whether `text` is the same as before, and nothing else about it. Each
+ * `record` has marks of its own, so they don't say which ones belong together either. Throws when
+ * the file is damaged: with another key, nothing would ever be the same again.
+ */
+export function markOf(purpose: "account" | "name" | "values", record: string, text: string): string {
+  const file = inDataDir(MARKS_KEY_FILE)
+  let key = readFile(file)
+  if (key === null) writePrivate(file, (key = randomBytes(32).toString("hex")))
+  if (!/^[0-9a-f]{64}$/.test(key)) throw new Error("not a key")
+  return createHmac("sha256", Buffer.from(key, "hex")).update([purpose, record, text].join("\0")).digest("base64url")
+}
+
+/** OTX may write an address in another way than it got it. */
+export const commonForm = (value: string) => (net.isIPv6(value) ? new net.SocketAddress({ address: value.split("%")[0], family: "ipv6" }).address : value.toLowerCase())
+/** All that is in a pulse, as one text: the same for the same values in any order and form. */
+export const allOf = (values: Iterable<string>) => JSON.stringify(Array.from(values, commonForm).sort())
 
 // ---- The dashboard's own addresses ----
 

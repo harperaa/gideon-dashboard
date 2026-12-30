@@ -42,6 +42,7 @@ Built with Next.js 16, React 19, [shadcn/ui](https://ui.shadcn.com) and Recharts
 - **Canaries**: fake secrets that tell you when someone uses them.
 - **Live events**: new events as they happen, with optional voice alerts.
 - **Exposure**: everything gideon listens on, with warnings for risky settings.
+- **Share**: publish attackers' IPs and file hashes to AlienVault OTX, or save them as STIX 2.1, after you check them.
 - **Services and decoy content**: visual editors for the honeypot and its bait.
 - **Infrastructure builder**: a whole decoy environment as one spec.
 - **LLM**: one place to choose the model behind every LLM-backed service.
@@ -381,6 +382,11 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
 - **Exposure**: a read-only list of everything gideon is configured to listen on, split into attacker-facing decoys and the operator's control plane (live events, analyst chat, detonation API, sample upload API, canary API, Prometheus, and any MCP service with the deploy tool).
   - Warns when an enabled control-plane listener isn't bound to loopback or has no token, and when ports collide.
   - Derived from the config files only: it never connects to or scans anything, and shows only whether a token exists. Firewalls and container port mappings aren't covered.
+- **Share** (`/share`): publishes IP addresses and SHA-256 hashes as a pulse at [AlienVault OTX](https://otx.alienvault.com), or saves them as a STIX 2.1 file. It never happens by itself. It needs the log-file source, and an OTX key with a masking list that is in order (see **AlienVault OTX** below). The file needs the key too, because everything is checked at OTX first.
+  - **What is offered**: public IPs that ran a command over SSH or Telnet or dropped a file, and the hashes of such files. The first evidence must be at least 48 hours old. A visit, a login attempt or an analyst verdict is not enough.
+  - **What is left out**: anything on your lists, known research scanners, incomplete files, and IPs and hashes that OTX marks as false positives or whitelisted, or hasn't been asked about in the last 24 hours. A preview has the missing ones looked up in the background, so make a new one later. The page says how many are left out and why.
+  - **Preview**: shows exactly what would be sent. You check the rows and choose the name, the TLP marking and whether the pulse is public. By default it isn't, with TLP amber. No commands, credentials, URLs or details of the sensor are sent, and times only as days.
+  - **Afterwards**: IPs expire after 30 days. The page lists what was shared and removes single items or whole pulses, by OTX's own IDs. That needs a key of the same OTX account. If OTX gives no clear answer, the page says so instead of trying again. Copies that others made can't be recalled.
 
 </details>
 
@@ -478,8 +484,9 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - **Not covered**: the country and network of a listed public address, a value you type into the browser's address bar until the page loads, and files on the server, such as gideon's log, the alert history and the notebook, which hold the real values. Masking deletes nothing; for that, see [Purging your own test data](#purging-your-own-test-data).
 - **AlienVault OTX** (off until you set an API key): shows beside a source IP how many OTX pulses it is in, on Events, Sessions, the attacker thread and the session and IP panels. The IP panel also has some of the pulses' names and a link to the IP's page at OTX.
   - **Set it up**: put every public address and host name of the sensor on the list of always masked values, the addresses under **Mask-only IP addresses**. Set `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true` in the server's environment, and enter the key on the Core config page. It is stored in `DASHBOARD_DATA_DIR` with mode `0600` and never shown again. **Test key** sends nothing but the key.
-  - **What is sent**: the public source IPs on the pages you open, and nothing else from the log. Listed values, non-public addresses and the server's own addresses are never sent. If a list is damaged or gone, nothing is sent at all, and the card says why.
+  - **What is sent**: the public source IPs on the pages you open, the hashes of files that a preview on the Share page could offer, and nothing else from the log unless you share it there. Listed values, non-public addresses and the server's own addresses are never sent. If a list is damaged or gone, nothing is sent at all, and the card says why. It also warns of list entries that look like a mistyped IP address.
   - **How to read it**: `0` means OTX has no record. `–` means not looked up yet, or no valid answer. A count with an age is the last one, while OTX doesn't answer. Masked and non-public addresses have no count. "Known false positive" and "Whitelisted" are OTX's own marks.
+  - Pulses you shared from here aren't counted. When OTX doesn't list them all, the number is shown as "≤".
   - Pages never wait for it: lookups run in the background, at most 30 a minute, and are kept for 24 hours. The counts change no score, verdict or alert, and the analyst doesn't get them.
 - **Apply & restart**: writes a trigger file, and the host restarts gideon. The web container never needs `docker.sock` (see [`deploy/`](deploy)). It warns first when the page has unsaved changes.
 
@@ -681,6 +688,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 | Alert history | Directly by the dashboard: matching alert groups are removed, and records left with no groups are deleted. In rule names and delivery errors, matches become `[purged]` |
 | Events and stats caches | Cleared by the dashboard |
 | Counts and pulse names from AlienVault OTX | Directly by the dashboard; they are not counted. A listed address is dropped from them even without a purge |
+| What was shared to AlienVault OTX | Directly by the dashboard, which then asks OTX to remove it by its ID. If OTX doesn't answer, the purge is done all the same: only the IDs stay, and the Share page can try again. Copies that others made can't be recalled |
 | IR Notebook, with saved analyst answers | Directly by the dashboard: items and bookmarks are removed if their value or their saved IP matches. Everywhere else (other saved details, titles, notes, comments and answers), matches become `[purged]`. Your comments and emptied investigations stay. Highlights of removed items and changed texts are removed; they hold no text, so they are not counted. Damaged copies of the notebook file are scrubbed too |
 | gideon's reports, and its analyses that name no address of yours | **Not purged** |
 | Alert rules | **Not purged.** They are configuration |
@@ -690,7 +698,7 @@ The file is validated strictly: unknown keys, non-string values, bad addresses a
 
 **From the dashboard.**
 
-- **The number on the button** is how many records there are to purge: events, alert records and notebook records. The tooltip breaks it down. It updates every minute and a few seconds after live events, and is hidden at 0. It is counted by the same code that purges.
+- **The number on the button** is how many records there are to purge: events, alert records, notebook records and shared indicators. The tooltip breaks it down. It updates every minute and a few seconds after live events, and is hidden at 0. It is counted by the same code that purges.
 - **The popup** has one row for each identifier that was found, with its masked value (a link that opens in a new tab: Sessions for an IP, Events for the rest), its type and its counts. All rows are checked at first. The total follows what you check, and counts a record that matches several rows once. A record goes when any of its rows is checked. At most 500 rows are shown at a time.
 - **Confirming** purges exactly what is checked. The browser sends only the row numbers, never a value. The confirmation needs the token of the preview, which works once, expires after 5 minutes and is void when a list changes.
 - **The raw log** is handed to the host. The dashboard first writes what you confirmed to `purge-run.json` next to `GIDEON_PURGE_FILE` (mode `0600`), and then a fixed token to `GIDEON_PURGE_TRIGGER`, if that is set and `GIDEON_PURGE_TRIGGER_ENABLED=true`. Otherwise it shows the command to run on the host. If the file can't be written, nothing is deleted at all. While a confirmed purge is waiting for the host, another confirmation is refused, until the host is done or an hour has passed. Without `GIDEON_PURGE_FILE`, the log can't be purged from the dashboard.
@@ -719,7 +727,7 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 
 [`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. Set `GIDEON_PURGE_TRIGGER_ENABLED=true` last, once the installed unit runs the CLI with `--confirmed`. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
 
-**Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. Identifier values are never written. Purging is idempotent: a second run finds nothing.
+**Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. So does every share, removal and STIX file. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
 </details>
 
@@ -754,7 +762,7 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | `DASHBOARD_ALLOW_NO_AUTH` | Set to `1` to use the dashboard without a login under `pnpm dev`, on a loopback address only; ignored in production | — |
 | `DASHBOARD_HOST` | Address `pnpm dev` and `pnpm start` listen on. Set it in the environment; `.env.local` has no effect | `127.0.0.1` (Docker image: `0.0.0.0`) |
 | `PORT` | Port to listen on. Set it in the environment; `.env.local` has no effect | `3000` |
-| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history, LLM settings and the IR notebook (`ir-notebook.json` and `ir-notebook-marks.json`) | `./data` |
+| `DASHBOARD_DATA_DIR` | Storage for alert rules, alert history, LLM settings, the IR notebook (`ir-notebook.json` and `ir-notebook-marks.json`) and what was shared (`shared.json`) | `./data` |
 | `DASHBOARD_PUBLIC_URL` | Base URL for links in alert messages | — |
 | `DASHBOARD_PUBLIC_ENDPOINT_LABEL` | Plain text shown on the Exposure page as the public endpoint (never fetched or linked) | — |
 | `DASHBOARD_LANG` | Language of alert notifications and server messages: `en` or `zh` | `en` |

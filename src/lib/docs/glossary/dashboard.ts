@@ -45,6 +45,27 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
     also: "threat intelligence reputation lookup pulse open threat exchange api key",
   },
   {
+    id: "share", group: "dashboard", term: ["共享到 OTX（脉冲、STIX）", "Share to OTX (pulse, STIX)"], places: ["share", "purge"],
+    labels: ["共享", "共享到 OTX", "脉冲名称", "公开共享", "公开", "不公开", "下载 STIX 2.1 文件", "已共享的内容", "已共享", "结果不明", "等待移除", "已移除", "已到期", "有效期至", "{n} 条共享到 OTX 的记录"],
+    def: ["把执行过命令或投放过文件的公网 IP，以及这些文件的 SHA-256，作为一个脉冲发布到 OTX，或下载为 STIX 2.1 文件。只有在你检查预览并确认后才会发送，且从不包含你列出的值。每一项都要先在 OTX 核对，因此两者都需要 Key。IP 在 30 天后到期。「结果不明」表示 OTX 没有明确回答，脉冲可能存在，也可能不存在。", "Publishes public IPs that ran a command or dropped a file, and the SHA-256 of those files, as a pulse at OTX, or saves them as a STIX 2.1 file. Nothing is sent before you check a preview and confirm it, and values you listed never are. Everything is checked at OTX first, so both need a key. IPs expire after 30 days. “Outcome unknown” means OTX gave no clear answer, so the pulse may exist or not."],
+    why: ["别人可以据此阻止同样的来源。但一个错误的条目也会让无辜的人被阻止，而且已被复制的内容无法收回，所以先检查每一行。", "Others can block the same sources with it. A wrong entry gets innocent people blocked too, and copies can't be recalled, so check each row first."],
+    also: "publish pulse push upload export stix taxii indicator remove pending ioc",
+  },
+  {
+    id: "share-left-out", group: "dashboard", term: ["未列出的指标及其原因", "Why an indicator is left out"], places: ["share"],
+    labels: ["已知的研究扫描器", "文件不完整或为空", "已经共享", "共享后又被移除"],
+    def: ["预览下方的列表说明哪些有证据的来源和文件没有列出。已知的研究扫描器扫描整个互联网而没有恶意，依据 gideon 的 IP 信息和一个简短的内置列表识别。不完整的文件的哈希与真正的样本不匹配。", "The list below the preview says which sources and files with evidence aren't offered. Known research scanners look at the whole internet and mean no harm; they are recognised by gideon's IP enrichment and a short built-in list. The hash of an incomplete file doesn't match the real sample."],
+    why: ["列出它们会让别人阻止错误的对象。如果某个来源在这里意外缺少，先看它的线索。", "Sharing them would have others block the wrong thing. If you miss a source here, look at its thread first."],
+    also: "scanner shodan censys excluded false positive whitelist 48 hours",
+  },
+  {
+    id: "tlp", group: "dashboard", term: ["TLP 标记（可以转给谁）", "TLP marking"], places: ["share"],
+    labels: ["TLP 标记"],
+    def: ["交通灯协议：说明收到的人可以把内容转给谁。RED 只限本人；AMBER 限本组织和需要知道的人；GREEN 限同行社区；WHITE 不受限制。", "The Traffic Light Protocol says who a recipient may pass something on to. RED: nobody. AMBER: their own organisation and those who need to know. GREEN: the community. WHITE: anyone."],
+    why: ["它是约定，不是技术限制。公开的脉冲任何人都能看到，因此只能使用 WHITE 或 GREEN。", "It is an agreement, and nothing enforces it. Anyone can see a public pulse, so only WHITE or GREEN fit one."],
+    also: "traffic light protocol white clear green amber red",
+  },
+  {
     id: "queue-size", group: "config", term: ["处理队列长度", "Queue size"], places: ["core"],
     labels: ["队列长度"],
     def: ["最多有多少条目等待处理。队列满后，新条目会被丢弃。", "How many entries may wait to be processed. Once it is full, new ones are dropped."],
@@ -227,7 +248,7 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   {
     id: "purge", group: "dashboard", term: ["清除自己的测试数据（purge）", "Purge own test data"], places: ["purge", "core"],
     labels: ["清除自己的测试数据", "类别", "标识符", "文本子串", "合计（去重）", "精确匹配", "全选", "全不选"],
-    def: ["从日志（包括较旧的轮转文件）、告警历史和事件响应笔记中删除与你列出的 IP、用户名、User-Agent 或文本匹配的记录。按钮上的数字是当前能找到的记录数。", "Deletes the records that match the IPs, usernames, User-Agents or texts you listed from the log (older, rotated files too), the alert history and the IR Notebook. The number on the button is how many there are now."],
+    def: ["从日志（包括较旧的轮转文件）、告警历史、事件响应笔记和共享记录中删除与你列出的 IP、用户名、User-Agent 或文本匹配的记录。按钮上的数字是当前能找到的记录数。", "Deletes the records that match the IPs, usernames, User-Agents or texts you listed from the log (older, rotated files too), the alert history, the IR Notebook and the record of what was shared. The number on the button is how many there are now."],
     why: ["你自己的测试会使统计失真。但删除无法恢复，所以先查看每个标识符的数量：过大说明模式太宽，可以取消勾选。没有确认就不会删除任何内容。", "Your own tests distort the numbers. Deleting is final, so check the count of each identifier first: a large one means a pattern is too broad, and you can uncheck it. Nothing is deleted until you confirm."],
     also: "delete remove identifiers own traffic",
   },
