@@ -22,30 +22,97 @@ export interface AddressList {
   hasExact: (ip: string) => boolean
   /** The IPv4 addresses on the list by themselves, as numbers. */
   numbers: Set<number>
+  /** `has` for an IPv4 address as a number, which takes much less time. */
+  hasNumber: (n: number) => boolean
+  /** The same for the eight groups of an IPv6 address, also when it is made from an IPv4 address. */
+  mayHaveGroups: (groups: ArrayLike<number>) => boolean
+  /** By the first group of an IPv6 address: 0 when `mayHaveGroups` is false for every one that starts with it. */
+  heads: Uint8Array
 }
 
 const numberOf = (ip: string) => ip.split(".").reduce((n, octet) => n * 256 + Number(octet), 0)
 const dotted = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".")
+/** The eight groups of a valid IPv6 address. */
+function groupsOf(ip: string): number[] {
+  const [bare] = ip.split("%")
+  const tail = bare.slice(bare.lastIndexOf(":") + 1)
+  const n = tail.includes(".") ? numberOf(tail) : 0
+  const hex = tail.includes(".") ? `${bare.slice(0, -tail.length)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}` : bare
+  const [head, rest] = hex.split("::").map((s) => (s ? s.split(":").map((g) => parseInt(g, 16)) : []))
+  return rest ? [...head, ...Array<number>(8 - head.length - rest.length).fill(0), ...rest] : head
+}
+/** Where the IPv4 address is in the groups of an IPv6 one that is made from it, or -1. */
+function embeddedAt(g: ArrayLike<number>): number {
+  if (g[0] === 0x2002) return 1
+  if ((g[0] !== 0 || g[1] !== 0) && (g[0] !== 0x64 || g[1] !== 0xff9b)) return -1
+  return g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 ? 6 : -1
+}
+
+/** From the first to the last of each entry, and whether a value is in any of them. */
+function ranges<T>(entries: [first: T, last: T][], compare: (a: T, b: T) => number): (value: T) => boolean {
+  const sorted = entries.sort((a, b) => compare(a[0], b[0]))
+  // With the last of all up to there, for one can be within another.
+  for (let i = 1; i < sorted.length; i++) if (compare(sorted[i - 1][1], sorted[i][1]) > 0) sorted[i] = [sorted[i][0], sorted[i - 1][1]]
+  return (value) => {
+    let low = 0
+    let high = sorted.length
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (compare(sorted[mid][0], value) <= 0) low = mid + 1
+      else high = mid
+    }
+    return low > 0 && compare(value, sorted[low - 1][1]) <= 0
+  }
+}
+function compareGroups(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  for (let i = 0; i < 8; i++) if (a[i] !== b[i]) return a[i] - b[i]
+  return 0
+}
 
 export function addressList(entries: string[]): AddressList {
   const all = new net.BlockList()
   const exact = new net.BlockList()
   const numbers = new Set<number>()
+  const v4: [number, number][] = []
+  const v6: [ArrayLike<number>, ArrayLike<number>][] = []
+  const heads = new Uint8Array(0x10000)
+  for (const head of [0, 0x64, 0x2002]) heads[head] = 1
   for (const entry of entries) {
     const [addr, prefix] = entry.split("/")
     const ip = normalizeIp(addr)!
     const family = ip.family === 4 ? "ipv4" : "ipv6"
-    if (prefix === undefined || Number(prefix) === (ip.family === 4 ? 32 : 128)) {
+    const bits = ip.family === 4 ? 32 : 128
+    const size = prefix === undefined ? bits : Number(prefix)
+    if (size === bits) {
       all.addAddress(ip.addr, family)
       exact.addAddress(ip.addr, family)
       if (ip.family === 4) numbers.add(numberOf(ip.addr))
-    } else all.addSubnet(ip.addr, Number(prefix), family)
+    } else all.addSubnet(ip.addr, size, family)
+    if (ip.family === 4) {
+      const count = 2 ** (32 - size)
+      const first = Math.floor(numberOf(ip.addr) / count) * count
+      v4.push([first, first + count - 1])
+    } else {
+      const free = (i: number) => 0xffff >> Math.min(16, Math.max(0, size - 16 * i))
+      const groups = groupsOf(ip.addr)
+      const [first, last] = [groups.map((g, i) => g & ~free(i)), groups.map((g, i) => g | free(i))]
+      v6.push([first, last])
+      heads.fill(1, first[0], last[0] + 1)
+    }
   }
   const check = (list: net.BlockList) => (raw: string) => {
     const ip = normalizeIp(raw)
     return ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
   }
-  return { has: check(all), hasExact: check(exact), numbers }
+  const hasNumber = ranges(v4, (a, b) => a - b)
+  const hasGroups = ranges(v6, compareGroups)
+  const mayHaveGroups = (g: ArrayLike<number>) => {
+    if (hasGroups(g)) return true
+    const isMapped = g[5] === 0xffff && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0
+    const at = isMapped ? 6 : embeddedAt(g)
+    return at > 0 && hasNumber(g[at] * 65536 + g[at + 1])
+  }
+  return { has: check(all), hasExact: check(exact), numbers, hasNumber, mayHaveGroups, heads }
 }
 
 /** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n, and the same with the backslash as %5C. */
@@ -123,10 +190,10 @@ const NUMBERS = numbers(SIMPLE_DOT)
 const RARE_NUMBERS = numbers(DOT)
 /**
  * Without one of these a text has no address in such a form: a hex number, a long one, one above
- * 255 behind a separator, or one that starts with 0 in front of a separator. The search itself
- * takes longer than this, and few texts need it.
+ * 255 behind a separator, or one that starts with 0 in front of a separator or behind one. The
+ * search itself takes longer than this, and few texts need it.
  */
-const ZERO = /0(?:[xX][0-9a-fA-F]|(?<!\d0)\d{1,3}[.\\[%])/
+const ZERO = /0[xX][0-9a-fA-F]|(?:(?<!\d)|[%x][0-9a-fA-F]{2}|u[0-9a-fA-F]{4})0\d+[.\\[%]|[.\]eE]0\d/
 const LONG = /\d{8}/
 const ABOVE_255 = /[.\]eE](?:[3-9]\d\d|2(?:5[6-9]|[6-9]\d)|\d{4})/
 const SIMPLE_SPLIT = new RegExp(SIMPLE_DOT, "i")
@@ -166,38 +233,109 @@ function findNumbers(text: string, isRare: boolean, list: AddressList): AddressS
   return out
 }
 
-/** One to four numbers from a place on, none with more digits than an address can need. */
-function numbersHere(separator: string) {
-  const one = "(?:0x0{0,8}[0-9a-f]{1,8}|\\d{1,12})"
-  return new RegExp(`${one}(?:${separator}${one}){0,3}`, "iy")
-}
-const NUMBERS_HERE = numbersHere(SIMPLE_DOT)
-const RARE_NUMBERS_HERE = numbersHere(DOT)
+const DOT_HERE = new RegExp(SIMPLE_DOT, "y")
+const RARE_DOT_HERE = new RegExp(DOT, "iy")
 /** As short as 1.1.256. */
 const MIN_NUMBERS = 7
+/** No number of an address needs more digits, with zeros in front of it. */
+const MAX_DIGITS = 12
+const MAX_HEX = 16
 const GOES_BEFORE = /(?:[0-9a-z]|\d\.)$/i
 const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
+const X = 120
+const COLON_CODE = 58
+/** The value of a hex digit, or 99. */
+const digitOf = (code: number) => (code >= 48 && code < 58 ? code - 48 : (code | 32) >= 97 && (code | 32) < 103 ? (code | 32) - 87 : 99)
+/** How much a number counts for that has 3, 2, 1 or no others behind it. */
+const WEIGHTS = [2 ** 24, 2 ** 16, 2 ** 8, 1]
 
-/** The same for those that have a place at one of their ends or both where a blank can be. */
+/**
+ * With `span`, which can reach beyond the last one: the end of one value and the start of the next
+ * can look like one. Then both have one mask, which shows the end of the second one.
+ */
+function add(out: AddressSpan[], span: AddressSpan) {
+  const last = out.at(-1)
+  if (!last || span.from >= last.to) out.push(span)
+  else if (span.to > last.to) out[out.length - 1] = { ...span, from: last.from }
+}
+/** Where to look on behind a value: at its end, or where a blank can be in it, for there another one can start. */
+function nextPlace(from: number, to: number, edge: Edge): number {
+  for (let at = from + 1; at < to; at++) if (edge(at, "start")) return at
+  return to
+}
+
+/**
+ * The same for those that have a place at one of their ends or both where a blank can be. With
+ * such places everywhere, one can start and end at every digit, so each start is read once, by
+ * counting, and all that takes longer is only done for what that finds on the list.
+ */
 function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, edge: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
-  const re = isRare ? RARE_NUMBERS_HERE : NUMBERS_HERE
+  const separator = isRare ? RARE_DOT_HERE : DOT_HERE
+  /** The ends of the separators, by where they start: every number is read from each of its digits. */
+  const separators = new Map<number, number>()
+  const behindSeparator = (at: number) => {
+    let to = separators.get(at)
+    if (to === undefined) {
+      separator.lastIndex = at
+      to = separator.test(text) ? separator.lastIndex : -1
+      separators.set(at, to)
+    }
+    return to
+  }
+  /** What is behind the number that was read last, which starts at `from`: the same for nearly every digit of the one before it. */
+  let last: { from: number; sum: number; ends: number[] } = { from: -1, sum: 0, ends: [] }
+  /** Puts into `ends` where the last number can end, if number `i` starts at `from` and those before it are `sum`. */
+  const read = (from: number, i: number, sum: number, ends: number[]) => {
+    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : list.numbers.has(n))
+    const isZero = text.charCodeAt(from) === 48
+    const isHex = isZero && (text.charCodeAt(from + 1) | 32) === X && digitOf(text.charCodeAt(from + 2)) < 16
+    const base = isHex ? 16 : isZero ? 8 : 10
+    const first = isHex ? from + 2 : from
+    const max = first + (isHex ? MAX_HEX : MAX_DIGITS)
+    const limit = 256 * WEIGHTS[i]
+    let value = 0
+    let isHit = isZero && isListed(sum)
+    // Of 0x1, the 0 alone can be one too.
+    if (isHex && isHit) ends.push(from + 1)
+    let to = first
+    for (; to < max; to++) {
+      const digit = digitOf(text.charCodeAt(to))
+      if (digit >= (isHex ? 16 : 10)) break
+      const next = digit < base ? value * base + digit : Infinity
+      // With more digits it only gets larger.
+      if (next >= limit) return
+      if (next !== value) isHit = isListed(sum + next)
+      value = next
+      if (isHit) ends.push(to + 1)
+    }
+    if (i === 3 || value > 255) return
+    const behind = behindSeparator(to)
+    if (behind < 0 || digitOf(text.charCodeAt(behind)) > 9) return
+    const all = sum + value * WEIGHTS[i]
+    if (i) return read(behind, i + 1, all, ends)
+    if (last.from !== behind || last.sum !== all) {
+      last = { from: behind, sum: all, ends: [] }
+      read(behind, 1, all, last.ends)
+    }
+    for (const end of last.ends) ends.push(end)
+  }
+  const ends: number[] = []
   for (let at = 0; at < text.length; at++) {
-    const code = text.charCodeAt(at)
-    if (code < 48 || code > 57) continue
-    // First what is settled soonest: in most data few numbers are that long.
-    re.lastIndex = at
-    const longest = re.exec(text)?.[0].length ?? 0
-    if (longest < MIN_NUMBERS) continue
+    if (digitOf(text.charCodeAt(at)) > 9) continue
+    ends.length = 0
+    read(at, 0, 0, ends)
+    if (!ends.length) continue
     const isEdge = edge(at, "start")
     if (!isEdge && GOES_BEFORE.test(text.slice(Math.max(0, at - 2), at)) && !ESCAPE.test(text.slice(Math.max(0, at - MAX_ESCAPE), at))) continue
-    for (let n = longest; n >= MIN_NUMBERS; n--) {
-      const to = at + n
+    for (let k = ends.length - 1; k >= 0; k--) {
+      const to = ends[k]
+      if (to - at < MIN_NUMBERS) break
       if (!edge(to, "end") && (!isEdge || GOES_ON.test(text.slice(to, to + 2)))) continue
       const ip = fromNumbers(text.slice(at, to), isRare ? RARE_SPLIT : SIMPLE_SPLIT, list)
       if (ip === null) continue
-      out.push({ from: at, to, ip })
-      at = to - 1
+      add(out, { from: at, to, ip })
+      at = nextPlace(at, to, edge) - 1
       break
     }
   }
@@ -213,14 +351,13 @@ export function findMaskedV4(text: string, list: AddressList, edge?: Edge): Addr
   return edge ? both(found, findNumbersAtEdges(text, isRare, list, edge)) : found
 }
 
-/** All of both, in order. The same digits can be read in both ways: then the first one counts. */
+/** All of both, in order. The same digits can be read in both ways: then the first one says what they are. */
 function both(found: AddressSpan[], more: AddressSpan[]): AddressSpan[] {
   if (!found.length || !more.length) return found.length ? found : more
   const out: AddressSpan[] = []
   for (let i = 0, k = 0; i < found.length || k < more.length; ) {
     const isMore = i >= found.length || (k < more.length && more[k].from < found[i].from)
-    const span = isMore ? more[k++] : found[i++]
-    if (span.from >= (out.at(-1)?.to ?? 0)) out.push(span)
+    add(out, isMore ? more[k++] : found[i++])
   }
   return out
 }
@@ -260,9 +397,9 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
       continue
     }
     const span = read(m)
-    if (span) out.push(span)
+    if (span) add(out, span)
     // The address can start at a later number: "1.2.100.64.0.1".
-    at = span ? span.to : m.index + m[1].length
+    at = !span ? m.index + m[1].length : edge ? nextPlace(m.index + m[0].length - m[4].length, span.to, edge) : span.to
     within = span !== null && /\d/.test(text[at] ?? "")
   }
 }
@@ -294,24 +431,20 @@ function decoded(raw: string): { text: string; at: (i: number) => number } {
 const isGroup = (s: string) => s.length <= 4
 /** Longer than any address with its zone. */
 const MAX_V6 = 64
-/** The length without colons and dots at the end. */
-function trimmed(s: string): number {
+/** Longer than an IPv4 address in most of its forms. */
+const MAX_V4 = 80
+/** The length without colons and dots at the end, or without dots only. */
+function trimmed(s: string, colons = true): number {
   let n = s.length
-  while (n && (s[n - 1] === ":" || s[n - 1] === ".")) n--
+  while (n && ((colons && s[n - 1] === ":") || s[n - 1] === ".")) n--
   return n
 }
 
 /** The listed IPv4 address that an IPv6 one is made from, in 2002:…::/16, 64:ff9b::/96 or ::/96. */
 function within(ip: string, list: AddressList): string | null {
   if (!/^(?:2002:|0*64:ff9b:|[0:]+:)/i.test(ip)) return null
-  const [bare] = ip.split("%")
-  const tail = bare.slice(bare.lastIndexOf(":") + 1)
-  const n = tail.includes(".") ? numberOf(tail) : 0
-  const hex = tail.includes(".") ? `${bare.slice(0, -tail.length)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}` : bare
-  const [head, rest] = hex.split("::").map((s) => (s ? s.split(":").map((g) => parseInt(g, 16)) : []))
-  const all = rest ? [...head, ...Array<number>(8 - head.length - rest.length).fill(0), ...rest] : head
-  const isEmpty = (from: number) => all.slice(from, 6).every((g) => g === 0)
-  const at = all[0] === 0x2002 ? 1 : (all[0] === 0x64 && all[1] === 0xff9b && isEmpty(2)) || isEmpty(0) ? 6 : -1
+  const all = groupsOf(ip)
+  const at = embeddedAt(all)
   // ::1 and the like are addresses of their own.
   if (at < 0 || all[at] < 256) return null
   const v4 = dotted(all[at] * 65536 + all[at + 1])
@@ -324,7 +457,27 @@ export function findMaskedV6(raw: string, list: AddressList, edge?: Edge): Addre
   if (raw.indexOf(":", raw.indexOf(":") + 1) <= 0 && !raw.includes("%") && !raw.includes("\\") && !raw.includes("&")) return []
   const { text, at: origin } = decoded(raw)
   const found = findInRuns(text, origin, list)
-  return edge ? both(found, findV6AtEdges(text, origin, list, edge)) : found
+  return edge ? withV4(both(found, findV6AtEdges(text, origin, list, edge)), raw, list, edge) : found
+}
+
+/**
+ * The spans, each with the IPv4 address that starts in its last group, behind a place where a
+ * blank can be. Those are looked for later, and the first digits would be gone.
+ */
+function withV4(spans: AddressSpan[], raw: string, list: AddressList, edge: Edge): AddressSpan[] {
+  const out: AddressSpan[] = []
+  for (const span of spans) {
+    let { to, ip } = span
+    // Only if its other digits are directly behind the span, which is rare.
+    const goesOn = to < raw.length && /[\da-fx.%\\[&]/i.test(raw[to])
+    for (let at = Math.max(span.from + 1, span.to - 4); goesOn && at < span.to; at++) {
+      const v4 = edge(at, "start") ? findMaskedV4(raw.slice(at, at + MAX_V4), list, behind(at, edge))[0] : undefined
+      // The mask shows the end of the last one, not what both say together.
+      if (v4?.from === 0 && at + v4.to > to) [to, ip] = [at + v4.to, v4.ip]
+    }
+    add(out, { from: span.from, to, ip })
+  }
+  return out
 }
 
 /** The listed address that `text` is, or that one is made from which it is. */
@@ -332,35 +485,98 @@ function readV6(text: string, list: AddressList): string | null {
   return !net.isIPv6(text) ? null : list.has(text) ? text : within(text, list)
 }
 
-/** Those that have a place at one of their ends or both where a blank can be. */
+const all = new Uint16Array(8)
+/** Whether an address of these groups can be on the list: `count` of them in `groups`, and zeros from `gap` on if that is not negative. */
+function mayHave(groups: Uint16Array, count: number, gap: number, list: AddressList): boolean {
+  if (gap < 0 ? count !== 8 : count > 7) return false
+  const head = gap < 0 ? 8 : gap
+  for (let i = 0; i < 8; i++) all[i] = i < head ? groups[i] : i < 8 - count + head ? 0 : groups[i - 8 + count]
+  return list.mayHaveGroups(all)
+}
+
+const groups = new Uint16Array(10)
+/**
+ * Puts into `ends` where an address on the list can end that starts at `at`, in order, by the
+ * values of its groups alone.
+ */
+function endsOfV6(run: string, at: number, list: AddressList, ends: number[]) {
+  let count = 0
+  let gap = -1
+  let digits = 0
+  let to = at
+  for (; to < run.length; to++) {
+    const code = run.charCodeAt(to)
+    const digit = digitOf(code)
+    if (digit < 16) {
+      if (digits === 4) return
+      groups[count] = (digits ? groups[count] * 16 : 0) + digit
+      digits++
+      if (mayHave(groups, count + 1, gap, list)) ends.push(to + 1)
+    } else if (code !== COLON_CODE) break
+    else if (digits) {
+      // Most starts end here.
+      if (!count && gap < 0 && !list.heads[groups[0]]) return
+      if (++count === 8) return
+      digits = 0
+    } else if (to === at) {
+      if (run.charCodeAt(to + 1) !== COLON_CODE || !list.heads[0]) return
+    } else {
+      if (gap >= 0) return
+      gap = count
+      if (mayHave(groups, count, gap, list)) ends.push(to + 1)
+    }
+  }
+  if (digits && run[to] === ".") {
+    // The last two groups as an IPv4 address.
+    let n = 0
+    let octet = 0
+    let dots = 0
+    let size = 0
+    for (to -= digits; to < run.length; to++) {
+      const digit = digitOf(run.charCodeAt(to))
+      if (digit < 10) {
+        octet = octet * 10 + digit
+        if (++size > 3 || octet > 255) return
+        if (dots < 3) continue
+        groups[count] = n >>> 8
+        groups[count + 1] = (n & 255) * 256 + octet
+        if (count < 7 && mayHave(groups, count + 2, gap, list)) ends.push(to + 1)
+      } else {
+        if (run[to] !== "." || !size || dots === 3) break
+        n = n * 256 + octet
+        dots++
+        octet = size = 0
+      }
+    }
+  }
+  // With a zone, which says nothing about the address.
+  if (run[to] === "%" && ends.at(-1) === to) for (let i = to + 2; i <= run.length; i++) ends.push(i)
+}
+
+/** Those that have a place at one of their ends or both where a blank can be. See findNumbersAtEdges. */
 function findV6AtEdges(text: string, origin: (i: number) => number, list: AddressList, edge: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
+  const ends: number[] = []
   for (const { 0: run, index } of text.matchAll(V6_RUN)) {
     if (run.indexOf(":", run.indexOf(":") + 1) <= 0) continue
     // Where a group can start or end as the text is, and where it can with a blank.
     const isPlace = (i: number) => i === 0 || i === run.length || run[i - 1] === ":" || run[i] === ":" || run[i] === "%" || run[i] === "."
-    const edgesOf = (side: "start" | "end") => Array.from({ length: run.length + 1 }, (_, i) => edge(origin(index + i), side))
-    const [starts, ends] = [edgesOf("start"), edgesOf("end")]
-    if (!starts.includes(true) && !ends.includes(true)) continue
+    const isEdge: Edge = (i, side) => edge(origin(index + i), side)
     for (let at = 0; at < run.length; at++) {
-      if (!starts[at] && !isPlace(at)) continue
-      // Eight groups, or fewer with one "::": nearly all other parts are settled by counting.
-      let colons = 0
-      let gaps = 0
-      let best: AddressSpan | null = null
-      for (let to = at + 1; to <= run.length && to - at <= MAX_V6; to++) {
-        if (run[to - 1] === ":") {
-          colons++
-          if (to - 2 >= at && run[to - 2] === ":") gaps++
-        }
-        if (gaps > 1 || colons > 8) break
-        if (!(ends[to] || (starts[at] && isPlace(to))) || (!gaps && colons < 6)) continue
+      ends.length = 0
+      endsOfV6(run, at, list, ends)
+      if (!ends.length) continue
+      const starts = isEdge(at, "start")
+      if (!starts && !isPlace(at)) continue
+      for (let k = ends.length - 1; k >= 0; k--) {
+        const to = ends[k]
+        if (!isEdge(to, "end") && !(starts && isPlace(to))) continue
         const ip = readV6(run.slice(at, to), list)
-        if (ip !== null) best = { from: origin(index + at), to: origin(index + to), ip }
+        if (ip === null) continue
+        add(out, { from: origin(index + at), to: origin(index + to), ip })
+        at = nextPlace(at, to, isEdge) - 1
+        break
       }
-      if (!best) continue
-      out.push(best)
-      while (at + 1 < run.length && origin(index + at + 1) < best.to) at++
     }
   }
   return out
@@ -374,7 +590,8 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
     const zone = run.indexOf("%")
     const bare = zone < 0 ? run : run.slice(0, zone)
     const end = trimmed(run)
-    const tos = new Set([run.length, end, bare.length])
+    // A full stop can be behind it, also when it ends in "::".
+    const tos = new Set([run.length, trimmed(run, false), end, bare.length])
     // The last group, with what is glued to it, and with a port after a dot.
     const body = bare.slice(0, trimmed(bare))
     const colon = body.lastIndexOf(":") + 1

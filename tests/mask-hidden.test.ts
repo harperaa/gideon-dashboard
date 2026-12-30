@@ -104,6 +104,16 @@ describe("characters that show as nothing", () => {
         for (const text of [`5\u3164${inside(v, "\u00ad")}`, `${inside(v, "\u00ad")}\u31645`, `5\u3164${inside(v, "\u00ad")}\u31645`]) expect(visible(seen(text)), text).not.toContain(v)
       }
     })
+    it("two values with only such a character between them", () => {
+      list({ ips: ["198.51.100.0/24", "2001:db8:5::/48", V4] })
+      const values = ["198.51.100.1", "198.51.100.20", "2001:db8:5::1", "3221225994", "0xc6.0x33.0x64.7", V4]
+      const left = values.flatMap((a) => values.flatMap((b) => ["\u3164", "\x01"].flatMap((c) => ["\u00ad", "\x02", c].flatMap((d) => {
+        const out = visible(seen(`${a}${c}${inside(b, d)} and ${inside(a, d)}${c}${b}`))
+        // Of each value at most what a mask shows of it, and never the start of the second one.
+        return /\d\.\d|[\da-f]:[\da-f]|\d{4}|0x/.test(out) ? [`${a} ${b} ${JSON.stringify(c + d)}: ${out}`] : []
+      }))))
+      expect(left).toEqual([])
+    })
     it("another value stays", () => {
       for (const text of ["192.0\u00ad.2.10\u200b5", "x\u3164case\u00adyopsy", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopsy", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::1\u00ad01"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
     })
@@ -332,6 +342,14 @@ describe("time", () => {
     lib.maskOut(text)
     return performance.now() - started
   }
+  it("numbers and groups with such a character everywhere take no longer than other text with it", () => {
+    const of = (part: string, c: string) => [...part.repeat(Math.ceil(50_000 / part.length))].join(c)
+    const best = (text: string) => Math.min(...Array.from({ length: 4 }, () => ms(text)))
+    for (const c of ["\u3164", "\x01"]) {
+      const usual = best(of("GET /index.html 192.0.2.1 ", c))
+      for (const part of ["0x0000000000000001.", "000000000001.000000000001.000000000001.000000000001 ", "2001:db8:1:2:3:4:5:6:", "2002:1:2:3:4:5:6:7:", "0x64.0x40.0x0.0x1 ", "100.64.0.1", "1::2:3:4:5 "]) expect(best(of(part, c)), `${JSON.stringify(c)} ${part}`).toBeLessThan(3 * usual + 5)
+    }
+  }, 60_000)
   it("grows with the length of the text and no faster", () => {
     const parts: Record<string, string> = {
       "hidden characters": "\u200b\u{e0101}\u{e0110}", "control characters": "\x01\0\ufffd", "bytes of a protocol": "\x16\x03\x01\0\ufffd\x01\0\x9f\x03 a.example 1.2 ", "other bytes": Buffer.from(Array.from({ length: 6000 }, () => Math.floor(Math.random() * 256))).toString("utf8"), "escapes in escapes": "%3\u200b1%01%25%E2%80%8B31\x01\u3164 ", fillers: "\u3164a", "values between fillers": `${V4}\u3164`,"in every gap": [..."192.0.2.1 example "].join("\u200b"), starts: "\u{e0110}", "forged references": "\u{e0110}192.0.2.1\u{e0105}\u{e0106}", "a run of them": "\u{e0105}",
