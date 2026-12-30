@@ -19,6 +19,7 @@ import {
 } from "@/lib/llm"
 import type { ServiceConfig } from "@/lib/types"
 import { docToYaml } from "@/lib/yaml"
+import { readBytes } from "./analyst"
 import { st } from "./lang"
 import { atomicWrite, listServices, readService, writeService } from "./config"
 import { ENV_FILE, parseEnvValue } from "./env-file"
@@ -379,16 +380,18 @@ export async function testLlm(input: {
   const messages = [{ role: "user", content: "Reply with exactly: OK" }]
   const started = Date.now()
   try {
+    const signal = AbortSignal.timeout(30_000)
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...(s.provider === "openai" && key ? { Authorization: `Bearer ${key}` } : {}) },
       body: JSON.stringify(
         s.provider === "ollama" ? { model: s.model, messages, stream: false } : { model: s.model, messages, max_tokens: 10 },
       ),
-      signal: AbortSignal.timeout(30_000),
+      signal,
       redirect: "error",
     })
-    const text = await res.text()
+    // As res.text() reads it, but the timeout also holds here (see readBytes).
+    const text = new TextDecoder().decode((await readBytes(res.body, Infinity, signal)) ?? undefined)
     if (!res.ok) return { ok: false, latencyMs: Date.now() - started, error: `HTTP ${res.status}: ${redactKey(text, key).slice(0, 300)}` }
     const j = JSON.parse(text)
     const reply = s.provider === "ollama" ? j.message?.content : j.choices?.[0]?.message?.content

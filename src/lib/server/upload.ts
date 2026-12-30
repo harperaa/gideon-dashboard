@@ -61,6 +61,7 @@ export async function sendSample(
   }
   const { url, token, label } = cfg.config
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
+  const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout
   let status: number
   let retryAfter: string | null
   let body: Record<string, unknown> | null
@@ -75,14 +76,14 @@ export async function sendSample(
         ...(name ? { [FILENAME_HEADER]: Buffer.from(name, "utf8").toString("latin1") } : {}),
       },
       body: data,
-      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      signal,
       cache: "no-store",
       // Never follow a redirect: the token and the file must only ever go to the configured host.
       redirect: "error",
     })
     status = res.status
     retryAfter = res.headers.get("retry-after")
-    body = parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES))
+    body = parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES, signal))
   } catch {
     if (opts.signal?.aborted) return { ok: false, code: "unreachable" } // the browser left; nobody reads this
     log(timeout.aborted ? `upload: ${label} timed out` : `upload: cannot reach ${label}`)

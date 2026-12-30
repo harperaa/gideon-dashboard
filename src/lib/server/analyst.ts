@@ -22,7 +22,11 @@ const MAX_RESPONSE_BYTES = 64 * 1024
 
 export type AskResult = { ok: true; answer: AskAnswer } | { ok: false; code: AskErrorCode; retryAfterMs?: number | null }
 
-/** Reads a body, or null once it is larger than `max` (the rest is not read). Throws when `signal` aborts first. */
+/**
+ * Reads a body, or null once it is larger than `max` (the rest is not read). Throws when `signal` aborts first.
+ * Pass the signal of a fetch here too: with `redirect: "error"`, Node 22's fetch can lose it to a
+ * garbage collection once the answer has begun, and a body that never ends would be read past its timeout.
+ */
 export async function readBytes(body: ReadableStream<Uint8Array> | null, max: number, signal?: AbortSignal): Promise<Buffer<ArrayBuffer> | null> {
   signal?.throwIfAborted()
   if (!body) return Buffer.alloc(0)
@@ -49,8 +53,8 @@ export async function readBytes(body: ReadableStream<Uint8Array> | null, max: nu
 }
 
 /** The same, as text. */
-export async function readBounded(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
-  return (await readBytes(body, max))?.toString("utf8") ?? null
+export async function readBounded(body: ReadableStream<Uint8Array> | null, max: number, signal?: AbortSignal): Promise<string | null> {
+  return (await readBytes(body, max, signal))?.toString("utf8") ?? null
 }
 
 /** A JSON object, or null for anything else. */
@@ -80,16 +84,17 @@ interface Reply {
 /** One request to gideon's analyst listener (a GET without a `payload`), or why there was no answer. */
 async function callAnalyst({ url, token, label }: Endpoint, payload: unknown, log: (m: string) => void, opts: CallOptions, timeoutMs: number, maxBytes = MAX_RESPONSE_BYTES): Promise<Reply | "timeout" | "unreachable"> {
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? timeoutMs)
+  const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout
   const auth = { Authorization: `Bearer ${token}`, Accept: "application/json" }
   try {
     const res = await (opts.fetch ?? fetch)(url, {
       ...(payload === undefined ? { method: "GET", headers: auth } : { method: "POST", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
-      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      signal,
       cache: "no-store",
       // Never follow a redirect: the token must only ever go to the configured host.
       redirect: "error",
     })
-    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: parseObject(await readBounded(res.body, maxBytes)) }
+    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: parseObject(await readBounded(res.body, maxBytes, signal)) }
   } catch {
     if (opts.signal?.aborted) return "unreachable" // the browser left; nobody reads this
     log(timeout.aborted ? `analyst: ${label} timed out` : `analyst: cannot reach ${label}`)
