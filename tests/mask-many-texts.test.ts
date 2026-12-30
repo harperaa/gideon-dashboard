@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { plainMasks } from "@/lib/mask-ref"
 import { newReserve } from "@/lib/server/mask-encoded"
 import { setup, type Own } from "./always-mask-fixture"
-import { mixes, oddTexts, PIECES, repeated } from "./mixed-texts"
+import { HEADER, mixes, oddTexts,PIECES, repeated } from "./mixed-texts"
 import { http } from "./thread-events"
 
 // A record can have very many short texts that can each be read in more than one way. The search in
@@ -110,6 +110,15 @@ describe("ordinary requests with many short texts", () => {
     const events = Array.from({ length: 50 }, (_, i) => event(i))
     expect(lib.maskOut(events)).toEqual(events)
     events[7].HeadersMap!["X-Example-3"] = ["user=caseyop%73&from=203.0.113.%39"]
-    expect(plainMasks(lib.maskOut(events)[7].HeadersMap!["X-Example-3"][0])).toBe("user=…yops&from=***.***.***.9")
+    const page = lib.maskOut(events)
+    expect(plainMasks(page[7].HeadersMap!["X-Example-3"][0])).toBe("user=…yops&from=***.***.***.9")
+    // One that takes too long among them, before or after the others, changes none of them.
+    const texts = [...hostile(4, 100), ...Array<string>(133).fill(HEADER + END)]
+    const odd = { ...event(0), HeadersMap: Object.fromEntries(texts.map((text, i) => [`X-${i}`, [text]])) }
+    for (const at of [0, 50]) {
+      const out = lib.maskOut(events.toSpliced(at, 0, odd))
+      expect(out.toSpliced(at, 1)).toEqual(page)
+      expect(Object.values(out[at].HeadersMap!).filter(([text]) => NOT_SEARCHED.test(plainMasks(text))).length).toBeGreaterThan(10)
+    }
   }, 60_000)
 })

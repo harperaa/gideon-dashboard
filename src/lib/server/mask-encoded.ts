@@ -309,12 +309,14 @@ export interface Listed {
  */
 const WORK = 28
 /** The same for any text, as if it had this many characters more. */
-const LEAST = 20
-/** What even the shortest text takes, in characters. */
-const EACH = 60
+const LEAST = 50
+/** What each search takes beside the length of its text, in characters: for short ones it is most of the time. */
+const EACH = 200
+/** How much more than its own a text can take, without EACH. */
+const MOST_MORE = 32_000
 /** For the few short texts that need more: for all texts of a record together, and of an answer. */
-const RECORD_WORK = 64_000
-const ANSWER_WORK = 25 * RECORD_WORK
+const RECORD_WORK = 128_000
+const ANSWER_WORK = 12 * RECORD_WORK
 /** What is left for the texts of a record beyond their own. */
 export interface Reserve {
   left: number
@@ -346,7 +348,9 @@ function isNew([plain, withEdges]: Seen, text: string, edge: Edge | undefined, l
  */
 export function codedFinder(listed: Listed[], length: number, isWhole = false, reserve = newReserve()): (raw: string, edge?: Edge, also?: (text: string, found: AddressSpan[]) => AddressSpan[]) => AddressSpan[] | null {
   let left = WORK * (length + LEAST)
+  let most = WORK * length + MOST_MORE
   const spend = (text: string) => {
+    most -= text.length
     left -= text.length + EACH
     if (left >= 0) return
     reserve.left += left
@@ -355,7 +359,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   }
   /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
   let isOver = false
-  const isDone = () => (isOver ||= left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0))
+  const isDone = () => (isOver ||= most <= 0 || (left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0)))
   /** The texts with an encoded character that has forms itself. */
   const withForms = new Set<string>()
   /**
