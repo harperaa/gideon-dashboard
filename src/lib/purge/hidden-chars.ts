@@ -4,8 +4,9 @@
 //
 // There are two forms of it, for two purposes. They are not interchangeable:
 //
-// - WIDE, to HIDE a value: `formsForMasking`, `findForMasking` and `hasHidden`. For the masking,
-//   and for all else that must not let a listed value out. Hiding too much is harmless, so it
+// - WIDE, to HIDE a value: `findForMasking`, `findAsciiForMasking` for addresses, and what they
+//   are made of (`formsForMasking`, `hasHidden`, `lettersOf`). For the masking, and for all else
+//   that must not let a listed value out, such as what is sent to another service. Hiding too much is harmless, so it
 //   reads a text in every way in which a person could: without all that Unicode calls
 //   default-ignorable, control characters, U+FFFD and combining marks. What some programs show
 //   as a blank is read both ways, as nothing and as a blank.
