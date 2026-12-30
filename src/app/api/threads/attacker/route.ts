@@ -1,9 +1,14 @@
 import { queryOf } from "@/lib/server/always-mask"
+import { knownPulses, pulsesOf } from "@/lib/server/otx/counts"
 import type { NextRequest } from "@/lib/server/response"
 import { attackerThread } from "@/lib/server/threads"
 import { attackerAnswer } from "@/lib/server/threads-api"
 
 /** The thread of one attacker (`ip`) as lanes per service. `from` / `to` (ms) zoom in. */
 export function GET(req: NextRequest) {
-  return attackerAnswer(queryOf(req), attackerThread)
+  return attackerAnswer(queryOf(req), async (f) => {
+    const thread = await attackerThread(f)
+    // Only an address that is in the log is looked up.
+    return { ...thread, otx: await (thread.totals ? pulsesOf : knownPulses)([thread.ip]) }
+  })
 }

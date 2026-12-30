@@ -11,6 +11,7 @@ import { StrongBadge } from "@/components/gate-event"
 import { useLocale, useT } from "@/components/i18n"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
+import { PulseCount, usePulses } from "@/components/otx"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { SortHeader } from "@/components/sortable"
@@ -21,6 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useApi } from "@/lib/fetcher"
 import { dateTime, duration, relTime } from "@/lib/format"
 import { sessionItem, valueItem } from "@/lib/notebook/items"
+import type { WithPulses } from "@/lib/otx"
 import { printable } from "@/lib/printable"
 import { nextSort, type Sort } from "@/lib/sort"
 import {
@@ -131,6 +133,8 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
   query.set("sort", sort.key)
   query.set("dir", sort.dir)
   const { data, off, error, pager } = usePages<Row>("/api/threads", query.toString(), PAGE_SIZE, 15_000)
+  // Inside a thread, its header has the count.
+  const pulses = usePulses(hrefFor && (data as WithPulses | null)?.otx)
   const head = (key: string, label: string, align?: "right") => (
     <SortHeader column={key} sort={sort} onSort={(k) => Object.hasOwn(types, k) && onSort(nextSort(sort, k, types[k]))} align={align} className="whitespace-nowrap">
       {t(label)}
@@ -193,6 +197,7 @@ export function RankedTable({ view, filter, sort, onSort, hrefFor, summary }: {
                     </Link>
                     <AddToInvestigation item={valueItem("ip", r.ip, { time: new Date(r.end).toISOString() })} className="ml-1" />
                     {!isSession(r) && r.geo && <> <CountryTag code={r.geo.country} title={r.geo.countryName} /></>}
+                    {pulses[r.ip] && <span className="block"><PulseCount pulses={pulses[r.ip]} /></span>}
                     {!isSession(r) && r.gate && <span className="mt-1 block"><StrongBadge /></span>}
                   </TableCell>
                 )}

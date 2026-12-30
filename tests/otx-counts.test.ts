@@ -1,0 +1,382 @@
+import fs from "node:fs"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Entry } from "@/lib/server/otx/counts"
+import { endless, fakeClock, json, KEY, pause, pub, pulses, SENSOR, until, withOtx, type WithOtx } from "./otx-util"
+import { ev, iso } from "./thread-events"
+
+// The queue and the cache: when OTX is asked, what is made of its answers, and what pages get.
+
+vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), connection: async () => {} }))
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+let on: WithOtx
+let logged: string[]
+beforeEach(() => {
+  logged = []
+  for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation((...a) => void logged.push(a.map(String).join(" ")))
+})
+afterEach(async () => {
+  vi.useRealTimers()
+  await on?.close()
+  vi.restoreAllMocks()
+})
+
+const one = async (ip: string, detail = false) => (await on.counts.pulsesOf([ip], { detail }))?.[ip]
+const known = async (ip: string) => (await on.counts.knownPulses([ip]))?.[ip]
+/** Moves the clock, and gives the sockets a moment. */
+async function pass(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms)
+  await pause(40)
+}
+const requests = async (n: number) => {
+  await until(() => on.otx.seen.length >= n, `request ${n}`)
+  await pause(40)
+  expect(on.otx.seen).toHaveLength(n)
+}
+const saved = () => (JSON.parse(fs.readFileSync(on.file("otx-counts.json"), "utf8")) as { ips: Record<string, Entry> }).ips
+
+describe("the queue", () => {
+  it("answers a page at once, and looks up in the background", async () => {
+    on = await withOtx()
+    on.otx.reply = endless
+    const started = performance.now()
+    expect(await on.counts.pulsesOf([pub(1), "10.0.0.1", SENSOR, "x"])).toEqual({ [pub(1)]: { count: null } })
+    expect(performance.now() - started).toBeLessThan(1000)
+    await requests(1)
+    expect(await one(pub(1))).toEqual({ count: null })
+  })
+
+  it("asks one at a time, at most 30 a minute, the page that is open first", async () => {
+    on = await withOtx()
+    fakeClock()
+    let running = 0
+    let most = 0
+    const times: number[] = []
+    on.otx.reply = (req, res) => {
+      times.push(Date.now())
+      most = Math.max(most, ++running)
+      res.on("close", () => running--)
+      json(pulses(2))(req, res)
+    }
+    await on.counts.pulsesOf(Array.from({ length: 60 }, (_, i) => pub(i + 1)))
+    await pass(0)
+    await requests(1)
+    await on.counts.pulsesOf([pub(101), pub(102)])
+    await pass(1900)
+    expect(on.otx.seen).toHaveLength(1)
+    for (let i = 0; i < 30; i++) await pass(2000)
+    expect(times.length).toBeGreaterThan(20)
+    expect(Math.min(...times.slice(1).map((t, i) => t - times[i]))).toBeGreaterThanOrEqual(2000)
+    expect(on.otx.asked().slice(0, 4)).toEqual([pub(1), pub(101), pub(102), pub(2)])
+    expect(new Set(on.otx.asked()).size).toBe(on.otx.seen.length)
+    expect(most).toBe(1)
+  })
+
+  it("keeps a count for 24 h, in a file of its own that survives a restart", async () => {
+    on = await withOtx()
+    fakeClock()
+    await one(pub(1))
+    await pass(0)
+    await requests(1)
+    const at = (await known(pub(1)))!.at!
+    expect(await one(pub(1))).toEqual({ count: 3, at })
+    await pass(11_000)
+    expect(fs.statSync(on.file("otx-counts.json")).mode & 0o777).toBe(0o600)
+    expect(Object.keys(saved())).toEqual([pub(1)])
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    expect(await one(pub(1))).toEqual({ count: 3, at })
+    await pass(23 * HOUR)
+    expect(await one(pub(1))).toEqual({ count: 3, at })
+    expect(on.otx.seen).toHaveLength(1)
+    await pass(HOUR)
+    expect(await one(pub(1))).toEqual({ count: 3, at, old: true })
+    await pass(0)
+    await requests(2)
+    expect(await known(pub(1))).toEqual({ count: 3, at: expect.any(Number) })
+  })
+
+  it("keeps 10,000 addresses, the newest", async () => {
+    on = await withOtx()
+    const entry: Entry = { at: Date.now(), count: 1, names: [], falsePositive: false, whitelisted: false, flagsKnown: true }
+    const ips = Object.fromEntries(Array.from({ length: 10_000 }, (_, i) => [`2001:db8::${(i + 1).toString(16)}`, entry]))
+    fs.writeFileSync(on.file("otx-counts.json"), JSON.stringify({ version: 1, ips }))
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    fakeClock()
+    expect(await known("2001:db8::1")).toMatchObject({ count: 1 })
+    await one(pub(1))
+    await pass(0)
+    await requests(1)
+    expect(await known("2001:db8::1")).toEqual({ count: null })
+    await pass(11_000)
+    expect(Object.keys(saved())).toHaveLength(10_000)
+  })
+
+  it.each(["{", "[]", "null", `{"ips":{"${pub(1)}":{"at":"x","count":0}}}`, `{"ips":{"${pub(1)}":{"at":1,"count":-1,"names":[],"falsePositive":false,"whitelisted":false,"flagsKnown":true}}}`])("starts over with a damaged cache: %s", async (text) => {
+    on = await withOtx()
+    fs.writeFileSync(on.file("otx-counts.json"), text)
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    expect(await known(pub(1))).toEqual({ count: null })
+  })
+
+  it("does nothing for the demo", async () => {
+    on = await withOtx({ env: { GIDEON_DEMO: "true", GIDEON_LOG_FILE: "/nonexistent/events.log" } })
+    expect(on.client.gate().problems).toEqual([])
+    expect(await one(pub(1))).toBeUndefined()
+    await on.own.get("/api/threads?range=all")
+    await pause(100)
+    expect(on.otx.seen).toEqual([])
+  })
+
+  it("does nothing without a key, and after a shutdown began", async () => {
+    on = await withOtx({ key: null })
+    expect(await one(pub(1))).toBeUndefined()
+    on.client.setKey(KEY)
+    const shutdown = (globalThis as unknown as { __shutdown: { stopping: boolean; onStop: Set<() => void> } }).__shutdown
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await requests(1)
+    await until(() => !!(globalThis as unknown as { __otxCounts: { entries: Map<string, unknown> } }).__otxCounts.entries.size)
+    shutdown.stopping = true
+    try {
+      shutdown.onStop.forEach((fn) => fn())
+      expect(Object.keys(saved())).toEqual([pub(1)]) // what was known is written
+      await one(pub(3))
+      await pause(2300)
+      expect(on.otx.seen).toHaveLength(1)
+    } finally {
+      shutdown.stopping = false
+    }
+  })
+})
+
+describe("when OTX doesn't answer", () => {
+  it("keeps the last count with its age, never 0, and tries after 1, 2, 4 … 60 minutes", async () => {
+    on = await withOtx()
+    fakeClock()
+    await one(pub(1))
+    await pass(0)
+    await requests(1)
+    await pass(25 * HOUR)
+    on.otx.reply = (req) => req.socket.destroy()
+    expect(await one(pub(1))).toMatchObject({ count: 3, old: true })
+    expect(await one(pub(2))).toEqual({ count: null })
+    await pass(0)
+    await requests(2)
+    expect(await on.config()).toMatchObject({ down: true, retryAt: Date.now() + MINUTE })
+    let n = 2
+    for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      await pass(minutes * MINUTE - 1000)
+      expect(on.otx.seen, `before ${minutes} min`).toHaveLength(n)
+      await pass(1000)
+      await requests(++n)
+    }
+    expect(await known(pub(1))).toMatchObject({ count: 3, old: true })
+    expect(await known(pub(2))).toEqual({ count: null })
+    on.otx.reply = json(pulses(0))
+    await pass(HOUR)
+    await requests(++n)
+    await pass(2000)
+    await requests(++n)
+    expect(await known(pub(1))).toEqual({ count: 0, at: expect.any(Number) })
+    expect(await known(pub(2))).toEqual({ count: 0, at: expect.any(Number) })
+    expect(await on.config()).toMatchObject({ down: false, retryAt: null })
+    expect(logged.filter((l) => l.startsWith("otx:"))).toEqual(["otx: no answer; the last counts stay", "otx: answers again"])
+  })
+
+  it("goes on with the others when it has an error for one address", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = (req, res) => (req.url!.includes(`/${pub(1)}/`) ? json("down", 503) : json(pulses(1)))(req, res)
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await pass(0)
+    await requests(1)
+    await pass(MINUTE)
+    await requests(2)
+    expect(on.otx.asked()).toEqual([pub(1), pub(2)])
+    expect(await known(pub(1))).toEqual({ count: null })
+    expect(await known(pub(2))).toMatchObject({ count: 1 })
+  })
+
+  it.each([
+    ["seconds", "300", 5 * MINUTE], ["no number", "soon", MINUTE], ["nothing", undefined, MINUTE], ["more than a day", "9999999", 24 * HOUR],
+  ])("waits as long as a 429 says: %s", async (_, header, wait) => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = json("", 429, header === undefined ? {} : { "Retry-After": header })
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await pass(0)
+    await requests(1)
+    await one(pub(3)) // another page doesn't change that
+    await pass(wait - 1000)
+    expect(on.otx.seen).toHaveLength(1)
+    await pass(1000)
+    await requests(2)
+    expect(await known(pub(1))).toEqual({ count: null })
+  })
+
+  it("waits longer after each 429 without a time", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = json("", 429)
+    await one(pub(1))
+    await pass(0)
+    await requests(1)
+    await pass(MINUTE)
+    await requests(2)
+    await pass(MINUTE)
+    expect(on.otx.seen).toHaveLength(2)
+    await pass(MINUTE)
+    await requests(3)
+  })
+
+  it.each([401, 403])("stops after a %i until the key is tested or replaced", async (status) => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = json("", status)
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await pass(0)
+    await requests(1)
+    expect(await on.config()).toMatchObject({ set: true, paused: true, problems: [] })
+    await one(pub(3))
+    await pass(48 * HOUR)
+    expect(on.otx.seen).toHaveLength(1)
+    on.otx.reply = json(pulses(5))
+    await on.own.post("/api/config/otx", { action: "set", key: "another-example-key" })
+    expect(await on.config()).toMatchObject({ paused: false })
+    await one(pub(1))
+    await pass(2000)
+    await requests(2)
+    expect(await known(pub(1))).toMatchObject({ count: 5 })
+  })
+})
+
+describe("odd answers", () => {
+  const good = pulses(1)
+  it.each<[string, unknown]>([
+    ["no body", null], ["no pulse_info", {}], ["null", { pulse_info: null }], ["a list", { pulse_info: [] }], ["text", { pulse_info: "3" }],
+    ["no count", { pulse_info: { pulses: [] } }], ["a count of null", { pulse_info: { count: null, pulses: [] } }], ["a count as text", { pulse_info: { count: "0", pulses: [] } }],
+    ["a negative count", { pulse_info: { count: -1, pulses: [] } }], ["a fraction", { pulse_info: { count: 1.5, pulses: [] } }], ["a huge count", { pulse_info: { count: 1e12, pulses: [] } }],
+    ["false", { pulse_info: { count: false, pulses: [] } }], ["no list", { pulse_info: { count: 0 } }], ["a list that is none", { pulse_info: { count: 2, pulses: {} } }],
+    ["fewer than are listed", { pulse_info: { count: 0, pulses: [{ id: "a", name: "b" }] } }],
+  ])("%s: unknown, and not 0", async (_, body) => {
+    on = await withOtx()
+    const entry = on.counts.entryOf(body as Record<string, unknown> | null, 1)
+    expect(entry).toMatchObject({ count: null, names: [], falsePositive: false, whitelisted: false })
+  })
+
+  it("only a valid 0 is 0, and a list may be shorter than the count", async () => {
+    on = await withOtx()
+    expect(on.counts.entryOf(pulses(0), 1)).toEqual({ at: 1, count: 0, names: [], falsePositive: false, whitelisted: false, flagsKnown: true })
+    expect(on.counts.entryOf(pulses(500), 1).count).toBe(500)
+  })
+
+  it("are asked for again after an hour, and so is a 404", async () => {
+    on = await withOtx()
+    fakeClock()
+    on.otx.reply = json({ detail: "x" }, 404)
+    await one(pub(1))
+    await pass(0)
+    await requests(1)
+    expect(await one(pub(1))).toEqual({ count: null, at: expect.any(Number) })
+    await pass(HOUR - MINUTE)
+    await one(pub(1))
+    await pass(0)
+    expect(on.otx.seen).toHaveLength(1)
+    await pass(MINUTE)
+    await one(pub(1))
+    await pass(0)
+    await requests(2)
+  })
+
+  it.each<[string, object, boolean, boolean, boolean]>([
+    ["both sources", { validation: [{ source: "false_positive", message: "x" }, { source: "whitelist" }] }, true, true, true],
+    ["the list of false positives", { false_positive: [{ assessment: "anything" }] }, true, false, true],
+    ["another source", { validation: [{ source: "majestic", message: "Whitelisted IP" }] }, false, false, true],
+    ["no lists", { validation: undefined, false_positive: undefined }, false, false, false],
+    ["null", { validation: null, false_positive: null }, false, false, false],
+    ["odd entries", { validation: [null, 1, { source: 2 }], false_positive: [] }, false, false, false],
+    ["text", { validation: "whitelist", false_positive: "yes" }, false, false, false],
+  ])("flags: %s", async (_, more, falsePositive, whitelisted, flagsKnown) => {
+    on = await withOtx()
+    expect(on.counts.entryOf({ ...good, ...more }, 1)).toMatchObject({ count: 1, falsePositive, whitelisted, flagsKnown })
+  })
+
+  it("names are few and short, and never have the key in them", async () => {
+    on = await withOtx()
+    const names = ["<b>x</b>", "y".repeat(5000), `with ${KEY}`, " ", ...Array.from({ length: 500 }, (_, i) => `n${i}`)]
+    const { names: kept } = on.counts.entryOf({ pulse_info: { count: 9000, pulses: [null, 1, { name: 5 }, { name: { a: 1 } }, ...names.map((name) => ({ name }))] } }, 1)
+    expect(kept.length).toBeLessThanOrEqual(10)
+    expect(kept[0]).toBe("<b>x</b>")
+    expect(Math.max(...kept.map((n) => n.length))).toBeLessThanOrEqual(121)
+    expect(kept.join()).not.toContain(KEY)
+  })
+})
+
+describe("an address that is listed later", () => {
+  async function lookedUp(reply = json(pulses(4))) {
+    on = await withOtx({ events: [ev({ DateTime: iso(Date.now() - 9000), ID: "s-1", SourceIp: pub(1), Command: "id" })] })
+    fakeClock()
+    on.otx.reply = reply
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await pass(0)
+    await requests(1)
+    await pass(2000)
+    await requests(2)
+    await pass(11_000)
+    expect(Object.keys(saved())).toEqual([pub(1), pub(2)])
+  }
+
+  it("has no count any more, and is dropped from the file", async () => {
+    await lookedUp()
+    on.saveLists({ ips: [pub(1)] })
+    expect(await on.counts.knownPulses([pub(1), pub(2)])).toEqual({ [pub(2)]: { count: 4, at: expect.any(Number) } })
+    expect(Object.keys(saved())).toEqual([pub(2)])
+    on.saveLists({})
+    expect(await known(pub(1))).toEqual({ count: null })
+  })
+
+  it("is not looked up when it was waiting, and its answer is dropped when it was on its way", async () => {
+    on = await withOtx()
+    let answer = () => {}
+    on.otx.reply = (req, res) => void (answer = () => json(pulses(4))(req, res))
+    await on.counts.pulsesOf([pub(1), pub(2)])
+    await requests(1)
+    on.saveLists({ ips: [pub(1), pub(2)] })
+    answer()
+    await pause(2300)
+    expect(on.otx.asked()).toEqual([pub(1)])
+    on.saveLists({})
+    expect(await known(pub(1))).toEqual({ count: null })
+  })
+
+  it("is purged with the names of pulses that have a listed value in them", async () => {
+    await lookedUp((req, res) => json(pulses(1, [req.url!.includes(pub(2)) ? `Seen from ${pub(1)}` : "x"]))(req, res))
+    const before = fs.readFileSync(on.file("otx-counts.json"), "utf8")
+    vi.useRealTimers()
+    on.saveLists({ ips: [pub(1)] })
+    fs.writeFileSync(on.file("otx-counts.json"), before)
+    Reflect.deleteProperty(globalThis, "__otxCounts")
+    type Preview = import("@/lib/purge/kinds").PurgePreview
+    const { body } = await on.own.post<Preview>("/api/purge", { action: "preview" })
+    expect((await on.own.post("/api/purge", { action: "confirm", previewToken: body.token, selected: [...body.rows.keys()] })).status).toBe(200)
+    expect(fs.readFileSync(on.file("otx-counts.json"), "utf8")).not.toContain("203.0.113")
+  })
+})
+
+describe("the routes", () => {
+  it("give the counts of the addresses they show, with names and a link for one", async () => {
+    const at = Date.now() - 9000
+    on = await withOtx({ events: [ev({ DateTime: iso(at), ID: "s-1", SourceIp: pub(1), Command: "id" }), ev({ DateTime: iso(at), ID: "s-2", SourceIp: "198.51.100.20", Command: "id" })] })
+    on.otx.reply = json(pulses(2, ["<b>One</b>", "Two"], { validation: [{ source: "whitelist" }] }))
+    const urls = ["/api/events?range=all&withStats=1", "/api/threads?range=all", "/api/threads?range=all&view=sessions", `/api/threads/attacker?range=all&ip=${pub(1)}`, "/api/insights/session?id=s-1"]
+    await on.own.get(urls[1])
+    await requests(1)
+    const count = { count: 2, at: expect.any(Number), whitelisted: true }
+    const detail = { ...count, names: ["<b>One</b>", "Two"], page: `https://otx.alienvault.com/indicator/ip/${pub(1)}` }
+    for (const url of urls) expect((await on.own.get<{ otx?: object }>(url)).otx, url).toEqual({ [pub(1)]: count })
+    expect((await on.own.get<{ otx: object }>(`/api/insights/ip?ip=${pub(1)}`)).otx).toEqual({ [pub(1)]: detail })
+    expect((await on.own.get<{ otx: object }>(`/api/otx/counts?ips=${pub(1)}&detail=1`)).otx).toEqual({ [pub(1)]: detail })
+    expect(on.otx.seen).toHaveLength(1)
+  })
+})

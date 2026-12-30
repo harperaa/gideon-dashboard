@@ -33,6 +33,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table"
 import { useLocale, useT } from "@/components/i18n"
 import { useApi } from "@/lib/fetcher"
+import { PulseCount, usePulses } from "@/components/otx"
+import type { WithPulses } from "@/lib/otx"
 import { useSearchQuery } from "@/components/search"
 import { FIELD_FILTER_KEYS, FIELD_FILTERS, GEO_FILTERS, type FieldFilterKey, type GeoFilterKey } from "@/lib/filters"
 import { relTime } from "@/lib/format"
@@ -40,7 +42,7 @@ import { BASE_PROTOCOLS, kindOf, PROTOCOL_KINDS, protocolColor, serviceKind } fr
 import { useShown } from "@/lib/shown"
 import type { GideonEvent, ServiceFile } from "@/lib/types"
 
-interface EventsResponse {
+interface EventsResponse extends WithPulses {
   source: "log" | "demo"
   total: number // -1 on pages after the first
   items: GideonEvent[]
@@ -219,6 +221,7 @@ function EventsView() {
   // events stream, nothing shifts: new matches are counted and merged in on request instead.
   const live = useLive()
   const { data, error, loading, reload } = useApi<EventsResponse>(url, page === 0 && !live ? 15_000 : 0)
+  const pulses = usePulses(data?.otx)
   // Live events that match this view (search, filters) since the table last loaded.
   const [unseen, setUnseen] = useState<{ data: unknown; n: number }>({ data, n: 0 })
   if (unseen.data !== data) setUnseen({ data, n: 0 })
@@ -349,6 +352,7 @@ function EventsView() {
                         "–"
                       )}
                       <AddToInvestigation item={valueItem("ip", e.SourceIp, seenIn(e))} className="ml-1" />
+                      {pulses[e.SourceIp] && <span className="block"><PulseCount pulses={pulses[e.SourceIp]} /></span>}
                       {enrichment && <EnrichmentLine enrichment={enrichment} />}
                     </TableCell>
                     <TableCell className="hidden md:table-cell">

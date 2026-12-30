@@ -15,6 +15,8 @@ import { trailOf, trailSummary } from "@/lib/trail"
 import { credentialItem, eventItem, sessionItem, valueItem } from "@/lib/notebook/items"
 import { AddToInvestigation } from "@/components/notebook/add-to-investigation"
 import { ItemActions } from "@/components/notebook/star-toggle"
+import { PulseCount, usePulses } from "@/components/otx"
+import type { WithPulses } from "@/lib/otx"
 import { Printable } from "@/components/printable"
 import { ProtocolBadge } from "@/components/protocol-badge"
 import { Button } from "@/components/ui/button"
@@ -47,7 +49,8 @@ export function SessionPanel({ id }: { id: string }) {
   const locale = useLocale()
   const drill = useDrill()
   const q = useSearchQuery()
-  const { data, error, reload } = useApi<SessionDetail>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
+  const { data, error, reload } = useApi<SessionDetail & WithPulses>(withSearch(`/api/insights/session?${new URLSearchParams({ id })}`, q))
+  const pulses = usePulses(data?.otx)
   // A captured file may be logged after the rest of its session.
   useLiveEvents((e) => {
     if (e.event.ID === id && artifactOf(e.event)) void reload()
@@ -83,6 +86,7 @@ export function SessionPanel({ id }: { id: string }) {
             <UserSearchIcon /> <span className="font-mono">{data.ip}</span>
           </Button>
           <AddToInvestigation item={valueItem("ip", data.ip, seen)} />
+          <PulseCount pulses={pulses[data.ip]} />
           {data.ip && (
             <Button size="sm" variant="outline" nativeButton={false} render={<Link href={threadHref(data.ip)} onClick={drill.close} />}>
               <WaypointsIcon /> {t("打开攻击者线索")}

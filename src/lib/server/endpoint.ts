@@ -31,11 +31,11 @@ export function endpointConfig(prefix: string, path: string, env: Record<string,
   return { ok: true, config: { url: u.toString(), token: env[`${prefix}_TOKEN`]?.trim() ?? "", label: u.origin + u.pathname } }
 }
 
-/** Retry-After as milliseconds (seconds or an HTTP date), clamped to 1 s – 10 min; null when absent or unreadable. */
-export function parseRetryAfter(v: string | null | undefined, now = Date.now()): number | null {
+/** Retry-After as milliseconds (seconds or an HTTP date), clamped to 1 s – `max` (10 min); null when absent or unreadable. */
+export function parseRetryAfter(v: string | null | undefined, now = Date.now(), max = 600_000): number | null {
   if (!v) return null
   const s = v.trim()
   const ms = /^\d+$/.test(s) ? Number(s) * 1000 : Date.parse(s) - now
   if (!Number.isFinite(ms)) return null
-  return Math.min(600_000, Math.max(1_000, ms))
+  return Math.min(max, Math.max(1_000, ms))
 }

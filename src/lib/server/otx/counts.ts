@@ -1,0 +1,329 @@
+// In how many OTX pulses the source addresses are. Pages read what is known and never wait for
+// OTX: what is missing is put in a queue, and looked up in the background, one at a time.
+//
+// The numbers are for people to look at. They are added to the answers of a few routes, and
+// nothing that scores, judges, alerts or asks a model may use them (tests/otx-separate.test.ts).
+import fs from "node:fs"
+import type { OtxStatus, Pulses, PulsesByIp } from "@/lib/otx"
+import { clipText } from "@/lib/mask-ref"
+import { loadEvents } from "../events"
+import { LOKI_URL } from "../loki"
+import { writePrivate } from "../private-file"
+import type { Own } from "../purge-stores"
+import { isStopping, onStop } from "../shutdown"
+import { gate, hasKey, lookupIp, pageOf, type Gate, type Lookup } from "./client"
+import { countsFile, readFile } from "./store"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+/** At most 30 requests a minute. */
+const GAP_MS = 2000
+/** A count is asked for again after this, and an answer without a valid one after RETRY_MS. */
+const FRESH_MS = 24 * HOUR
+const RETRY_MS = HOUR
+const SAVE_MS = 10_000
+const MAX_ENTRIES = 10_000
+const MAX_QUEUE = 1000
+const MAX_NAMES = 10
+const MAX_NAME_LENGTH = 120
+/** More than there can be. */
+const MAX_COUNT = 1_000_000
+/** Larger than MAX_ENTRIES of them. */
+const MAX_FILE_BYTES = 32 * 1024 * 1024
+
+export interface Entry {
+  /** When OTX answered. */
+  at: number
+  /** Null: the answer had no valid count. */
+  count: number | null
+  names: string[]
+  falsePositive: boolean
+  whitelisted: boolean
+  /** The answer had both lists that say so. */
+  flagsKnown: boolean
+}
+
+interface State {
+  file: string
+  entries: Map<string, Entry>
+  /** Addresses to look up, the next one first. */
+  queue: Set<string>
+  /** Those that OTX answered with an error, and when to try again. */
+  later: Map<string, { tries: number; at: number }>
+  /** The masking list the entries were last compared with. */
+  stamp: string
+  busy: boolean
+  timer?: ReturnType<typeof setTimeout>
+  saveTimer?: ReturnType<typeof setTimeout>
+  /** No request before this. */
+  nextAt: number
+  /** Requests in a row that got no answer, and those that were told to wait. */
+  failures: number
+  limits: number
+  down: boolean
+}
+
+// On globalThis, because route handlers can be bundled separately.
+const g = globalThis as unknown as { __otxCounts?: State }
+onStop(() => g.__otxCounts && stop(g.__otxCounts))
+
+function state(): State {
+  const file = countsFile()
+  if (g.__otxCounts?.file !== file) {
+    if (g.__otxCounts) clearTimers(g.__otxCounts)
+    g.__otxCounts = { file, entries: load(file), queue: new Set(), later: new Map(), stamp: "", busy: false, nextAt: 0, failures: 0, limits: 0, down: false }
+  }
+  return g.__otxCounts
+}
+
+// ---- The file ----
+
+const isEntry = (v: unknown): v is Entry => {
+  const e = v as Entry | null
+  return (
+    Number.isFinite(e?.at) && (e!.count === null || isCount(e!.count)) && Array.isArray(e!.names) && e!.names.every((n) => typeof n === "string") &&
+    [e!.falsePositive, e!.whitelisted, e!.flagsKnown].every((b) => typeof b === "boolean")
+  )
+}
+
+/** One that is damaged is started over: everything in it can be looked up again. */
+function load(file: string): Map<string, Entry> {
+  try {
+    if ((fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > MAX_FILE_BYTES) return new Map()
+    const data: unknown = JSON.parse(readFile(file) ?? "{}")
+    return new Map(Object.entries((data as { ips?: object } | null)?.ips ?? {}).filter((e): e is [string, Entry] => isEntry(e[1])))
+  } catch {
+    return new Map()
+  }
+}
+
+function save(s: State) {
+  clearTimeout(s.saveTimer)
+  s.saveTimer = undefined
+  try {
+    writePrivate(s.file, JSON.stringify({ version: 1, ips: Object.fromEntries(s.entries) }))
+  } catch (e) {
+    console.error("otx: the counts could not be saved:", (e as NodeJS.ErrnoException).code ?? "error")
+  }
+}
+function saveSoon(s: State) {
+  s.saveTimer ??= setTimeout(() => save(s), SAVE_MS).unref()
+}
+function clearTimers(s: State) {
+  clearTimeout(s.timer)
+  clearTimeout(s.saveTimer)
+  s.timer = undefined
+  s.saveTimer = undefined
+}
+function stop(s: State) {
+  const unsaved = s.saveTimer !== undefined
+  clearTimers(s)
+  s.queue.clear()
+  if (unsaved) save(s)
+}
+
+// ---- Reading ----
+
+const isDue = (e: Entry | undefined, now: number) => !e || now - e.at >= (e.count === null ? RETRY_MS : FRESH_MS)
+
+function view(e: Entry | undefined, now: number): Pulses {
+  if (!e) return { count: null }
+  return {
+    count: e.count,
+    at: e.at,
+    ...(e.count !== null && isDue(e, now) && { old: true }),
+    ...(e.falsePositive && { falsePositive: true }),
+    ...(e.whitelisted && { whitelisted: true }),
+  }
+}
+
+/** Drops what the masking list has now: it could have changed since the entry was made. */
+function sweep(s: State, { stamp, pass }: Gate) {
+  if (s.stamp === stamp) return
+  s.stamp = stamp
+  let dropped = false
+  for (const ip of s.entries.keys()) if (pass(ip) === null) dropped = s.entries.delete(ip)
+  if (dropped) save(s)
+}
+
+/** What is known of these addresses, or undefined while OTX is off. */
+function read(ips: string[], detail: boolean, enqueue: boolean): PulsesByIp | undefined {
+  const now = gate()
+  if (!now.set || now.problems.length) return undefined
+  const s = state()
+  sweep(s, now)
+  const time = Date.now()
+  const out: PulsesByIp = {}
+  const due: string[] = []
+  for (const raw of new Set(ips)) {
+    const ip = now.pass(raw)
+    if (ip === null) continue
+    const entry = s.entries.get(ip)
+    out[raw] = view(entry, time)
+    if (detail) Object.assign(out[raw], { names: entry?.names ?? [], page: pageOf(ip, now) })
+    if (isDue(entry, time)) due.push(ip)
+  }
+  if (enqueue && due.length && !now.paused && !isStopping()) {
+    // The page someone looks at goes first.
+    s.queue = new Set([...due, ...s.queue].slice(0, MAX_QUEUE))
+    schedule(s)
+  }
+  return out
+}
+
+/** A page is shown with or without this. */
+const orNothing = async (work: () => Promise<PulsesByIp | undefined>) => {
+  try {
+    return await work()
+  } catch (e) {
+    console.error("otx: reading the counts:", (e as NodeJS.ErrnoException).code ?? "error")
+    return undefined
+  }
+}
+
+/**
+ * For the addresses that a page shows, which have to come from the log: never from a request.
+ * What isn't known is looked up later, but not when they are those of the demo.
+ */
+export const pulsesOf = (ips: string[], { detail = false } = {}) =>
+  orNothing(async () => ((LOKI_URL ? "log" : (await loadEvents()).source) === "demo" ? undefined : read(ips, detail, true)))
+
+/** The same without looking anything up, for any address. */
+export const knownPulses = (ips: string[], { detail = false } = {}) => orNothing(async () => read(ips, detail, false))
+
+export function queueStatus(): Pick<OtxStatus, "down" | "retryAt"> {
+  const { down, nextAt } = state()
+  return { down, retryAt: nextAt > Date.now() + GAP_MS ? nextAt : null }
+}
+
+// ---- Looking up ----
+
+function schedule(s: State) {
+  if (s.busy || s.timer || !s.queue.size || isStopping()) return
+  const first = Math.min(...[...s.queue].map((ip) => s.later.get(ip)?.at ?? 0))
+  s.timer = setTimeout(() => {
+    s.timer = undefined
+    void step(s)
+  }, Math.max(0, s.nextAt - Date.now(), first - Date.now())).unref()
+}
+
+/** 1, 2, 4 … minutes, up to an hour. */
+const backOff = (tries: number) => Math.min(HOUR, MINUTE * 2 ** (tries - 1))
+
+async function step(s: State) {
+  const now = Date.now()
+  const ip = [...s.queue].find((q) => (s.later.get(q)?.at ?? 0) <= now)
+  if (ip === undefined) return schedule(s)
+  s.busy = true
+  s.nextAt = now + GAP_MS
+  try {
+    finish(s, ip, await lookupIp(ip))
+  } catch {
+    s.queue.delete(ip) // nothing of it is logged: the reason can have the address in it
+  } finally {
+    s.busy = false
+    schedule(s)
+  }
+}
+
+function finish(s: State, ip: string, found: Lookup) {
+  const now = Date.now()
+  const { down } = s
+  if (found.kind === "off") return s.queue.clear()
+  // Purged or removed while it was on its way.
+  if (!s.queue.has(ip)) return
+  if (found.kind === "rejected") return
+  if (found.kind === "limited") {
+    s.limits++
+    s.nextAt = now + (found.retryAfterMs ?? backOff(s.limits))
+    return
+  }
+  if (found.kind === "unavailable") {
+    s.down = true
+    if (!down) console.warn("otx: no answer; the last counts stay")
+    if (!found.answered) {
+      s.failures++
+      s.nextAt = now + backOff(s.failures)
+      return
+    }
+    // Something about this address: it must not hold up the others for long.
+    const tries = (s.later.get(ip)?.tries ?? 0) + 1
+    s.later.set(ip, { tries, at: now + backOff(tries) })
+    s.nextAt = now + MINUTE
+    s.queue.delete(ip)
+    s.queue.add(ip) // at the end
+    return
+  }
+  s.queue.delete(ip)
+  s.later.delete(ip)
+  if (found.kind === "refused") {
+    if (s.entries.delete(ip)) save(s)
+    return
+  }
+  if (down) console.warn("otx: answers again")
+  Object.assign(s, { failures: 0, limits: 0, down: false })
+  // It may have been listed while it was on its way.
+  if (gate().pass(ip) === null) return void (s.entries.delete(ip) && save(s))
+  s.entries.delete(ip) // the newest are last
+  s.entries.set(ip, entryOf(found.status === 200 ? found.body : null, now))
+  for (const oldest of s.entries.keys()) {
+    if (s.entries.size <= MAX_ENTRIES) break
+    s.entries.delete(oldest)
+  }
+  saveSoon(s)
+}
+
+const isCount = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_COUNT
+const asObject = (v: unknown) => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+
+/** Reads an answer that can have anything in it. Only a valid number is a count; everything else is unknown, and never 0. */
+export function entryOf(body: Record<string, unknown> | null, at: number): Entry {
+  const info = asObject(body?.pulse_info)
+  const pulses = Array.isArray(info?.pulses) ? info.pulses : null
+  // Fewer than are listed is no count.
+  const count = isCount(info?.count) && pulses && pulses.length <= info.count ? info.count : null
+  const names = (count === null ? [] : pulses!)
+    .slice(0, MAX_NAMES)
+    .map((p) => clipText(asObject(p)?.name, MAX_NAME_LENGTH))
+    .filter((name) => name.trim() && !hasKey(name))
+  const validation = Array.isArray(body?.validation) ? body.validation.map((v) => asObject(v)?.source) : null
+  const falsePositives = Array.isArray(body?.false_positive) ? body.false_positive : null
+  return {
+    at,
+    count,
+    names,
+    falsePositive: !!validation?.includes("false_positive") || !!falsePositives?.length,
+    whitelisted: !!validation?.includes("whitelist"),
+    flagsKnown: !!validation?.every((source) => typeof source === "string") && falsePositives !== null,
+  }
+}
+
+// ---- Removing ----
+
+/** Deletes what a purge is about. A listed address is dropped anyway; a name in a pulse isn't. */
+export function purgeCounts({ text }: Own) {
+  const s = state()
+  let changed = false
+  for (const [ip, { names }] of s.entries) if ([ip, ...names].some(text.match)) changed = s.entries.delete(ip)
+  for (const ip of s.queue) if (text.match(ip)) s.queue.delete(ip)
+  if (changed || s.saveTimer) save(s)
+}
+
+/** After the key was removed. */
+export function forgetCounts() {
+  const s = state()
+  clearTimers(s)
+  s.queue.clear() // a request that is on its way must not bring the next one
+  g.__otxCounts = undefined
+  fs.rmSync(s.file, { force: true })
+}
+
+/** After the key was tested or replaced: what waited goes on at once. */
+export function resumeCounts() {
+  const s = state()
+  Object.assign(s, { failures: 0, limits: 0, down: false, nextAt: Math.min(s.nextAt, Date.now() + GAP_MS) })
+  s.later.clear()
+  clearTimeout(s.timer)
+  s.timer = undefined
+  schedule(s)
+}

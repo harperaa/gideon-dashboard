@@ -1,5 +1,6 @@
 import { queryOf } from "@/lib/server/always-mask"
 import { sessionDetail } from "@/lib/server/insights"
+import { pulsesOf } from "@/lib/server/otx/counts"
 import { NextRequest, NextResponse } from "@/lib/server/response"
 import { normalizeQuery } from "@/lib/search"
 import { isInferredId } from "@/lib/threads/types"
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   try {
     const detail = await sessionDetail(id, normalizeQuery(sp.get("q")))
     if (!detail) return NextResponse.json({ error: "not found" }, { status: 404 })
-    return NextResponse.json(detail)
+    return NextResponse.json({ ...detail, otx: await pulsesOf([detail.ip]) })
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 502 })
   }

@@ -1,0 +1,17 @@
+import { queryOf } from "@/lib/server/always-mask"
+import { knownPulses } from "@/lib/server/otx/counts"
+import { connection, NextResponse, type NextRequest } from "@/lib/server/response"
+
+const MAX_IPS = 200
+
+/**
+ * What is known by now of `ips` (separated by commas), for a page that is waiting for counts;
+ * `detail=1` as in /api/insights/ip. This only reads: nothing that a request names is ever
+ * looked up. Only addresses that the server found in the log are, by the routes that show them.
+ */
+export async function GET(req: NextRequest) {
+  await connection()
+  const sp = queryOf(req)
+  const ips = (sp.get("ips") ?? "").split(",").filter((ip) => ip && ip.length <= 64).slice(0, MAX_IPS)
+  return NextResponse.json({ otx: await knownPulses(ips, { detail: sp.get("detail") === "1" }) }, { headers: { "Cache-Control": "no-store" } })
+}

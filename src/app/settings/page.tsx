@@ -8,6 +8,7 @@ import { CoreSectionCard } from "@/components/core-section-card"
 import { SavedContext } from "@/components/masked-input"
 import { PageHeader } from "@/components/page-header"
 import { MaskingCard } from "@/components/masking-card"
+import { OtxCard } from "@/components/otx-card"
 import { PurgeIdentifiersCard } from "@/components/purge-identifiers-card"
 import { RestartButton } from "@/components/restart-button"
 import { SecretField, SwitchField, TextField } from "@/components/form-fields"
@@ -175,6 +176,7 @@ export default function SettingsPage() {
         {/* Saved separately from gideon.yaml; they need no restart. */}
         <MaskingCard />
         <PurgeIdentifiersCard />
+        <OtxCard />
       </div>
     </>
   )
