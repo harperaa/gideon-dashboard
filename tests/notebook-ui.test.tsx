@@ -83,7 +83,7 @@ describe("AddToInvestigation", () => {
     await waitFor(() => expect(badge()?.textContent).toBe("1"))
     fireEvent.click(await plus())
     const dialog = await screen.findByRole("dialog")
-    expect(within(dialog).getAllByRole("radio").map((r) => (r.parentElement as HTMLElement).textContent)).toEqual(["B", "A", "New investigation"])
+    expect(within(dialog).getAllByRole("radio").map((r) => (r.parentElement as HTMLElement).textContent)).toEqual(["New investigation", "B", "A"])
     fireEvent.click(within(dialog).getByRole("radio", { name: "A" }))
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }))
     await waitFor(() => expect(badge()?.textContent).toBe("2"))
@@ -97,6 +97,62 @@ describe("AddToInvestigation", () => {
     fireEvent.click(within(again).getByRole("button", { name: "Add" })) // B is chosen by itself
     await waitFor(() => expect(badge()?.textContent).toBe("3"))
     expect(posts[1].body).toMatchObject({ investigation: b })
+  })
+
+  describe.each([0, 1, 7, 8, 50])("with %i open investigations", (n) => {
+    const titles = Array.from({ length: n }, (_, i) => `Case ${i + 1}`)
+    const list = () => document.querySelector<HTMLElement>("[data-slot=open-investigations]")
+    async function picker() {
+      const ids = seed(...titles)
+      const [closed] = seed("Closed one")
+      applyOp(nb, { op: "update", investigation: closed, status: "closed" })
+      show(<AddToInvestigation item={IP} />)
+      fireEvent.click(await plus())
+      const dialog = within(await screen.findByRole("dialog"))
+      if (n) await dialog.findByRole("radio", { name: "Case 1" })
+      return { ids, dialog, fresh: dialog.getByRole("radio", { name: "New investigation" }) as HTMLInputElement }
+    }
+
+    it("offers a new one outside of the list that scrolls, in the same group, and creates it", async () => {
+      const { dialog, fresh } = await picker()
+      const radios = within(dialog.getByRole("radiogroup", { name: "Add to investigation" })).getAllByRole("radio") as HTMLInputElement[]
+      expect(radios.map((r) => r.parentElement!.textContent)).toEqual(["New investigation", ...titles.toReversed()])
+      expect(new Set(radios.map((r) => r.name)).size).toBe(1)
+      // The default: the latest open one, or a new one when there is none.
+      expect(radios.filter((r) => r.checked)).toEqual([radios[n ? 1 : 0]])
+      if (n) expect(within(dialog.getByRole("group", { name: "Open investigations" })).getAllByRole("radio")).toEqual(radios.slice(1))
+      expect(list()?.querySelectorAll("input").length ?? 0).toBe(n)
+      fireEvent.click(fresh)
+      const title = dialog.getByLabelText("Investigation title")
+      for (const control of [fresh, title, dialog.getByLabelText("Note (optional)"), dialog.getByRole("button", { name: "Cancel" }), dialog.getByRole("button", { name: "Add" })]) {
+        expect(control.closest("[data-slot=open-investigations]")).toBeNull()
+      }
+      fireEvent.change(title, { target: { value: "Fresh" } })
+      fireEvent.click(dialog.getByRole("button", { name: "Add" }))
+      await waitFor(() => expect(badge()?.getAttribute("title")).toBe("Fresh"))
+      expect(posts.map((p) => p.body)).toEqual([{ op: "addItem", title: "Fresh", item: IP }])
+    })
+
+    it.runIf(n)("adds to the last one of the list", async () => {
+      const { ids, dialog } = await picker()
+      fireEvent.click(dialog.getByRole("radio", { name: "Case 1" }))
+      expect(dialog.queryByLabelText("Investigation title")).toBeNull()
+      fireEvent.click(dialog.getByRole("button", { name: "Add" }))
+      await waitFor(() => expect(badge()?.getAttribute("title")).toBe("Case 1"))
+      expect(posts.map((p) => p.body)).toEqual([{ op: "addItem", investigation: ids[0], item: IP }])
+    })
+  })
+
+  it("chooses a new one by itself for an item that is in all of the open ones", async () => {
+    for (const investigation of seed("A", "B")) applyOp(nb, { op: "addItem", investigation, item: IP })
+    show(<AddToInvestigation item={IP} />)
+    await waitFor(() => expect(badge()?.textContent).toBe("2"))
+    fireEvent.click(await plus())
+    const dialog = within(await screen.findByRole("dialog"))
+    expect(dialog.getAllByRole("radio").map((r) => [r.parentElement!.textContent, (r as HTMLInputElement).disabled, (r as HTMLInputElement).checked])).toEqual([
+      ["New investigation", false, true], ["BAlready in it", true, false], ["AAlready in it", true, false],
+    ])
+    expect(dialog.getByLabelText("Investigation title")).toBeTruthy()
   })
 
   it("works from the keyboard and doesn't open the row behind it", async () => {
