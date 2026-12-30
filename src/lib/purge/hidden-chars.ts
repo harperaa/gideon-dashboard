@@ -224,6 +224,12 @@ const isInValue = (text: string, kind: number, next: number) =>
 function kindsIn(text: string): number {
   let all = 0
   for (let i = 0; i < text.length; ) {
+    // Most characters are these, and they are of no kind.
+    const unit = text.charCodeAt(i)
+    if (unit > 31 && unit < 127) {
+      i++
+      continue
+    }
     const code = text.codePointAt(i)!
     const kind = kindsOf(code)
     i += code > 0xffff ? 2 : 1
@@ -282,6 +288,7 @@ interface Known {
   text: string
   kinds?: number
   sequence?: boolean
+  glued?: boolean
   words?: PlainForm | null
   ascii?: PlainForm[]
   all?: PlainForm[]
@@ -289,7 +296,11 @@ interface Known {
 /** Of the last text, and of the one before it: what is encoded in a text is searched in between. */
 let last: Known = { text: "" }
 let before: Known = last
+/** Short ones by themselves: a long text can have many of them encoded in it. */
+const SHORT = 256
+let short: Known = last
 function knownOf(text: string): Known {
+  if (text.length < SHORT) return short.text === text ? short : (short = { text })
   if (last.text === text) return last
   const known = before.text === text ? before : { text }
   before = last
@@ -310,6 +321,23 @@ export const hasForms = (text: string): boolean => hasKind(text, HIDES | LETTER)
 /** Whether the text has any character that can show as nothing, or only on the one before it. */
 export const hasHidden = (text: string): boolean => hasKind(text, HIDES)
 const hasSequences = (text: string) => (knownOf(text).sequence ??= HAS_SEQUENCE.test(text))
+
+/** What no value goes on after, whatever it is: with one of these on either side, a value ends or starts there anyway. */
+const APART = /^[\s"'`()<>?!,;|{}]?$/
+const isApart = (c: string) => c === " " || APART.test(c)
+const SEQUENCES_HERE = new RegExp(`(?:${SEQUENCE}|\\x1b)+`, "y")
+/** Whether a value can be glued to what is beside it, once the text is without what doesn't show. Colours are mostly around whole words. */
+function isGlued(text: string): boolean {
+  return hasSequences(text) ? (knownOf(text).glued ??= findGlued(wordsOf(text)?.text ?? text)) : true
+}
+function findGlued(text: string): boolean {
+  for (let at = text.indexOf("\x1b"); at >= 0; at = text.indexOf("\x1b", SEQUENCES_HERE.lastIndex)) {
+    SEQUENCES_HERE.lastIndex = at
+    SEQUENCES_HERE.test(text)
+    if (!isApart(text.charAt(at - 1)) && !isApart(text.charAt(SEQUENCES_HERE.lastIndex))) return true
+  }
+  return (kindsIn(text.replace(SEQUENCES, "")) & HIDES) !== 0
+}
 
 const NONE: PlainForm[] = []
 const distinct = (text: string, forms: PlainForm[]) => forms.filter((f, i) => f.text !== text && forms.findIndex((g) => g.text === f.text) === i)
@@ -338,6 +366,11 @@ function findWords(text: string): PlainForm | null {
   const isGap = (a: number, b: number) => !BREAK_BEFORE.test(text.slice(Math.max(0, a - 2), a)) && !BREAK_BEHIND.test(text.slice(b, b + 1))
   let done = 0
   for (let hit = 0; hit < text.length; ) {
+    const unit = text.charCodeAt(hit)
+    if (unit > 31 && unit < 127) {
+      hit++
+      continue
+    }
     const code = text.codePointAt(hit)!
     const kind = kindsOf(code)
     const next = hit + (code > 0xffff ? 2 : 1)
@@ -509,7 +542,7 @@ export const findAsciiForMasking = <S extends Span>(text: string, find: Find<S>,
 function findIn<S extends Span>(text: string, forms: readonly PlainForm[], find: Find<S>, edge?: Edge): S[] {
   let out = find(text, edge)
   if (!hasForms(text)) return out
-  const hasEdges = edge !== undefined || hasKind(text, BLANK)
+  const hasEdges = edge !== undefined || (hasKind(text, BLANK) && isGlued(text))
   for (const form of forms) out = united(out, find(form.text, hasEdges ? edgesOf(text, form, edge) : undefined).map((s) => ({ ...s, from: form.start(s.from), to: form.end(s.to) })))
   // What is behind a value goes with it, or it would stand on the mask, or be read as a part of
   // it. But not what can be a blank: that keeps the mask and what follows apart.

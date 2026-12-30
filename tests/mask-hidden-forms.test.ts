@@ -221,6 +221,15 @@ describe("in what a terminal shows", () => {
       expect(seen(`${c}${inside(V4, "\x1b[1m")}${c} x${c}${inside(USER, "\u200b")}${c}x`)).toBe(`${c}***.***.***.10${c} x${c}…yops${c}x`)
     }
   })
+  it("a value in a colour, whatever is before and behind it", () => {
+    const texts: Record<string, string> = {}
+    const BESIDE = ["", " ", "\n", "x", "Z", "7", ".", ":", "-", "_", "/", "=", "%", "&", "\\", "(", ")", "\"", "'", ",", ";", "?", "!", "<", "|", "é", "字"]
+    for (const [kind, v] of Object.entries(VALUES)) for (const c of ["\x1b[31m", "\x1b(B", "\x1b[C"]) for (const before of BESIDE) for (const after of BESIDE) {
+      texts[`${kind} ${JSON.stringify([c, before, after])}`] = `see ${before}${c}${v}${c}${after} there`
+      if (after === " ") texts[`${kind} ${JSON.stringify([c, before])}, and in it`] = `see ${before}${c}${inside(v, c)}${after} there`
+    }
+    expect(unmasked(texts)).toEqual([])
+  })
   it("a value beside a date in a colour, which is not looked at again", () => {
     const texts: Record<string, string> = {}
     for (const c of COLOURS) for (const date of ["2026-01-01", "2026-01-01T10:20:30.012Z", "2026-01-01T10:20:30+01:00"]) for (const [kind, v] of Object.entries(VALUES)) {
