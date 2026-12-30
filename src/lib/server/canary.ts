@@ -67,6 +67,7 @@ async function call<T>(
   const { url, token, label } = cfg.config
   const target = url + (id === undefined ? "" : `/${encodeURIComponent(id)}`) + (req.hits === undefined ? "" : `/hits?limit=${req.hits}`)
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS)
+  const signal = opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout
   let status: number
   let retryAfter: string | null
   let body: Record<string, unknown> | null
@@ -75,14 +76,14 @@ async function call<T>(
       method: req.method,
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(req.body ? { "Content-Type": "application/json" } : {}) },
       ...(req.body ? { body: JSON.stringify(req.body) } : {}),
-      signal: opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout,
+      signal,
       cache: "no-store",
       // Never follow a redirect: the token must only ever go to the configured host.
       redirect: "error",
     })
     status = res.status
     retryAfter = res.headers.get("retry-after")
-    body = parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES))
+    body = parseObject(await readBounded(res.body, MAX_RESPONSE_BYTES, signal))
   } catch {
     if (opts.signal?.aborted) return { ok: false, code: "unreachable" } // the browser left; nobody reads this
     log(timeout.aborted ? `canary: ${label} timed out` : `canary: cannot reach ${label}`)
