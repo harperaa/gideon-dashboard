@@ -18,7 +18,8 @@ import persona from "./persona"
 import purge from "./purge"
 import rules from "./rules"
 import sessions from "./sessions"
+import share from "./share"
 import trail from "./trail"
 
-const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...gate, ...trail, ...mcp, ...infra, ...sessions, ...attack, ...notebook, ...otx, ...docs }
+const en: Record<string, string> = { ...common, ...rules, ...monitor, ...alerts, ...config, ...decoys, ...bait,...persona, ...purge, ...insights, ...exposure, ...canaries, ...gate, ...trail, ...mcp, ...infra, ...sessions, ...attack, ...notebook, ...otx, ...share, ...docs }
 export default en

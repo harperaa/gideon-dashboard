@@ -68,8 +68,8 @@ const HISTORY = [
   alert("a4", null, [{ key: "", count: 2 }], { ruleName: `Traffic of ${USER}`, deliveries: [{ channelId: "c", ok: false, error: `no route to ${IP}` }] }),
 ]
 /** Sessions: s-own, s-user, req-own, s-shared, s-listed, s-range. Notebook: 4 items and bookmarks, title, comment, answer. */
-const ALL: PurgeCount = { total: 7 + 5 + 7, events: 7, sessions: 6, files: 1, alerts: 5, notebook: 7 }
-const NONE: PurgeCount = { total: 0, events: 0, sessions: 0, files: 0, alerts: 0, notebook: 0 }
+const ALL: PurgeCount = { total: 7 + 5 + 7, events: 7, sessions: 6, files: 1, alerts: 5, notebook: 7, shared: 0 }
+const NONE: PurgeCount = { total: 0, events: 0, sessions: 0, files: 0, alerts: 0, notebook: 0, shared: 0 }
 
 let own: Own
 const file = (name: string) => path.join(own.dir, name)
@@ -303,7 +303,7 @@ describe("the data directory", () => {
       .sort()
     // A new module that writes there is looked at by whoever adds it here.
     expect(users.filter((f) => !/^lib\/(?:docs|i18n)\//.test(f))).toEqual([
-      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/otx/store.ts", "lib/server/purge-stores.ts",
+      "lib/purge/core.ts", "lib/server/alerts/store.ts", "lib/server/always-mask.ts", "lib/server/llm.ts", "lib/server/notebook/store.ts", "lib/server/otx/store.ts", "lib/server/purge-stores.ts", "lib/server/share/ledger.ts",
     ])
     const named = users.flatMap((f) => [...fs.readFileSync(path.join("src", f), "utf8").matchAll(/"([\w-][\w.-]*\.(?:json|jsonl|ndjson|log|key|db|sqlite|txt|csv|ya?ml))"/g)].map((m) => m[1]))
     const config = ["gideon.yaml"] // gideon's, not in this directory
@@ -336,6 +336,8 @@ describe("the data directory", () => {
     const entry = { at: Date.now(), count: 1, falsePositive: false, whitelisted: false, flagsKnown: true }
     fs.writeFileSync(path.join(data, "otx-counts.json"), JSON.stringify({ version: 1, ips: { [IP]: { ...entry, names: [] }, [B]: { ...entry, names: [`Seen with ${IP}`] } } }))
     counts.queueStatus() // reads it
+    const share = { id: "s", service: "otx", pulse: null, name: `Seen with ${IP}`, public: false, tlp: "amber", at: 1, state: "unknown", items: [{ n: 0, type: "ip", value: IP, ref: null, state: "shared" }], purged: 0, pending: [] }
+    fs.writeFileSync(path.join(data, "shared.json"), JSON.stringify({ version: 1, shares: [share] }))
     const p = await preview()
     expect((await confirm(p, [...p.rows.keys()])).status).toBe(200)
 

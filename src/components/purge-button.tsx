@@ -37,6 +37,7 @@ export function PurgeBreakdown({ n }: { n: KindCounts }) {
       <li>{t("{n} 个事件（{sessions} 个会话）", { n: n.events, sessions: n.sessions })}</li>
       <li>{t("{n} 条告警记录", { n: n.alerts })}</li>
       <li>{t("{n} 处事件响应笔记", { n: n.notebook })}</li>
+      {n.shared > 0 && <li>{t("{n} 条共享到 OTX 的记录", { n: n.shared })}</li>}
       {n.files > 0 && <li>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: n.files })}</li>}
     </ul>
   )
@@ -69,7 +70,7 @@ export function PurgeButton() {
     <>
       <PurgeMenuItem count={count} disabled={disabled} reason={(disabled && status?.reason) || null} onOpen={() => setOpen(true)} />
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("清除自己的测试数据")}</DialogTitle>
             <DialogDescription>{t("从日志、告警历史和事件响应笔记中永久删除所选标识符的记录。")}</DialogDescription>
@@ -174,6 +175,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
   const t = useT()
   const { rows, groups, log } = preview
   const sum = sumOf(groups, chosen)
+  const anyShared = groups.some((g) => g.n.shared)
   const toggle = (i: number) => {
     const next = new Set(chosen)
     if (!next.delete(i)) next.add(i)
@@ -199,6 +201,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
                   <th className="text-right">{t("事件")}</th>
                   <th className="text-right">{t("告警历史记录")}</th>
                   <th className="text-right">{t("事件响应笔记")}</th>
+                  {anyShared && <th className="text-right">{t("共享到 OTX")}</th>}
                   <th className="text-right">{t("合计（去重）")}</th>
                 </tr>
               </thead>
@@ -224,6 +227,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
                       <td className="text-right">{log.error ? "–" : n.events}</td>
                       <td className="text-right">{n.alerts}</td>
                       <td className="text-right">{n.notebook}</td>
+                      {anyShared && <td className="text-right">{n.shared}</td>}
                       <td className="text-right font-medium">{totalOf(n)}</td>
                     </tr>
                   )
@@ -234,6 +238,7 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
           <div className="text-sm" aria-live="polite">
             <p className="font-medium">{t("将删除 {n} 条记录（已选 {chosen}/{all} 个标识符）", { n: totalOf(sum), chosen: chosen.size, all: rows.length })}</p>
             <PurgeBreakdown n={sum} />
+            {sum.shared > 0 && <p className="mt-1">{t("其中有内容已共享到 OTX。确认后，仪表盘会先在此处删除，再请 OTX 移除；其他人已复制的内容无法收回。")}</p>}
           </div>
         </>
       ) : (
@@ -260,11 +265,19 @@ export function PurgeSelection({ preview, chosen, onChange }: { preview: PurgePr
 
 function PurgeDone({ result }: { result: PurgeResult }) {
   const t = useT()
-  const { purged, log } = result
+  const { purged, log, shared } = result
   return (
     <div className="grid gap-2">
       <p>{t("已删除 {alerts} 条告警记录和 {notebook} 处事件响应笔记，并刷新了缓存。", { alerts: purged.alerts, notebook: purged.notebook })}</p>
       {purged.files > 0 && <p>{t("保留：{n} 个捕获的文件，仍在 gideon 的隔离区中", { n: purged.files })}</p>}
+      {shared === "removed" && <p>{t("OTX 已移除共享的内容。其他人已复制的内容无法收回。")}</p>}
+      {(shared === "pending" || shared === "other_key") && (
+        <p className="text-destructive">
+          {t("OTX 尚未移除共享的内容；此处只保留了用于移除的编号。请在「共享」页面重试。其他人已复制的内容无法收回。")}{" "}
+          {shared === "other_key" && t("其中有内容需要共享时所用 OTX 账户的 Key。请先在配置页设置它。")}{" "}
+          <Link href="/share" className="underline underline-offset-4">{t("共享")}</Link>
+        </p>
+      )}
       {log === "requested" && <p>{t("已请求清除原始日志；由宿主机完成。")}</p>}
       {log === "manual" && (
         <>

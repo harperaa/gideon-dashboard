@@ -949,7 +949,8 @@ export const TRIGGER_TOKEN = "purge-requested\n"
 
 export interface AuditRecord {
   source: "ui" | "cli"
-  action: "confirm" | "apply" | "save"
+  /** The last four are about sharing, with the number of items under `stores`. */
+  action: "confirm" | "apply" | "save" | "share" | "share_unknown" | "unshare" | "stix"
   /** Number of identifiers per category after a save. */
   identifiers?: Record<Category, number>
   rawLog?: Counts

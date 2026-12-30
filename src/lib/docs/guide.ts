@@ -22,9 +22,10 @@ export const CONCEPTS: readonly Concept[] = [
       ["gideon 把每一步写成一个事件：一次登录、一条命令、一个请求。属于同一次访问的事件组成会话。", "gideon writes each step as an event: a login, a command, a request. The events of one visit make a session."],
       ["攻击者留下的文件成为捕获文件（artifact），存放在隔离区，从不在诱饵中运行。静态分析只读取它；引爆则在沙箱中运行它，并且只在 gideon 一侧配置后才会进行。", "A file the attacker leaves behind becomes an artifact. It is kept in quarantine and never run by the decoy. Static analysis only reads it. Detonation runs it in a sandbox, and only when that is set up on the gideon side."],
       ["如果启用了分析员，它会用语言模型解释会话和文件。仪表盘读取所有这些内容并显示，但不会联系攻击者。", "The analyst, when enabled, has a language model explain sessions and files. The dashboard reads and shows all of this. It never contacts an attacker."],
-      ["设置 AlienVault OTX 的 Key 后，仪表盘会在后台向 OTX 查询公网来源 IP，并显示它们出现在多少个脉冲中。你列出的值从不发送。没有 Key 时不查询任何内容。", "With a key for AlienVault OTX, the dashboard looks up public source IPs there in the background and shows how many pulses they are in. Values you listed are never sent. Without a key, nothing is looked up."],
+      ["设置 AlienVault OTX 的 Key 后，仪表盘会在后台向 OTX 查询公网来源 IP，并显示它们出现在多少个脉冲中。文件哈希只在你生成共享预览时查询。你列出的值从不发送。没有 Key 时不查询任何内容。", "With a key for AlienVault OTX, the dashboard looks up public source IPs there in the background and shows how many pulses they are in. File hashes are looked up only when you make a preview for sharing. Values you listed are never sent. Without a key, nothing is looked up."],
+      ["只有在「共享」页面确认后，攻击者的 IP 和文件哈希才会发布到 OTX。这从不自动进行。", "Attackers' IPs and file hashes are published to OTX only when you confirm it on the Share page. That never happens by itself."],
     ],
-    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst", "otx"],
+    terms: ["event", "session", "artifact", "static-analysis", "detonation", "analyst", "otx", "share"],
   },
   {
     id: "stages",
@@ -171,6 +172,19 @@ export const HOWTOS: readonly HowTo[] = [
       { text: ["勾选最多三个会话、事件或文件，向分析员提问。回答会标记为模型输出保存。", "Tick up to three sessions, events or files and ask the analyst. The answers are saved, marked as model output."] },
       { text: ["对照事件核实回答，然后在笔记中用自己的话写下结论。", "Check the answers against the events, then write your conclusion in a note, in your own words."] },
       { text: ["复制指标列表或导出调查，然后关闭它。如果同一指标再次出现，+ 旁的数字会提醒你。", "Copy the indicator list or export the investigation, then close it. If one of its indicators turns up again, the number beside the + tells you."] },
+    ],
+  },
+  {
+    id: "share-indicators",
+    title: ["把指标共享到 OTX", "Share indicators to OTX"],
+    intro: ["目标：让别人也能阻止你见过的攻击者，而不透露与自己有关的内容。", "The aim: let others block the attackers you saw, without giving away anything about yourself."],
+    steps: [
+      { text: ["先确认自己的所有地址、主机名和用户名都在「始终遮盖的值」中。这些值从不共享。", "First make sure that all your own addresses, host names and usernames are on the list of always masked values. Those are never shared."], link: { href: "/settings", label: ["打开核心配置", "Open Core config"] } },
+      { text: ["生成预览。只列出至少 48 小时前执行过命令或投放过文件的来源；下方说明未列出的内容和原因。IP 和哈希要先在 OTX 核对，所以稍后重新预览可能会多出几行。", "Make a preview. It lists only sources that ran a command or dropped a file at least 48 hours ago, and says below what was left out and why. IPs and hashes are checked at OTX first, so a new preview later can have more rows."], link: { href: "/share", label: ["打开共享", "Open Share"] } },
+      { text: ["点击 IP 查看它做了什么，只勾选你确定的行。开始时没有勾选任何一行。", "Click an IP to see what it did, and check only the rows you are sure of. None is checked at first."] },
+      { text: ["保留默认名称，或写一个不含自己信息的名称。只有在接受任何人都能立即复制时才公开。", "Keep the name, or write one that says nothing about you. Make it public only if it is fine that anyone can copy it at once."] },
+      { text: ["共享到 OTX，或下载 STIX 2.1 文件自行转交。", "Share it to OTX, or download the STIX 2.1 file to pass it on yourself."] },
+      { text: ["以后可以在同一页面移除单项或整个脉冲。别人已复制的内容无法收回。", "You can remove an item or the whole pulse on the same page later. Copies that others made can't be recalled."] },
     ],
   },
 ]

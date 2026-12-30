@@ -1,7 +1,7 @@
 import type { OtxStatus } from "@/lib/otx"
 import { fail, guardWrite, limiter } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
-import { gate, removeKey, setKey, testKey } from "@/lib/server/otx/client"
+import { brokenEntries, gate, removeKey, setKey, testKey } from "@/lib/server/otx/client"
 import { forgetCounts, queueStatus, resumeCounts } from "@/lib/server/otx/counts"
 import { isKey } from "@/lib/server/otx/store"
 import { connection, NextResponse } from "@/lib/server/response"
@@ -12,7 +12,7 @@ const allow = limiter(10)
 
 function status(): OtxStatus {
   const { set, problems, paused } = gate()
-  return { set, problems, paused, ...queueStatus() }
+  return { set, problems, broken: brokenEntries(), paused, ...queueStatus() }
 }
 
 /**
