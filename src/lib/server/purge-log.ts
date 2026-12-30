@@ -96,7 +96,7 @@ async function scanFile(f: LogFile, matcher: Matcher, before: Scan | undefined):
   const at: Pick<Scan, "size" | "mtimeMs" | "last"> = { size: stat.size, mtimeMs: stat.mtimeMs, last: null }
   if (f.gzip) {
     const found = new Found()
-    for await (const line of lineReader(f.path, true)) look(line, matcher, found)
+    for await (const line of lineReader(f.path, true)) look(line.toString("utf8"), matcher, found)
     return { ...at, end: 0, anchor: Buffer.alloc(0), found }
   }
   const known = before && stat.size > before.size && (await continues(f.path, before)) ? before : null

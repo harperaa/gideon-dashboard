@@ -5,6 +5,7 @@
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
+import { findAsciiForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
 export type Finder = (text: string) => AddressSpan[]
@@ -15,19 +16,19 @@ const NONE: AddressSpan[] = []
 
 const PERCENT = "%(?:25){0,3}"
 const BACKSLASH = `(?:\\\\|${PERCENT}5c)`
-/** An encoded letter, digit, "-" or "_". What is encoded otherwise, such as %2F, the finders for plain text know. */
-const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23)|(?:\\\\|5c)[xu][0-9a-f]{2}|&(?:amp;)?#`, "i")
-/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, &#49; or &#x31;, and %31. */
+/** An encoded letter, digit, "-", "_" or control character. What is encoded otherwise, such as %2F, the finders for plain text know. */
+const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9ac-f]|7f)|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|u\\{)|&(?:amp;)?#`, "i")
+/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, and %31. */
 const TOKEN = new RegExp(
   [
-    `((?:${PERCENT}[89a-f][0-9a-f])+)`,
-    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u([0-9a-f]{4}))`,
-    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}([1-9]\\d{1,4})|x0{0,4}([1-9a-f][0-9a-f]{1,3}))(?:;|${PERCENT}3b)`,
+    `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
+    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u(?:([0-9a-f]{8}|[0-9a-f]{4})|\\{0{0,5}([0-9a-f]{1,6})\\}))`,
+    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))(?:;|${PERCENT}3b)`,
     `${PERCENT}([0-7][0-9a-f])`,
   ].join("|"),
   "gi",
 )
-const BYTE = new RegExp(`${PERCENT}([89a-f][0-9a-f])`, "gi")
+const BYTE = new RegExp(`(?:${PERCENT}|${BACKSLASH}{1,4}x)([89a-f][0-9a-f])`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
 
@@ -43,24 +44,36 @@ function decodeOnce(raw: string): { text: string; from: number[] } {
     for (; done < to; done++) from.push(done)
   }
   for (const m of raw.matchAll(TOKEN)) {
-    const [all, bytes, x, u, decimal, hex, percent] = m
+    const [all, bytes, x, u, braced, decimal, hex, percent] = m
+    let to = m.index + all.length
     if (bytes) {
       const parts = [...bytes.matchAll(BYTE)]
-      const chars = Buffer.from(parts.map((p) => parseInt(p[1], 16))).toString("utf8")
-      if (chars.includes("\ufffd")) continue
+      const values = Buffer.from(parts.map((p) => parseInt(p[1], 16)))
+      let chars = values.toString("utf8")
+      // U+FFFD can be in the text itself.
+      const isText = !chars.includes("\ufffd") || Buffer.from(chars).equals(values)
+      if (!isText && all[0] === "%") continue
+      // With a backslash, each can also be a character by itself.
+      if (!isText) chars = values.toString("latin1")
       keep(m.index)
       let at = 0
       for (const c of chars) {
         for (let i = 0; i < c.length; i++) from.push(m.index + parts[at].index)
-        at += Buffer.byteLength(c)
+        at += isText ? Buffer.byteLength(c) : 1
       }
       text += chars
     } else {
+      // \U has eight digits, and after the four of \u can be others.
+      const isLong = u?.length === 8 && all[all.length - 9] === "U"
+      if (u?.length === 8 && !isLong) to -= 4
+      const code = decimal ? Number(decimal) : parseInt(x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent, 16)
+      if (code > 0x10ffff) continue
       keep(m.index)
-      text += String.fromCharCode(decimal ? Number(decimal) : parseInt(x ?? u ?? hex ?? percent, 16))
-      from.push(m.index)
+      const c = String.fromCodePoint(code)
+      text += c
+      for (let i = 0; i < c.length; i++) from.push(m.index)
     }
-    done = m.index + all.length
+    done = to
   }
   keep(raw.length)
   return { text, from }
@@ -78,11 +91,13 @@ function decode(raw: string): { text: string; at: (i: number) => number } {
 }
 
 /** Listed values with encoded letters or digits. The first finders go first where two find something. */
-export function findCoded(raw: string, finders: Finder[]): AddressSpan[] {
+export function findCoded(raw: string, finders: Finder[], level = 1): AddressSpan[] {
   if (!isCoded(raw)) return NONE
   const { text, at } = decode(raw)
   let out: AddressSpan[] = []
-  for (const find of finders) {
+  // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
+  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t) => findAsciiForMasking(t, (form) => (form === t ? NONE : findCoded(form, finders, level + 1)))] : []
+  for (const find of [...finders, ...within]) {
     const more = find(text)
     if (!more.length) continue
     // Both are in order.
@@ -131,7 +146,7 @@ const VALUE = new Uint8Array(128)
 VALUE["-".charCodeAt(0)] = 62
 VALUE["_".charCodeAt(0)] = 63
 const IN_PIECE = VALUE.map((n, code) => (n || code === "A".charCodeAt(0) ? 1 : 0))
-/** Characters of a text. NUL, for UTF-16 has it between them. */
+/** Characters of a text. NUL, for UTF-16 has it between them. Other control characters are in `mixedParts`. */
 const READABLE = new Uint8Array(256)
 for (let i = 0x20; i < 0x7f; i++) READABLE[i] = 1
 for (const c of "\0\t\n\r\x1b") READABLE[c.charCodeAt(0)] = 1
@@ -188,22 +203,110 @@ export type Locate = (text: string) => { from: number; to: number }[]
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
+const MIN_MIXED = Math.ceil(((MIN_TEXT + 1) * 8) / 6)
+const SHOWN = 1
+const CONTROL = 2
+const NUL = 3
+/** By each byte: one of these, 4 to 6 for the first of 2 to 4 bytes of UTF-8, or 0 for what no value goes on after. */
+const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
+  b === 0 ? NUL : "\t\n\r\x1b".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
+
+/**
+ * The parts of what `s` says from character `phase` on that are readable but for control
+ * characters in them. Half of all bytes are one or the other, so this looks at every run of base64
+ * without decoding it, and other bytes give few parts.
+ */
+function mixedParts(s: string, phase: number): Range[] {
+  let out = NOWHERE
+  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT.
+  if (s.length - phase < MIN_MIXED) return out
+  let start = 0
+  let shown = 0
+  let controls = 0
+  let more = 0
+  let at = 0
+  let bits = 0
+  let value = 0
+  // The last turn is for the end of the last part.
+  for (let i = phase; i <= s.length; i++) {
+    let kind = 0
+    if (i < s.length) {
+      value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
+      bits += 6
+      if (bits < 8) continue
+      bits -= 8
+      const b = (value >> bits) & 0xff
+      if (!more) kind = KIND[b]
+      else if ((b & 0xc0) === 0x80) {
+        more--
+        at++
+        continue
+      }
+    }
+    if (kind === SHOWN) shown++
+    else if (kind === CONTROL) controls++
+    else if (kind >= 4) more = kind - 3
+    else if (kind !== NUL) {
+      if (controls && shown >= MIN_TEXT) {
+        if (out === NOWHERE) out = []
+        out.push([start, at])
+      }
+      shown = controls = more = 0
+      start = at + 1
+    }
+    at++
+  }
+  return out
+}
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
+
+/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
+let units: Uint8Array | null = null
+const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasHidden(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
+
+/**
+ * The bytes of values in UTF-16 that have characters between them which show as nothing. Without
+ * those, valuesIn finds them: their second byte is a NUL. Bytes that are something else hardly
+ * ever have a few such units in a row, so nearly all of them are only looked at once.
+ */
+function wideValues(bytes: Buffer, locate: Locate): Range[] {
+  if (!bytes.includes(0)) return NOWHERE
+  const table = unitTable()
+  const out: Range[] = []
+  for (const first of [0, 1]) {
+    for (const low of [0, 1]) {
+      let shown = 0
+      let hidden = 0
+      for (let i = first; ; i += 2) {
+        const kind = i + 1 < bytes.length ? table[bytes[i + low] | (bytes[i + 1 - low] << 8)] : 0
+        if (kind === 1) shown++
+        else if (kind === 2) hidden++
+        else {
+          if (hidden && shown >= 2) {
+            const start = i - 2 * (shown + hidden)
+            const part = bytes.subarray(start, i)
+            for (const { from, to } of locate((low ? Buffer.from(part).swap16() : part).toString("utf16le"))) out.push([start + 2 * from, start + 2 * to])
+          }
+          shown = hidden = 0
+          if (i + 1 >= bytes.length) break
+        }
+      }
+    }
+  }
+  return out
+}
+
 /** The bytes that the found values have in the readable part `a` to `b`. */
 function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] {
   const text = bytes.toString("utf8", a, b)
-  let spans = locate(text)
-  /** Without the NULs of UTF-16. */
-  const narrow = !spans.length && text.includes("\0")
-  if (narrow) {
-    const chars = text.replaceAll("\0", "")
-    if (chars.length >= MIN_CHARS) spans = locate(chars)
-  }
+  // The NULs of UTF-16 are among the characters that it looks behind.
+  const spans = locate(text)
   if (!spans.length) return []
-  if (!narrow && text.length === b - a) return spans.map(({ from, to }) => [a + from, a + to])
+  if (text.length === b - a) return spans.map(({ from, to }) => [a + from, a + to])
   const at: number[] = []
   let byte = a
   for (const c of text) {
-    if (!narrow || c !== "\0") for (let i = 0; i < c.length; i++) at.push(byte)
+    for (let i = 0; i < c.length; i++) at.push(byte)
     byte += Buffer.byteLength(c)
   }
   at.push(b)
@@ -217,7 +320,9 @@ function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] 
 function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Range[] {
   let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
-    if (!mayRead(s, phase)) continue
+    const readable = mayRead(s, phase)
+    const mixed = mixedParts(s, phase)
+    if (!readable && !mixed.length) continue
     // Few runs come this far.
     const lines = inLines ?? [[0, s.length]]
     const single = lines.length === 1
@@ -225,12 +330,25 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
     const bytes = Buffer.from(phase ? s.slice(phase) : s, "base64")
     let done = 0
     let line = 0
-    for (const [a, b] of readableParts(bytes)) {
+    const parts: [number, number, Range[]?][] = []
+    if (readable) {
+      for (const [a, b] of readableParts(bytes)) parts.push([a, b])
+      const wide = wideValues(bytes, locate)
+      if (wide.length) parts.push([0, bytes.length, wide])
+    }
+    for (const [a, b] of mixed) {
+      // First without them, which is one search instead of several.
+      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, "")).length) continue
+      const values = valuesIn(bytes, a, b, locate)
+      if (values.length) parts.push([a, b, values])
+    }
+    for (const [a, b, values] of parts) {
       const start = phase + Math.floor(a / 3) * 4
       const end = Math.min(s.length, phase + Math.ceil(b / 3) * 4)
+      if (values) line = done = 0
       if (single && end <= done) continue
       while (lines[line][1] <= start) line++
-      for (const [x, y] of valuesIn(bytes, a, b, locate).sort((p, q) => p[0] - q[0])) {
+      for (const [x, y] of (values ?? valuesIn(bytes, a, b, locate)).sort((p, q) => p[0] - q[0])) {
         // The characters that have a bit of the value.
         const first = phase + Math.floor((x * 8) / 6)
         const last = phase + Math.floor((y * 8 - 1) / 6)
@@ -455,7 +573,7 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
   if (raw.length < MIN_RUN) return NONE
   const inside: Locate = level < LEVELS ? (text) => {
     const found = locate(text)
-    const deeper = findBase64(text, locate, mask, level + 1)
+    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
   const alone = inLines(raw, inside, mask)

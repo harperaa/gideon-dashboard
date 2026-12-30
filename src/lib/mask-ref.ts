@@ -42,19 +42,34 @@ export const isLinkForm = (text: string): boolean => text.search(LINK) !== -1
 /** The text without the references: for files and messages that leave the dashboard. */
 export const plainMasks = (text: string): string => (hasRef(text) ? text.replace(REF, "$1") : text)
 
-/** The text with `find` in place of the masks it knows, in both forms. The others stay. */
-export function replaceRefs(text: string, find: (id: Uint8Array) => string | null): string {
-  let out = hasRef(text) ? text.replace(REF, (all: string, _mask: string, run: string) => find(bytesOf(run)) ?? all) : text
-  if (out.includes("m:")) {
-    out = out.replace(LINK, (all: string, id: string) => {
-      const bin = id.length % 4 === 1 ? "" : atob(id.replace(/-/g, "+").replace(/_/g, "/"))
-      return find(Uint8Array.from(bin, (c) => c.charCodeAt(0))) ?? all
-    })
+/** The text in parts: with the value that `find` knows for a mask, in either form, or without one. */
+export function valueParts(text: string, find: (id: Uint8Array) => string | null): { text: string; value?: string }[] {
+  const out: { text: string; value?: string }[] = []
+  const add = (part: string, id: Uint8Array) => {
+    const value = find(id)
+    out.push(value === null ? { text: part } : { text: part, value })
   }
-  return out
+  for (const part of refParts(text)) {
+    if (part.id) {
+      add(part.text, part.id)
+      continue
+    }
+    let done = 0
+    for (const m of part.text.includes("m:") ? part.text.matchAll(LINK) : []) {
+      const bin = m[1].length % 4 === 1 ? "" : atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))
+      out.push({ text: part.text.slice(done, m.index) })
+      add(m[0], Uint8Array.from(bin, (c) => c.charCodeAt(0)))
+      done = m.index + m[0].length
+    }
+    out.push({ text: part.text.slice(done) })
+  }
+  return out.filter((p) => p.text)
 }
 
-/** The text in parts: the masks, each with its reference, and what is around them. */
+/**
+ * The text in parts: the masks, each with its reference, and what is around them. In a text from
+ * outside a part can look like a mask and be none. Only the server can tell.
+ */
 export function refParts(text: string): { text: string; id?: Uint8Array }[] {
   if (!hasRef(text)) return [{ text }]
   const out: { text: string; id?: Uint8Array }[] = []
@@ -65,10 +80,6 @@ export function refParts(text: string): { text: string; id?: Uint8Array }[] {
   }
   return [...out, { text: text.slice(done) }]
 }
-
-/** Applies `fn` to the text around the masks. */
-export const aroundRefs = (text: string, fn: (part: string) => string): string =>
-  hasRef(text) ? refParts(text).map((p) => (p.id ? p.text : fn(p.text))).join("") : fn(text)
 
 /** At most `max` characters; "" when it isn't text. A mask counts as one, so its reference is never cut in two. */
 export function clipText(v: unknown, max: number): string {

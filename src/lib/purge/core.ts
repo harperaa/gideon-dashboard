@@ -11,11 +11,11 @@ import { createReadStream, createWriteStream } from "node:fs"
 import fs from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
-import { createInterface } from "node:readline"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createGunzip, createGzip } from "node:zlib"
 import YAML from "yaml"
+import { formForPurge } from "./hidden-chars.ts"
 
 export const CATEGORIES = ["ips", "usernames", "userAgents", "strings"] as const
 export type Category = (typeof CATEGORIES)[number]
@@ -480,29 +480,43 @@ export interface OwnText {
   identify(text: string): Ident[]
 }
 
-const LETTER = /[\p{L}\p{N}]/u
+/** A letter with or without a mark, or a digit. Hangul fillers are letters to Unicode, but show as a blank. */
+const LETTER = "(?![\\u115f\\u1160\\u3164\\uffa0\\u17b4\\u17b5])[\\p{L}\\p{N}\\p{M}]"
+const LETTER_BEFORE = new RegExp(`${LETTER}$`, "u")
+const LETTER_AFTER = new RegExp(`^${LETTER}`, "u")
+
+/** What a person reads: without characters that take up no width, accents composed. */
+const asRead = (text: string) => formForPurge(text)?.text ?? text
+/** What to look for in such a text. A listed value can have such characters too, and what is left of it can be too short. */
+const spellings = (value: string, min = 1) => [...new Set([asRead(value), asRead(value).normalize("NFC")])].filter((v) => v.length >= min)
 
 export function buildTextMatcher(ids: Identifiers): OwnText {
   const ipOf = ipFinder(ids.ips)
-  const spans = (text: string) => {
+  const words = (["usernames", "userAgents", "strings"] as const).flatMap((type) => ids[type].map((value) => ({ type, value, as: spellings(value, type === "usernames" ? 1 : MIN_SUBSTRING) })))
+  const spans = (raw: string) => {
     const out: { from: number; to: number; ident: Ident }[] = []
+    const form = formForPurge(raw)
+    const text = form?.text ?? raw
+    const add = (from: number, to: number, ident: Ident) => out.push({ from: form ? form.start(from) : from, to: form ? form.end(to) : to, ident })
     if (ids.ips.length) {
       for (const find of [findV4, findV6]) {
-        for (const { from, to, ip } of find(text, (v) => ipOf(v) !== null)) out.push({ from, to, ident: { type: "ips", value: ipOf(ip)! } })
+        for (const { from, to, ip } of find(text, (v) => ipOf(v) !== null)) add(from, to, { type: "ips", value: ipOf(ip)! })
       }
     }
-    const search = (type: Category, value: string, fits: (from: number, to: number) => boolean = () => true) => {
-      for (let from = text.indexOf(value); from !== -1; from = text.indexOf(value, from + 1)) {
-        if (fits(from, from + value.length)) out.push({ from, to: from + value.length, ident: { type, value } })
+    for (const { type, value, as } of words) {
+      for (const v of as) {
+        // One or two letters are in too many words, so those only count as the whole text.
+        if (type === "usernames" && [...v].length < 3) {
+          if (text === v) add(0, v.length, { type, value })
+          continue
+        }
+        for (let from = text.indexOf(v); from !== -1; from = text.indexOf(v, from + 1)) {
+          const to = from + v.length
+          if (type === "usernames" && (LETTER_BEFORE.test(text.slice(Math.max(0, from - 2), from)) || LETTER_AFTER.test(text.slice(to, to + 2)))) continue
+          add(from, to, { type, value })
+        }
       }
     }
-    for (const u of ids.usernames) {
-      // One or two letters are in too many words, so those only count as the whole text.
-      if ([...u].length < 3) {
-        if (text === u) search("usernames", u)
-      } else search("usernames", u, (from, to) => !LETTER.test(text[from - 1] ?? "") && !LETTER.test(text[to] ?? ""))
-    }
-    for (const c of ["userAgents", "strings"] as const) for (const s of ids[c]) search(c, s)
     return out.sort((a, b) => a.from - b.from || b.to - a.to)
   }
   return {
@@ -598,22 +612,27 @@ export interface Matcher {
 
 export function buildMatcher(ids: Identifiers): Matcher {
   const ipOf = ipFinder(ids.ips)
-  const usernames = new Set(ids.usernames)
+  /** By each spelling, the value as it is listed. */
+  const usernames = new Map(ids.usernames.flatMap((u) => spellings(u).map((s) => [s, u])))
+  const listed = (["userAgents", "strings"] as const).map((type) => [type, ids[type].map((value) => ({ value, as: spellings(value, MIN_SUBSTRING) }))] as const)
+  const valuesOf = new Map<Category, { value: string; as: string[] }[]>(listed)
 
   const matcher: Matcher = {
     match: (ev) => [...new Set(matcher.identify(ev).map((i) => i.type))],
     identify(ev) {
       const hits: Ident[] = []
-      const search = (type: Category, texts: string[]) => {
-        for (const value of ids[type]) if (texts.some((t) => t.includes(value))) hits.push({ type, value })
+      const search = (type: Category, given: string[]) => {
+        const texts = given.map(asRead)
+        for (const { value, as } of valuesOf.get(type)!) if (texts.some((t) => as.some((v) => t.includes(v)))) hits.push({ type, value })
       }
       if (ids.ips.length) {
         for (const raw of [str(ev.SourceIp), str(ev.RemoteAddr)]) {
-          const value = raw && ipOf(hostOf(raw))
+          const value = raw && ipOf(hostOf(asRead(raw)))
           if (value) hits.push({ type: "ips", value })
         }
       }
-      if (usernames.has(str(ev.User))) hits.push({ type: "usernames", value: str(ev.User) })
+      const user = usernames.get(asRead(str(ev.User)))
+      if (user !== undefined) hits.push({ type: "usernames", value: user })
       if (ids.userAgents.length) search("userAgents", [str(ev.UserAgent), ...headerValues(ev, "user-agent")])
       if (ids.strings.length) {
         search("strings", [
@@ -726,7 +745,13 @@ export async function listLogFiles(logFile: string): Promise<LogFile[]> {
   return out.sort((a, b) => Number(b.current) - Number(a.current))
 }
 
-export function lineReader(file: string, gzip: boolean) {
+const NEWLINE = 0x0a
+
+/**
+ * The lines of a log as they are in the file, each with its line break. Only "\n" ends one:
+ * node's readline also stops at U+2028, which JSON can have within a string.
+ */
+export async function* lineReader(file: string, gzip: boolean): AsyncGenerator<Buffer> {
   const raw = createReadStream(file)
   let input: Readable = raw
   if (gzip) {
@@ -734,14 +759,25 @@ export function lineReader(file: string, gzip: boolean) {
     raw.on("error", (e) => gunzip.destroy(e))
     input = raw.pipe(gunzip)
   }
-  return createInterface({ input, crlfDelay: Infinity })
+  let held: Buffer[] = []
+  for await (const chunk of input as AsyncIterable<Buffer>) {
+    let from = 0
+    for (let nl = chunk.indexOf(NEWLINE); nl !== -1; nl = chunk.indexOf(NEWLINE, from)) {
+      const end = chunk.subarray(from, nl + 1)
+      yield held.length ? Buffer.concat([...held, end]) : end
+      held = []
+      from = nl + 1
+    }
+    if (from < chunk.length) held.push(chunk.subarray(from))
+  }
+  if (held.length) yield Buffer.concat(held)
 }
 
 /** Counts matching lines without changing anything. */
 export async function scanLogFile(f: LogFile, matcher: Matcher): Promise<Counts> {
   const counts = emptyCounts()
   if (f.skip) return counts
-  for await (const line of lineReader(f.path, f.gzip)) addHits(counts, lineHits(line, matcher))
+  for await (const line of lineReader(f.path, f.gzip)) addHits(counts, lineHits(line.toString("utf8"), matcher))
   return counts
 }
 
@@ -768,9 +804,13 @@ export async function rewriteLogFile(f: LogFile, matcher: Matcher, deps: Rewrite
   const rl = lineReader(f.path, f.gzip)
   async function* kept() {
     for await (const line of rl) {
-      const hits = lineHits(line, matcher)
-      if (hits.length) addHits(counts, hits)
-      else yield line + "\n"
+      const hits = lineHits(line.toString("utf8"), matcher)
+      if (hits.length) {
+        addHits(counts, hits)
+        continue
+      }
+      yield line
+      if (line[line.length - 1] !== NEWLINE) yield Buffer.from("\n") // what gideon appends next is a line of its own
     }
   }
   try {
