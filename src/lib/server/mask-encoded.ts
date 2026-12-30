@@ -304,11 +304,25 @@ export interface Listed {
 
 /**
  * How many characters are searched or decoded at most for one text, whose codes can be read in
- * many ways that go on from each other: for each of its own, and for any text. Counted and not
- * timed, so that the same text always gives the same. Beyond this, all words with a code are masked.
+ * many ways that go on from each other: for each of its own. Counted and not timed, so that it
+ * doesn't depend on how busy the computer is. Beyond this and the reserve, all words with a code are masked.
  */
 const WORK = 28
-const LEAST_WORK = 32_000
+/** The same for any text, as if it had this many characters more. */
+const LEAST = 20
+/** What even the shortest text takes, in characters. */
+const EACH = 60
+/** For the few short texts that need more: for all texts of a record together, and of an answer. */
+const RECORD_WORK = 64_000
+const ANSWER_WORK = 25 * RECORD_WORK
+/** What is left for the texts of a record beyond their own. */
+export interface Reserve {
+  left: number
+  /** The same for all records of the answer. */
+  all: { left: number }
+}
+/** For another record of the same answer, or for one that is by itself. */
+export const newReserve = (all: Reserve["all"] = { left: ANSWER_WORK }): Reserve => ({ left: RECORD_WORK, all })
 /** Of a word that wasn't searched nothing is shown. */
 export const UNKNOWN_MASK = "***"
 
@@ -324,13 +338,24 @@ function isNew([plain, withEdges]: Seen, text: string, edge: Edge | undefined, l
 /**
  * Finds listed values with encoded letters or digits, or with an encoded character in them that
  * shows as nothing. The first in the list go first where two find something. For one text of
- * `length` characters and all that is in it, for the limit is for all of that together. `isWhole`:
+ * `length` characters and all that is in it, for the limit is for all of that together. What that
+ * leaves out comes from the `reserve`, which other texts can have used up: then more is masked. `isWhole`:
  * something on the list has a blank in it, so no word can be looked at by itself. It gives null for
  * a text without any code. `edge` has to say the same for every place, for each word is searched
  * once. `also` puts what it finds in the words with a code to what was found there.
  */
-export function codedFinder(listed: Listed[], length: number, isWhole = false): (raw: string, edge?: Edge, also?: (text: string, found: AddressSpan[]) => AddressSpan[]) => AddressSpan[] | null {
-  let left = LEAST_WORK + WORK * length
+export function codedFinder(listed: Listed[], length: number, isWhole = false, reserve = newReserve()): (raw: string, edge?: Edge, also?: (text: string, found: AddressSpan[]) => AddressSpan[]) => AddressSpan[] | null {
+  let left = WORK * (length + LEAST)
+  const spend = (text: string) => {
+    left -= text.length + EACH
+    if (left >= 0) return
+    reserve.left += left
+    reserve.all.left += left
+    left = 0
+  }
+  /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
+  let isOver = false
+  const isDone = () => (isOver ||= left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0))
   /** The texts with an encoded character that has forms itself. */
   const withForms = new Set<string>()
   /**
@@ -349,8 +374,8 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false): 
     const finders = listed.map(({ find, inForms, mayBeIn, isWork }): Finder => {
       const forms = nothingSeen()
       const once: Finder = (form, inner) => {
-        if (left < 0 || !isNew(forms, form, inner)) return NONE
-        if (isWork?.(form)) left -= form.length
+        if (isDone() || !isNew(forms, form, inner)) return NONE
+        if (isWork?.(form)) spend(form)
         return find(form, inner)
       }
       return (t, e) => (mayBeIn && !mayBeIn(t) ? NONE : inForms(t, once, e))
@@ -359,9 +384,9 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false): 
       let out = NONE
       let again = isLoose(raw)
       const isStrict = isCoded(raw)
-      if (!level || (!isStrict && !again) || left < 0 || !isNew(codes, raw, e, level)) return out
+      if (!level || (!isStrict && !again) || isDone() || !isNew(codes, raw, e, level)) return out
       const read = (loose: boolean, nul = false) => {
-        left -= raw.length
+        spend(raw)
         const decoded = decode(raw, loose, nul)
         if (!withForms.has(raw) && hasFormInCode(decoded)) withForms.add(raw)
         return decoded
@@ -384,8 +409,8 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false): 
     const inDecoded = (decoded: Read, out: AddressSpan[], e: Edge | undefined, level: number): AddressSpan[] => {
       const { text: t, at } = decoded
       const inner = edgesIn(decoded, e)
-      if (left < 0 || !isNew(texts, t, inner, level)) return out
-      left -= t.length
+      if (isDone() || !isNew(texts, t, inner, level)) return out
+      spend(t)
       for (const find of finders) out = beside(out, find(t, inner), at)
       // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
       if (level >= ROUNDS || !hasForms(t)) return out
@@ -405,10 +430,10 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false): 
     if (before) return before
     const words = isWhole ? null : codedWords(raw)
     const text = words?.text ?? raw
-    let spans = left < 0 ? NONE : search(text, edge)
-    if (also && left >= 0) spans = also(text, spans)
+    let spans = isDone() ? NONE : search(text, edge)
+    if (also && !isDone()) spans = also(text, spans)
     let out = spans
-    if (left < 0) out = (words?.all() ?? [[0, raw.length]]).map(([from, to]) => ({ from, to, ip: UNKNOWN_MASK }))
+    if (isOver) out = (words?.all() ?? [[0, raw.length]]).map(([from, to]) => ({ from, to, ip: UNKNOWN_MASK }))
     else if (words) out = spans.flatMap(({ from, to, ip }) => words.places(from, to).map(([a, b]) => ({ from: a, to: b, ip }))).sort((a, b) => a.from - b.from)
     if (!also) known[edge ? 1 : 0].set(raw, out)
     return out
