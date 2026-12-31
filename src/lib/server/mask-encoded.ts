@@ -179,6 +179,38 @@ const endsWord = (c: string) => c === " " || c === "\t" || c === "\n" || c === "
 const GOES_OVER = /(?:=|(?:\x1b|1b|33|\\e|27;?)[^g-tvwyzG-TVWYZ\s]{0,60})$/
 const MAX_OVER = 64
 
+/** From where to where the word goes that has the characters from `a` to `b` in it. It starts at `least` or later. */
+function wordAround(raw: string, a: number, b: number, least = 0): [from: number, to: number] {
+  const goesOver = (at: number) => GOES_OVER.test(raw.slice(Math.max(least, at - MAX_OVER), at))
+  while (a > least) {
+    if (endsWord(raw[a - 1])) {
+      let before = a - 1
+      while (before > least && endsWord(raw[before - 1])) before--
+      if (!goesOver(before)) break
+      a = before
+    } else a--
+  }
+  while (b < raw.length) {
+    if (endsWord(raw[b])) {
+      if (!goesOver(b)) break
+      while (b < raw.length && endsWord(raw[b])) b++
+    } else b++
+  }
+  return [a, b]
+}
+/** The words that these are in, which are in order. */
+export function wordsAround(raw: string, spans: AddressSpan[]): [from: number, to: number][] {
+  const out: [number, number][] = []
+  for (const { from, to } of spans) {
+    const last = out.at(-1)
+    if (last && to <= last[1]) continue
+    // One that starts in the last word goes on from there.
+    if (last && from < last[1]) last[1] = wordAround(raw, to, to, last[1])[1]
+    else out.push(wordAround(raw, from, to, last?.[1]))
+  }
+  return out
+}
+
 interface Words {
   text: string
   /** The places in the original for those from `from` to `to`: more than one where the same word is there again. */
@@ -197,23 +229,7 @@ function codedWords(raw: string): Words {
     CODE_CHARS.lastIndex = done
     const hit = CODE_CHARS.exec(raw)?.index ?? -1
     if (hit < 0) break
-    const goesOver = (at: number) => GOES_OVER.test(raw.slice(Math.max(done, at - MAX_OVER), at))
-    let a = hit
-    while (a > done) {
-      if (endsWord(raw[a - 1])) {
-        let b = a - 1
-        while (b > done && endsWord(raw[b - 1])) b--
-        if (!goesOver(b)) break
-        a = b
-      } else a--
-    }
-    let b = hit
-    while (b < raw.length) {
-      if (endsWord(raw[b])) {
-        if (!goesOver(b)) break
-        while (b < raw.length && endsWord(raw[b])) b++
-      } else b++
-    }
+    const [a, b] = wordAround(raw, hit, hit, done)
     done = b
     const word = raw.slice(a, b)
     if (!hasForms(word) && !isCoded(word) && !isLoose(word)) continue

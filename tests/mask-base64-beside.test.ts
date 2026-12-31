@@ -12,7 +12,7 @@ let lib: typeof import("@/lib/server/always-mask")
 beforeAll(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
   own = await setup({ events: [], env: { DASHBOARD_OWNER_IDENTIFIERS: "" } })
-  const lists = { ips: ["203.0.113.9", "192.0.2.10", "2001:db8::10"], hostnames: ["host.example.com", "nasbox"], usernames: ["caseyops", "al"] }
+  const lists = { ips: ["203.0.113.9", "192.0.2.10", "2001:db8::10", "2001:db8:5::/48"], hostnames: ["host.example.com", "face.example.com", "nasbox"], usernames: ["caseyops", "al", "alexander", "alex"] }
   fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify(lists))
   lib = await import("@/lib/server/always-mask")
 })
@@ -38,6 +38,27 @@ it("leaves nothing of either readable", () => {
       expect(out.slice(7, -6), text).toMatch(/^(?:\*{3}\.\*{3}\.\*{3}\.(?:9|10)|\*{4}:…:10|\*{4}(?:\.com)?|…yops|\*{3}|=)+$/)
     }
   }
+})
+
+it("leaves nothing readable of several values in a row beside it, whichever digits belong to which", () => {
+  const [ip, name] = ["192.0.2.10", "caseyops"].map((s) => Buffer.from(s).toString("base64").replace(/=+$/, ""))
+  for (const text of [
+    `${ip}100.64.0.102001:db8::10`,
+    `2001:db8::10100.64.0.1${ip}`,
+    `${name}=203.0.113.9192.0.2.10nasbox2001:db8::10`,
+    String.raw`192.\00.2.1\x00012001:db8::10${name}=`,
+    `${name}=192.0.2.102001:\u200bdb8::10${ip}`,
+    // The shorter name in it is listed too.
+    `${name}=alex%61nder`,
+    String.raw`${name}=192.0.2.1\x30`,
+    // An encoded digit between two of them.
+    String.raw`192.0.2.10\x31203.0.113.9${ip}`,
+    String.raw`2001\x3adb8::10\x31192.0.2.10${ip}`,
+  ]) expect(seen(`before ${text} after`).slice(7, -6), text).toMatch(/^(?:\*{3}\.\*{3}\.\*{3}\.(?:9|10|1)|\*{4}:…:10|\*{4}|…(?:yops|nder)|\*{3}|\\x31|[=01])+$/)
+})
+
+it("masks a host name of which an address in front of it takes the first letters", () => {
+  expect(seen("2001:db8:5::7:face.example.com x")).not.toContain("example")
 })
 
 it("a username of two letters is masked as a whole value only, also beside an encoded character", () => {

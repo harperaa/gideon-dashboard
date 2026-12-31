@@ -22,7 +22,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -349,7 +349,7 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
 }
 
 const GLUED = /^[0-9a-z]*$/i
-const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
+const GOES_ON = /^\.?[0-9a-z]/i
 /**
  * The spans, each together with what `next` finds that starts or ends in it. Without a character
  * that shows as nothing, the end of an address and the start of what is behind it can look like
@@ -379,6 +379,41 @@ function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSp
     isOwn = isFound.has(s) || (isOwn && isGlued)
   }
   if (!isOwn) out.pop()
+  return out
+}
+
+const anywhere: Edge = () => true
+/** Letters and digits, also encoded ones, and what doesn't show: none of this surely ends a value. */
+const NO_END = /^[^\s!"$'()*+,./:<>?@\]^_`{|}~-]*$/
+const standsAlone = (text: string, { from, to }: AddressSpan) => !/\S/.test((text[from - 1] ?? "") + (text[to] ?? ""))
+/**
+ * The base64 in `spans`, with every one of `values` that is in one chain with it: that overlaps it or the
+ * next one of the chain, or has nothing but NO_END between them. Of a value directly
+ * beside base64, some characters were taken for base64, and of the one beside that, some for the
+ * first value, and so on. Where each starts and ends can't be told, and the rest would stay.
+ */
+function withChain(text: string, spans: AddressSpan[], values: AddressSpan[]): AddressSpan[] {
+  const isBase64 = new Set(spans)
+  const out: AddressSpan[] = []
+  let first = 0
+  let isOwn = false
+  for (const s of [...spans, ...values].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1)
+    if (last && s.from < last.to) {
+      // The mask shows the end of the last one.
+      if (s.to > last.to) out[out.length - 1] = { from: last.from, to: s.to, ip: s.ip }
+    } else {
+      if (last && !NO_END.test(text.slice(last.to, s.from))) {
+        // What has nothing to do with base64 is found when it is its turn.
+        if (!isOwn) out.length = first
+        first = out.length
+        isOwn = false
+      }
+      out.push(s)
+    }
+    isOwn ||= isBase64.has(s)
+  }
+  if (!isOwn) out.length = first
   return out
 }
 
@@ -426,14 +461,14 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
   }
   out = maskParts(out, (part) => {
     const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
-    if (!spans.length) return spans
-    // Of a value directly beside it, some letters or digits were taken for base64, and the rest would stay. It can start or end anywhere in there.
-    // Each of these looks through all forms by itself, so this is done once, with the base64 of all of them.
-    const within = new Uint8Array(part.length + 1)
-    for (const { from, to } of spans) within.fill(1, from, to)
-    const isCut = ({ from, to }: AddressSpan) => within.subarray(from, to).includes(1)
-    const near: Edge = (at) => within[at] === 1 || within[at - 1] === 1
-    return list.all.reduce((all, find) => beside(all, find(part, near).filter(isCut)), spans)
+    // Each finder looks through all forms by itself, so this is done once, with the base64 of all of them.
+    if (!hidden && !list.hasBlank && spans.every((s) => standsAlone(part, s))) return spans
+    const finders: Finder[] = [...list.all, (text, edge) => inCodes(text, edge) ?? []]
+    // No chain goes on in another word.
+    return withChain(part, spans, (list.hasBlank ? [[0, part.length]] : wordsAround(part, spans)).flatMap(([from, to]) => {
+      const word = part.slice(from, to)
+      return finders.flatMap((find) => find(word, anywhere).map((s) => ({ ...s, from: from + s.from, to: from + s.to })))
+    }))
   }, itself)
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
