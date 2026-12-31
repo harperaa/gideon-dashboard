@@ -256,6 +256,64 @@ describe("the rotated file", () => {
     expect(await s.ids()).toEqual(["a"])
   })
 
+  it.each(["EACCES", "EPERM", "EIO", "ESTALE"].flatMap((code) => [[code, "open"], [code, "read"]] as const))("that fails with %s on %s leaves the live one, and is tried again after a while", async (code, at) => {
+    await fs.writeFile(old, lines("a"))
+    await fs.writeFile(log, lines("b"))
+    const s = await setup()
+    const fail = () => Promise.reject(Object.assign(new Error(code), { code }))
+    const open = fs.open.bind(fs)
+    let opened = 0
+    let isBroken = true
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      if (args[0] !== old) return open(...args)
+      opened++
+      if (isBroken && at === "open") return fail()
+      const handle = await open(...args)
+      return isBroken ? Object.assign(handle, { read: fail }) : handle
+    })
+    const events = await s.events()
+    expect(events.map((e) => e.ID)).toEqual(["b"])
+    expect(await s.events()).toBe(events)
+    expect(opened).toBe(1)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    expect(await s.events()).toBe(events)
+    expect(await s.events()).toBe(events)
+    expect(opened).toBe(2)
+    isBroken = false
+    clock.mockReturnValue(now + 122_000)
+    expect(await s.ids()).toEqual(["a", "b"])
+  })
+
+  it("that fails after it was read leaves none of its events", async () => {
+    await fs.writeFile(old, lines("a"))
+    await fs.writeFile(log, lines("b"))
+    const s = await setup()
+    s.derivedFromEvents.set("test", await s.events())
+    await fs.appendFile(old, lines("x"))
+    const open = fs.open.bind(fs)
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      if (args[0] !== old) return handle
+      const read = handle.read.bind(handle) as (...a: unknown[]) => Promise<never>
+      let reads = 0
+      // What is compared can be read, and what is new can't.
+      return Object.assign(handle, { read: (...a: unknown[]) => (++reads > 2 ? Promise.reject(Object.assign(new Error("EIO"), { code: "EIO" })) : read(...a)) })
+    })
+    expect(await s.ids()).toEqual(["b"])
+    expect([s.replaced(), s.derivedFromEvents.has("test")]).toEqual([1, false])
+  })
+
+  it("isn't opened again and again when it is the live one by another name", async () => {
+    await fs.writeFile(log, lines("a"))
+    await fs.link(log, old)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a"])
+    const open = vi.spyOn(fs, "open")
+    expect(await s.ids()).toEqual(["a"])
+    expect(open).not.toHaveBeenCalled()
+  })
+
   it("can be all there is, and without it the demo data is shown again", async () => {
     await fs.writeFile(old, lines("a"))
     const s = await setup()
@@ -297,6 +355,29 @@ describe("the limits", () => {
     expect(await s.ids()).toEqual(["c", "m1", "m2", "m3", "d"])
     await purge()
     expect(await s.ids()).toEqual(["a", "b", "c", "d"])
+  })
+
+  it("let go of what a new live file leaves no room for, before it is read", async () => {
+    const size = line("x").length
+    clock = 0
+    await fs.writeFile(log, lines("a", "b", "c", "d"))
+    const s = await setup({ GIDEON_LOG_MAX_BYTES: String(Math.floor(size * 4.5)) })
+    expect(await s.ids()).toEqual(["a", "b", "c", "d"])
+    s.derivedFromEvents.set("test", await s.events())
+    // Nobody looks before the new one is almost full.
+    await fs.copyFile(log, old)
+    await fs.truncate(log, 0)
+    await fs.appendFile(log, lines("e", "f", "g"))
+    const parse = JSON.parse.bind(JSON)
+    const atFirst: unknown[] = []
+    vi.spyOn(JSON, "parse").mockImplementation((text, reviver) => {
+      if (text.includes('"ID":"e"')) atFirst.push([s.replaced(), s.derivedFromEvents.has("test"), (globalThis as unknown as { __eventsCache: { loaded: unknown } }).__eventsCache.loaded])
+      return parse(text, reviver)
+    })
+    expect(await s.ids()).toEqual(["d", "e", "f", "g"])
+    // Once to compare the two files, and once to load it.
+    expect(atFirst.at(-1)).toEqual([1, false, null])
+    await expectFresh(s, ["d", "e", "f", "g"])
   })
 
   it("matches a first read after any sequence of lines and rotations", async () => {
@@ -355,6 +436,61 @@ describe("a purge", () => {
     await expectFresh(s, ["a", "b", "c"])
     for (const f of [log, old]) expect(await fs.readFile(f, "utf8")).not.toContain(MINE)
   })
+
+  // A purge deletes the file that it replaces, so the next new file can get the number of that one.
+  const PAST = new Date(T0)
+  /** The file before and after a purge: as long, and with the same end. */
+  const beforeAndAfter = () => {
+    const [a, m, rest] = [lines("a"), mine("m"), lines("b", "c")]
+    return [a + m + rest, a + m.replace(MINE, "192.0.2.101").replace('"m"', '"n"') + rest]
+  }
+
+  it.each([["as long as it was", ""], ["longer", "more"]])("that gives the rotated file the number of the live one is noticed, %s", async (_, more) => {
+    const [was, is] = beforeAndAfter()
+    await fs.writeFile(log, was)
+    await fs.utimes(log, PAST, PAST)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a", "m", "b", "c"])
+    await fs.rename(log, old)
+    await fs.writeFile(old, is + (more && lines(more)))
+    await fs.utimes(old, PAST, PAST)
+    await fs.writeFile(log, lines("d"))
+    await expectFresh(s, ["a", "n", "b", "c", ...(more ? [more] : []), "d"])
+  })
+
+  it.each([
+    ["live", "another"],
+    ["live", "no"],
+    ["rotated", "another"],
+    ["rotated", "no"],
+  ])("that gives the new %s file the number of the one before is noticed, with %s time of creation", async (which, born) => {
+    const [file, other] = which === "live" ? [log, old] : [old, log]
+    const [was, is] = beforeAndAfter()
+    await fs.writeFile(file, was)
+    await fs.writeFile(other, "")
+    let created = 1000
+    const fake = (stat: object, ino: number) => Object.assign(stat, { ino, birthtimeMs: born === "no" ? 0 : ino === 7 ? created : 500 })
+    const inoOf = (p: unknown) => (p === file ? 7 : 8)
+    const [open, stat, lstat] = [fs.open.bind(fs), fs.stat.bind(fs), fs.lstat.bind(fs)]
+    vi.spyOn(fs, "stat").mockImplementation((async (p: string) => fake(await stat(p), inoOf(p))) as never)
+    vi.spyOn(fs, "lstat").mockImplementation((async (p: string) => fake(await lstat(p), inoOf(p))) as never)
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      const of = handle.stat.bind(handle)
+      return Object.assign(handle, { stat: async () => fake(await of(), inoOf(args[0])) })
+    })
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a", "m", "b", "c"])
+    const [first] = (await s.events()).slice(-1)
+    await fs.appendFile(file, lines("d"))
+    expect(await s.ids()).toEqual(["a", "m", "b", "c", "d"])
+    expect((await s.events()).at(-1)).toBe(first) // only new lines: nothing is read again
+    expect(s.replaced()).toBe(0)
+    created = 2000
+    const all = await fs.readFile(file, "utf8")
+    await fs.writeFile(file, is + all.slice(was.length) + lines("e"))
+    await expectFresh(s, ["a", "n", "b", "c", "d", "e"])
+  })
 })
 
 describe("the start of what is loaded", () => {
@@ -386,6 +522,22 @@ describe("the start of what is loaded", () => {
     expect(await s.dataFrom()).toBe(at(3))
     await fs.appendFile(log, line("late", time(at(-9000))))
     expect(await s.dataFrom()).toBe(at(5))
+  })
+
+  it("isn't moved by an event from the future, left out or among the first of a cut file", async () => {
+    const future = () => line("future", time(Date.now() + 86400_000))
+    await fs.writeFile(log, lines("a") + future() + lines("b", "c"))
+    const s = await setup({ GIDEON_LOG_MAX_EVENTS: "2" })
+    expect(await s.ids()).toEqual(["b", "c"])
+    expect(await s.dataFrom()).toBe(at(3))
+
+    clock = 0
+    const text = lines("a", "b") + future() + lines("c", "d")
+    const cut = await setup({ GIDEON_LOG_MAX_EVENTS: "", GIDEON_LOG_MAX_BYTES: String(text.length - line("a").length - 20) })
+    clock = 5
+    await fs.writeFile(log, text)
+    expect(await cut.ids()).toEqual(["c", "d", "future"])
+    expect(await cut.dataFrom()).toBe(at(4))
   })
 
   it("is that of the live file when there is no room for the rotated one", async () => {

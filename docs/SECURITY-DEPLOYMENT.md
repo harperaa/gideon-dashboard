@@ -285,7 +285,7 @@ gideon makes the report files readable by its own user only. If the dashboard ru
   | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log, and the rest from the end of `<log>.1` |
   | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept of both files together, oldest dropped first |
 
-  A rotated file doesn't add to them. They don't apply to Loki. Parsed events take more memory than their size in the log.
+  A rotated file doesn't add to them: before a new log is read, older events are dropped as far as its size leaves no room for them. The limits are for what is kept. While many new lines are read at once, more events than that can be in memory for a moment, with or without a rotated file. They don't apply to Loki. Parsed events take more memory than their size in the log.
 - There is no health check endpoint. Without the login, every page answers 401, or 503 when no login is configured.
 
 ### What you should configure

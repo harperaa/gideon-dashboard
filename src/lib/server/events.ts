@@ -52,11 +52,21 @@ interface Room {
 }
 const ALL: Room = { bytes: MAX_BYTES, events: MAX_EVENTS }
 
-/** The parsed tail of one log file, extended in place of re-reading it when the file grows. */
-interface Tail {
+interface FileId {
   dev: number
   ino: number
+  /** When it was created: a new file can get the number of one that was deleted. Null if the file system doesn't say. */
+  born: number | null
+  size: number
   mtimeMs: number
+}
+const idFrom = ({ dev, ino, size, mtimeMs, ctimeMs, birthtimeMs }: Stats): FileId => ({
+  // Node gives 0 or the ctime where there is no such time.
+  dev, ino, size, mtimeMs, born: birthtimeMs > 0 && birthtimeMs !== ctimeMs ? birthtimeMs : null,
+})
+
+/** The parsed tail of one log file, extended in place of re-reading it when the file grows. */
+interface Tail extends Omit<FileId, "size"> {
   /** Everything from the first offset to the second has been read, and `crc` is its checksum. */
   from: number
   end: number
@@ -75,8 +85,6 @@ interface Tail {
   gone: number | null
 }
 
-type FileId = Pick<Stats, "dev" | "ino" | "size" | "mtimeMs">
-
 /** What is loaded: never changed, but replaced by the next. */
 interface Loaded {
   file: string
@@ -87,6 +95,8 @@ interface Loaded {
   /** The rotated file as it was, also when it is `ignored`: a copy that the live file wasn't emptied after yet. */
   seen: FileId | null
   ignored: boolean
+  /** The rotated file could not be read. It is tried again from then on, or once it has changed. */
+  retryAt: number | null
   /**
    * What callers get: newest first, and never changed afterwards. A new array means new
    * content, so callers key derived data (session index, sorted lists) on its identity.
@@ -243,9 +253,8 @@ function fit(tail: Tail, room: Room): Tail {
 }
 
 /** Reads what was added to `known`, or without it the end of the file as far as there is room. */
-async function readTail(handle: fs.FileHandle, stat: Stats, known: Tail | null, room: Room): Promise<Tail> {
-  const { dev, ino, mtimeMs, size } = stat
-  if (known && size === known.end) return fit({ ...known, dev, ino, mtimeMs }, room)
+async function readTail(handle: fs.FileHandle, { size, ...id }: FileId, known: Tail | null, room: Room): Promise<Tail> {
+  if (known && size === known.end) return fit({ ...known, ...id }, room)
   const from = known ? known.end : room.events > 0 ? Math.max(0, size - Math.max(0, room.bytes)) : size
   const before = known ?? { partial: { bytes: NO_BYTES, skip: from > 0 }, anchor: NO_BYTES, crc: 0 }
   const read = await scan(handle, from, size, before, Math.max(1, room.events))
@@ -255,14 +264,15 @@ async function readTail(handle: fs.FileHandle, stat: Stats, known: Tail | null, 
   const gone = later(read.gone, known ? known.gone : cut ? headTime(read.rows) : null)
   const join = <T>(a: T[] | undefined, b: T[]) => (!a?.length ? b : b.length ? a.concat(b) : a)
   return fit(
-    { dev, ino, mtimeMs, from: known?.from ?? from, end, crc, anchor, partial, last, rows: join(known?.rows, read.rows), offsets: join(known?.offsets, read.offsets), cut: cut || read.gone !== null, gone },
+    { ...id, from: known?.from ?? from, end, crc, anchor, partial, last, rows: join(known?.rows, read.rows), offsets: join(known?.offsets, read.offsets), cut: cut || read.gone !== null, gone },
     room,
   )
 }
 
-const isSameFile = (a: FileId | Tail | null | undefined, b: Stats | null | undefined) => !!a && !!b && a.dev === b.dev && a.ino === b.ino
-const isUnchanged = (a: FileId | null, b: Stats | null) => (!a || !b ? !a === !b : isSameFile(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs)
-const idOf = (t: Tail | null): FileId | null => t && { dev: t.dev, ino: t.ino, size: t.end, mtimeMs: t.mtimeMs }
+const isSameFile = (a: FileId | Tail | null | undefined, b: FileId | null | undefined) =>
+  !!a && !!b && a.dev === b.dev && a.ino === b.ino && (a.born === null || b.born === null || a.born === b.born)
+const isUnchanged = (a: FileId | null, b: FileId | null) => (!a || !b ? !a === !b : isSameFile(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs)
+const idOf = (t: Tail | null): FileId | null => t && { dev: t.dev, ino: t.ino, born: t.born, size: t.end, mtimeMs: t.mtimeMs }
 
 async function readExactly(handle: fs.FileHandle, from: number, length: number): Promise<Buffer> {
   const out = Buffer.allocUnsafe(length)
@@ -274,19 +284,22 @@ async function readExactly(handle: fs.FileHandle, from: number, length: number):
   return out
 }
 
-/** Whether the file is the one that `tail` was read from, with nothing but new lines at its end. */
-async function isContinued(handle: fs.FileHandle, stat: Stats, tail: Tail): Promise<boolean> {
+/** Whether the file with the same name is the one that `tail` was read from, with nothing but new lines at its end. */
+async function isContinued(handle: fs.FileHandle, stat: FileId, tail: Tail): Promise<boolean> {
   if (!isSameFile(tail, stat)) return false
   if (stat.size === tail.end) return stat.mtimeMs === tail.mtimeMs
   if (stat.size < tail.end || stat.size - tail.end > MAX_BYTES) return false // or all of the window is new
+  // It can be what a purge put there, and end alike.
+  if (tail.born === null || stat.born === null) return isCopyOf(handle, stat, tail)
   return (await readExactly(handle, tail.end - tail.anchor.length, tail.anchor.length)).equals(tail.anchor)
 }
 
 /**
- * Whether another file has at the same place everything that `tail` was read from: a copy. All of
- * it is compared by its checksum, so that what a purge took out of the copy is never kept.
+ * Whether a file has at the same place everything that `tail` was read from: a copy, or the same
+ * file by another name. All of it is compared by its checksum, so that what a purge took out is
+ * never kept. The file's number proves nothing here: a purged file can get that of the live one.
  */
-async function isCopyOf(handle: fs.FileHandle, stat: Stats, tail: Tail): Promise<boolean> {
+async function isCopyOf(handle: fs.FileHandle, stat: FileId, tail: Tail): Promise<boolean> {
   if (stat.size < tail.end || stat.size - tail.end > MAX_BYTES || tail.end - tail.from > 2 * MAX_BYTES) return false
   let crc = 0
   for (let at = tail.from; at < tail.end; at += CHUNK) crc = crc32(await readExactly(handle, at, Math.min(CHUNK, tail.end - at)), crc)
@@ -351,7 +364,7 @@ function startOf(events: GideonEvent[], old: Tail | null, live: Tail | null): nu
 }
 
 /** Null when there is no such regular file. */
-async function openLog(file: string, flags: number): Promise<{ handle: fs.FileHandle; stat: Stats } | null> {
+async function openLog(file: string, flags: number): Promise<{ handle: fs.FileHandle; stat: FileId } | null> {
   let handle: fs.FileHandle
   try {
     handle = await fs.open(file, flags)
@@ -359,46 +372,59 @@ async function openLog(file: string, flags: number): Promise<{ handle: fs.FileHa
     if (["ENOENT", "ELOOP"].includes((e as NodeJS.ErrnoException).code ?? "")) return null
     throw e
   }
-  const stat = await handle.stat() // of the file actually opened
-  if (stat.isFile()) return { handle, stat }
-  await handle.close()
-  return null
+  let isKept = false
+  try {
+    const stat = await handle.stat() // of the file actually opened
+    isKept = stat.isFile()
+    return isKept ? { handle, stat: idFrom(stat) } : null
+  } finally {
+    if (!isKept) await handle.close()
+  }
 }
-const statOf = (file: string) => fs.stat(file).then((s) => (s.isFile() ? s : null), () => null)
+const statOf = (file: string) => fs.stat(file).then((s) => (s.isFile() ? idFrom(s) : null), () => null)
 const rotatedName = (file: string) => `${file}.1`
 /** Not one behind a link, which could be any file. */
-const statRotated = (file: string) => fs.lstat(rotatedName(file)).then((s) => (s.isFile() ? s : null), () => null)
+const statRotated = (file: string) => fs.lstat(rotatedName(file)).then((s) => (s.isFile() ? idFrom(s) : null), () => null)
+/** How long a rotated file that can't be read is left alone. */
+const RETRY_OLD_MS = 60_000
 
 /** Reads what is new. `prev` is not kept by the caller: what can't be used again has to be let go first. */
 async function readLog(file: string, prev: Loaded | null, epoch: number): Promise<Loaded> {
   const live = await openLog(file, constants.O_RDONLY)
   // After the live one: a copy made in between then shows as such, and not as events that are missing.
   let old: Awaited<ReturnType<typeof openLog>> = null
+  /** Whatever is wrong with the rotated file, the live one is shown all the same. */
+  let isUnreadable = false
+  const orWithoutOld = async <T>(read: Promise<T>): Promise<T | null> => {
+    try {
+      return await read
+    } catch (e) {
+      if (!(e as NodeJS.ErrnoException).code) throw e // not of the file system
+      isUnreadable = true
+      return null
+    }
+  }
   try {
-    // Without the permission to read it, the live file is shown all the same.
-    old = await openLog(rotatedName(file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((e) => {
-      if (e.code === "EACCES") return null
-      throw e
-    })
+    old = await orWithoutOld(openLog(rotatedName(file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK))
     const now = await statOf(file)
     if (live ? !isSameFile(live.stat, now) : now) throw new MovedError() // renamed in between
     const rotated = old && !isSameFile(live?.stat, old.stat) ? old : null
-    const seen = rotated && { dev: rotated.stat.dev, ino: rotated.stat.ino, size: rotated.stat.size, mtimeMs: rotated.stat.mtimeMs }
+    const seen = old ? old.stat : isUnreadable ? await statRotated(file) : null
 
     // What was parsed before and is still there, in the same file or in the one it was moved to.
     const knownLive = live && prev?.live && (await isContinued(live.handle, live.stat, prev.live)) ? prev.live : null
     let ignored = false
     let knownOld: Tail | null = null
     let oldRoom = ALL
-    if (rotated) {
-      const isKnown = !!knownLive && isSameFile(prev?.seen, rotated.stat)
+    const compare = async ({ handle, stat }: NonNullable<typeof rotated>) => {
+      const isKnown = !!knownLive && prev!.retryAt === null && isSameFile(prev!.seen, stat)
       if (isKnown && prev!.ignored) ignored = true
-      else if (live && !(isKnown && isUnchanged(prev!.seen, rotated.stat))) ignored = await isPendingCopy(live.handle, live.stat.size, rotated.handle, rotated.stat.size)
-      if (!ignored && prev) {
-        if (prev.old && (await isContinued(rotated.handle, rotated.stat, prev.old))) [knownOld, oldRoom] = [prev.old, prev.oldRoom]
-        else if (!knownLive && prev.live && ((await isContinued(rotated.handle, rotated.stat, prev.live)) || (await isCopyOf(rotated.handle, rotated.stat, prev.live)))) knownOld = prev.live
-      }
+      else if (live && !(isKnown && isUnchanged(prev!.seen, stat))) ignored = await isPendingCopy(live.handle, live.stat.size, handle, stat.size)
+      if (ignored || !prev) return
+      if (prev.old && (await isContinued(handle, stat, prev.old))) [knownOld, oldRoom] = [prev.old, prev.oldRoom]
+      else if (!knownLive && prev.live && (await isCopyOf(handle, stat, prev.live))) knownOld = prev.live
     }
+    if (rotated) await orWithoutOld(compare(rotated))
 
     // The rest is let go before anything is parsed, so old and new events are not in memory together.
     const letGo = () => {
@@ -406,6 +432,12 @@ async function readLog(file: string, prev: Loaded | null, epoch: number): Promis
       if (cache.epoch === epoch) dropLoaded()
     }
     if (!prev || [prev.live, prev.old].some((t) => t && t !== knownLive && t !== knownOld)) letGo()
+    // Also what a new live file leaves no room for.
+    if (live && knownOld && !knownLive) {
+      const left = fit(knownOld, { bytes: MAX_BYTES - Math.min(live.stat.size, MAX_BYTES), events: MAX_EVENTS })
+      if (left !== knownOld) letGo()
+      knownOld = left
+    }
 
     const liveTail = live && (await readTail(live.handle, live.stat, knownLive, ALL))
     const room: Room = {
@@ -417,13 +449,14 @@ async function readLog(file: string, prev: Loaded | null, epoch: number): Promis
       knownOld = null
       letGo()
     }
-    const oldTail = rotated && !ignored ? await readTail(rotated.handle, rotated.stat, knownOld, room) : null
+    const oldTail = rotated && !ignored && !isUnreadable ? await orWithoutOld(readTail(rotated.handle, rotated.stat, knownOld, room)) : null
+    if (knownOld && !oldTail) letGo()
 
     const before = prev as Loaded | null
     const isSame = !!before && hasSameLines(before, oldTail, liveTail)
     const events = isSame ? before.events : merge(oldTail, liveTail)
     return {
-      file, live: liveTail, old: oldTail, oldRoom: room, seen, ignored, events,
+      file, live: liveTail, old: oldTail, oldRoom: room, seen, ignored, retryAt: isUnreadable ? Date.now() + RETRY_OLD_MS : null, events,
       dataFrom: startOf(events, oldTail, liveTail),
       kindSig: isSame ? before.kindSig : undefined,
       maxBytes: MAX_BYTES, maxEvents: MAX_EVENTS,
@@ -449,7 +482,8 @@ async function load(epoch: number): Promise<LogEvents> {
     const [stat, rotated] = [await statOf(file), await statRotated(file)]
     if (!stat && !rotated) break
     let loaded = usable()
-    if (!loaded || !isUnchanged(idOf(loaded.live), stat) || !isUnchanged(loaded.seen, rotated)) {
+    const isDue = loaded?.retryAt != null && Date.now() >= loaded.retryAt
+    if (!loaded || isDue || !isUnchanged(idOf(loaded.live), stat) || !isUnchanged(loaded.seen, rotated)) {
       loaded = null
       try {
         loaded = await readLog(file, usable(), epoch)
