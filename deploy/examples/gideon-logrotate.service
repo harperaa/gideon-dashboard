@@ -12,12 +12,13 @@
 # would then rotate the log too, without the lock.
 #
 # No time limit: a rotation that is stopped between copying and emptying the log leaves
-# the copied lines in both files.
+# the copied lines in both files. UMask is for the lock file, see gideon-purge.service.
 [Unit]
 Description=Rotate gideon's log, but never during a purge
 
 [Service]
 Type=oneshot
+UMask=0077
 TimeoutStartSec=infinity
 SuccessExitStatus=75
 ExecStart=/usr/bin/flock -n -E 75 /run/gideon-log.lock /usr/sbin/logrotate --state /var/lib/logrotate/gideon.status /etc/gideon/logrotate.conf

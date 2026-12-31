@@ -391,6 +391,8 @@ describe("CLI", () => {
       const rotation = await unit("gideon-logrotate.service")
       expect(purge.lock).toBe("/run/gideon-log.lock")
       expect(rotation.lock).toBe(purge.lock)
+      // Whoever can open the file can hold the lock.
+      for (const { text } of [purge, rotation]) expect(text).toMatch(/^UMask=0077$/m)
 
       // With the lock first, gideon runs on while the purge waits.
       const [, stop, exec] = /^\/bin\/sh -c '([^']*) && ([^']*)'$/.exec(purge.command)!
