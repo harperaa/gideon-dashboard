@@ -224,7 +224,7 @@ export const DASHBOARD: readonly GlossaryEntry[] = [
   {
     id: "activity-heatmap", group: "dashboard", term: ["每小时活动热力图", "Activity heatmap"], places: ["overview"],
     labels: ["活动热力图", "更少", "更多", "未加载数据"],
-    def: ["最近 7 天每小时的事件数，颜色越深越多，使用你的本地时间。只覆盖已加载的事件：带斜线的小时早于其中最旧的事件，所以那时发生了什么并不清楚；最旧事件所在的那一小时仅部分加载。已轮转的日志文件不会显示。", "Events in each hour of the last 7 days, darker for more, in your local time. It covers only the events that are loaded: hatched hours are before the oldest of them, so what happened then isn't known, and the hour of the oldest one is only partly loaded. Rotated log files aren't shown."],
+    def: ["最近 7 天每小时的事件数，颜色越深越多，使用你的本地时间。只覆盖已加载的事件：带斜线的小时早于其中最旧的事件，所以那时发生了什么并不清楚；最旧事件所在的那一小时仅部分加载。轮转后的日志中只会加载最新的一个。", "Events in each hour of the last 7 days, darker for more, in your local time. It covers only the events that are loaded: hatched hours are before the oldest of them, so what happened then isn't known, and the hour of the oldest one is only partly loaded. Of the rotated log files, only the newest is loaded."],
     why: ["每天同一小时的深色格是定时任务。只在工作时间出现的活动可能是人。", "A dark cell at the same hour each day is a scheduled job. Activity only in office hours may be people."],
     also: "hour week",
   },

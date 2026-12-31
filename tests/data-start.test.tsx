@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import path from "node:path"
+import { Children, isValidElement, type ReactElement, type ReactNode } from "react"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { HourHeatmap } from "@/components/overview/hour-heatmap"
 import type { GideonEvent, Stats } from "@/lib/types"
-import { setup, type Own } from "./always-mask-fixture"
+import { HOST, setup, type Own } from "./always-mask-fixture"
 import { analysis, B, ev, iso } from "./thread-events"
 
 // The overview knows only the events that are loaded. What was before the oldest of them is not
@@ -17,11 +18,17 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {}, prefetch: () => {} }),
 }))
 /** What the timeline was given last. Without a size, nothing is drawn here. */
-const chart = vi.hoisted(() => ({ data: [] as Record<string, number>[] }))
+const chart = vi.hoisted(() => ({ data: [] as Record<string, number>[], children: null as ReactNode }))
 vi.mock("recharts", async (original) => ({
   ...(await original<typeof import("recharts")>()),
-  AreaChart: ({ data }: { data: Record<string, number>[] }) => void (chart.data = data),
+  AreaChart: ({ data, children }: Pick<typeof chart, "data" | "children">) => void Object.assign(chart, { data, children }),
 }))
+/** The first line of the tooltip over this point. */
+function labelOf(i: number) {
+  type Tooltip = { content?: ReactElement<{ labelFormatter?: (value: unknown, payload: object[]) => string }> }
+  const label = Children.toArray(chart.children).map((c) => isValidElement<Tooltip>(c) && c.props.content?.props?.labelFormatter).find((f) => !!f)
+  return label && label(null, [{ payload: chart.data[i] }])
+}
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
 const HOUR = 3600_000
@@ -170,6 +177,27 @@ describe("on the overview", () => {
     expect(known()).toEqual(timeline.map((_, i) => i >= first))
     expect(chart.data[first].SSH).toBe(1)
     expect(line()).toEqual([first * 4, 120])
+    // And only of that one a part is missing.
+    expect(chart.data.flatMap((_, i) => (/^\S.* \(partly loaded\)$/.test(labelOf(i) || "") ? [i] : []))).toEqual([first])
+    expect(labelOf(first + 1)).toMatch(/^\d+\/\d+$/)
+  })
+
+  it("nor do the lines of the services", async () => {
+    await start([ago(5 * HOUR, { Description: `Front of ${HOST}` }), ago(HOUR)])
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => own!.call(String(url), init))
+    const [{ SidebarProvider }, { TooltipProvider }, { default: Page }] = await Promise.all([
+      import("@/components/ui/sidebar"), import("@/components/ui/tooltip"), import("@/app/services/page"),
+    ])
+    render(<TooltipProvider><SidebarProvider><Page /></SidebarProvider></TooltipProvider>)
+    const line = await waitFor(() => {
+      const path = document.querySelector('a[href^="/events?service=web.yaml"] svg path[fill=none]')
+      expect(path).not.toBeNull()
+      return path!.getAttribute("d")!
+    }, { timeout: 20_000 })
+    // 25 points of an hour, the last five hours and the one that has the oldest event.
+    expect(line).toMatch(/^M95\.0,2\.0L100\.0,30\.0L/)
+    expect(line.split("L")).toHaveLength(6)
   })
 
   it("nothing is said when all is loaded, and the change is there", async () => {

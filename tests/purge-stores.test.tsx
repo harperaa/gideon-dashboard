@@ -484,10 +484,10 @@ describe("the button", () => {
       expect(a.getAttribute("target")).toBe("_blank")
       expect(a.getAttribute("rel")).toContain("noopener")
     }
-    // The links find what the row is about: the two addresses in the live log. No page reads the rotated ones.
+    // The links find what the row is about: two addresses in the live log and one in the newest rotated one. No page reads older ones.
     const ips = links.map((a) => new URL(a.getAttribute("href")!, "http://localhost").searchParams.get("ip")).filter((ip) => ip !== null)
     const totals = await Promise.all(ips.map(async (ip) => (await own.get<{ total: number }>(`/api/threads?${new URLSearchParams({ range: "all", ip })}`)).total))
-    expect(totals.sort()).toEqual([0, 0, 0, 1, 1])
+    expect(totals.sort()).toEqual([0, 0, 1, 1, 1])
     expectClean()
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Select none" }))

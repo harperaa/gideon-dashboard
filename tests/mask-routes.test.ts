@@ -94,7 +94,7 @@ describe("a service whose description is masked", () => {
 
   it("has its activity by file, without any description", async () => {
     const { body } = await m.json("/api/config/services/activity")
-    expect(body).toEqual({ "web.yaml": { count: 1, ips: 1, lastSeen: expect.any(String), spark: expect.any(Array) } })
+    expect(body).toEqual({ "web.yaml": { count: 1, ips: 1, lastSeen: expect.any(String), spark: expect.any(Array), unknown: expect.any(Number) } })
   })
 
   it("filters Sessions and Events by file, and still by description", async () => {

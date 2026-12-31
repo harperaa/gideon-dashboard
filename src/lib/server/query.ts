@@ -5,7 +5,7 @@ import { EVENT_SORT_TYPES, eventSortValue, type EventSortKey } from "@/lib/event
 import { eventMatcher, type EventFilter } from "@/lib/filters"
 import { geoIpsMatching, normalizeQuery } from "@/lib/search"
 import { sortRows, type Sort } from "@/lib/sort"
-import { loadEvents } from "./events"
+import { derivedFromEvents, loadEvents } from "./events"
 import { loadGeo } from "./geo"
 import { LOKI_URL, lokiEvents } from "./loki"
 import { filterByRange, type RangeKey } from "./stats"
@@ -56,13 +56,19 @@ export const LOKI_SORT_WINDOW = 1000
 const SORT_TTL = 15_000
 const SORT_CACHE_MAX = 16
 type SortedList = { at: number; items: GideonEvent[]; total: number; window?: number }
-const sortCache = new Map<string, SortedList>()
+/** With the other data made from the events, so that no list keeps what a purge or a rotation took away. */
+function sortedLists(): Map<string, SortedList> {
+  let lists = derivedFromEvents.get("sorted") as Map<string, SortedList> | undefined
+  if (!lists) derivedFromEvents.set("sorted", (lists = new Map()))
+  return lists
+}
 /** Per loaded events array, so a reloaded log file never reuses an old order. */
 const fileGeneration = new WeakMap<GideonEvent[], number>()
 let generations = 0
 
 async function cachedSort(key: string, make: () => Promise<Omit<SortedList, "at">>): Promise<SortedList> {
   const now = Date.now()
+  const sortCache = sortedLists() // the same one all along: a list made from what was let go meanwhile is not kept
   const hit = sortCache.get(key)
   if (hit && now - hit.at < SORT_TTL) return hit
   const fresh = { ...(await make()), at: now }

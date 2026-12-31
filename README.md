@@ -551,7 +551,7 @@ Event analytics can come from either of two sources:
 
 - **Log file** (the default):
   - Parses the JSON lines gideon writes (`msg: "New Event"`).
-  - Reads only the last 64 MB of the file.
+  - Reads only the last 64 MB: of the log, and with what that leaves, of the newest rotated file next to it, `<log>.1`. Older and compressed ones aren't read.
   - Best for low-traffic honeypots.
 - **Loki** (recommended):
   - Turned on by setting `GIDEON_LOKI_URL`.
@@ -652,7 +652,7 @@ Start it with `docker compose up -d --build dashboard`.
   - Uses Loki as the data source.
   - Mounts only gideon's `configurations/` and `logs/`, both read-only. Only the dashboard's own data directory is writable.
   - So it only monitors: saving the configuration, services, decoys, LLM settings, API keys and specs fails or is unavailable, and so are **Apply & restart** and purging. The file has a commented-out line for each, to turn on what you need.
-  - Expects the log to be a file in `logs/`, such as `logsPath: ./logs/gideon.log`.
+  - Expects the log to be a file in `logs/`, such as `logsPath: ./logs/gideon.log`. Mount the directory and not only the file: otherwise the dashboard finds no rotated file, and may lose the log when it is replaced.
 - `gideon-restart.path` and `gideon-restart.service`: systemd units that watch the trigger file and recreate the gideon container, so changes to `.env` and the configs take effect.
 
 To use **Apply & restart**, turn on the trigger in `docker-compose.yml` and install the systemd units:
@@ -759,8 +759,8 @@ After a run that failed or was stopped, matching entries can be left. The CLI pr
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon root directory (contains `configurations/`) | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
-| `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped. Rotated files aren't shown | `67108864` |
-| `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory. Time ranges and the activity heatmap cover only the events kept, and the overview says since when that is | `100000` |
+| `GIDEON_LOG_MAX_BYTES` | How many bytes of the log to read and keep in memory: from the end of the log file, and the rest from the end of the newest rotated one, `<log>.1`, if it is a regular, uncompressed file. New lines are read as they are appended; events that leave this window are dropped. Other rotated files aren't shown | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory, of both files together; the oldest are dropped first. Lower it to use less memory. Time ranges and the activity heatmap cover only the events kept, and the overview says since when that is | `100000` |
 | `DASHBOARD_GEO_FILE` | JSON file for the attack map: an object from IP address to `country`, `countryName`, `city`, `lat`, `lon`, `asn` and `org`. Nothing is looked up over the network | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | Sessions page: an HTTP or MCP session ends when no request came for this many minutes (1 to 1440) | `30` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |
