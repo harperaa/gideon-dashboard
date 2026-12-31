@@ -379,10 +379,13 @@ describe("a test", () => {
     expect(on.cti.received()).not.toMatch(/mutation/i)
   })
 
-  it.each([["7.261229.0", true], ["7.261229.3", true], ["7.270101.0", true], ["7.261230.0-rc.1", true], ["7.260224.0", false]])("shows version %s, tested or not", async (version, tested) => {
+  it.each([
+    ["7.261224.0", true], ["7.261224.3", true], ["7.261229.0", true], ["7.270101.0", true], ["7.261230.0-rc.1", true],
+    ["7.261223.0", false], ["7.261223.9", false], ["7.260224.0", false],
+  ])("shows version %s, tested or not, and only a tested one can be shared to", async (version, tested) => {
     on = await withOpencti()
     on.cti.version = version
-    expect(await run()).toMatchObject({ result: "ok", status: { version, tested, paused: null } })
+    expect(await run()).toMatchObject({ result: "ok", status: { version, tested, paused: null, sharing: { blocks: tested ? [] : ["version"] } } })
   })
 
   const OLDER = "7.260224.0"

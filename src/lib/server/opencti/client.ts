@@ -172,7 +172,7 @@ async function send(query: string, variables: () => object | null, sharing?: "re
         headers: {
           Host: server.host, Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "node", "Content-Type": "application/json", "Content-Length": body.length,
           "opencti-draft-id": "", // not in a draft that the token's user has open
-          // Without it, a marking that the server doesn't know or the user may not use is left out without a word.
+          // Without it, a marking that the server doesn't have is left out without a word. One that the user may not use is refused either way.
           ...(sharing === "add" && { "opencti-retry-number": "1" }),
         },
         // Not resolved again: a name can have another address the next time.

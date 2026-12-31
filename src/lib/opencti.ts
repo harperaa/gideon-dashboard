@@ -12,7 +12,7 @@ export const OPENCTI_PROBLEMS = {
 export type OpenctiProblem = keyof typeof OPENCTI_PROBLEMS
 
 /** The versions this was written for: 7.x from here on. */
-export const TESTED_FROM = [7, 261229, 0] as const
+export const TESTED_FROM = [7, 261224, 0] as const
 
 /** What came of a test, or why lookups are paused or get no answer. */
 export const OPENCTI_RESULTS = {
@@ -35,7 +35,7 @@ export type OpenctiResult = keyof typeof OPENCTI_RESULTS
 
 /** Why nothing can be shared to OpenCTI, though lookups may work. */
 export const SHARING_BLOCKS = {
-  version: "只能共享到 7.261229.0 及之后的 7.x 版本；更早的版本未经测试",
+  version: "只能共享到 7.261224.0 及之后的 7.x 版本；更早的版本未经测试",
   create: "令牌缺少所需的权限：创建和更新知识（Create / Update knowledge）",
   amber: "令牌的用户不能使用 TLP:AMBER 标记",
   confidence: "令牌的用户没有设置最高置信度",

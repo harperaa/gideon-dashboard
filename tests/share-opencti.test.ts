@@ -319,7 +319,7 @@ describe("the marking", () => {
   it("is refused by OpenCTI: that one failed, and nothing is there", async () => {
     on = await withBoth({ events: [ran(pub(1))] })
     on.cti.markings = []
-    on.cti.on = (name) => (name === "Rights" ? json({ data: { about: { version: "7.261229.0" }, settings: {}, me: { id: US, capabilities: RIGHTS, allowed_marking: [{ standard_id: AMBER }], effective_confidence_level: { max_confidence: 1 } } } }) : null)
+    on.cti.on = (name) => (name === "Rights" ? json({ data: { about: { version: "7.261224.0" }, settings: {}, me: { id: US, capabilities: RIGHTS, allowed_marking: [{ standard_id: AMBER }], effective_confidence_level: { max_confidence: 1 } } } }) : null)
     expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, failed: 1 } })
     expect(on.cti.there()).toEqual([])
     expect(on.record()).toEqual([])
@@ -411,6 +411,16 @@ describe("what the token may do", () => {
     expect((await on.preview()).opencti).toMatchObject({ state: "blocked", blocks: [block] })
     expect(changes()).toEqual([])
     expect(on.record()).toEqual([])
+  })
+
+  it("is no sharing with an older version, but what was shared before can still be removed", async () => {
+    on = await withBoth({ events: [ran(pub(1))] })
+    expect(await on.to("opencti")).toEqual({ opencti: { ...NONE, shared: 1 } })
+    on.cti.version = "7.261223.0"
+    await on.own.post("/api/config/opencti", { action: "test" })
+    expect((await on.preview()).opencti).toMatchObject({ state: "blocked", blocks: ["version"] })
+    expect(await on.act("remove", on.record()[0].id)).toBe("done")
+    expect(on.cti.there()).toEqual([])
   })
 
   it("isn't to delete: sharing works and says so, and what is to be removed stays marked", async () => {
