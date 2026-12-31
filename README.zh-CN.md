@@ -651,7 +651,13 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 `--apply --all` 在以上任何情况下都清除列表中的全部内容。由触发文件启动命令行工具时必须使用 `--confirmed`，这样迟到的触发不会清除整个列表。
 
-没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间文件发生变化时，该文件保持不变并以失败退出。`--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
+没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间 gideon 仍在写入的文件保持不变，并以失败退出。
+
+清除期间日志可以轮转。命令行工具会反复列出文件，直到现有的每个文件都已过滤；替换前会检查该文件名是否仍指向它读取的文件。最近两秒内有变化的轮转文件和尚未写完的 `.gz` 不会被改动，而是等待，最多约一分钟。如果届时文件仍未稳定，则以**失败**退出；绝不会为没有看过的文件报告成功。检查与替换无法合为一步，因此恰好在两者之间的几毫秒内发生的轮转可能使被替换文件丢失若干行，或使某些行出现两次；此时同样以失败退出并说明原因。要排除这种情况，请不要在日志即将轮转时运行清除。
+
+运行失败或被中止后，可能仍有匹配的记录。命令行工具会说明清除未完成，以 1 退出，并在已删除部分内容时将审计记录标记为 `incomplete`。已确认的内容保留在 `purge-run.json` 中，一小时内可再次运行；弹窗也会提示上一次清除未完成，并允许再次确认。临时文件会被删除，用信号中止时也是如此；被强制终止的运行留下的临时文件由下一次运行删除。
+
+`--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
 
 [`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。
 

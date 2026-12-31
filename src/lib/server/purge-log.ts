@@ -6,9 +6,12 @@
 // appended to it. Only what matched is kept.
 import { createReadStream } from "node:fs"
 import fs from "node:fs/promises"
+import { setTimeout as sleep } from "node:timers/promises"
 import { artifactOf } from "@/lib/artifacts"
 import { isAnnotation } from "@/lib/analysis"
-import { distinct, identKey, lineEvent, lineReader, listLogFiles, type Ident, type LogFile, type Matcher } from "@/lib/purge/core"
+import {
+  distinct, identKey, isBeingWritten, isMoving, lineEvent, lineReader, listLogFiles, LogMovedError, sameFiles, withoutCopies, type Ident, type ListedFile, type LogFile, type Matcher,
+} from "@/lib/purge/core"
 import { sessionIdOf } from "@/lib/threads/types"
 import type { GideonEvent } from "@/lib/types"
 import { GAP_MINUTES } from "./threads"
@@ -130,14 +133,33 @@ export interface LogMatches {
   skipped: number
 }
 
+/** How often to look again when the log is rotated meanwhile, and after how long. */
+const TRIES = 5
+const RETRY_MS = 200
+
 /** One at a time (see ./purge-stores): it carries on from what the last one read. */
 export async function scanLogs(logFile: string, matcher: Matcher): Promise<LogMatches> {
   if (scannedFor !== matcher) scans.clear()
   scannedFor = matcher
+  const list = async () => withoutCopies(await listLogFiles(logFile))
+  for (let i = 1; ; i++) {
+    try {
+      const files = await list()
+      const result = await scanAll(files, matcher)
+      // Files that were rotated meanwhile can be missing from it, or be in it twice.
+      if (i === TRIES || sameFiles(files, await list())) return result
+    } catch (e) {
+      if (i === TRIES || !isMoving(e)) throw e
+    }
+    await sleep(RETRY_MS)
+  }
+}
+
+async function scanAll(files: ListedFile[], matcher: Matcher): Promise<LogMatches> {
   const next: typeof scans = new Map()
   const all: Found[] = []
   let skipped = 0
-  for (const f of await listLogFiles(logFile)) {
+  for (const f of files) {
     if (f.skip) {
       skipped++
       continue
@@ -146,7 +168,17 @@ export async function scanLogs(logFile: string, matcher: Matcher): Promise<LogMa
     const key = `${dev}:${ino}`
     const before = scans.get(key)
     scans.delete(key) // it is changed in place, so of no use should this fail
-    const scan = await scanFile(f, matcher, before)
+    let scan: Scan
+    try {
+      scan = await scanFile(f, matcher, before)
+    } catch (e) {
+      // It is made from a file that is still there, and counted once it is finished.
+      if (isBeingWritten(e, f)) continue
+      throw e
+    }
+    const now = await fs.stat(f.path)
+    if (now.dev !== dev || now.ino !== ino || now.size < scan.size) throw new LogMovedError(f.path)
+    scans.set(key, scan)
     next.set(key, scan)
     all.push(scan.found, ...(scan.last ? [scan.last] : []))
   }

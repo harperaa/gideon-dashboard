@@ -180,6 +180,30 @@ describe("count and purge", () => {
     expect(totalOf(before) - totalOf(await count())).toBe(totalOf(second.body.purged))
   })
 
+  it("tells when the host did not finish, and can be confirmed again at once", async () => {
+    const p = await preview()
+    expect(p.failed).toBe(false)
+    await confirm(p, [...p.rows.keys()])
+    expect(await preview()).toMatchObject({ waiting: true, failed: false })
+    // A compressed file that is damaged: the host can't tell what is in it.
+    const whole = fs.readFileSync(file("events.log.2.gz"))
+    fs.writeFileSync(file("events.log.2.gz"), whole.subarray(0, -12))
+    fs.utimesSync(file("events.log.2.gz"), new Date(T0), new Date(T0))
+    expect(await host()).toMatchObject({ code: 1, said: expect.stringContaining("NOT complete") })
+    fs.writeFileSync(file("events.log.2.gz"), whole)
+
+    const again = await preview()
+    expect(again).toMatchObject({ waiting: false, failed: true })
+    const { PurgeSelection } = await import("@/components/purge-button")
+    render(<PurgeSelection preview={again} chosen={new Set(again.rows.keys())} onChange={() => {}} />)
+    expect(screen.getByRole("alert").textContent).toMatch(/未完成|not completed/)
+    expect((await confirm(again, [...again.rows.keys()])).status).toBe(200)
+    expect(await host()).toMatchObject({ code: 0 })
+    expect(await count()).toEqual(NONE)
+    // Not by another preview, which would be the sixth request of this minute.
+    expect(await (await import("@/lib/server/purge-stores")).purgeFailed()).toBe(false)
+  })
+
   it("never deletes on its own: not by starting, counting, looking, or without a confirmation", async () => {
     const before = stored()
     vi.useFakeTimers({ toFake: ["setInterval", "setTimeout"] })
