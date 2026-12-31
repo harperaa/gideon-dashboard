@@ -45,7 +45,7 @@ import { relTime } from "@/lib/format"
 import { shown } from "@/lib/mask"
 import { protocolColor, serviceKind, serviceUsesLlm } from "@/lib/protocols"
 import { TEMPLATES } from "@/lib/templates"
-import type { ServiceActivity, ServiceFile } from "@/lib/types"
+import type { ServiceFile, ServiceFileActivity } from "@/lib/types"
 import { cn } from "cn"
 
 interface ListResponse {
@@ -57,7 +57,7 @@ export default function ServicesPage() {
   const { data, error, reload } = useApi<ListResponse>("/api/config/services")
   // Live traffic per service file for the last 24 h.
   const q = useSearchQuery()
-  const { data: activity } = useApi<Record<string, ServiceActivity>>(withSearch("/api/config/services/activity", q), 30_000)
+  const { data: activity } = useApi<Record<string, ServiceFileActivity>>(withSearch("/api/config/services/activity", q), 30_000)
   const [creating, setCreating] = useState(false)
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
@@ -162,7 +162,7 @@ export default function ServicesPage() {
                       </span>
                     </div>
                     {act ? (
-                      <Sparkline values={act.spark} color={color} className="mt-1 h-7" />
+                      <Sparkline values={act.spark} unknown={act.unknown} color={color} className="mt-1 h-7" />
                     ) : (
                       <p className="mt-1 text-xs text-muted-foreground">{t("最近 24 小时没有流量")}</p>
                     )}

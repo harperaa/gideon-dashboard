@@ -51,13 +51,21 @@ function totalsOf(events: GideonEvent[]): Record<TotalsKey, number> {
   return { events: events.length, uniqueIps: ips.size, sessions: sessions.size, credentials, commands }
 }
 
-/** Time of the oldest of these events (newest first), or null. gideon writes year 1 when there is no time, and that sorts last. */
+/** An event from more than a year ago or from the future has a wrong time: of a computer whose clock was not set, for example. */
+export const isPlausible = (t: number, now = Date.now()) => t > now - 365 * 86400_000 && t <= now + 5 * 60_000
+
+/**
+ * Time of the oldest of these events (newest first), or null. gideon writes year 1 when there is
+ * no time. That and other impossible times count only if there are no others.
+ */
 export function oldestTime(events: GideonEvent[]): number | null {
+  let oldest: number | null = null
   for (let i = events.length - 1; i >= 0; i--) {
     const t = Date.parse(events[i].DateTime)
-    if (t > 0) return t
+    if (isPlausible(t)) return t
+    if (t > 0) oldest ??= t
   }
-  return null
+  return oldest
 }
 
 function extraStats(

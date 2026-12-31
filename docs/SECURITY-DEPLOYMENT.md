@@ -230,7 +230,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 
 | Path | Access |
 | --- | --- |
-| The event log (`core.logging.logsPath` or `GIDEON_LOG_FILE`) | **Read only.** Only the separate purge command rewrites it |
+| The event log (`core.logging.logsPath` or `GIDEON_LOG_FILE`) and `<log>.1`, its newest rotated file, unless that is a link or compressed | **Read only.** Only the separate purge command rewrites it |
 | `configurations/gideon.yaml` | Read. Written by Core config and the persona picker |
 | `configurations/services/` | Read. Files are created, changed, renamed and deleted by the Services, Decoy Content and LLM pages |
 | Static analysis reports: `GIDEON_ANALYSIS_REPORTS_DIRECTORY`, else `core.analyst.reportsDirectory`, else `reports/` | **Read only**, one `<sha256>.json` at a time |
@@ -269,7 +269,7 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 - **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
 - [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) follows these rules. From gideon it mounts only `configurations/` and `logs/`, both read-only; only the dashboard's own data directory is writable. Saving from the browser, the Infrastructure builder's `specs/`, LLM API keys, restarts and purges are therefore off. The file has a commented-out line for each, so turn on only what you use.
 - **Mount the configuration read-only if you only monitor.** Everything can still be viewed, and saving fails with an error. To edit from the browser, make only `configurations/` writable.
-- Mount directories, not single files: configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable, so move gideon's `.env` out of `GIDEON_DIR` into a directory of its own first. Leave it unset unless you manage the LLM key from the dashboard.
+- Mount directories, not single files. That goes for the log too: with its directory, the dashboard also finds the newest rotated file, and a log that was renamed or replaced. Configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable, so move gideon's `.env` out of `GIDEON_DIR` into a directory of its own first. Leave it unset unless you manage the LLM key from the dashboard.
 
 ## 4. Container hardening
 
@@ -282,10 +282,10 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 
   | Variable | Default | Limits |
   | --- | --- | --- |
-  | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log |
-  | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept, oldest dropped first |
+  | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log, and the rest from the end of `<log>.1` |
+  | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept of both files together, oldest dropped first |
 
-  They don't apply to Loki. Parsed events take more memory than their size in the log.
+  A rotated file doesn't add to them: before a new log is read, older events are dropped as far as its size leaves no room for them. The limits are for what is kept. While many new lines are read at once, more events than that can be in memory for a moment, with or without a rotated file. They don't apply to Loki. Parsed events take more memory than their size in the log.
 - There is no health check endpoint. Without the login, every page answers 401, or 503 when no login is configured.
 
 ### What you should configure
