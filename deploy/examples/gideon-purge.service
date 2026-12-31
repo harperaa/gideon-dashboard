@@ -12,11 +12,19 @@
 # is installed, set GIDEON_PURGE_TRIGGER_ENABLED=true to let the dashboard start it.
 # It rewrites each log file through a temp file + fsync + rename and appends one
 # line to the purge audit log.
+#
+# Keep flock: the purge and the rotation of the log must never run at the same time.
+# Whatever rotates the log on your host has to take the same lock, as
+# gideon-logrotate.service does. The first line waits for a rotation while gideon still
+# runs. If the lock isn't free within 10 minutes, nothing is purged and this unit fails.
+# Don't stop this unit while it runs: that frees the lock, but the CLI in the container
+# goes on.
 [Unit]
 Description=Purge own test data from gideon's log (requested from dashboard)
 
 [Service]
 Type=oneshot
+ExecStartPre=/usr/bin/flock --wait 600 /run/gideon-log.lock /usr/bin/true
 ExecStartPre=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml stop gideon
-ExecStart=/usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped
+ExecStart=/usr/bin/flock --wait 600 /run/gideon-log.lock /usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped
 ExecStopPost=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml start gideon

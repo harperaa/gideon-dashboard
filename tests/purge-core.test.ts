@@ -377,6 +377,14 @@ describe("CLI", () => {
       expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped$/)
     })
 
+    it("never runs together with the rotation in the example units", async () => {
+      const start = async (name: string) => /^ExecStart=.*$/m.exec(await fs.readFile(`deploy/examples/${name}`, "utf8"))![0]
+      const lock = (line: string) => /^ExecStart=\/usr\/bin\/flock (?:--?\S+ (?:\d+ )?)*(\/\S+) \/usr\//.exec(line)?.[1]
+      const [purge, rotation] = await Promise.all(["gideon-purge.service", "gideon-logrotate.service"].map(start))
+      expect(lock(purge)).toBe("/run/gideon-log.lock")
+      expect(lock(rotation)).toBe(lock(purge))
+    })
+
     it("keeps the confirmation when the purge fails", async () => {
       const s = await setup()
       await confirmRun(s.env.GIDEON_PURGE_FILE, ids({ ips: ["198.51.100.7"] }))

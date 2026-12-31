@@ -1,0 +1,10 @@
+# EXAMPLE ONLY: starts gideon-logrotate.service, see there.
+[Unit]
+Description=Rotate gideon's log every day
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

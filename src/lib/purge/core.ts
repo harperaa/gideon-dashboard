@@ -416,6 +416,11 @@ export const hasRunFailed = async (purgeFile: string) => {
   return "failed" in run && run.failed
 }
 
+/** After a purge of the whole list, which makes up for one that failed. A confirmation that still waits stays. */
+async function settleFailedRun(purgeFile: string) {
+  if (await hasRunFailed(purgeFile)) await writeRun(purgeFile, { at: new Date().toISOString(), done: true })
+}
+
 // ---------------------------------------------------------------------------
 // Matcher
 // ---------------------------------------------------------------------------
@@ -1109,7 +1114,7 @@ async function removeLeftovers(logFile: string) {
 /**
  * Counts or removes the matching lines of the log and its rotated files. The files are listed
  * again until each one that is there was looked at as it is now. If that takes too long, this
- * throws: it never reports a success for files it has not seen.
+ * throws. This is a safety net: only a lock that both take keeps a rotation from getting past it.
  */
 export async function processLogs(
   logFile: string,
@@ -1332,6 +1337,11 @@ nothing.
 `
 
 const ALL_HINT = "Use --all to purge every identifier on the list.\n"
+const NO_LOG_HINT =
+  "The directory of the log doesn't exist.\n" +
+  "If the log is somewhere else, set GIDEON_LOG_FILE or --log and run it again.\n" +
+  "If gideon's events are only in Loki, there is no log file here to purge, so this failure is expected. " +
+  "This command never purges Loki: that needs Loki's delete API.\n"
 
 export interface CliIo {
   out: (s: string) => void
@@ -1423,6 +1433,8 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
   try {
     const report = await processLogs(logFile, matcher, apply ? "apply" : "scan", { signal: stop.signal, ...io.deps })
     if (apply && run.state === "confirmed") await finishRun(file!, run.text)
+    // The log is purged by now, whatever is wrong with that file.
+    if (apply && all && file) await settleFailedRun(file).catch(() => {})
     io.out(apply ? "Applied.\n" : "Dry run (nothing changed). Use --apply --writer-stopped to delete.\n")
     io.out(formatCounts("live log", report.current))
     io.out(formatCounts("rotated logs", report.rotated))
@@ -1435,7 +1447,9 @@ export async function runCli(argv: string[], env: Env, io: CliIo): Promise<numbe
     io.err(`${apply ? "purge" : "count"} failed: ${(e as Error).message}\n`)
     if (e instanceof PurgeIncompleteError) {
       const { current, rotated } = e.report
-      io.err("The purge is NOT complete: matching entries can be left in the log. Run it again.\n")
+      const { code, syscall } = e.cause as NodeJS.ErrnoException
+      const isMissing = code === "ENOENT" && syscall === "scandir"
+      io.err(`The purge is NOT complete: matching entries can be left in the log. ${isMissing ? NO_LOG_HINT : "Run it again.\n"}`)
       io.err(formatCounts("removed from the live log so far", current) + formatCounts("removed from rotated logs so far", rotated))
       if (run.state === "confirmed") await failRun(file!, run.text).catch(() => {})
       if (current.total + rotated.total) {
