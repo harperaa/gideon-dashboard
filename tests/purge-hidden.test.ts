@@ -6,7 +6,7 @@ import { itemKey, type Notebook } from "@/lib/notebook/types"
 import { buildMatcher, buildTextMatcher, rewriteLogFile, runCli, scanLogFile, type Identifiers } from "@/lib/purge/core"
 import type { PurgeCount, PurgePreview } from "@/lib/purge/kinds"
 import { setup, type Own } from "./always-mask-fixture"
-import { ALL_CHARS, CHARS, FILLERS, PLACES, readAs, USER, V4, V6 } from "./hidden-values"
+import { ALIKE, ALL_CHARS, CHARS, FILLERS, PLACES, readAs, USER, V4, V6 } from "./hidden-values"
 import { B, ev, iso } from "./thread-events"
 
 // A purge of one's own data finds a listed value with characters in it that show as nothing,
@@ -89,6 +89,14 @@ describe("the matcher", () => {
         expect(text.match(`by ${other.normalize(form)} now`)).toBe(false)
         expect(events.match({ User: other.normalize(form) })).toEqual([])
       }
+    }
+  })
+
+  it("what only looks like a listed value is something else", () => {
+    for (const [name, put] of Object.entries(ALIKE)) for (const v of LISTED) for (const other of new Set([put(v), inside(put(v), "\u200b"), v.slice(0, 2) + put(v.slice(2))])) {
+      if (other.replaceAll("\u200b", "") === v) continue
+      expect(text.match(`a ${other} b`), `${name}: ${v}`).toBe(false)
+      expect(events.match({ SourceIp: other, User: other, UserAgent: other, Command: other }), `${name}: ${v}`).toEqual([])
     }
   })
 

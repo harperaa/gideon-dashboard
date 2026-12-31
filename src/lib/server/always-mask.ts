@@ -13,17 +13,17 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasHidden, lettersOf } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type Identifiers, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
-import { addressList, findMaskedV4, findMaskedV6, type AddressList } from "./mask-addresses"
+import { addressList, findMaskedV4, findMaskedV6, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { findBase64, findCoded, isLineGap, type Finder } from "./mask-encoded"
-import { nameFinder, userFinder } from "./mask-names"
+import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
 
@@ -37,7 +37,7 @@ const inDataDir = (name: string) => path.join(/*turbopackIgnore: true*/ dataDir(
 interface Word {
   /** Lowercase: a text without it is not searched with `find`. */
   needle: string
-  /** The same for a text that has characters which don't show (lettersOf). */
+  /** The same for a text that has more than one form (lettersOf). */
   letters: string
   find: Finder
   mask: (match: string) => string
@@ -49,10 +49,18 @@ interface Compiled {
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
   first: Word[]
   words: Word[]
-  /** Whether any of them is not in ASCII. */
-  accents: boolean
+  /** For a text, and whether it has more than one form: whether a word can be in it. */
+  wordsIn: (text: string, hidden: boolean) => (word: Word) => boolean
   /** All of these, for a text without references. */
   all: Finder[]
+  /** The same, for the search in encoded text. */
+  listed: Listed[]
+  /** Whether a name or text on the list has a blank in it. */
+  hasBlank: boolean
+  /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
+  next: { v6: Finder[]; v4: Finder[] }
+  /** Whether a name or text on the list has fewer than three characters, or some that are not in ASCII. */
+  hasOdd: boolean
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
 }
@@ -68,11 +76,6 @@ interface Sources {
   /** Why the list file or the purge file could not be used. */
   problems: { file?: unknown; purge?: unknown }
 }
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-/** Finds what a regular expression matches. */
-const finder = (source: string) => (text: string): AddressSpan[] =>
-  [...text.matchAll(new RegExp(source, "giu"))].map((m) => ({ from: m.index, to: m.index + m[0].length, ip: m[0] }))
 
 function compile(lists: MaskLists, texts: string[]): Compiled {
   // An address among the host names is matched as an address. It is on that list so that no
@@ -97,9 +100,9 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   }
   // One or two letters are in too many words, so those only count as a whole value.
   for (const u of each(lists.usernames)) {
-    words.push({ text: u, needle: u.toLowerCase(), find: [...u].length < 3 ? finder(`^${escape(u)}$`) : userFinder(u), mask: tail })
+    words.push({ text: u, needle: u.toLowerCase(), find: [...u].length < 3 ? textFinder(u, true) : userFinder(u), mask: tail })
   }
-  for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: finder(escape(s)), mask: tail })
+  for (const s of each(texts)) words.push({ text: s, needle: s.toLowerCase(), find: textFinder(s), mask: tail })
   // Host names before the others, for a username can be a part of one. Then the longest first, as it can hold a shorter one.
   const accents = words.some((w) => /[^\x00-\x7f]/.test(w.needle))
   const sorted = words.sort((a, b) => Number(b.host ?? false) - Number(a.host ?? false) || b.text.length - a.text.length).map((w) => ({ ...w, letters: lettersOf(w.needle, accents) }))
@@ -108,24 +111,30 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const others = sorted.filter((w) => !hasAddress(w))
   const masked = (find: Finder, mask: (value: string) => string): Finder => (text, edge) => find(text, edge).map((s) => ({ ...s, ip: mask(s.ip) }))
   // Each text is given to all of them.
-  let last = { text: "", hidden: false, letters: "" }
-  const lettersIn = (text: string) => {
-    if (last.text !== text) {
-      const hidden = hasHidden(text)
-      last = { text, hidden, letters: hidden ? lettersOf(text, accents) : text.toLowerCase() }
-    }
-    return last
+  const hasBlank = words.some((w) => /\s/.test(w.needle))
+  const wordsIn: Compiled["wordsIn"] = (text, hidden) => {
+    const lower = text.toLowerCase()
+    const letters = hidden ? lettersOf(text, accents, !hasBlank) : ""
+    return (word) => lower.includes(word.needle) || (hidden && letters.includes(word.letters))
   }
-  const inWords = (list: Word[]) => list.map(({ needle, letters, find, mask }): Finder => {
-    const all = masked(find, mask)
-    return (text, edge) => {
-      const found = lettersIn(text)
-      return !found.letters.includes(found.hidden ? letters : needle) ? [] : found.hidden ? findForMasking(text, all, edge) : all(text, edge)
-    }
-  })
-  const inAddresses = [masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask)].map((find): Finder => (text, edge) => findAsciiForMasking(text, find, edge))
-  const all = [...inWords(first), ...inAddresses, ...inWords(others)]
-  return { addresses, canaryIds, first, words: others, accents, all, clean: new Set() }
+  let last: { text: string; has: (word: Word) => boolean } = { text: "", has: () => false }
+  const inWords = (list: Word[]) => list.map((word): Listed => ({
+    find: masked(word.find, word.mask),
+    inForms: findForMasking,
+    mayBeIn: (text) => {
+      if (last.text !== text) last = { text, has: wordsIn(text, hasForms(text)) }
+      return last.has(word)
+    },
+  }))
+  const inAddresses: Listed[] = [
+    { find: masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), inForms: findAsciiForMasking, isWork: mayHaveV6 },
+    { find: masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask), inForms: findAsciiForMasking, isWork: () => true },
+  ]
+  const inTexts = (list: Listed[]) => list.map(({ find, inForms, mayBeIn }): Finder => (text, edge) => (mayBeIn && !mayBeIn(text) ? [] : inForms(text, find, edge)))
+  const [last4] = inTexts(inAddresses.slice(1))
+  const inOthers = inTexts(inWords(others))
+  const listed = [...inWords(first), ...inAddresses, ...inWords(others)]
+  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -322,7 +331,10 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
     }
     out ??= parts.slice(0, i)
     let done = 0
-    for (const { from, to, ip } of spans) {
+    for (const { from, to: end, ip } of spans) {
+      // A reference has no NUL at its end (see `reference`), and no value does.
+      let to = end
+      while (to > from + 1 && part.text[to - 1] === "\0") to--
       const value = part.text.slice(from, to)
       out.push({ text: part.text.slice(done, from) }, { text: reference(value, mask(ip)), value })
       done = to
@@ -330,6 +342,40 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
     out.push({ text: part.text.slice(done) })
   }
   return out ?? parts
+}
+
+const GLUED = /^[0-9a-z]*$/i
+const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
+/**
+ * The spans, each together with what `next` finds that starts or ends in it. Without a character
+ * that shows as nothing, the end of an address and the start of what is behind it can look like
+ * one address. Then both have one mask: of the other value the rest would stay, or be what the
+ * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host.
+ */
+function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
+  const mayCut = ({ from, to }: AddressSpan) => (from > 0 && GLUED.test(text[from - 1])) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
+  if (!spans.some(mayCut)) return spans
+  const others = next.flatMap((find) => find(text))
+  if (!others.length) return spans
+  const out: AddressSpan[] = []
+  let isOwn = false
+  const isFound = new Set(spans)
+  for (const s of [...spans, ...others].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1)
+    if (last && s.from < last.to) {
+      // The mask shows the end of the last one.
+      out[out.length - 1] = { from: last.from, to: Math.max(last.to, s.to), ip: s.to >= last.to ? s.ip : last.ip }
+      isOwn ||= isFound.has(s)
+      continue
+    }
+    // What has nothing to do with these is found when it is its turn. But what only letters or digits keep apart from one has to be found now: once that is a mask, they would make another value of it.
+    const isGlued = last !== undefined && GLUED.test(text.slice(last.to, s.from))
+    if (last && !isOwn && !isGlued) out.pop()
+    out.push(s)
+    isOwn = isFound.has(s) || (isOwn && isGlued)
+  }
+  if (!isOwn) out.pop()
+  return out
 }
 
 /** A time as every record has one. Nothing listed fits in it. */
@@ -340,40 +386,59 @@ const BAIT = /bait-/i
 /** Of base64 nothing is shown: its last characters are a part of the value. */
 const BASE64_MASK = "***"
 const itself = (mask: string) => mask
-/** `words`: also the names, not only the addresses. */
-function maskedParts(text: string, list: Compiled, words = true): Part[] {
+/** Every address has these, and every name and text but for `hasOdd`. */
+const THREE = /[ -~]{3}/
+/** `words`: also the names, not only the addresses. `reserve`: of the record that the text is in, or else it has one to itself. */
+function maskedParts(text: string, list: Compiled, words = true, reserve?: Reserve): Part[] {
   let out = partsOf(text)
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
-  // In the text as it is, and without what shows as nothing. Nearly every text has none of that, which is settled once.
-  const hidden = hasHidden(text)
+  // In the text as it is, and in its other forms. Nearly every text has none of those, which is settled once.
+  const hidden = hasForms(text)
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
     out = maskParts(out, hidden ? (part) => inForms(part, find) : find, by)
   }
-  let lower: string | undefined
+  let has: ((word: Word) => boolean) | undefined
   const maskWords = (words: Word[]) => {
     if (!words.length) return
-    lower ??= hidden ? lettersOf(text, list.accents) : text.toLowerCase()
-    for (const word of words) if (lower.includes(hidden ? word.letters : word.needle)) mask(word.find, word.mask, findForMasking)
+    has ??= list.wordsIn(text, hidden)
+    for (const word of words) if (has(word)) mask(word.find, word.mask, findForMasking)
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
+  const inCodes = codedFinder(list.listed, text.length, list.hasBlank, reserve)
   // With the names in any case: what is encoded is no word of the dashboard.
-  const locate = (decoded: string) => {
+  const locate: Locate = (decoded, edge) => {
     const found: AddressSpan[] = []
-    for (const find of list.all) for (const span of find(decoded)) found.push(span)
-    for (const span of findAsciiForMasking(decoded, (form, edge) => findCoded(form, list.all, edge))) found.push(span)
+    // As base64, most words say a few characters of any script, and this says sooner that they are nothing listed.
+    if (!list.hasOdd &&!THREE.test(decoded) && !hasForms(decoded)) return found
+    const coded = inCodes(decoded, edge) ?? []
+    // Nothing of this base64 is shown then, so the rest needs no search.
+    if (coded[0]?.ip === UNKNOWN_MASK) return [{ from: 0, to: decoded.length }]
+    for (const find of list.all) for (const span of find(decoded, edge)) found.push(span)
+    for (const span of coded) found.push(span)
     return found
   }
-  mask((part) => findBase64(part, locate, BASE64_MASK), itself)
-  mask((part, edge) => findCoded(part, list.all, edge), itself)
+  mask((part, edge) => findBase64(part, locate, BASE64_MASK, edge), itself)
+  // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
+  const withOthers = (part: string, spans: AddressSpan[]) => {
+    const found = list.all.reduce((all, find) => beside(all, find(part)), spans)
+    if (!found.length) return found
+    // A name can end where one of these starts, and have its first letter in the one before it: 2001:db8::1\2bob192.0.2.1.
+    const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
+    return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
+  }
+  out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
   if (words) maskWords(list.first)
-  mask((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask)
-  mask((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask)
+  const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
+    out = maskParts(out, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next), itself)
+  }
+  maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
+  maskAddresses((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask, words ? list.next.v4 : [])
   if (words) maskWords(list.words)
   return out
 }
-function maskText(text: string, list: Compiled, words = true): string {
-  const parts = maskedParts(text, list, words)
+function maskText(text: string, list: Compiled, words: boolean, reserve: Reserve): string {
+  const parts = maskedParts(text, list, words, reserve)
   return parts.length > 1 ? parts.map((p) => p.text).join("") : text
 }
 
@@ -409,12 +474,13 @@ export function cutText(text: string, max: number): string | null {
 
 /**
  * The part of a text from `from` to `to`, masked. Of a listed value that is only partly in it,
- * at its start or its end, the whole mask is there. To be shortened with clipText.
+ * at its start or its end, the whole mask is there. To be shortened with clipText. `reserve`: the
+ * one for all texts of the same record (newReserve).
  */
-export function maskedPart(text: string, from = 0, to = text.length): string {
+export function maskedPart(text: string, reserve: Reserve, from = 0, to = text.length): string {
   let out = ""
   let at = 0
-  for (const part of maskedParts(text, sources().compiled)) {
+  for (const part of maskedParts(text, sources().compiled, true, reserve)) {
     if (at >= to) break
     const end = at + (part.value ?? part.text).length
     if (end > from) out += part.value === undefined ? part.text.slice(Math.max(0, from - at), to - at) : part.text
@@ -491,25 +557,30 @@ function inPair(text: string, fn: (part: string) => string): string | null {
   return JSON.stringify(pair) === m[2] ? (m[1] ?? "") + JSON.stringify(pair.map(fn)) : null
 }
 
-/** A JSON value with everything on the list masked, in keys as well. */
+/**
+ * A JSON value with everything on the list masked, in keys as well. Each object in a list is a
+ * record with a reserve of its own for the search in encoded texts, so that one that somebody made
+ * to take long has no effect on what is shown of the others. Only what all of them take together
+ * has a limit too, and then more of the rest is masked, never less.
+ */
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
-  const maskValue = (text: string, words: boolean) => maskText(inPair(text, (part) => maskText(part, list)) ?? text, list, words)
+  const maskValue = (text: string, words: boolean, reserve: Reserve) => maskText(inPair(text, (part) => maskText(part, list, true, reserve)) ?? text, list, words, reserve)
   // A key that could be the name of a field is one: no record here is keyed by username.
-  const maskField = (k: string) => {
+  const maskField = (k: string, reserve: Reserve) => {
     if (list.clean.has(k)) return k
-    const out = maskValue(k, !FIELD_NAME.test(k))
+    const out = maskValue(k, !FIELD_NAME.test(k), reserve)
     if (out === k && k.length <= MAX_CLEAN_LENGTH && list.clean.size < MAX_CLEAN) list.clean.add(k)
     return out
   }
-  const walk = (v: unknown, field: string): unknown => {
-    if (typeof v === "string") return maskValue(v, !isOwnWord(field, v))
-    if (Array.isArray(v)) return v.map((x) => walk(x, field))
+  const walk = (v: unknown, field: string, reserve: Reserve): unknown => {
+    if (typeof v === "string") return maskValue(v, !isOwnWord(field, v), reserve)
+    if (Array.isArray(v)) return v.map((x) => walk(x, field, x && typeof x === "object" ? newReserve(reserve.all) : reserve))
     if (!v || typeof v !== "object") return v
-    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field)
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k), walk(x, k)]))
+    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, reserve)
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, reserve), walk(x, k, reserve)]))
   }
-  return walk(value, "") as T
+  return walk(value, "", newReserve()) as T
 }
 
 /** Where a text can still be read when it is shown, in order. */
@@ -524,20 +595,34 @@ function readableIn(text: string, list: Compiled): { from: number; to: number }[
   return out
 }
 
+/** What can be a line of base64, of which a value may be readable only together with the other lines. A word in lower case is none. */
+const isBase64Line = (value: string) => /^(?:[\w+/-]|%(?:25){0,3}2[bf])+(?:=|%(?:25){0,3}3d){0,2}$/i.test(value) && /[A-Z=]/.test(value)
+
+/**
+ * Whether anything on the list can be the reason for the mask of `value`: in any text, or only
+ * where it was. A username of two letters is masked by itself only, a reversed address of a range
+ * only as a reverse DNS name, and a part of a name only in the ID of a canary.
+ */
+function isListed(value: string, list: Compiled): boolean {
+  const isMaskedIn = (before: string, after: string) => readableIn(before + value + after, list).every((r) => r.to <= before.length || r.from >= before.length + value.length)
+  return (
+    isMaskedIn(" ", " ") || isMaskedIn("", "") || isMaskedIn(" ", ".in-addr.arpa") || isBase64Line(value) ||
+    ["", "-0123456789"].some((hash) => list.canaryIds(`prompt-bait-x-${value}${hash}`).length > 0)
+  )
+}
+
 /**
  * The text with the values that the masks stand for. A mask with something beside it that would
  * leave its value readable stays as it is: 192.0.2.10 is listed, and with a 0 after it, it is
- * another address, which nothing masks.
+ * another address, which nothing masks. A value that is no longer on the list doesn't.
  */
 function resolve(text: string): string {
   const parts: (Part & { stays?: boolean })[] = valueParts(text, valueOf)
   if (parts.length === 1) return parts[0].value ?? text
   if (!parts.some((p) => p.value !== undefined)) return text
   const list = sources().compiled
-  /** Masked in any text, or only as it was here: such as a username of two letters, or a part of an ID. */
-  const isListed = (value: string) => readableIn(` ${value} `, list).every((r) => r.to <= 1 || r.from > value.length) || list.canaryIds(`prompt-bait-x-${value}`).length > 0
-  // Twice, for without the ones that stay, others can have something else beside them.
-  for (let round = 0; round < 2; round++) {
+  // More than once, for without the ones that stay, others can have something else beside them.
+  for (let round = 0; round < 4; round++) {
     const real = (p: (typeof parts)[number]) => (p.stays ? p.text : (p.value ?? p.text))
     const out = parts.map(real).join("")
     const open = readableIn(out, list)
@@ -548,7 +633,7 @@ function resolve(text: string): string {
       const end = at + real(part).length
       if (part.value !== undefined && !part.stays) {
         while (next < open.length && open[next].to <= at) next++
-        if (open[next]?.from < end && isListed(part.value)) {
+        if (open[next]?.from < end && isListed(part.value, list)) {
           part.stays = true
           good = false
         }
@@ -562,6 +647,10 @@ function resolve(text: string): string {
 
 /** The text with the real values in place of the masks that came from here. */
 export const resolveText = (text: string): string => inPair(text, resolve) ?? resolve(text)
+/** With all of them, readable or not. For the purge, which looks for values and shows none. */
+export const resolveAll = (text: string): string => valueParts(text, valueOf).map((p) => p.value ?? p.text).join("")
+/** Whether each mask in the text came from here, so that one which stayed can still be told. */
+export const areOwnMasks = (text: string): boolean => refParts(text).every((p) => !p.id || valueOf(p.id) !== null)
 /** The same for every string of a JSON value. */
 export const resolveTree = <T>(value: T): T => mapStrings(value, resolveText)
 

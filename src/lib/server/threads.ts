@@ -43,6 +43,7 @@ import {
 import { isShownStep } from "@/lib/trail"
 import type { GideonEvent } from "@/lib/types"
 import { maskedPart } from "./always-mask"
+import { newReserve, type Reserve } from "./mask-encoded"
 import { derivedFromEvents, loadEvents } from "./events"
 import { loadGeo } from "./geo"
 import { searchGeoIps } from "./query"
@@ -884,16 +885,16 @@ export async function sessionEstimates(ip: string, ids: readonly string[]): Prom
 const strength = (a: Automation<unknown>) => (a.report?.llm ? a.report.percent : null) ?? a.score
 
 /** Masked, then shortened: a value that is cut first is no longer found. */
-const short = (text: string) => clipText(maskedPart(text), MAX_EXAMPLE)
-const exampleOf = ({ text, from, to, encoded }: Piece) => {
-  const part = maskedPart(text, from, to)
+const short = (text: string, reserve: Reserve) => clipText(maskedPart(text, reserve), MAX_EXAMPLE)
+const exampleOf = ({ text, from, to, encoded }: Piece, reserve: Reserve) => {
+  const part = maskedPart(text, reserve, from, to)
   return clipText(encoded ? spaced(part) : part, MAX_EXAMPLE)
 }
 /** A sign with its texts as they are shown. */
-const shownSignal = ({ example, hits, ...s }: Signal<Piece>): Signal => ({
+const shownSignal = ({ example, hits, ...s }: Signal<Piece>, reserve: Reserve): Signal => ({
   ...s,
-  ...(example && { example: exampleOf(example) }),
-  ...(hits && { hits: hits.map((h) => ({ ...h, where: short(h.where), label: short(h.label) })) }),
+  ...(example && { example: exampleOf(example, reserve) }),
+  ...(hits && { hits: hits.map((h) => ({ ...h, where: short(h.where, reserve), label: short(h.label, reserve) })) }),
 })
 
 /** The sessions `f` selects that a language model may have driven: those that echoed prompt bait, then the most likely. */
@@ -921,7 +922,11 @@ export async function automatedSessions(f: ThreadFilter): Promise<AutomatedSessi
     }
   })
   // Not kept: a change of the masking list counts for the next answer.
-  return { ...list, items: list.items.map((i) => ({ ...i, automation: { ...i.automation, signals: i.automation.signals.map(shownSignal) } })) }
+  const { all } = newReserve()
+  return { ...list, items: list.items.map((i) => {
+    const reserve = newReserve(all)
+    return { ...i, automation: { ...i.automation, signals: i.automation.signals.map((s) => shownSignal(s, reserve)) } }
+  }) }
 }
 
 export async function listSessions(f: ThreadFilter, o: PageOptions): Promise<ThreadPage<SessionRow>> {

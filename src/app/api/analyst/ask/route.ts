@@ -1,4 +1,5 @@
 import { byteLength, isSha256, MAX_QUESTION_BYTES, MAX_SESSION_ID_BYTES, type AskErrorCode, type AskRequest } from "@/lib/analyst"
+import { plainMasks } from "@/lib/mask-ref"
 import { resolveTree } from "@/lib/server/always-mask"
 import { analystConfig, askAnalyst } from "@/lib/server/analyst"
 import { admitAsk, askFailure, NO_STORE } from "@/lib/server/ask-gate"
@@ -14,10 +15,12 @@ function parseAsk(text: string): AskRequest | AskErrorCode {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return "invalid"
   const { question, sessionId, sha256 } = v as Record<string, unknown>
   if (typeof question !== "string" || !question.trim()) return "invalid"
-  if (byteLength(question.trim()) > MAX_QUESTION_BYTES) return "too_large"
+  // A mask that stayed (see resolveText) is sent as a person sees it.
+  const asked = plainMasks(question.trim())
+  if (byteLength(asked) > MAX_QUESTION_BYTES) return "too_large"
   if (sessionId !== undefined && (typeof sessionId !== "string" || !sessionId || byteLength(sessionId) > MAX_SESSION_ID_BYTES)) return "invalid"
   if (sha256 !== undefined && (typeof sha256 !== "string" || !isSha256(sha256))) return "invalid"
-  return { question: question.trim(), ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }
+  return { question: asked, ...(sessionId ? { sessionId } : {}), ...(sha256 ? { sha256 } : {}) }
 }
 
 /** Whether the chat is set up. Says nothing about where, or why not. */

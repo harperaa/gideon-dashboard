@@ -150,6 +150,8 @@ interface Segment { from: number; to: number; start: number; end: number; mask: 
 
 /** What a mask stands for, as it is in `real` at `at`. In the value of a credential, which is JSON, it can have escapes. */
 function behind(mask: string, real: string, at: number): string | null {
+  // One that stayed in the saved text (see resolveText).
+  if (real.startsWith(mask, at)) return mask
   const value = resolveText(mask)
   if (hasRef(value)) return null
   if (real.startsWith(value, at)) return value
