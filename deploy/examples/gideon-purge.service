@@ -15,16 +15,20 @@
 #
 # Keep flock: the purge and the rotation of the log must never run at the same time.
 # Whatever rotates the log on your host has to take the same lock, as
-# gideon-logrotate.service does. The first line waits for a rotation while gideon still
-# runs. If the lock isn't free within 10 minutes, nothing is purged and this unit fails.
-# Don't stop this unit while it runs: that frees the lock, but the CLI in the container
-# goes on.
+# gideon-logrotate.service does. The lock comes first, so gideon runs on while the purge
+# waits for a rotation. If it isn't free within 5 minutes, nothing is stopped or purged
+# and this unit fails. Start it again within an hour of the confirmation.
+#
+# Keep `timeout` inside the container: ending only `docker exec` would leave the CLI
+# running there without the lock. After 10 minutes the CLI is told to stop. It then says
+# that the purge is not complete, and so does the dashboard. For the same reason,
+# TimeoutStartSec must be longer than everything in ExecStart together, and this unit
+# shouldn't be stopped by hand while it runs.
 [Unit]
 Description=Purge own test data from gideon's log (requested from dashboard)
 
 [Service]
 Type=oneshot
-ExecStartPre=/usr/bin/flock --wait 600 /run/gideon-log.lock /usr/bin/true
-ExecStartPre=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml stop gideon
-ExecStart=/usr/bin/flock --wait 600 /run/gideon-log.lock /usr/bin/docker exec gideon-dashboard node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped
+TimeoutStartSec=20min
+ExecStart=/usr/bin/flock -w 300 /run/gideon-log.lock /bin/sh -c '/usr/bin/docker compose -f /opt/gideon/docker-compose.yml stop gideon && /usr/bin/docker exec gideon-dashboard timeout -k 30 600 node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply --confirmed --writer-stopped'
 ExecStopPost=/usr/bin/docker compose -f /opt/gideon/docker-compose.yml start gideon

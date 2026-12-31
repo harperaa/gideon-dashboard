@@ -374,15 +374,37 @@ describe("CLI", () => {
 
     it("is started with --confirmed by the example unit", async () => {
       const unit = await fs.readFile("deploy/examples/gideon-purge.service", "utf8")
-      expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped$/)
+      expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped'$/)
     })
 
     it("never runs together with the rotation in the example units", async () => {
-      const start = async (name: string) => /^ExecStart=.*$/m.exec(await fs.readFile(`deploy/examples/${name}`, "utf8"))![0]
-      const lock = (line: string) => /^ExecStart=\/usr\/bin\/flock (?:--?\S+ (?:\d+ )?)*(\/\S+) \/usr\//.exec(line)?.[1]
-      const [purge, rotation] = await Promise.all(["gideon-purge.service", "gideon-logrotate.service"].map(start))
-      expect(lock(purge)).toBe("/run/gideon-log.lock")
-      expect(lock(rotation)).toBe(lock(purge))
+      const unit = async (name: string) => {
+        const text = await fs.readFile(`deploy/examples/${name}`, "utf8")
+        const start = [...text.matchAll(/^ExecStart(?:Pre)?=(.*)$/gm)].map((m) => m[1])
+        expect(start, name).toHaveLength(1)
+        // What systemd would replace.
+        expect(start[0]).not.toMatch(/[$%\\"]/)
+        const [, options, lock, command] = /^\/usr\/bin\/flock ((?:-\w \d+ |-\w )+)(\/\S+) (\/.*)$/.exec(start[0])!
+        return { text, options, lock, command }
+      }
+      const purge = await unit("gideon-purge.service")
+      const rotation = await unit("gideon-logrotate.service")
+      expect(purge.lock).toBe("/run/gideon-log.lock")
+      expect(rotation.lock).toBe(purge.lock)
+
+      // With the lock first, gideon runs on while the purge waits.
+      const [, stop, exec] = /^\/bin\/sh -c '([^']*) && ([^']*)'$/.exec(purge.command)!
+      expect(stop).toMatch(/ stop gideon$/)
+      const [, kill, limit] = /^\/usr\/bin\/docker exec gideon-dashboard timeout -k (\d+) (\d+) node /.exec(exec)!.map(Number)
+      const wait = Number(/^-w (\d+) $/.exec(purge.options)![1])
+      const total = Number(/^TimeoutStartSec=(\d+)min$/m.exec(purge.text)![1]) * 60
+      // The unit never ends before the CLI in the container does. Two minutes to stop gideon.
+      expect(total).toBeGreaterThanOrEqual(wait + 120 + limit + kill)
+
+      // A rotation that is skipped is no failure, and one that runs is never cut off.
+      const skipped = /^-n -E (\d+) $/.exec(rotation.options)![1]
+      expect(rotation.text).toMatch(new RegExp(`^SuccessExitStatus=${skipped}$`, "m"))
+      expect(rotation.text).toMatch(/^TimeoutStartSec=infinity$/m)
     })
 
     it("keeps the confirmation when the purge fails", async () => {

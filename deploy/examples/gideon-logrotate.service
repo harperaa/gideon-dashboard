@@ -1,7 +1,7 @@
 # EXAMPLE ONLY: adapt paths and names to your host before installing.
 # Rotates gideon's raw log under the same lock as gideon-purge.service, so that the two
-# never run at the same time. A rotation that comes during a purge waits for it, for
-# 30 minutes at most. To skip it instead, use --nonblock in place of --wait 1800.
+# never run at the same time. During a purge or while one starts, this rotation is
+# skipped (status 75, which is no failure), and the timer tries again an hour later.
 #
 #   sudo mkdir -p /etc/gideon
 #   sudo cp gideon-logrotate.conf /etc/gideon/logrotate.conf
@@ -10,9 +10,14 @@
 #
 # Don't put the configuration into /etc/logrotate.d as well: the system's own logrotate
 # would then rotate the log too, without the lock.
+#
+# No time limit: a rotation that is stopped between copying and emptying the log leaves
+# the copied lines in both files.
 [Unit]
 Description=Rotate gideon's log, but never during a purge
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/flock --wait 1800 /run/gideon-log.lock /usr/sbin/logrotate --state /var/lib/logrotate/gideon.status /etc/gideon/logrotate.conf
+TimeoutStartSec=infinity
+SuccessExitStatus=75
+ExecStart=/usr/bin/flock -n -E 75 /run/gideon-log.lock /usr/sbin/logrotate --state /var/lib/logrotate/gideon.status /etc/gideon/logrotate.conf

@@ -457,10 +457,14 @@ describe("the command line tool", () => {
     // Not finished, so that it waits.
     await fs.writeFile(`${log}.2.gz`, gzipSync(line("c")).subarray(0, -12))
     const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", "scripts/purge-own-data.mjs", ...ARGS], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] })
-    const ended = new Promise<number | null>((r) => child.on("exit", (code) => r(code)))
+    let said = ""
+    child.stderr.on("data", (d) => (said += d))
+    const ended = new Promise<number | null>((r) => child.on("close", (code) => r(code)))
     await vi.waitFor(async () => expect(await fs.readFile(log, "utf8")).toBe(line("a")), { timeout: 20_000, interval: 50 })
     child.kill("SIGTERM")
+    // As `timeout` does in the example unit.
     expect(await ended).toBe(1)
+    expect(said).toMatch(/NOT complete/)
     expect(await hasRunFailed(list)).toBe(true)
     expect((await fs.readdir(dir)).filter((n) => n.endsWith(".tmp"))).toEqual([])
   }, 30_000)

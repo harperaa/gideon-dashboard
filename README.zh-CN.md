@@ -649,7 +649,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间 gideon 仍在写入的文件保持不变，并以失败退出。
 
-**清除与日志轮转绝不能同时运行。** 请让两者使用同一把锁。[示例单元](deploy/examples)用 `flock` 实现：清除会等待轮转完成，清除期间到来的轮转也会等待清除结束。手动运行命令行工具时，请在整条命令前加上锁：`flock /run/gideon-log.lock …`。其他任何轮转该日志的程序也必须使用同一把锁。
+**清除与日志轮转绝不能同时运行。** 请让两者使用同一把锁。[示例单元](deploy/examples)用 `flock` 实现：清除会等待轮转完成；清除期间到来的轮转会被跳过，并在下一次运行时补上。手动运行命令行工具时，请在宿主机上以 root 身份在整条命令前加上锁：`flock /run/gideon-log.lock …`。其他任何轮转该日志的程序也必须使用同一把锁。无论命令如何结束，内核都会随之释放锁，因此留下的锁文件不会造成阻塞。
 
 命令行工具自身也有检查。它们只是安全网，**不能代替锁**：
 
@@ -662,7 +662,7 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 `--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。`gideon-logrotate.service`、其定时器和 `gideon-logrotate.conf` 是使用同一把锁进行轮转的示例。请先从其他轮转配置（例如 `/etc/logrotate.d`）中移除该日志。
+[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们获取锁，停止 gideon，在仪表盘容器中运行命令行工具（最多 10 分钟），再启动 gideon。请把这个时限保留在容器内：如果只是 `docker exec` 结束，命令行工具会在没有锁的情况下继续运行。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。`gideon-logrotate.service`、其定时器和 `gideon-logrotate.conf` 是使用同一把锁进行轮转的示例。请先从其他轮转配置（例如 `/etc/logrotate.d`）中移除该日志。
 
 **审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量；每次共享、移除和生成 STIX 文件也一样。从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
 
