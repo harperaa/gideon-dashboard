@@ -153,13 +153,15 @@ describe("log filtering", () => {
   const mine = ev({ SourceIp: "203.0.113.4", RemoteAddr: "203.0.113.4:1" })
   const mine2 = ev({ User: "example-user" })
   const other = ev({ SourceIp: "192.0.2.9" })
+  // Two logs that begin with the same event are a log and its copy.
+  const older = ev({ SourceIp: "192.0.2.9", ID: "older" })
 
   async function setup(name: string) {
     const d = await fs.mkdtemp(path.join(dir, `${name}-`))
     const log = path.join(d, "gideon.log")
     const live = [line(other), line(mine), "not json", line(mine, "Event published"), line(mine2), line(other)].join("\n") + "\n"
     await fs.writeFile(log, live, { mode: 0o640 })
-    await fs.writeFile(log + ".1", [line(mine), line(other)].join("\n") + "\n")
+    await fs.writeFile(log + ".1", [line(mine), line(older)].join("\n") + "\n")
     await fs.writeFile(log + ".2.gz", gzipSync([line(other), line(mine2), line(mine)].join("\n") + "\n"))
     await fs.writeFile(log + ".3.bz2", "unsupported")
     await fs.writeFile(path.join(d, "unrelated.log"), line(mine) + "\n")
@@ -196,7 +198,7 @@ describe("log filtering", () => {
     const live = (await fs.readFile(log, "utf8")).split("\n")
     expect(live).toEqual([line(other), "not json", line(other), ""])
     expect((await fs.stat(log)).mode & 0o777).toBe(0o640)
-    expect(await fs.readFile(log + ".1", "utf8")).toBe(line(other) + "\n")
+    expect(await fs.readFile(log + ".1", "utf8")).toBe(line(older) + "\n")
     expect(gunzipSync(await fs.readFile(log + ".2.gz")).toString()).toBe(line(other) + "\n")
     expect(await fs.readFile(log + ".3.bz2", "utf8")).toBe("unsupported")
     expect(await fs.readFile(path.join(d, "unrelated.log"), "utf8")).toBe(line(mine) + "\n")

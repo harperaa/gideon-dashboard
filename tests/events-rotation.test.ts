@@ -426,7 +426,8 @@ describe("a purge", () => {
   it.each([
     ["before", async () => { await purge(); await fs.copyFile(log, old); await fs.truncate(log, 0) }],
     ["after", async () => { await fs.copyFile(log, old); await fs.truncate(log, 0); await purge() }],
-    ["between the two steps of", async () => { await fs.copyFile(log, old); await purge(); await fs.truncate(log, 0) }],
+    // It waits for the second step.
+    ["between the two steps of", async () => { await fs.copyFile(log, old); await Promise.all([purge(), new Promise((r) => setTimeout(r, 150)).then(() => fs.truncate(log, 0))]) }],
   ])("%s a rotation leaves none of it in the files or in memory", async (_, work) => {
     // A listed event between two of the same length: what is left moves up by one line.
     await fs.writeFile(log, lines("a") + mine("m") + lines("b", "c"))

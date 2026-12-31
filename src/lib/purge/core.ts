@@ -327,7 +327,7 @@ export type Run =
   /** `failed`: the host tried and did not finish. It can try again, and so can the dashboard. */
   | { state: "confirmed"; ids: Identifiers; at: number; text: string; failed: boolean }
   /** Confirmed too long ago. */
-  | { state: "stale" }
+  | { state: "stale"; failed: boolean }
   /** Purged just now. A second start by the same trigger must not take this for "missing". */
   | { state: "done" }
 
@@ -351,7 +351,8 @@ export async function readRun(purgeFile: string, now = Date.now()): Promise<Run>
   const old = now - at > RUN_TTL_MS
   if (data.done === true) return { state: old ? "missing" : "done" }
   const ids = validateIdentifiers(data.identifiers)
-  return old ? { state: "stale" } : { state: "confirmed", ids, at, text, failed: data.failed === true }
+  const failed = data.failed === true
+  return old ? { state: "stale", failed } : { state: "confirmed", ids, at, text, failed }
 }
 
 async function writeRun(purgeFile: string, content: object) {
@@ -409,10 +410,10 @@ async function failRun(purgeFile: string, text: string) {
   if (now.state === "confirmed" && now.text === text) await writeRun(purgeFile, { at: new Date(now.at).toISOString(), failed: true, identifiers: now.ids })
 }
 
-/** Whether the host tried the last confirmation and did not finish. */
+/** Whether the host tried the last confirmation and did not finish, however long ago. */
 export const hasRunFailed = async (purgeFile: string) => {
   const run = await readRun(purgeFile)
-  return run.state === "confirmed" && run.failed
+  return "failed" in run && run.failed
 }
 
 // ---------------------------------------------------------------------------
@@ -742,11 +743,15 @@ const TMP_MARK = ".purge-"
 /**
  * The live log plus rotated siblings in the same directory: "<name>.1",
  * "<name>.2.gz", "<name>-20260101.gz" and similar. Our own temp files are ignored.
+ * `strict`: throws when the directory can't be read, where there would be no files otherwise.
  */
-export async function listLogFiles(logFile: string): Promise<ListedFile[]> {
+export async function listLogFiles(logFile: string, { strict = false } = {}): Promise<ListedFile[]> {
   const dir = path.dirname(logFile)
   const base = path.basename(logFile)
-  const names = await fs.readdir(dir).catch(() => [] as string[])
+  const names = await fs.readdir(dir).catch((e) => {
+    if (strict) throw e
+    return [] as string[]
+  })
   const out: ListedFile[] = []
   for (const name of names.sort()) {
     const current = name === base
@@ -819,7 +824,7 @@ export class LogMovedError extends Error {
   }
 }
 
-/** A .gz that ends too early and was changed in this time is still being written. */
+/** A .gz that ends too early, or a copy of the live file, is still being written if it was changed in this time. */
 const WRITING_MS = 10 * 60_000
 export const isBeingWritten = (e: unknown, f: ListedFile) =>
   f.gzip && String((e as NodeJS.ErrnoException).code).startsWith("Z_") && Date.now() - Number(f.st.mtimeMs) < WRITING_MS
@@ -827,37 +832,69 @@ export const isBeingWritten = (e: unknown, f: ListedFile) =>
 export const isMoving = (e: unknown) => e instanceof LogMovedError || ["ENOENT", "ELOOP"].includes(String((e as NodeJS.ErrnoException).code))
 
 const HEAD = 64 * 1024
-async function headOf(file: string, length: number): Promise<Buffer> {
+async function bytesAt(file: string, at: number, length: number): Promise<Buffer> {
   const h = await fs.open(file, "r")
   try {
     const out = Buffer.alloc(length)
-    return out.subarray(0, (await h.read(out, 0, length, 0)).bytesRead)
+    return out.subarray(0, (await h.read(out, 0, length, at)).bytesRead)
   } finally {
     await h.close()
   }
+}
+/** What both files have at this place, or null when it isn't the same. */
+async function sharedAt(a: ListedFile, b: ListedFile, at: number, length: number): Promise<Buffer | null> {
+  const [x, y] = await Promise.all([bytesAt(a.path, at, length), bytesAt(b.path, at, length)])
+  return x.length === length && x.equals(y) ? x : null
+}
+
+/** The uncompressed rotated files that can be a copy of the live one, going by their size. */
+function possibleCopies(files: ListedFile[]): { live: ListedFile; f: ListedFile; size: number; length: number }[] {
+  const live = files.find((f) => f.current && !f.skip)
+  if (!live) return []
+  return files
+    .filter((f) => !f.current && !f.skip && !f.gzip && f.st.size && f.st.size <= live.st.size)
+    .map((f) => ({ live, f, size: Number(f.st.size), length: Math.min(Number(f.st.size), HEAD) }))
 }
 
 /**
  * The files without a copy that the live one was not emptied after yet. All of its lines are in
  * the live file too, and each would count twice. Lines have a time and an ID, so two logs don't
- * begin alike unless one is a copy.
+ * begin alike unless one is a copy. The end is compared too: what only the copy has must count.
  */
 export async function withoutCopies(files: ListedFile[]): Promise<ListedFile[]> {
-  const live = files.find((f) => f.current && !f.skip)
-  if (!live) return files
-  const out: ListedFile[] = []
-  for (const f of files) {
-    if (!f.current && !f.skip && !f.gzip && f.st.size && f.st.size <= live.st.size) {
-      const length = Math.min(Number(f.st.size), HEAD)
-      const [a, b] = await Promise.all([headOf(f.path, length), headOf(live.path, length)]).catch((e) => {
-        if (isMoving(e)) return [null, null]
-        throw e
-      })
-      if (a?.length === length && b && a.equals(b)) continue
+  const copies = new Set<ListedFile>()
+  for (const { live, f, size, length } of possibleCopies(files)) {
+    try {
+      if ((await sharedAt(f, live, 0, length)) && (await sharedAt(f, live, size - length, length))) copies.add(f)
+    } catch (e) {
+      if (!isMoving(e)) throw e
     }
-    out.push(f)
   }
-  return out
+  return files.filter((f) => !copies.has(f))
+}
+
+/**
+ * Whether the live file is being copied, or was copied and not emptied yet. Until it is empty, no
+ * file may be replaced: the rest of the copy would go to a file that has no name any more, and
+ * then be deleted from the live one. Only the start is compared, for this must not miss a copy.
+ *
+ * Two files can also have the same lines for good, after a rotation that was broken off or that
+ * came at the moment a file was replaced. So a file doesn't count when this purge wrote it, or
+ * when nobody has touched it for a while (a copy can be given an old mtime, but no old ctime).
+ */
+async function isRotating(files: ListedFile[], isOurs: (f: ListedFile) => boolean): Promise<boolean> {
+  for (const { live, f, length } of possibleCopies(files)) {
+    if (isOurs(f) || Date.now() - Number(f.st.ctimeMs) >= WRITING_MS) continue
+    try {
+      const head = (await sharedAt(f, live, 0, length))?.toString("utf8")
+      // What gideon writes at each start is the same in every log, and is no copy by itself.
+      if (head && (!head.endsWith("\n") || head.split("\n").some((l) => lineEvent(l)))) return true
+    } catch (e) {
+      if (!isMoving(e)) throw e
+      return true
+    }
+  }
+  return false
 }
 
 /** The matching lines of a file, by a hash of the line: how often it is there and what it matches. */
@@ -920,6 +957,8 @@ export interface RewriteDeps {
   /** How long to wait for a rotation that is under way, and how often. */
   waitMs?: number
   tries?: number
+  /** How long to wait for the live file to be emptied after it was copied. */
+  copyMs?: number
   /** Stops the work, and leaves no temporary file. */
   signal?: AbortSignal
 }
@@ -928,6 +967,17 @@ interface Done {
   /** The file that has only lines to keep: the same one if nothing matched. */
   st: BigIntStats
   found: Found
+  /** This purge wrote it. */
+  isOurs?: boolean
+}
+
+/** It failed when the file was replaced already: `found` is what was removed from it. */
+class ReplacedError extends Error {
+  found: Found
+  constructor(cause: unknown, found: Found) {
+    super((cause as Error).message, { cause })
+    this.found = found
+  }
 }
 
 /** Finds the matching lines without changing anything. */
@@ -948,6 +998,7 @@ interface Around {
   list: () => Promise<ListedFile[]>
   /** It can still be being written. */
   isFresh: (f: ListedFile) => boolean
+  isRotating: (files: ListedFile[]) => Promise<boolean>
 }
 
 /**
@@ -968,6 +1019,7 @@ async function rewrite(f: LogFile, matcher: Matcher, deps: RewriteDeps, around?:
     }
   }
   let after: BigIntStats
+  let isReplaced = false
   try {
     const out = createWriteStream(tmp, { flags: "wx", mode: 0o600 })
     if (f.gzip) await pipeline(Readable.from(kept()), createGzip(), out)
@@ -989,9 +1041,10 @@ async function rewrite(f: LogFile, matcher: Matcher, deps: RewriteDeps, around?:
     const [uid, gid] = [Number(before.uid), Number(before.gid)]
     if (uid !== process.getuid?.() || gid !== process.getgid?.()) await (deps.chown ?? fs.chown)(tmp, uid, gid)
     after = await fs.lstat(tmp, { bigint: true })
-    const others = async () => (await around?.list())?.filter((x) => x.path !== f.path) ?? []
-    const othersBefore = await others()
-    if (around && othersBefore.some(around.isFresh)) throw new LogMovedError(f.path)
+    const others = (all: ListedFile[] = []) => all.filter((x) => x.path !== f.path)
+    const all = await around?.list()
+    const othersBefore = others(all)
+    if (around && (othersBefore.some(around.isFresh) || (await around.isRotating(all!)))) throw new LogMovedError(f.path)
     const now = await fs.lstat(f.path, { bigint: true })
     if (!isUnchanged(before, now)) {
       // gideon goes on writing to the file it has open, so what it writes after a rename is lost.
@@ -999,23 +1052,24 @@ async function rewrite(f: LogFile, matcher: Matcher, deps: RewriteDeps, around?:
       throw new LogMovedError(f.path)
     }
     await fs.rename(tmp, f.path)
+    isReplaced = true
     // No check can be one with the rename, so the name can have been given to another file in
     // between. A rotation leaves traces: then this fails, for what was replaced is not known.
     const placed = await fs.lstat(f.path, { bigint: true }).catch(() => null)
     const isOurs = placed && isStill(f.current, after, placed)
-    if (!isOurs || !isUnchanged(before, await h.stat({ bigint: true })) || !sameFiles(othersBefore, await others())) {
+    if (!isOurs || !isUnchanged(before, await h.stat({ bigint: true })) || !sameFiles(othersBefore, others(await around?.list()))) {
       throw new Error(`the log was rotated at the very moment a file was replaced, so a few lines can be missing or there twice: ${f.path}`)
     }
   } catch (e) {
     await fs.unlink(tmp).catch(() => {})
-    throw e
+    throw isReplaced ? new ReplacedError(e, found) : e
   } finally {
     await h.close()
   }
   // Persist the rename itself; not every platform can fsync a directory.
   const d = await fs.open(dir, "r").catch(() => null)
   if (d) await d.sync().catch(() => {}).finally(() => d.close())
-  return { st: after, found }
+  return { st: after, found, isOurs: true }
 }
 
 /** Counts matching lines without changing anything. */
@@ -1063,10 +1117,11 @@ export async function processLogs(
   mode: "scan" | "apply",
   deps: RewriteDeps = {},
 ): Promise<LogReport> {
-  const { quietMs = 2_000, waitMs = 500, tries = 120, signal } = deps
+  const { quietMs = 2_000, waitMs = 500, tries = 120, copyMs = 30_000, signal } = deps
   const apply = mode === "apply"
   if (apply) await removeLeftovers(logFile)
-  const list = async () => (apply ? listLogFiles(logFile) : withoutCopies(await listLogFiles(logFile)))
+  // Without its directory, nothing is known about the log, and nothing was purged.
+  const list = async () => (apply ? listLogFiles(logFile, { strict: true }) : withoutCopies(await listLogFiles(logFile)))
 
   /** By device and inode: the files that were looked at, as they were then. */
   const done = new Map<string, Done>()
@@ -1076,8 +1131,8 @@ export async function processLogs(
   }
   const isFresh = (f: ListedFile) => !f.current && !f.skip && !isDone(f) && Math.abs(Date.now() - Number(f.st.mtimeMs)) < quietMs
 
-  let files = await list()
-  const atStart = files.map((f) => f.st)
+  /** But for copies, whose lines are in the live file too. */
+  let atStart: BigIntStats[] = []
   /** Lines that were counted, to count one only once when a rotation made a copy of it meanwhile. */
   const counted = new Map<string, number>()
   const report: LogReport = { current: emptyCounts(), rotated: emptyCounts(), files: 0, skipped: 0 }
@@ -1089,9 +1144,13 @@ export async function processLogs(
       counted.set(key, isNew ? Math.max(before, n) : before + n)
     }
   }
-  const around: Around = { list, isFresh }
+  const around: Around = { list, isFresh, isRotating: (files) => isRotating(files, (f) => isDone(f) && !!done.get(idOf(f.st))!.isOurs) }
+  const tooLong = () => new Error("the log files kept changing: a rotation, a copy or a compression was not finished in time")
 
   try {
+    let files = await list()
+    atStart = (await withoutCopies(files)).map((f) => f.st)
+    let rotatingSince: number | null = null
     for (let i = 0; i < tries; i++) {
       signal?.throwIfAborted()
       const todo = files.filter((f) => !f.skip && !isDone(f))
@@ -1106,8 +1165,12 @@ export async function processLogs(
         files = again
         continue
       }
+      // Looked at before anything is replaced: without its listed lines, the live file and the copy differ.
+      const rotating = apply && (await around.isRotating(files))
+      rotatingSince = rotating ? (rotatingSince ?? performance.now()) : null
+      if (rotatingSince !== null && performance.now() - rotatingSince >= copyMs) throw tooLong()
       // Replacing a file that is still being written would lose the rest of it.
-      let wait = apply && todo.some(isFresh)
+      let wait = apply && (rotating || todo.some(isFresh))
       if (!wait) {
         for (const f of todo) {
           try {
@@ -1115,6 +1178,7 @@ export async function processLogs(
             done.set(idOf(result.st), result)
             if (apply) count(f, result.found)
           } catch (e) {
+            if (e instanceof ReplacedError) count(f, e.found)
             if (!isMoving(e) && !isBeingWritten(e, f)) throw e
             wait = true
             if (isMoving(e)) break
@@ -1124,7 +1188,7 @@ export async function processLogs(
       if (wait) await sleep(waitMs, undefined, { signal })
       files = await list()
     }
-    throw new Error("the log files kept changing: a rotation, a copy or a compression was not finished in time")
+    throw tooLong()
   } catch (e) {
     throw apply ? new PurgeIncompleteError(e, report) : e
   }
