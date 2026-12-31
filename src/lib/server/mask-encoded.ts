@@ -57,7 +57,7 @@ const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || 
 const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
 
 /** What can be a character of an address or a name. */
-const IN_VALUE = /[0-9a-z.:_-]/i
+export const IN_VALUE = /[0-9a-z.:_-]/i
 
 const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
@@ -317,8 +317,8 @@ const KEPT = new RegExp(`^(?:${BACKSLASH}{1,4}x|${PERCENT}(?!25|u|(?:26|5c).))`,
 const COLOUR = /\x1b\[[\d;]*[a-z]/iy
 /** A separator that isn't only one character: [.], \., [dot], &period; */
 const SEPARATOR = /[[({\\]{0,3}(?:(?<=[[({\\])(?:[.:_-]|dot)|&(?:amp;)?(?:period|colon);)[\])}]?/iy
-/** What an address can start with: 1.1, a::1, or more digits. */
-const ADDRESS = /^(?:[0-9a-fx]+[.:_-][0-9a-f.:]|[0-9a-f]{7}|0x[0-9a-f]{6})/i
+/** What an address can start with: 1.1, a::1, a--1, or more digits. */
+const ADDRESS = /^(?:[0-9a-fx]+[.:_-][0-9a-f.:-]|[0-9a-f]{7}|0x[0-9a-f]{6})/i
 /**
  * Whether the last digit of an escape can be the first one of an address or a name (`isName`) with
  * codes in it: in %0192.0.2.%310 it is %01, or %0 and 192.0.2.10. A name can start with both digits.
@@ -344,8 +344,8 @@ function goesOnShort(raw: string, { text, at }: Read, isName: (run: string) => b
         run += "."
       } else if (isKept(next)) break
       else if (!showsNothing(code)) {
-        // It can look like another one, or be a letter of a name. A single byte above 7F is none.
-        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6))) break
+        // It can look like another one, or be a letter of a name. A single byte above 7F is none, but &#248 is.
+        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6 && raw[at(next)] !== "&"))) break
         run += c
       }
       isCode ||= at(end) - at(next) > end - next

@@ -22,7 +22,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, arpaEnd, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, hasCode, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { beside, codedFinder, findBase64, hasCode, IN_VALUE, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -420,6 +420,40 @@ function withChain(text: string, spans: AddressSpan[], values: AddressSpan[]): A
   return out
 }
 
+/** Longer than any address, also with most of its separators encoded. */
+const SEAM = 80
+/**
+ * The spans, each together with every value that is partly in it: one reading of a text with codes
+ * can take the start of the next value for the end of the one before it. What is left of that is no
+ * value by itself, and would stay. So where a span has a letter, digit or separator beside it, all
+ * that can start before that place and end behind it is looked for, whatever is around it. Each
+ * part of the text is searched once more at most.
+ */
+function withSeams(text: string, spans: AddressSpan[], finders: Finder[]): AddressSpan[] {
+  const seams: number[] = []
+  for (const [i, { from, to }] of spans.entries()) {
+    // Not between two that touch: nothing of either is shown.
+    if (spans[i - 1]?.to !== from && IN_VALUE.test(text[from - 1] ?? "")) seams.push(from)
+    if (spans[i + 1]?.from !== to && IN_VALUE.test(text[to] ?? "")) seams.push(to)
+  }
+  if (!seams.length) return spans
+  const more = finders.map((): AddressSpan[] => [])
+  for (let first = 0, last = 0; first < seams.length; first = ++last) {
+    while (last + 1 < seams.length && seams[last + 1] - seams[last] <= 2 * SEAM) last++
+    const start = Math.max(0, seams[first] - SEAM)
+    const part = text.slice(start, seams[last] + SEAM)
+    for (const [i, find] of finders.entries()) {
+      let k = first
+      for (const s of find(part, anywhere)) {
+        const [from, to] = [start + s.from, start + s.to]
+        while (k <= last && seams[k] <= from) k++
+        if (k <= last && seams[k] < to) more[i].push({ from, to, ip: s.ip })
+      }
+    }
+  }
+  return more.reduce((all, found) => beside(all, found), spans)
+}
+
 /** A time as every record has one. Nothing listed fits in it. */
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
@@ -468,7 +502,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     if (!found.length) return found
     // A name can end where one of these starts, and have its first letter in the one before it: 2001:db8::1\2bob192.0.2.1.
     const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
-    return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
+    return withSeams(part, list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found), list.all)
   }
   out = maskParts(out, (part) => {
     const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
@@ -497,7 +531,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
         done = span.to
       }
     }
-    return beside(chain, rest)
+    return withSeams(part, beside(chain, rest), list.all)
   }, itself)
   out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
   if (words) maskWords(list.first)

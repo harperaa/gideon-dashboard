@@ -175,6 +175,25 @@ it("takes no longer for a long text, also with a listed range in it over and ove
   expect(performance.now() - started).toBeLessThan(5_000)
 })
 
+it("nor where one can start and end at every place, and with many ranges on the list", () => {
+  const of = addressList([IP6, "fe80::/64", ...Array.from({ length: 300 }, (_, i) => `2001:db8:${(i + 16).toString(16)}::/48`)])
+  const time = (text: string) => {
+    let least = Infinity
+    for (let i = 0; i < 3; i++) {
+      const from = performance.now()
+      findMaskedV6(text, of, () => true)
+      least = Math.min(least, performance.now() - from)
+    }
+    return least
+  }
+  for (const part of ["a", ":", "a:", "::1", "a::", "1:2:3:", "fe80::", "fe80::1::", "fe80:1:", "2001:db8:", "2001:db8:20:", "2001:db8:20::", "2001:db8:20:1:2:3:4:7:"]) {
+    const text = (n: number) => `${part.repeat(Math.ceil(n / part.length))}x`
+    time(text(12_500))
+    // Eight times the length. A search that takes the square of it needs 64 times as long.
+    expect(time(text(100_000)), part).toBeLessThan(Math.max(time(text(12_500)), 2) * 24)
+  }
+}, 60_000)
+
 describe("a purge", () => {
   const ids: Identifiers = { ips: [IP, IP6, "198.51.100.0/24"], usernames: [], userAgents: [], strings: [] }
   const text = buildTextMatcher(ids)

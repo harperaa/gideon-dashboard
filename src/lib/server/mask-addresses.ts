@@ -502,7 +502,7 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
    */
   let places: number[] = []
   /**
-   * The second and the third number of one with another number behind it, when none starts there: in
+   * The second to the last number of one with another number behind it, when none starts there: in
    * 100_100.64.0.1 the first four numbers can be one of a range, and the last four as well. Those
    * count when they have the same separator throughout, and both have one mask.
    */
@@ -526,7 +526,9 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
       places = []
       for (let i = m.index + m[0].length - m[4].length + 1; i <= at; i++) if (isGlued || (i < at && edge?.(i, "start"))) places.push(i)
       const next = behindSeparator(at)
-      later = next < 0 || isListedAt(next) ? [] : startsOf(m).slice(1, 3)
+      const [, second, third, fourth] = startsOf(m)
+      // The fourth is all that both have, so that also needs the same separator before it: not 192.0.2.10-12-30-05.
+      later = next < 0 || isListedAt(next) ? [] : text.slice(third + m[3].length, fourth) === text.slice(at, next) ? [second, third, fourth] : [second, third]
     } else if (start === undefined) at = m.index + m[1].length // It can start at a later number: "1.2.100.64.0.1".
   }
 }
@@ -555,7 +557,8 @@ function decoded(raw: string): { text: string; at: (i: number) => number } {
   keep(raw.length)
   return { text, at: (i) => from[i] ?? raw.length }
 }
-const isGroup = (s: string) => s.length <= 4
+/** Not with a dot: behind an address that is a mask by now, a run can start with one, as in ".64:ff9b::1". */
+const isGroup = (s: string) => s.length <= 4 && !s.includes(".")
 /** Longer than any address with its zone. */
 const MAX_V6 = 64
 /** The length without colons and dots at the end, or without dots only. */
