@@ -56,15 +56,6 @@ const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || 
 /** \0 with two digits behind it that can be its own, or a part of what follows: \0113. Not \033[ and \000, which are always one. */
 const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
 
-/**
- * An escape whose last digit can be the first one of a value with codes in it: in %0192.0.2.%310 it is
- * %01, or %0 and 192.0.2.10. Without a code in the value, the finders for plain text know both.
- * Letters only count before an encoded letter, digit or dot, for every address of a page has %2Fname%3A.
- */
-const MAY_BE_SHORT = new RegExp(
-  `(?:${PERCENT}|${BACKSLASH}x)(?:[0-2]\\d[\\d.:a-f_()[\\]{}\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3[\\da]|2[de]|[46][1-6]|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?(?:#|(?:${NAMES});?))|` +
-  `[0-7][a-f][a-z\\d._\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3\\d|2[de]|[46][1-9a-f]|[57][0-9a]|5f|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?(?:#|(?:${NAMES});?)))`, "i",
-)
 /** What can be a character of an address or a name. */
 const IN_VALUE = /[0-9a-z.:_-]/i
 
@@ -104,7 +95,7 @@ interface Decoded {
   /** Whether bytes were left as they are, for they are no text. */
   isBroken: boolean
 }
-/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. `short`: without the escapes that MAY_BE_SHORT is about, which stay as they are. */
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. `short`: without the escapes that goesOnShort is about, which stay as they are. */
 function decodeOnce(raw: string, loose: boolean, nul: boolean, short: boolean): Decoded {
   const from: number[] = []
   let text = ""
@@ -145,7 +136,8 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean, short: boolean): 
       const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
       const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
-      if (short && (x ?? percent) !== undefined && !IN_VALUE.test(String.fromCharCode(code))) continue
+      // The start of a colour in the value is always one: %1b[31m.
+      if (short && (x ?? percent) !== undefined && !IN_VALUE.test(String.fromCharCode(code)) && !(code === 0x1b && /^\[[\d;]*m/.test(raw.slice(to, to + 12)))) continue
       const isNul = nul && m.groups?.low?.[0] === "0"
       if (isNul) to -= 2
       const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
@@ -320,53 +312,46 @@ function hasFormInCode({ text, at }: Read): boolean {
   return false
 }
 
-/** An escape that stays as it is in the shorter reading, unless it stands for a character in IN_VALUE. */
-const KEPT = new RegExp(`(?:${PERCENT}|${BACKSLASH}x)[0-7][0-9a-f]$`, "i")
-/** What an address can start with: 1.1, 1[.]1, a::1, or more digits. */
-const ADDRESS = /^(?:[0-9a-fx]+(?:[.:_-][0-9a-f.:]|[[({\\])|[0-9a-f]{7}|0x[0-9a-f]{6})/i
-/** Whether the text starts with what can be an address, also with characters that look like those of one. */
-function isAddress(text: string): boolean {
-  if (!/[^\0-\x7f]/.test(text)) return ADDRESS.test(text)
-  let hasPoint = false
-  let length = 0
-  for (const c of text) {
-    if (!/[0-9a-fx.:_-]/i.test(c) && !mayDiffer(c.codePointAt(0)!)) break
-    hasPoint ||= c === "." || c === ":" || c === "\xb7" || c > "\xff"
-    if (++length > 6 || (length > 2 && hasPoint)) return true
-  }
-  return false
-}
+/** An escape that stays as it is in the shorter reading, unless it stands for a character in IN_VALUE. Its digits can be encoded too. */
+const KEPT = new RegExp(`^(?:${BACKSLASH}{1,4}x|${PERCENT}(?!25|u|(?:26|5c).))`, "i")
+const COLOUR = /\x1b\[[\d;]*[a-z]/iy
+/** A separator that isn't only one character: [.], \., [dot], &period; */
+const SEPARATOR = /[[({\\]{0,3}(?:(?<=[[({\\])(?:[.:_-]|dot)|&(?:amp;)?(?:period|colon);)[\])}]?/iy
+/** What an address can start with: 1.1, a::1, or more digits. */
+const ADDRESS = /^(?:[0-9a-fx]+[.:_-][0-9a-f.:]|[0-9a-f]{7}|0x[0-9a-f]{6})/i
 /**
- * Whether the last digit of an escape, with what goes on behind it, can be an address, or `isName`.
- * In bytes that are no text, most of what MAY_BE_SHORT finds is neither, and to search all of it
- * once more would take as long as the first time.
+ * Whether the last digit of an escape can be the first one of an address or a name (`isName`) with
+ * codes in it: in %0192.0.2.%310 it is %01, or %0 and 192.0.2.10. A name can start with both digits.
+ * Without a code in the value, the finders for plain text know all of these. In most texts, and in
+ * bytes that are no text, there is none, and to search all of it once more takes as long as the first time.
  */
-function goesOnShort(raw: string, decoded: Read | null, isName: (run: string) => boolean): boolean {
-  if (!decoded) return false
-  const { text, at } = decoded
-  const isKept = (i: number, code: number) => code < 0x80 && at(i + 1) - at(i) > 2 && KEPT.test(raw.slice(at(i), at(i + 1)))
-  for (let i = 0; i < text.length; i++) {
-    if (IN_VALUE.test(text[i]) || !isKept(i, text.charCodeAt(i))) continue
-    let run = raw[at(i + 1) - 1]
-    let next = i + 1
+function goesOnShort(raw: string, { text, at }: Read, isName: (run: string) => boolean): boolean {
+  const isKept = (i: number) => text.charCodeAt(i) < 0x100 && at(i + 1) - at(i) > 2 && KEPT.test(raw.slice(at(i), at(i + 1)))
+  for (let i = 0, next = 1; i < text.length; i = next++) {
+    if (IN_VALUE.test(text[i]) || !isKept(i)) continue
+    let run = text.charCodeAt(i).toString(16).padStart(2, "0")
+    let isCode = at(next) - at(i) > "\\x01".length
     while (next < text.length) {
       const code = text.codePointAt(next)!
       const c = String.fromCodePoint(code)
-      if (!IN_VALUE.test(c)) {
-        if (isKept(next, code)) break
-        // A letter of a name can be another one. A single byte above 7F is none.
-        const size = at(next + c.length) - at(next)
-        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6))) {
-          // 192[.]0[.]2[.]10
-          if ("[({\\".includes(c)) run += c
-          break
-        }
+      let end = next + c.length
+      const size = at(end) - at(next)
+      COLOUR.lastIndex = SEPARATOR.lastIndex = next
+      if (IN_VALUE.test(c)) run += c
+      else if (COLOUR.test(text)) end = COLOUR.lastIndex
+      else if (SEPARATOR.test(text)) {
+        end = SEPARATOR.lastIndex
+        run += "."
+      } else if (isKept(next)) break
+      else if (!showsNothing(code)) {
+        // It can look like another one, or be a letter of a name. A single byte above 7F is none.
+        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6))) break
+        run += c
       }
-      if (!showsNothing(code)) run += c
-      next += c.length
+      isCode ||= at(end) - at(next) > end - next
+      next = end
     }
-    if (isAddress(run) || (run.length > 1 && isName(run))) return true
-    i = next - 1
+    if (isCode && (ADDRESS.test(run.slice(1).replace(/[^\0-\x7f]/g, "1.")) || isName(run))) return true
   }
   return false
 }
@@ -456,7 +441,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
   let isOver = false
   const isDone = () => (isOver ||= most <= 0 || (left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0)))
-  const mayGoOnShort = (raw: string, decoded: Read | null) => isWhole || listed.some((l) => l.hasMore) || goesOnShort(raw, decoded, (run) => listed.some((l) => l.mayBeIn?.(run)))
+  const isName = (run: string) => isWhole || listed.some((l) => l.hasMore || l.mayBeIn?.(run))
   /** The texts with an encoded character that has forms itself. */
   const withForms = new Set<string>()
   /**
@@ -496,7 +481,8 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       if (strict) again ||= strict.isBroken || isLoose(strict.text)
       const loose = again ? [read(true)] : []
       if (again && MAY_BE_NUL.test(raw)) loose.push(read(true, true))
-      if (level === 1 && MAY_BE_SHORT.test(raw) && mayGoOnShort(raw, loose[0] ?? strict)) loose.push(read(true, false, true))
+      // In both, for a loose one can take in the escape: =%0a is a line break that isn't one.
+      if (level === 1 && [strict, loose[0]].some((decoded) => decoded && goesOnShort(raw, decoded, isName))) loose.push(read(true, false, true))
       if (strict) {
         // What is loose in it is as it was.
         if (withForms.has(raw)) withForms.add(strict.text)

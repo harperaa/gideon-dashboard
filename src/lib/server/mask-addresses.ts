@@ -732,7 +732,8 @@ function findV6AtEdges(text: string, origin: (i: number) => number, list: Addres
         const ip = readV6(run.slice(at, to), list)
         if (ip === null) continue
         add(out, { from: origin(index + at), to: origin(index + to), ip })
-        at = nextPlace(at, to, isEdge) - 1
+        // Where it goes on like an address, another one can start at every group of it. See findInRuns.
+        if (run[to] !== ":") at = nextPlace(at, to, isEdge) - 1
         break
       }
     }
@@ -763,9 +764,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
     const [group] = body.slice(colon).split(".")
     for (const n of ends(group, isGroup, 4)) tos.add(colon + n)
     tos.add(run.slice(0, end).lastIndexOf(":"))
-    // No address has a second "::", so that and what is behind it are something else: 2001:db8::10::face.
-    for (let i = run.indexOf("::", run.indexOf("::") + 2); i > 0; i = run.indexOf("::", i + 2)) tos.add(i)
-    search: for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
+    search: for (let from = 0; from >= 0 && from < run.length; from = run.indexOf(":", from) + 1 || -1) {
       const next = run.indexOf(":", from)
       const first = next < 0 ? "" : run.slice(from, next)
       // By counting, which takes much less time than to read each of them. In nearly every text there is none.
@@ -779,12 +778,20 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
         const start = from + at
         const listed = endsAt(start)
         if (!listed.length) continue
-        for (const to of tos) {
+        // No address goes on with a second "::", or with a ninth group.
+        const isWhole = (to: number) => run[to] === ":" && (run[to + 1] === ":" || !run.slice(start, to).includes("::"))
+        for (const to of [...tos, ...listed.filter(isWhole)]) {
           if (to <= start || to - start > MAX_V6 || !listed.includes(to)) continue
           const ip = readV6(run.slice(start, to), list)
           if (ip === null) continue
-          out.push({ from: origin(index + start), to: origin(index + to), ip })
-          break search
+          const span = { from: origin(index + start), to: origin(index + to), ip }
+          const last = out.at(-1)
+          if (!last || span.from >= last.to) out.push(span)
+          else out[out.length - 1] = { from: Math.min(last.from, span.from), to: Math.max(last.to, span.to), ip: span.to < last.to ? last.ip : ip }
+          // What is behind a colon is something else: 2001:db8::10::face. Or it belongs to another address, which
+          // starts in this one or behind it: fe80::2001:db8::10. Those that overlap have one mask.
+          if (run[to] !== ":") break search
+          break
         }
       }
     }

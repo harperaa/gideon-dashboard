@@ -103,6 +103,25 @@ it("whichever character of the value is encoded, and however", () => {
   expect(bad).toEqual([])
 })
 
+it("with an encoded separator or a colour in the value, or a name that starts with both digits", () => {
+  const LONG = ["1aroot", "0a-host.example.com"]
+  fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ ...LISTS, hostnames: [...LISTS.hostnames, LONG[1]], usernames: [...LISTS.usernames, LONG[0]] }))
+  const bad: string[] = []
+  for (const [text, part] of [
+    ["%0192%5B.%5D0%5B.%5D2%5B.%5D10", "192"], ["%0192&period;0&period;2&period;10", "192"], ["%02001&colon;db8&colon;&colon;10", "2001"], ["%0192%5C.0%5C.2%5C.10", "192"],
+    ["%0face[.]example[.]co%6d", "face"], ["%0face%5B.%5Dexample%5B.%5Dcom", "face"], ["\\x0face&period;example&period;com", "face"],
+    ["%0192.0\\x1b[31m.2.10", "192"], ["%0face\\x1b[1m.example.com", "face"],
+    ["%1aroo%74", "1aroo"], ["\\x1aroo\\x74", "1aroo"], ["%0a-host%2eexample.com", "0a-host"],
+    ["%%30192.0.2.%310", "192"],
+  ]) for (const [before, after] of [["", ""], ["a ", " b"], ["v:", "&c=1"]]) {
+    const out = seen(before + text + after)
+    if (out.includes(part)) bad.push(`${before}${text}${after}: ${out}`)
+  }
+  expect(bad).toEqual([])
+  for (const text of ["%0192%5B.%5D0%5B.%5D2%5B.%5D11", "%0192&period;0&period;2&period;11", "%0face[.]example[.]ne%74", "%1aroo%73"]) expect(seen(text), text).toBe(text)
+  fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify(LISTS))
+})
+
 it("three texts of values and codes in a row, of which one value stayed readable", () => {
   for (const [text, values] of [
     [String.raw`Y2FzZXlvcHM=100.64.0.1aG9zdC5leGFtcGxlLmNvbQ10%30.6\u0034.0.1%5Cx0100.64.\060.1`, ["100.64", "10%30"]],

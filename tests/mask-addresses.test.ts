@@ -134,9 +134,40 @@ describe("an IPv6 address on the list", () => {
   })
 })
 
-it("takes no longer for a long text without an address", () => {
+describe("a listed range that starts with one group, directly before a listed address", () => {
+  const RANGES = ["fe80::/64", "fe80::/10", "fd00::/8"]
+  const VALUES = [IP6, "2001:db8:5:1::7", "2001:db8:5::7", "2001:db8:5:1:2:3:4:7", "2001:db8:5::192.0.2.10"]
+
+  it("both have one mask, which stands for the address behind", () => {
+    const of = addressList([IP6, "2001:db8:5::/48", "fe80::/64"])
+    expect(seen("fe80::2001:db8::10", of)).toBe(`[${IP6}]`)
+    expect(seen("fe80::2001:db8:5:1::7", of)).toBe("[2001:db8:5:1::7]")
+    expect(seen("x fe80::1::2001:db8::10::8080 y", of)).toMatch(/^x \[fe80::1\]::\[2001:db8::10\]::8080 y$/)
+  })
+
+  it.each(RANGES)("%s: nothing of the address stays, with one and several ::", (range) => {
+    const of = addressList([IP6, "2001:db8:5::/48", IP, range])
+    const first = range.slice(0, 4)
+    const left: string[] = []
+    for (const value of VALUES) for (const middle of ["::", ":", "::1::", "::1:", "::a::b::", "::1:2:3::", ":1::2:3:", "::1::2::3::"]) for (const [before, after] of [["", ""], ["x ", " y"], ["[", "]:80"], ["v=", "::80"], ["", "::face"], ["word_", "_8080"]]) {
+      const text = `${before}${first}${middle}${value}${after}`
+      const at = before.length + first.length + middle.length
+      // Both ways to find them: by the whole run, and by the edges that decoded text has.
+      for (const edge of [undefined, (i: number) => i === 0 || i === before.length || i === at || i === at + value.length || i === text.length]) {
+        const found = findMaskedV6(text, of, edge)
+        const open = [...value].filter((c, i) => c !== ":" && !found.some(({ from, to }) => from <= at + i && at + i < to))
+        if (open.length) left.push(`${text}${edge ? " (edges)" : ""}: ${open.join("")}`)
+        for (const [i, { from }] of found.entries()) if (i && from < found[i - 1].to) left.push(`${text}: overlap`)
+      }
+    }
+    expect(left).toEqual([])
+  })
+})
+
+it("takes no longer for a long text, also with a listed range in it over and over", () => {
+  const of = addressList([IP6, "fe80::/64"])
   const started = performance.now()
-  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "a::", "\\x31"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x")
+  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "a::", "\\x31", "fe80::", "fe80::1::", "fe80:1:"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x", of)
   expect(performance.now() - started).toBeLessThan(5_000)
 })
 
