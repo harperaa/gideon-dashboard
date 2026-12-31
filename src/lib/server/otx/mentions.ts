@@ -220,10 +220,12 @@ export function namedWhole(entry: string): string[] {
     // With zeros before a number, people and programs can mean different ones.
     const numbers = address.split(".").map(Number)
     const n = asPrograms(address)
-    return [
+    const ips = [
       ...(/^[\d.]+$/.test(address) && numbers.every((x) => x <= 255) ? [numbers.join(".")] : []),
       ...(n === null ? [] : [[n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".")]),
-    ].filter((ip) => port === undefined || !isRange(ip, Number(port)))
+    ]
+    // When one of them can be a range, a range can be meant.
+    return port !== undefined && ips.some((ip) => isRange(ip, Number(port))) ? [] : ips
   })
 }
 

@@ -31,9 +31,14 @@ export interface Settings {
   paused: OpenctiResult | null
   version: string | null
   expiresAt: number | null
-  /** What sharing needs, as it was read last. `user`: OpenCTI's ID of the token's user. Null until a test succeeds. */
+  /**
+   * What sharing needs, as it was read last. Null until a test succeeds. `user`: OpenCTI's ID of the
+   * token's user, or null when the rights couldn't be read. Then `canDelete` is false and says nothing.
+   */
   sharing: (SharingRights & { user: string | null }) | null
 }
+/** Null while it isn't known. */
+export const canDeleteOf = (sharing: Settings["sharing"]): boolean | null => (sharing?.user ? sharing.canDelete : null)
 const isSharing = (v: unknown): v is Settings["sharing"] => {
   const s = v as Settings["sharing"]
   return s === null || ((s?.user === null || typeof s?.user === "string") && typeof s.canDelete === "boolean" && Array.isArray(s.blocks) && s.blocks.every((b) => Object.hasOwn(SHARING_BLOCKS, b)))

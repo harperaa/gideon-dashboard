@@ -60,8 +60,9 @@ export async function setup({ events = EVENTS, env = {} as Record<string, string
     JSON.stringify([{ id: "h1", ruleId: "r1", ruleName: `Traffic from ${HOST}`, severity: "warning", firedAt: iso(T0), groups: [{ key: IP, count: 3 }, { key: B, count: 1 }], deliveries: [] }]),
   )
   vi.resetModules()
-  // These outlive the modules, and would answer with the numbers of the log before.
-  for (const k of ["__statsCache", "__statsSearchCache"]) Reflect.deleteProperty(globalThis, k)
+  // These outlive the modules, and would answer with the numbers of the log before. So would a
+  // read of it that a page began last and that isn't done yet: callers share one that is under way.
+  for (const k of ["__statsCache", "__statsSearchCache", "__eventsCache"]) Reflect.deleteProperty(globalThis, k)
   const all = {
     GIDEON_DIR: dir, GIDEON_SERVICES_DIR: path.join(dir, "services"), GIDEON_CORE_CONFIG: path.join(dir, "gideon.yaml"), GIDEON_LOG_FILE: path.join(dir, "events.log"), GIDEON_DEMO: "false",
     GIDEON_PURGE_FILE: path.join(dir, "own.purge.yaml"), GIDEON_PURGE_AUDIT: path.join(dir, "audit.log"), DASHBOARD_DATA_DIR: dir, DASHBOARD_GEO_FILE: "", LOKI_URL: "",

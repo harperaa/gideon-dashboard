@@ -17,7 +17,7 @@ COPY --from=build /app/public ./public
 # Purge CLI (scripts/purge-own-data.mjs) and the shared core it runs from source.
 COPY --from=build /app/scripts/purge-own-data.mjs ./scripts/
 COPY --from=build /app/src/lib/purge ./src/lib/purge
-COPY --from=build /app/scripts/serve.mjs ./scripts/
+COPY --from=build /app/scripts/serve.mjs /app/scripts/close-upgrades.mjs ./scripts/
 # The terms of the bundled MITRE data go with it.
 COPY --from=build /app/src/lib/attack/LICENSE-*.txt ./licenses/
 # The dashboard listens on 127.0.0.1 unless told otherwise. In a container that is the

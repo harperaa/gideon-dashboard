@@ -39,6 +39,8 @@ export interface LogState {
   skipped: number
   /** The log could not be read. */
   failed: boolean
+  /** All of the log was read, so what was not found isn't there. Not so without any file. */
+  whole: boolean
 }
 
 interface Store {
@@ -114,7 +116,7 @@ const STORES: Store[] = [
         for (const { idents, n } of found.events) hit("events", idents, n)
         for (const idents of found.sessions) hit("sessions", idents)
         for (const idents of found.files) hit("files", idents)
-        Object.assign(log, { read: found.read, skipped: found.skipped })
+        Object.assign(log, { read: found.read, skipped: found.skipped, whole: found.read > 0 && !found.unfinished })
       } catch (e) {
         console.error("purge: reading the log:", (e as NodeJS.ErrnoException).code ?? "error")
         log.failed = true
@@ -169,7 +171,7 @@ export interface Tally {
 
 async function tally(own: Own): Promise<Tally> {
   const groups = new Map<string, { idents: Ident[]; n: Partial<KindCounts> }>()
-  const log: LogState = { read: 0, skipped: 0, failed: false }
+  const log: LogState = { read: 0, skipped: 0, failed: false, whole: false }
   const hit: Hit = (kind, idents, n = 1) => {
     if (!idents.length) return
     const key = idents.map(identKey).sort().join("\u0001")
@@ -255,10 +257,14 @@ export async function purgeWaiting(): Promise<boolean> {
   return !!file && handingOver(() => isRunWaiting(file))
 }
 
-/** Whether the host tried the last confirmation and did not finish. It can be confirmed again. */
-export async function purgeFailed(): Promise<boolean> {
+/**
+ * Whether the host tried the last confirmation and did not finish, and the log can still have
+ * something to purge. It can be confirmed again.
+ */
+export async function purgeFailed({ log, groups }: Tally): Promise<boolean> {
   const file = gideonEnv("PURGE_FILE")
-  return !!file && hasRunFailed(file).catch(() => false)
+  if (!file || (log.whole && !groups.some((g) => g.n.events))) return false
+  return hasRunFailed(file).catch(() => false)
 }
 
 /**

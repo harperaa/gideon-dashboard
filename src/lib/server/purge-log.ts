@@ -131,6 +131,8 @@ export interface LogMatches {
   /** Log files that were read, and that could not be (links, other compression). */
   read: number
   skipped: number
+  /** Compressed files that aren't finished yet: what is in them isn't known. */
+  unfinished: number
 }
 
 /** How often to look again when the log is rotated meanwhile, and after how long. */
@@ -159,6 +161,7 @@ async function scanAll(files: ListedFile[], matcher: Matcher): Promise<LogMatche
   const next: typeof scans = new Map()
   const all: Found[] = []
   let skipped = 0
+  let unfinished = 0
   for (const f of files) {
     if (f.skip) {
       skipped++
@@ -173,8 +176,9 @@ async function scanAll(files: ListedFile[], matcher: Matcher): Promise<LogMatche
       scan = await scanFile(f, matcher, before)
     } catch (e) {
       // It is made from a file that is still there, and counted once it is finished.
-      if (isBeingWritten(e, f)) continue
-      throw e
+      if (!isBeingWritten(e, f)) throw e
+      unfinished++
+      continue
     }
     const now = await fs.stat(f.path)
     if (now.dev !== dev || now.ino !== ino || now.size < scan.size) throw new LogMovedError(f.path)
@@ -189,5 +193,5 @@ async function scanAll(files: ListedFile[], matcher: Matcher): Promise<LogMatche
     for (const f of all) for (const [k, idents] of of(f)) join(out, k, idents)
     return [...out.values()]
   }
-  return { events: all.flatMap((f) => [...f.events.values()]), sessions: merged((f) => f.sessions), files: merged((f) => f.files), read: next.size, skipped }
+  return { events: all.flatMap((f) => [...f.events.values()]), sessions: merged((f) => f.sessions), files: merged((f) => f.files), read: next.size, skipped, unfinished }
 }

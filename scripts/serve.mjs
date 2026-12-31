@@ -9,6 +9,7 @@
 // It must come from the real environment: .env.local is read by Next.js later. So is PORT.
 // Other arguments go to Next.js, for example `pnpm start -p 3001`.
 import { createRequire } from "node:module"
+import { closeUpgrades } from "./close-upgrades.mjs"
 
 const [mode, ...rest] = process.argv.slice(2)
 if (mode !== "dev" && mode !== "start") {
@@ -22,6 +23,9 @@ if (rest.some((a) => /^(-H|--hostname(=|$))/.test(a))) {
 
 const host = process.env.DASHBOARD_HOST?.trim() || "127.0.0.1"
 process.env.DASHBOARD_HOST = host // for the warning in src/lib/server/login.ts
+
+// Before Next.js opens the port. `next dev` needs upgrades for hot reload.
+if (mode === "start") closeUpgrades()
 
 // src/lib/server/shutdown.ts ends the server. Until that is loaded there is nothing to finish.
 // The handlers are needed from the start: as PID 1, a process without one ignores the signal.

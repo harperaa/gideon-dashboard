@@ -212,6 +212,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
   - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
   - 检查在 Next.js 服务进程内、Next.js 读取请求体之前进行（`src/lib/server/body-gate.ts`）。可用 `node scripts/measure-body-gate.mjs` 对生产构建进行测量。
+- 仪表盘没有 WebSocket 路由。`pnpm start` 和 Docker 镜像对所有升级（Upgrade）请求返回 400 并关闭连接，服务器启动过程中也是如此（`scripts/close-upgrades.mjs`）。
 - 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
 - Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
 
@@ -456,11 +457,11 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 自己从这里共享的脉冲不计入数字。OTX 没有列出全部脉冲时，数字显示为「≤」。
   - 页面从不等待查询：查询在后台进行，每分钟最多 30 次，结果保留 24 小时。这个数字不影响分数、判断和告警，分析员也不会收到它。
 - **OpenCTI**（设置服务器之前关闭）：在来源 IP 或捕获文件旁显示你的 OpenCTI 是否认识它，以及相关报告和指标的数量与评分。显示位置与 OTX 数字相同，另外还有「捕获文件」页面和文件的详情面板。两个服务互不依赖。
-  - **设置方法**：与 OTX 一样，遮盖列表必须正常，包括 `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true`。然后在核心配置页面输入服务器的 `https://` 地址和 API 令牌，点击「保存并测试」。测试成功后才开始查询。两者都以 `0600` 权限保存在 `DASHBOARD_DATA_DIR` 中，之后不会再显示，地址也一样。支持 OpenCTI 7.x，针对 7.261229.0 及更新版本编写；版本未经测试时卡片会说明。令牌的角色需要 **Allow token usage** 和 **Access knowledge** 权限，共享还需要更多权限，见[安全指南](docs/SECURITY-DEPLOYMENT.md)。
+  - **设置方法**：与 OTX 一样，遮盖列表必须正常，包括 `DASHBOARD_OTX_SENSOR_ADDRESSES_LISTED=true`。然后在核心配置页面输入服务器的 `https://` 地址和 API 令牌，点击「保存并测试」。测试成功后才开始查询。两者都以 `0600` 权限保存在 `DASHBOARD_DATA_DIR` 中，之后不会再显示，地址也一样。支持 OpenCTI 7.x，针对 7.261224.0 及更新版本编写；版本未经测试时卡片会说明。令牌的角色需要 **Allow token usage** 和 **Access knowledge** 权限，共享还需要更多权限，见[安全指南](docs/SECURITY-DEPLOYMENT.md)。
   - **发送的内容**：你打开的页面上的公网来源 IP 和文件的 SHA-256；除非你在那里共享，不发送日志中的其他内容。列表中的值、非公网地址、你上传的文件以及列表中的地址也留下过的文件从不发送。只有使用日志文件数据源时才查询文件。
   - **如何理解**：「无记录」表示 OpenCTI 不认识该值；`–` 表示尚未查询或没有有效的回答。与 OTX 数字一样，它不影响分数、判断和告警，分析员也不会收到它。
   - 「在 OpenCTI 中打开」经由仪表盘跳转，因此页面上没有服务器地址；打开的页面会显示它。
-  - **共享**（见上文）需要 7.261229.0 及之后的 7.x 版本，以及可以创建知识的令牌。卡片会说明是否可用。
+  - **共享**（见上文）需要 7.261224.0 及之后的 7.x 版本，以及可以创建知识的令牌。卡片会说明是否可用。
 - **应用并重启**：通过触发文件让宿主机重启 gideon，Web 容器不需要挂载 `docker.sock`，见 [`deploy/`](deploy)。页面上有未保存的更改时会先提醒。
 
 </details>
@@ -513,7 +514,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
 
 事件统计有两种数据源：
 
-- **日志文件**（默认）：解析 gideon 写出的 JSON 日志行（`msg: "New Event"`），只读取文件末尾的 64 MB，适合流量较小的蜜罐。
+- **日志文件**（默认）：解析 gideon 写出的 JSON 日志行（`msg: "New Event"`），只读取末尾的 64 MB：先读日志文件，剩余额度用于旁边最新的轮转文件 `<日志>.1`；更旧的和已压缩的文件不会读取。适合流量较小的蜜罐。
 - **Loki**（推荐）：设置 `GIDEON_LOKI_URL` 后，统计、事件搜索和告警都改为 LogQL 查询，可以覆盖 Loki 的完整保留期。gideon 的 stdout 需要由 Alloy / Promtail 等采集器送入 Loki。
 
 两种数据源都找不到事件时，页面显示**演示数据**，右上角有标记。
@@ -565,7 +566,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 使用 Loki 数据源。
   - 只挂载 gideon 的 `configurations/` 和 `logs/`，均为只读。只有仪表盘自己的数据目录可写。
   - 因此默认只能监控：保存配置、服务、诱饵、LLM 设置、API Key 和 specs 会失败或不可用，**应用并重启** 和清除数据也不可用。文件中为每项功能准备了注释掉的配置行，按需启用。
-  - 日志应为 `logs/` 中的文件，例如 `logsPath: ./logs/gideon.log`。
+  - 日志应为 `logs/` 中的文件，例如 `logsPath: ./logs/gideon.log`。请挂载整个目录，而不只是该文件：否则仪表盘找不到轮转文件，日志文件被替换后也可能读不到新内容。
 - `gideon-restart.path` / `gideon-restart.service`：systemd 单元，监听触发文件并重建 gideon 容器，让 `.env` 和配置的改动生效。
 
 要使用 **应用并重启**，请在 `docker-compose.yml` 中启用触发文件，并安装 systemd 单元：
@@ -649,13 +650,20 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 
 没有 `--writer-stopped` 时会拒绝 `--apply`。每个文件先过滤到同目录下的临时文件，fsync 后恢复原有的权限和属主，再重命名覆盖原文件。改写期间 gideon 仍在写入的文件保持不变，并以失败退出。
 
-清除期间日志可以轮转。命令行工具会反复列出文件，直到现有的每个文件都已过滤；替换前会检查该文件名是否仍指向它读取的文件。最近两秒内有变化的轮转文件和尚未写完的 `.gz` 不会被改动，而是等待，最多约一分钟。如果届时文件仍未稳定，则以**失败**退出；绝不会为没有看过的文件报告成功。检查与替换无法合为一步，因此恰好在两者之间的几毫秒内发生的轮转可能使被替换文件丢失若干行，或使某些行出现两次；此时同样以失败退出并说明原因。要排除这种情况，请不要在日志即将轮转时运行清除。
+**清除与日志轮转绝不能同时运行。** 请让两者使用同一把锁。[示例单元](deploy/examples)用 `flock` 实现：清除会等待轮转完成；清除期间到来的轮转会被跳过，并在下一次运行时补上。手动运行命令行工具时，请在宿主机上以 root 身份在整条命令前加上锁：`flock /run/gideon-log.lock …`。其他任何轮转该日志的程序也必须使用同一把锁。无论命令如何结束，内核都会随之释放锁，因此留下的锁文件不会造成阻塞。
 
-运行失败或被中止后，可能仍有匹配的记录。命令行工具会说明清除未完成，以 1 退出，并在已删除部分内容时将审计记录标记为 `incomplete`。已确认的内容保留在 `purge-run.json` 中，一小时内可再次运行；弹窗也会提示上一次清除未完成，并允许再次确认。临时文件会被删除，用信号中止时也是如此；被强制终止的运行留下的临时文件由下一次运行删除。
+命令行工具自身也有检查。它们只是安全网，**不能代替锁**：
+
+- 它会反复列出文件，直到现有的每个文件都已过滤。替换文件前，会检查该文件名是否仍指向它读取的文件。
+- 轮转文件在最近两秒内有变化，或 `.gz` 尚未写完时，它会等待，最多约一分钟。如果某个轮转文件看起来是当前日志尚未完成的副本，则不再替换其他文件，并等待约 30 秒。如果届时文件仍未稳定，或无法读取日志所在目录，则以**失败**退出。此前已替换的文件保持已清除的状态。
+- 没有锁时，轮转仍可能绕过这些检查：复制在副本为空或只含 gideon 启动时写入的行时停顿；文件恰好在被替换的几毫秒内被轮转或压缩；或在轮转期间失败的清除之后再次清除。此时，清单中的某一行可能保留到下一次清除，某些行可能出现两次，极少数情况下会丢失若干行。命令行工具不一定能察觉，因此仍可能报告成功。
+- 清除在轮转期间失败，或轮转中断后，可能有两个文件的开头相同。下一次清除可能将其视为未完成的副本，并在最多十分钟内拒绝执行。它会以失败退出，不替换这些文件；请稍后再次运行。
+
+运行失败或被中止后，可能仍有匹配的记录。命令行工具会说明清除未完成，以 1 退出，并在已删除部分内容时将审计记录标记为 `incomplete`。已确认的内容保留在 `purge-run.json` 中，一小时内可再次运行；弹窗也会提示上一次清除未完成，并允许再次确认。运行成功后（包括使用 `--apply --all`），或弹窗读取了全部日志且未找到清单中的内容后，不再显示该提示。如果 gideon 的事件只保存在 Loki 中，且没有日志目录，仪表盘不会请求清除日志，命令行工具则以失败退出并说明原因。临时文件会被删除，用信号中止时也是如此；被强制终止的运行留下的临时文件由下一次运行删除。
 
 `--file` 和 `--log` 可覆盖 `GIDEON_PURGE_FILE` 与日志位置（默认：`GIDEON_LOG_FILE`，否则取 `gideon.yaml` 中的 `logsPath`）。命令行工具需要 Node.js 22 及以上，不需要额外的包；Docker 镜像中已包含。
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们停止 gideon，在仪表盘容器中运行命令行工具，再启动 gideon。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。
+[`deploy/examples/gideon-purge.path`](deploy/examples) 与 `gideon-purge.service` 是仿照重启触发机制的 systemd 单元**示例**：仪表盘写入触发文件后，它们获取锁，停止 gideon，在仪表盘容器中运行命令行工具（最多 10 分钟），再启动 gideon。请把这个时限保留在容器内：如果只是 `docker exec` 结束，命令行工具会在没有锁的情况下继续运行。安装前请把触发目录挂载进仪表盘容器，设置 `GIDEON_PURGE_TRIGGER` 和 `GIDEON_PURGE_FILE`，并调整路径。安装的单元使用 `--confirmed` 运行命令行工具后，最后再设置 `GIDEON_PURGE_TRIGGER_ENABLED=true`。仪表盘必须能写入 `GIDEON_PURGE_FILE` 所在目录，且它与命令行工具读取的是同一个目录。命令行工具还需要对 gideon 的日志目录有写权限，而 `deploy/docker-compose.yml` 以只读方式挂载它。`gideon-logrotate.service`、其定时器和 `gideon-logrotate.conf` 是使用同一把锁进行轮转的示例。请先从其他轮转配置（例如 `/etc/logrotate.d`）中移除该日志。
 
 **审计。** 每次确认（`ui`）和命令行 `--apply`（`cli`）都会向 `GIDEON_PURGE_AUDIT`（默认 `<DASHBOARD_DATA_DIR>/purge-audit.log`）追加一行 JSON，包含时间、来源和数量；每次共享、移除和生成 STIX 文件也一样。从不写入标识符的值。清除是幂等的：再次运行不会找到任何匹配。
 
@@ -672,8 +680,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon 根目录（包含 `configurations/`） | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | 单独覆盖各路径 | 从 `GIDEON_DIR` 推导 |
-| `GIDEON_LOG_MAX_BYTES` | 日志文件最多读取并保留在内存中的末尾字节数。新增的行会增量读取，移出该窗口的事件会被丢弃。已轮转的文件不会显示 | `67108864` |
-| `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数，最旧的先丢弃。调低可减少内存占用。时间范围和活动热力图只覆盖保留的事件，概览页面会说明从何时开始 | `100000` |
+| `GIDEON_LOG_MAX_BYTES` | 最多读取并保留在内存中的日志字节数：从日志文件末尾读取，剩余额度用于最新轮转文件 `<日志>.1` 的末尾（须为未压缩的普通文件）。新增的行会增量读取，移出该窗口的事件会被丢弃。其他轮转文件不会显示 | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数（两个文件合计），最旧的先丢弃。调低可减少内存占用。时间范围和活动热力图只覆盖保留的事件，概览页面会说明从何时开始 | `100000` |
 | `DASHBOARD_GEO_FILE` | 攻击来源地图使用的 JSON 文件：以 IP 地址为键，值包含 `country`、`countryName`、`city`、`lat`、`lon`、`asn` 和 `org`。不会联网查询 | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | 「攻击会话」页面：HTTP 或 MCP 会话在多少分钟内没有请求即结束（1–1440） | `30` |
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |

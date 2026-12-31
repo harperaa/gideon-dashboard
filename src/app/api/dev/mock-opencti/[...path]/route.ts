@@ -81,7 +81,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
   const { query, variables } = (await req.json()) as { query: string; variables: Variables }
   const name = /^\s*(?:query|mutation) (\w+)/.exec(query)?.[1] ?? ""
 
-  const about = { version: token === "old-token" ? "6.9.4" : token === "older-token" ? "7.260224.0" : "7.261229.0" }
+  const about = { version: token === "old-token" ? "6.9.4" : token === "older-token" ? "7.260224.0" : "7.261224.0" }
   if (name === "Version") return NextResponse.json({ data: { about } })
   if (name === "Rights") {
     const rights = ["KNOWLEDGE", "KNOWLEDGE_KNUPDATE", ...(token === "keeping-token" ? [] : ["KNOWLEDGE_KNUPDATE_KNDELETE"])]

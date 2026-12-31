@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { api, useApi } from "@/lib/fetcher"
 import { relTime } from "@/lib/format"
-import { OPENCTI_PROBLEMS, OPENCTI_RESULTS, SHARING_BLOCKS, type OpenctiResult, type OpenctiStatus, type SharingRights } from "@/lib/opencti"
+import { OPENCTI_PROBLEMS, OPENCTI_RESULTS, SHARING_BLOCKS, type OpenctiResult, type OpenctiStatus } from "@/lib/opencti"
 
 const URL_PATH = "/api/config/opencti"
 const DAY = 24 * 60 * 60_000
@@ -128,16 +128,16 @@ export function OpenctiCard() {
 }
 
 /** Whether the last test found what sharing needs. Lookups don't need any of it. */
-function Sharing({ rights }: { rights: SharingRights | null }) {
+function Sharing({ rights }: { rights: OpenctiStatus["sharing"] }) {
   const t = useT()
-  const { blocks, canDelete } = rights ?? { blocks: ["unknown" as const], canDelete: true }
+  const { blocks, canDelete } = rights ?? { blocks: ["unknown" as const], canDelete: null }
   return (
     <div className="grid gap-1">
       <p>{t("共享到 OpenCTI")}: <span className="font-medium">{t(blocks.length ? "不可用" : "可用")}</span></p>
-      {(blocks.length > 0 || !canDelete) && (
+      {(blocks.length > 0 || canDelete === false) && (
         <ul className="list-disc space-y-1 pl-5 text-xs">
           {blocks.map((b) => <li key={b}>{t(SHARING_BLOCKS[b])}</li>)}
-          {!canDelete && <li>{t("令牌缺少删除知识（Delete knowledge）的权限：共享的内容之后无法从这里移除。")}</li>}
+          {canDelete === false && <li>{t("令牌缺少删除知识（Delete knowledge）的权限：共享的内容之后无法从这里移除。")}</li>}
         </ul>
       )}
       {!blocks.length && <p className="text-xs text-muted-foreground">{t("测试不会写入任何内容，因此无法检查服务器的排除列表、必填字段，以及此用户看不到的条目。")}</p>}

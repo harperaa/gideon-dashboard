@@ -124,6 +124,29 @@ describe.skipIf(!fs.existsSync(path.join(ROOT, ".next/BUILD_ID"))).concurrent("e
     await vi.waitFor(() => expect(gideon.seen.live).toBe(0))
   })
 
+  it("closes upgrade requests without touching the live feed, and still exits soon", async ({ expect }) => {
+    const gideon = await mockGideon()
+    const s = await start({ GIDEON_LIVE_EVENTS_URL: gideon.url })
+    await s.ready()
+    const feed = await openFeed(s)
+    const upgrade = () =>
+      new Promise<string>((resolve) => {
+        let text = ""
+        const client = net.connect(Number(new URL(s.origin).port), "127.0.0.1", () => client.write("GET /api/live HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"))
+        client.on("data", (d) => (text += d)).on("error", () => {}).on("close", () => resolve(text))
+      })
+    expect(await upgrade()).toMatch(/^HTTP\/1\.1 400 /)
+    expect(await Promise.race([feed.rest, new Promise((resolve) => setTimeout(resolve, 1500, "open"))])).toBe("open")
+    expect(gideon.seen.live).toBe(1)
+
+    const last = upgrade()
+    const end = await s.end("SIGTERM")
+    expect(end).toMatchObject({ code: 0, signal: null })
+    expect(end.ms).toBeLessThan(SOON)
+    expect(await feed.rest).toBe("ended")
+    await last
+  })
+
   it("isn't kept alive by a client that keeps asking over one connection", async ({ expect }) => {
     const s = await start()
     await s.ready()

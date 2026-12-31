@@ -339,7 +339,7 @@ describe("a removal", () => {
     ["another ID", (name) => (name === "Remove" ? json({ data: { indicatorDelete: id(9) } }) : null), "pending"],
     ["no answer to the first question", (name) => (name === "One" ? down : null), "pending"],
     ["no answer about the rights", (name) => (name === "Rights" ? down : null), "pending"],
-    ["no way to see TLP:AMBER, so that nothing would seem to be there", (name) => (name === "Rights" ? json({ data: { about: { version: "7.261229.0" }, me: { id: US, capabilities: RIGHTS, allowed_marking: [], effective_confidence_level: { max_confidence: 1 } } } }) : null), "no_right"],
+    ["no way to see TLP:AMBER, so that nothing would seem to be there", (name) => (name === "Rights" ? json({ data: { about: { version: "7.261224.0" }, me: { id: US, capabilities: RIGHTS, allowed_marking: [], effective_confidence_level: { max_confidence: 1 } } } }) : null), "no_right"],
   ])("doesn't count until OpenCTI doesn't have it any more: %s", async (_, reply, outcome) => {
     on = await withBoth({ events: [ran(pub(1))] })
     await on.to("opencti")

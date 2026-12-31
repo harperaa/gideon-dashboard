@@ -1,0 +1,12 @@
+# EXAMPLE ONLY: starts gideon-logrotate.service, see there.
+# Every hour, although the log is rotated once a day (gideon-logrotate.conf): logrotate
+# does nothing when it isn't due, and a rotation that was skipped is made up for soon.
+[Unit]
+Description=Rotate gideon's log when it is due
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

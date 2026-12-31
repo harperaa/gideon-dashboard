@@ -201,7 +201,101 @@ describe("count and purge", () => {
     expect(await host()).toMatchObject({ code: 0 })
     expect(await count()).toEqual(NONE)
     // Not by another preview, which would be the sixth request of this minute.
-    expect(await (await import("@/lib/server/purge-stores")).purgeFailed()).toBe(false)
+    expect(await notice()).toBe(false)
+  })
+
+  /** Whether the popup says that the last purge was not completed. */
+  const notice = async () => {
+    const { countAll, purgeFailed } = await import("@/lib/server/purge-stores")
+    return purgeFailed((await countAll()).tally)
+  }
+  /** Confirmed, tried by the host, and not finished, all of it too long ago for another try. */
+  async function failedLongAgo() {
+    const p = await preview()
+    await confirm(p, [...p.rows.keys()])
+    const run = JSON.parse(own.read("purge-run.json"))
+    fs.writeFileSync(file("purge-run.json"), JSON.stringify({ ...run, at: iso(Date.now() - 5 * 3600_000), failed: true }))
+    expect(await host()).toMatchObject({ code: 1, said: expect.stringContaining("Confirm again") })
+  }
+
+  it("no longer tells of a failed purge once the log was read and has nothing left", async () => {
+    await failedLongAgo()
+    expect(await notice()).toBe(true)
+
+    // As when the host failed after it had replaced the last file. There is nothing to confirm.
+    const files = ["events.log", "events.log.1", "events.log.2.gz"]
+    const before = files.map((f) => fs.readFileSync(file(f)))
+    for (const f of files.slice(0, 2)) fs.writeFileSync(file(f), line(ATTACKER))
+    fs.writeFileSync(file(files[2]), gzipSync(line(ATTACKER)))
+    expect(await preview()).toMatchObject({ rows: [], failed: false })
+
+    // Not when a file isn't finished, or there is none, or the log can't be read: nobody knows then.
+    fs.writeFileSync(file(files[2]), before[2].subarray(0, -12))
+    expect(await count()).toEqual(NONE)
+    expect(await notice()).toBe(true)
+    fs.utimesSync(file(files[2]), new Date(T0), new Date(T0))
+    expect((await preview()).log.error).not.toBeNull()
+    expect(await notice()).toBe(true)
+    for (const f of files) fs.rmSync(file(f))
+    expect(await notice()).toBe(true)
+
+    // Only what is in the log counts: the rest was deleted by the dashboard itself.
+    fs.writeFileSync(file(files[0]), line(ATTACKER))
+    fs.writeFileSync(file("alert-history.json"), JSON.stringify(HISTORY))
+    expect((await count()).alerts).toBeGreaterThan(0)
+    expect(await notice()).toBe(false)
+    fs.writeFileSync(file(files[0]), before[0])
+    expect(await notice()).toBe(true)
+  })
+
+  it("no longer tells of a failed purge once the host has purged the whole list", async () => {
+    await failedLongAgo()
+    const all = ["--apply", "--all", "--writer-stopped"]
+    // Not by a run that fails as well, or that only counts.
+    const packed = fs.readFileSync(file("events.log.2.gz"))
+    fs.writeFileSync(file("events.log.2.gz"), packed.subarray(0, -12))
+    fs.utimesSync(file("events.log.2.gz"), new Date(T0), new Date(T0))
+    expect(await host(all)).toMatchObject({ code: 1 })
+    fs.writeFileSync(file("events.log.2.gz"), packed)
+    expect(await host(["--all"])).toMatchObject({ code: 0 })
+    expect(JSON.parse(own.read("purge-run.json"))).toMatchObject({ failed: true })
+
+    expect(await host(all)).toMatchObject({ code: 0 })
+    expect(JSON.parse(own.read("purge-run.json"))).toEqual({ at: expect.any(String), done: true })
+    // Also when something listed comes in later.
+    fs.appendFileSync(file("events.log"), line(LIVE[2]))
+    expect((await count()).events).toBe(1)
+    expect(await notice()).toBe(false)
+  })
+
+  it("keeps a confirmation that still waits when the host purges the whole list", async () => {
+    const p = await preview()
+    await confirm(p, [0])
+    const before = own.read("purge-run.json")
+    expect(await host(["--apply", "--all", "--writer-stopped"])).toMatchObject({ code: 0 })
+    expect(own.read("purge-run.json")).toBe(before)
+    // Nor does a damaged file make a purge fail that is done.
+    fs.writeFileSync(file("purge-run.json"), "{")
+    expect(await host(["--apply", "--all", "--writer-stopped"])).toMatchObject({ code: 0 })
+    expect(own.read("purge-run.json")).toBe("{")
+  })
+
+  it("asks nothing of the host, and tells of no failure, where there is no local log", async () => {
+    // As with Loki only: not even the directory is there.
+    vi.stubEnv("GIDEON_LOG_FILE", file("gone/gideon.log"))
+    const p = await preview()
+    expect(p).toMatchObject({ failed: false, log: { read: 0, error: null } })
+    const { status, body } = await confirm(p, [...p.rows.keys()])
+    expect([status, body.log]).toEqual([200, "none"])
+    expect(await count()).toEqual(NONE)
+    expect(["trigger", "purge-run.json"].filter((f) => fs.existsSync(file(f)))).toEqual([])
+    expect(await notice()).toBe(false)
+    // The command fails there, for it can't tell this from a wrong path, and says what it can mean.
+    const { code, said } = await host(["--apply", "--writer-stopped"])
+    expect(code).toBe(1)
+    expect(said).toMatch(/directory of the log doesn't exist/)
+    expect(said).toMatch(/only in Loki.*expected/)
+    expect(said).not.toMatch(/Applied/)
   })
 
   it("never deletes on its own: not by starting, counting, looking, or without a confirmation", async () => {
@@ -484,10 +578,10 @@ describe("the button", () => {
       expect(a.getAttribute("target")).toBe("_blank")
       expect(a.getAttribute("rel")).toContain("noopener")
     }
-    // The links find what the row is about: the two addresses in the live log. No page reads the rotated ones.
+    // The links find what the row is about: two addresses in the live log and one in the newest rotated one. No page reads older ones.
     const ips = links.map((a) => new URL(a.getAttribute("href")!, "http://localhost").searchParams.get("ip")).filter((ip) => ip !== null)
     const totals = await Promise.all(ips.map(async (ip) => (await own.get<{ total: number }>(`/api/threads?${new URLSearchParams({ range: "all", ip })}`)).total))
-    expect(totals.sort()).toEqual([0, 0, 0, 1, 1])
+    expect(totals.sort()).toEqual([0, 0, 1, 1, 1])
     expectClean()
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Select none" }))
