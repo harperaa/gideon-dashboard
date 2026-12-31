@@ -8,11 +8,11 @@
 // The browser has the masked text. Its positions are turned into real ones here, by the
 // server's own copy of the text, and real ones into those of the text as it is masked now. A
 // mask is only ever marked as a whole, so a mark says nothing about what is behind it.
-import { createHmac, randomBytes } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
 import { hasRef, refParts } from "@/lib/mask-ref"
 import { isColor, MARK_FIELDS, sameSpot, textAt, textCheck, type MarkField, type Place, type TextMark, type TextRange, type TextSpot } from "@/lib/notebook/marks"
 import { MAX_SNAPSHOT, SNAPSHOT_TEXTS, type Bookmark, type Investigation, type InvestigationRow, type Item, type Notebook } from "@/lib/notebook/types"
-import { maskOut, resolveText, wholeWords } from "../always-mask"
+import { listSources, maskAlone, maskOut, resolveText, wholeWords } from "../always-mask"
 
 /** A highlight has a colour, and what a comment is about has the hash of the comment's ID. */
 export interface Mark extends TextSpot {
@@ -142,22 +142,44 @@ export const listOf = ({ investigations, bookmarks }: Notebook): { investigation
   investigations: investigations.map(({ items, entries, ...rest }) => ({ ...rest, items: items.length, entries: entries.length })), bookmarks,
 })
 
+/** The last answer that was masked as a whole. On globalThis, because each route can have its own copy of this module. */
+const store = globalThis as typeof globalThis & { __markedAnswer?: { state: string; masked: unknown } }
+/** `answer` masked, or what that gave the last time, for the same answer and the same list. */
+function maskedAnswer<T>(answer: T): T {
+  const state = createHash("sha256").update(JSON.stringify([listSources().stamp, answer])).digest("hex")
+  if (store.__markedAnswer?.state !== state) store.__markedAnswer = { state, masked: maskOut(answer) }
+  return store.__markedAnswer.masked as T
+}
+
+/** One text of a place, with nothing else of its record but what it is made from. */
+function onlyText({ inv, item, entry }: Place, { field, n }: TextSpot) {
+  if (item) return { items: [{ ...shownItem(item), comments: [] }] }
+  if (entry) return { entries: [{ ...entry, body: field === "question" ? entry.body : "", answers: entry.answers?.map((a, i) => (i === n ? a : { ...a, answer: "" })) }] }
+  return { summary: inv?.summary ?? "" }
+}
+
 /**
  * Gives the texts of a place in `inv`, or without it among the bookmarks, as the browser has them.
- * What is masked in a text can depend on what else is in the answer (see maskOut), so all of it is
- * masked, and in the same order: one investigation, or listOf. Once, when the first text is asked for.
+ * Nearly every text is masked in the same way whatever else is in the answer, so only that text is
+ * masked. When it takes more than its share of the search (see maskOut), all of the answer is, and
+ * in the same order: one investigation, or listOf.
  */
 function maskedTexts(nb: Notebook, inv?: Pick<Investigation, "id">): (place: Place, spot: TextSpot) => string | undefined {
   const all = inv && nb.investigations.find((i) => i.id === inv.id)
   let masked: Investigation | undefined
   let bookmarks: Bookmark[] | undefined
-  return ({ item, entry }, spot) => {
-    if (!inv) {
-      bookmarks ??= maskOut(listOf({ ...nb, bookmarks: nb.bookmarks.map(shownItem) })).bookmarks
+  return (place, spot) => {
+    const { item, entry } = place
+    if (inv && !all) return undefined
+    if (!masked && !bookmarks) {
+      const alone = maskAlone(onlyText(place, spot))
+      if (alone) return textAt({ inv: alone.summary === undefined ? undefined : { summary: alone.summary }, item: alone.items?.[0], entry: alone.entries?.[0] }, spot)
+    }
+    if (!all) {
+      bookmarks ??= maskedAnswer(listOf({ ...nb, bookmarks: nb.bookmarks.map(shownItem) })).bookmarks
       return textAt({ item: bookmarks[nb.bookmarks.findIndex((b) => b.key === item?.key)] }, spot)
     }
-    if (!all) return undefined
-    masked ??= maskOut({ ...all, items: all.items.map(shownItem) })
+    masked ??= maskedAnswer({ ...all, items: all.items.map(shownItem) })
     if (item) return textAt({ item: masked.items[all.items.findIndex((i) => i.key === item.key)] }, spot)
     return textAt(entry ? { entry: masked.entries[all.entries.findIndex((e) => e.id === entry.id)] } : { inv: masked }, spot)
   }

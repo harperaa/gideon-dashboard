@@ -56,6 +56,18 @@ const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || 
 /** \0 with two digits behind it that can be its own, or a part of what follows: \0113. Not \033[ and \000, which are always one. */
 const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
 
+/**
+ * An escape whose last digit can be the first one of a value with codes in it: in %0192.0.2.%310 it is
+ * %01, or %0 and 192.0.2.10. Without a code in the value, the finders for plain text know both.
+ * Letters only count before an encoded letter, digit or dot, for every address of a page has %2Fname%3A.
+ */
+const MAY_BE_SHORT = new RegExp(
+  `(?:${PERCENT}|${BACKSLASH}x)(?:[0-2]\\d[\\d.:a-f\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff]{0,40}(?:${PERCENT}(?:3[\\da]|2[de]|[46][1-6]|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?#)|` +
+  `[0-7][a-f][a-z\\d._\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3\\d|2[de]|[46][1-9a-f]|[57][0-9a]|5f)|${BACKSLASH}[xu0-3e]|&(?:amp;)?#))`, "i",
+)
+/** What can be a character of an address or a name. */
+const IN_VALUE = /[0-9a-z.:_-]/i
+
 const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
@@ -82,8 +94,8 @@ interface Decoded {
   /** Whether bytes were left as they are, for they are no text. */
   isBroken: boolean
 }
-/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. */
-function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. `short`: without the escapes that MAY_BE_SHORT is about, which stay as they are. */
+function decodeOnce(raw: string, loose: boolean, nul: boolean, short: boolean): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
@@ -123,6 +135,7 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
       const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
       const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
+      if (short && (x ?? percent) !== undefined && !IN_VALUE.test(String.fromCharCode(code))) continue
       const isNul = nul && m.groups?.low?.[0] === "0"
       if (isNul) to -= 2
       const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
@@ -137,10 +150,10 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
   return { text, from, isBroken }
 }
 
-function decode(raw: string, loose: boolean, nul = false): { text: string; at: (i: number) => number; isBroken: boolean } {
-  let { text, from, isBroken } = decodeOnce(raw, loose, nul)
+function decode(raw: string, loose: boolean, nul = false, short = false): { text: string; at: (i: number) => number; isBroken: boolean } {
+  let { text, from, isBroken } = decodeOnce(raw, loose, nul, short)
   for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
-    const next = decodeOnce(text, loose, nul)
+    const next = decodeOnce(text, loose, nul, short)
     const outer = from
     from = next.from.map((i) => outer[i])
     text = next.text
@@ -407,9 +420,9 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       let again = isLoose(raw)
       const isStrict = isCoded(raw)
       if (!level || (!isStrict && !again) || isDone() || !isNew(codes, raw, e, level)) return out
-      const read = (loose: boolean, nul = false) => {
+      const read = (loose: boolean, nul = false, short = false) => {
         spend(raw)
-        const decoded = decode(raw, loose, nul)
+        const decoded = decode(raw, loose, nul, short)
         if (!withForms.has(raw) && hasFormInCode(decoded)) withForms.add(raw)
         return decoded
       }
@@ -417,6 +430,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       if (strict) again ||= strict.isBroken || isLoose(strict.text)
       const loose = again ? [read(true)] : []
       if (again && MAY_BE_NUL.test(raw)) loose.push(read(true, true))
+      if (level === 1 && MAY_BE_SHORT.test(raw)) loose.push(read(true, false, true))
       if (strict) {
         // What is loose in it is as it was.
         if (withForms.has(raw)) withForms.add(strict.text)

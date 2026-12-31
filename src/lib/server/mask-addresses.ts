@@ -248,9 +248,24 @@ function fromNumbers(source: string, separator: RegExp, list: AddressList): stri
   return list.numbers.has(n) ? dotted(n) : null
 }
 
+const mayHaveNumbers = (text: string) => ZERO.test(text) || LONG.test(text) || ABOVE_255.test(text)
+/**
+ * The same between the addresses in `found`. With a dot between them, one and the other look like an
+ * address with too many numbers: 0xc000020a.192.0.2.10.
+ */
+function findNumbersBetween(text: string, found: AddressSpan[], isRare: boolean, list: AddressList): AddressSpan[] {
+  if (!found.length || !(isRare || mayHaveNumbers(text))) return []
+  const out: AddressSpan[] = []
+  let done = 0
+  for (const { from, to } of [...found, { from: text.length, to: text.length }]) {
+    if (from > done) for (const s of findNumbers(text.slice(done, from), isRare, list)) out.push({ ...s, from: done + s.from, to: done + s.to })
+    done = Math.max(done, to)
+  }
+  return out
+}
 function findNumbers(text: string, isRare: boolean, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
-  if (!isRare && !ZERO.test(text) && !LONG.test(text) && !ABOVE_255.test(text)) return out
+  if (!isRare && !mayHaveNumbers(text)) return out
   for (const m of text.matchAll(isRare ? RARE_NUMBERS : NUMBERS)) {
     const to = m.index + m[0].length
     const ip = fromNumbers(m[1], isRare ? RARE_SPLIT : SIMPLE_SPLIT, list)
@@ -373,10 +388,11 @@ export function findMaskedV4(text: string, list: AddressList, edge?: Edge): Addr
   // As short as 1.2.3.4, and no form of one is shorter. Many texts are.
   if (text.length < 7) return []
   const isRare = RARE.test(text)
-  const found = both(both(findDotted(text, isRare, list, edge), findNumbers(text, isRare, list)), findHexDigits(text, 8, (digits) => {
+  const usual = both(both(findDotted(text, isRare, list, edge), findNumbers(text, isRare, list)), findHexDigits(text, 8, (digits) => {
     const ip = hexAddress(parseInt(digits, 16), (n) => list.numbers.has(n), list)
     return ip !== null && !DATE.test(digits) ? ip : null
   }, edge))
+  const found = both(usual, findNumbersBetween(text, usual, isRare, list))
   return edge ? both(found, findNumbersAtEdges(text, isRare, list, edge)) : found
 }
 
@@ -447,6 +463,9 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
   }
   const read = (m: RegExpExecArray): AddressSpan | null => {
     const [all, first, b, c, last] = m
+    // Of two kinds, one of them "_", it is most likely a time in the name of a file: 2026-10-07_09-14-10.
+    const lines = all.split("_").length - 1
+    if (lines && lines < 3) return null
     const before = text.slice(Math.max(0, m.index - MAX_ESCAPE), m.index)
     const lastAt = m.index + all.length - last.length
     const tails = ends(last, isOctet, 3, behind(lastAt, edge))

@@ -137,6 +137,15 @@ describe("characters that show as nothing", () => {
       for (const c of ["", "\x01", "\u3164", "\u200b"]) expect(visible(seen(`a 198.51.100.7${c}198.51.100.7192.0.2.10 b`)), JSON.stringify(c)).not.toMatch(/\d\.\d/)
       expect(seen("a 198.51.100.7192.0.2.10 b")).toBe("a ***.***.***.10 b")
     })
+    it("two addresses with only punctuation between them, and such a character before the last digit of one", () => {
+      list({ ips: ["198.51.100.0/24", V4] })
+      for (const between of ["--", "::"]) for (const c of ["\u200b", "\u00ad", "\x01", "\u3164"]) {
+        const text = `a 192.0.2.1${c}0${between}198.51.100.7 b`
+        const out = lib.maskOut(text)
+        expect(visible(plainMasks(out)), JSON.stringify(text)).not.toMatch(/\d\.\d/)
+        expect(lib.resolveText(out)).toBe(text)
+      }
+    })
     it("another value stays", () => {
       for (const text of ["192.0\u00ad.2.105", "x\u3164case\u00adyopz", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopz", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::101"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
     })

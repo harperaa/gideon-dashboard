@@ -354,10 +354,12 @@ const GOES_ON = /^\.?[0-9a-z]/i
  * The spans, each together with what `next` finds that starts or ends in it. Without a character
  * that shows as nothing, the end of an address and the start of what is behind it can look like
  * one address. Then both have one mask: of the other value the rest would stay, or be what the
- * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host.
+ * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host. And with
+ * a character that shows as nothing in front of it, its first digit can be the last one of another.
  */
 function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
-  const mayCut = ({ from, to }: AddressSpan) => (from > 0 && GLUED.test(text[from - 1])) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
+  const goesBefore = (from: number) => from > 0 && (GLUED.test(text[from - 1]) || hasForms(text.slice(Math.max(0, from - 2), from)))
+  const mayCut = ({ from, to }: AddressSpan) => goesBefore(from) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
   if (!spans.some(mayCut)) return spans
   const others = next.flatMap((find) => find(text))
   if (!others.length) return spans
@@ -461,6 +463,8 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
   }
   out = maskParts(out, (part) => {
     const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
+    // Nearly always. The rest takes about as long as all other searches together.
+    if (!spans.length) return spans
     // Each finder looks through all forms by itself, so this is done once, with the base64 of all of them.
     if (!hidden && !list.hasBlank && spans.every((s) => standsAlone(part, s))) return spans
     const finders: Finder[] = [...list.all, (text, edge) => inCodes(text, edge) ?? []]
@@ -621,7 +625,19 @@ function inPair(text: string, fn: (part: string) => string): string | null {
  * What all records take together has a limit too. After many such records, or in another answer, the
  * same text can therefore have more of it masked, but never less of what is on the list.
  */
-export function maskOut<T>(value: T): T {
+export const maskOut = <T>(value: T): T => maskWith(value, newReserve())
+/**
+ * The same for a part of a larger answer, or null when what is masked in it can depend on what
+ * else is in that answer: then something in it takes more than its own share of the search.
+ */
+export function maskAlone<T>(value: T): T | null {
+  const reserve = newReserve()
+  const { left } = reserve.all
+  const out = maskWith(value, reserve)
+  return reserve.all.left === left ? out : null
+}
+/** `outside`: for what is in no record. */
+function maskWith<T>(value: T, outside: Reserve): T {
   const list = sources().compiled
   const maskValue = (text: string, words: boolean, reserve: Reserve) => maskText(inPair(text, (part) => maskText(part, list, true, reserve)) ?? text, list, words, reserve)
   // A key that could be the name of a field is one, unless a client chose it: no other record here is keyed by username.
@@ -632,8 +648,6 @@ export function maskOut<T>(value: T): T {
     if (out === k && k.length <= MAX_CLEAN_LENGTH && clean.size < MAX_CLEAN) clean.add(k)
     return out
   }
-  /** For what is in no record. */
-  const outside = newReserve()
   const walk = (v: unknown, field: string, foreign: boolean, reserve: Reserve): unknown => {
     if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v), reserve)
     if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign, reserve === outside && x && typeof x === "object" ? newReserve(outside.all) : reserve))

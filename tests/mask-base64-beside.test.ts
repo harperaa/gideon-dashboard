@@ -74,3 +74,23 @@ it("changes nothing for other words, values and base64", () => {
   expect(seen(`${base64} host.example.com 192.0.2.101 nasboxes x`)).toBe("*** ****.com 192.0.2.101 nasboxes x")
   expect(seen(`/a/${base64}/192.0.2.10`)).toMatch(/^\/a\/.*10$/)
 })
+
+it("a name with a blank on the list changes nothing for texts without it", () => {
+  const file = path.join(own.dir, "owner-identifiers.json")
+  const lists = JSON.parse(fs.readFileSync(file, "utf8"))
+  const [base64, other] = ["ssh caseyops@host.example.com", "hello world, nothing listed"].map((s) => Buffer.from(s).toString("base64"))
+  const texts = [
+    "GET /index.html 200", "from 192.0.2.10 port 22", "caseyops@host.example.com", `a ${other} b`, `a ${other}192.0.2.10 b`, `a ${base64} b`, `192.0.2.10${base64} b`,
+    String.raw`192.0.2.1\x30 a`, "192.0.2.1\u200b0 a", "%63aseyops nasbox", "",
+  ]
+  const before = texts.map(seen)
+  fs.writeFileSync(file, JSON.stringify({ ...lists, usernames: [...lists.usernames, "casey of example"] }))
+  try {
+    expect(texts.map(seen)).toEqual(before)
+    // It is on the list now, also beside base64.
+    expect(seen("by casey of example, x")).toBe("by …mple, x")
+    expect(seen(`by casey of example${base64} x`)).not.toMatch(/casey|exam/)
+  } finally {
+    fs.writeFileSync(file, JSON.stringify(lists))
+  }
+})

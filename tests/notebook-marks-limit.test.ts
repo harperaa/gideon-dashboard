@@ -86,6 +86,39 @@ it("an investigation: its texts can be marked, and are exported with the marks",
   }
 }, 120_000)
 
+it("a highlight masks the whole investigation only for a text that needs it, and once for the same list", async () => {
+  const values = [...hostile(1, 60, 900), "wget http://203.0.113.9/a end"]
+  const items = values.map((v) => itemOf("command", v))
+  const investigation = "example-1"
+  seed({ investigations: [{ id: investigation, title: "Case", status: "open", summary: "", createdAt: AT, updatedAt: AT, items, entries: [] }] })
+  const { changeWith } = await import("@/lib/server/notebook/ops")
+  const { maskOut } = await import("@/lib/server/always-mask")
+  const shown = async () => (await own.get<Investigation>(`/api/notebook/investigations/${investigation}`)).items.map((item) => textAt({ item }, { field: "text" })!)
+  const mark = (i: number, text: string) => changeWith({ op: "highlight", investigation, key: items[i].key, field: "text", from: text.length - 3, to: text.length, check: textCheck(text), color: 0 })
+  const whole = () => (globalThis as { __markedAnswer?: { masked: unknown } }).__markedAnswer?.masked
+  const before = whole()
+
+  const texts = await shown()
+  const more = texts.flatMap((text, i) => (plainMasks(text) === plainMasks(maskOut(values[i])) ? [] : [i]))
+  expect(more.length).toBeGreaterThan(2)
+  await mark(values.length - 1, texts[values.length - 1])
+  expect(whole()).toBe(before)
+  await mark(more[0], texts[more[0]])
+  const masked = whole()
+  expect(masked).not.toBe(before)
+  await mark(more[1], texts[more[1]])
+  expect(whole()).toBe(masked)
+
+  // Another list: another answer, and a selection in the one before isn't placed in it.
+  fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ ...LISTS, usernames: [...LISTS.usernames, "end"] }))
+  const last = more[2]
+  await expect(mark(last, texts[last])).rejects.toThrow()
+  expect(whole()).not.toBe(masked)
+  const now = await shown()
+  expect(plainMasks(now[last])).not.toBe(plainMasks(texts[last]))
+  await mark(last, now[last])
+}, 120_000)
+
 it("bookmarks, behind investigations that take long too", async () => {
   const titles = hostile(4, 150, 270)
   const bookmarks = titles.map((title, i): Bookmark => ({ ...itemOf("session", `s-${i}`, title), type: "session", tags: [] }))

@@ -57,6 +57,14 @@ describe("an IPv4 address on the list", () => {
     "192.0.20.10", "\\x0a192.0.2.100", "word_192.0.2.100_80", "110.2.0.192", "192 0 2 10",
   ])("leaves %s, which is another one", (text) => expect(seen(text)).toBe(text))
 
+  it("as one number, directly beside another address and a dot", () => {
+    for (const number of ["0xc000020a", "3221225994"]) {
+      expect(seen(`x ${number}.198.51.100.7 y`)).toBe(`x [${IP}].[198.51.100.7] y`)
+      expect(seen(`x 198.51.100.7.${number} y`)).toBe(`x [198.51.100.7].[${IP}] y`)
+    }
+    for (const text of ["0xc000020b.203.0.113.9", "3221225995.203.0.113.9"]) expect(seen(text), text).toBe(text)
+  })
+
   it("is not taken for the end of another one, also behind an escape", () => {
     const short = addressList(["92.0.2.10", "2.0.2.10"])
     for (const text of [IP, `\\x31${IP}`, `%20${IP}`, `\\u0031${IP}`, `a${IP}`, `\\\\${IP}\\share`]) expect(seen(text, short), text).toBe(text)
@@ -86,6 +94,12 @@ describe("a range on the list", () => {
     const wide = addressList(["198.50.0.0/15"])
     for (const text of ["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet"]) expect(seen(text, wide), text).toBe(text)
     expect(seen("7.100.51.198.in-addr.arpa", wide)).toBe("[198.51.100.7].in-addr.arpa")
+  })
+
+  it("a time in the name of a file is no address with underscores", () => {
+    const wide = addressList(["10.0.0.0/8", "100.64.0.0/10"])
+    for (const text of ["log_2022-10-07_09-14-10.txt", "2026-10-07_09-14-10", "2026_10_07-09_14_10", "10_07-09_14"]) expect(seen(text, wide), text).toBe(text)
+    for (const [text, out] of [["10_0_0_1", "[10.0.0.1]"], ["10-0-0-1", "[10.0.0.1]"], ["a_10-0-0-1_b", "a_[10.0.0.1]_b"], ["5_100-64-0-1", "5_[100.64.0.1]"], ["100-64.0-1", "[100.64.0.1]"]]) expect(seen(text, wide), text).toBe(out)
   })
 
   it("of one address counts as that address", () => {
