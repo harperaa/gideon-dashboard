@@ -14,8 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { OpenctiProblem, OpenctiResult } from "@/lib/opencti"
 import { isAllowed, parseAddress } from "@/lib/server/opencti/address"
 import { MARKER } from "./always-mask-fixture"
-import { id, nothing, refusal, SERVER, TOKEN, VERSION, withOpencti, type WithOpencti } from "./opencti-util"
-import { endless, fakeClock, json, LISTS, pause, pub, SENSOR, standIn, until } from "./otx-util"
+import { id, nothing, refusal, RIGHTS, SERVER, TOKEN, US, VERSION, withOpencti, type WithOpencti } from "./opencti-util"
+import { endless, fakeClock, json, LISTS, pause, pub, SENSOR, standIn, until, type Reply } from "./otx-util"
 import { ev, iso } from "./thread-events"
 
 // What may be sent to OpenCTI, and where. Every check looks at what the stand-in received.
@@ -379,10 +379,42 @@ describe("a test", () => {
     expect(on.cti.received()).not.toMatch(/mutation/i)
   })
 
-  it.each([["7.261229.0", true], ["7.261229.3", true], ["7.270101.0", true], ["7.261230.0-rc.1", true], ["7.260224.0", false]])("shows version %s, tested or not", async (version, tested) => {
+  it.each([
+    ["7.261224.0", true], ["7.261224.3", true], ["7.261229.0", true], ["7.270101.0", true], ["7.261230.0-rc.1", true],
+    ["7.261223.0", false], ["7.261223.9", false], ["7.260224.0", false],
+  ])("shows version %s, tested or not, and only a tested one can be shared to", async (version, tested) => {
     on = await withOpencti()
     on.cti.version = version
-    expect(await run()).toMatchObject({ result: "ok", status: { version, tested, paused: null } })
+    expect(await run()).toMatchObject({ result: "ok", status: { version, tested, paused: null, sharing: { blocks: tested ? [] : ["version"] } } })
+  })
+
+  const OLDER = "7.260224.0"
+  /** As the version before this one checks the file, for a rollback has to work. */
+  const isReadableBefore = (s: { user: unknown; canDelete: unknown; blocks: unknown[] }) =>
+    (s.user === null || typeof s.user === "string") && typeof s.canDelete === "boolean" && s.blocks.every((b) => ["version", "create", "amber", "confidence", "unknown"].includes(String(b)))
+  it.each([[true, RIGHTS], [false, RIGHTS.slice(0, 2)]])("reads the rights on an older version too, which stays blocked for sharing (may delete: %s)", async (canDelete, capabilities) => {
+    on = await withOpencti()
+    on.cti.version = OLDER
+    on.cti.me = { capabilities, api_tokens: [] }
+    expect(await run()).toMatchObject({ result: "ok", status: { tested: false, sharing: { blocks: ["version"], canDelete } } })
+    expect(on.cti.names()).toContain("Rights")
+    const { sharing } = JSON.parse(fs.readFileSync(on.file("opencti.json"), "utf8"))
+    expect(sharing).toEqual({ user: US, blocks: ["version"], canDelete })
+    expect(isReadableBefore(sharing)).toBe(true)
+  })
+  it.each<[string, string, Reply, string]>([
+    ["an older version that doesn't know the question", OLDER, refusal("GRAPHQL_VALIDATION_FAILED"), "version"],
+    ["an older version that gives no answer", OLDER, json("", 503), "version"],
+    ["a tested version that refuses the question", VERSION, refusal("FORBIDDEN_ACCESS"), "unknown"],
+  ])("claims no missing right that it didn't read: %s", async (_, version, reply, block) => {
+    on = await withOpencti()
+    on.cti.version = version
+    on.cti.on = (name) => (name === "Rights" ? reply : null)
+    expect(await run()).toMatchObject({ result: "ok", status: { paused: null, sharing: { blocks: [block], canDelete: null } } })
+    const { sharing } = JSON.parse(fs.readFileSync(on.file("opencti.json"), "utf8"))
+    // The file is as it always was, so one that was written before is understood in the same way.
+    expect(sharing).toEqual({ user: null, blocks: [block], canDelete: false })
+    expect(isReadableBefore(sharing)).toBe(true)
   })
 
   it("knows when the token expires, and says so only once the date has passed", async () => {

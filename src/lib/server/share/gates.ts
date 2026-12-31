@@ -3,7 +3,7 @@
 import type { OpenctiProblem } from "@/lib/opencti"
 import type { OtxProblem } from "@/lib/otx"
 import type { OpenctiOffer, SharePreview, ShareService } from "@/lib/share"
-import { gate as openctiGate } from "../opencti/client"
+import { blocksOf, gate as openctiGate } from "../opencti/client"
 import { gate as otxGate } from "../otx/client"
 import { openctiValues } from "./opencti-ledger"
 
@@ -50,7 +50,8 @@ function offerOf({ set, problems, paused, settings }: ReturnType<typeof openctiG
   } catch {
     damaged = true
   }
-  const { blocks, canDelete } = settings?.sharing ?? { blocks: ["unknown" as const], canDelete: false }
+  const blocks = blocksOf(settings ?? { version: null, sharing: null })
+  const canDelete = settings?.sharing?.canDelete ?? false
   // While it is paused, the reason for that says it all.
   return problems.length || paused || blocks.length || damaged ? { state: "blocked", problems, blocks: paused || problems.length ? [] : blocks, paused, damaged } : { state: "ready", canDelete }
 }

@@ -11,7 +11,7 @@ import { json, LISTS, pub, standIn, type Reply, type StandIn } from "./otx-util"
 export const TOKEN = "example-token-0123456789"
 /** What the operator typed. The stand-in is asked instead of it. */
 export const SERVER = `https://${pub(150)}`
-export const VERSION = "7.261229.0"
+export const VERSION = "7.261224.0"
 
 export const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 /** The token's user, and somebody else. */

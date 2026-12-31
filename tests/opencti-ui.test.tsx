@@ -187,7 +187,7 @@ describe("the card for the server", () => {
     expect(await button("Save and test")).toHaveProperty("disabled", true)
     fill("Server address", SERVER)
     fireEvent.click(await button("Save and test"))
-    await waitFor(() => expect(text()).toContain("OpenCTI version: 7.261229.0"), SLOW)
+    await waitFor(() => expect(text()).toContain("OpenCTI version: 7.261224.0"), SLOW)
     expect(text()).toContain("Server and token: Set")
     expect(text()).not.toContain("not tested")
     expect(field("API token")).toBeNull()

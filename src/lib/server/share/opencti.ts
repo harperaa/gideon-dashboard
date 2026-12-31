@@ -7,6 +7,7 @@ import type { OpenctiOutcome, OpenctiShared, OpenctiStop, SharedList, ShareRow }
 import {
   accountMark, addIndicator, deleteIndicator, emptyFromTrash, findIndicator, gate, indicatorsBetween, ONLY_AMBER, readIndicator, readRights, readTrash, setExpiry, type Not, type Own, type Remote,
 } from "../opencti/client"
+import { canDeleteOf } from "../opencti/store"
 import { markOf } from "../otx/store"
 import { itemKey, LedgerError, sharedValues, valuesOf } from "./ledger"
 import {
@@ -393,7 +394,7 @@ export function removePurgedOpencti(): Promise<PurgeResult["opencti"]> {
 /** For the page: what was shared. The server's address isn't in it. */
 export async function openctiList(): Promise<SharedList["opencti"]> {
   const now = gate()
-  const canDelete = now.settings?.sharing?.canDelete ?? null
+  const canDelete = canDeleteOf(now.settings?.sharing ?? null)
   let shares: OpenctiShare[]
   let listed: Map<string, boolean> | undefined
   try {
