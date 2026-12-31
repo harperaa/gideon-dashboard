@@ -63,19 +63,21 @@ afterEach(async () => {
 
 describe("appends", () => {
   it("reads only the new bytes and keeps the parsed events", async () => {
-    await fs.writeFile(log, Array.from({ length: 200 }, (_, i) => line(`a${i}`)).join(""))
+    await fs.writeFile(log, Array.from({ length: 2000 }, (_, i) => line(`a${i}`)).join(""))
     const { loadEvents } = await setup()
     const before = (await loadEvents()).events
     const { size } = await fs.stat(log)
+    const END = 64 * 1024 // compared, to see that it is the same log
+    expect(size).toBeGreaterThan(4 * END)
     const more = line("b0") + line("b1")
     await fs.appendFile(log, more)
     const seen = spyReads()
     const after = (await loadEvents()).events
-    expect(after.map((e) => e.ID).slice(0, 3)).toEqual(["b1", "b0", "a199"])
+    expect(after.map((e) => e.ID).slice(0, 3)).toEqual(["b1", "b0", "a1999"])
     expect(after[2]).toBe(before[0])
-    expect(before).toHaveLength(200) // a snapshot callers hold never changes
-    expect(seen.reads.every(([pos]) => pos >= size - 256)).toBe(true)
-    expect(seen.reads.reduce((n, [, b]) => n + b, 0)).toBeLessThanOrEqual(more.length + 256)
+    expect(before).toHaveLength(2000) // a snapshot callers hold never changes
+    expect(seen.reads.every(([pos]) => pos >= size - END)).toBe(true)
+    expect(seen.reads.reduce((n, [, b]) => n + b, 0)).toBeLessThanOrEqual(more.length + END)
   })
 
   it("returns the same array while nothing new is logged", async () => {
