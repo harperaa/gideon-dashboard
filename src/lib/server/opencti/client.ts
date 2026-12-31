@@ -499,6 +499,13 @@ export function isTested(version: string | null): boolean {
   return major === TESTED_FROM[0] && (minor > TESTED_FROM[1] || (minor === TESTED_FROM[1] && patch >= TESTED_FROM[2]))
 }
 
+/**
+ * What to say about sharing. An earlier version of the dashboard may have stored "version" for one
+ * that is supported by now. It stays blocked until a test, for the rest may not have been read.
+ */
+export const blocksOf = ({ version, sharing }: Pick<Settings, "version" | "sharing">): SharingBlock[] =>
+  (sharing?.blocks ?? ["unknown"]).map((b) => (b === "version" && isTested(version) ? "retest" : b))
+
 /** OpenCTI shows the last four characters of a token. With two that end the same, the date isn't known. */
 function expiryOf(tokens: unknown): number | null {
   const end = readToken()?.slice(-4)

@@ -2,7 +2,7 @@ import type { OpenctiStatus } from "@/lib/opencti"
 import { fail, guardWrite, limiter } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
 import { parseAddress } from "@/lib/server/opencti/address"
-import { downFor, gate, isTested, removeServer, resultOf, setServer, testServer } from "@/lib/server/opencti/client"
+import { blocksOf, downFor,gate, isTested, removeServer, resultOf, setServer, testServer } from "@/lib/server/opencti/client"
 import { forgetKnown, queueStatus, resumeKnown } from "@/lib/server/opencti/known"
 import { canDeleteOf, isToken } from "@/lib/server/opencti/store"
 import { connection, NextResponse } from "@/lib/server/response"
@@ -16,7 +16,7 @@ function status(): OpenctiStatus {
   const { version = null, expiresAt = null, sharing = null } = settings ?? {}
   return {
     set, problems, paused: resultOf(paused, expiresAt), down: downFor(), retryAt: queueStatus().retryAt, version, tested: isTested(version), expiresAt,
-    sharing: sharing && { blocks: sharing.blocks, canDelete: canDeleteOf(sharing) },
+    sharing: sharing && { blocks: blocksOf({ version, sharing }),canDelete: canDeleteOf(sharing) },
   }
 }
 

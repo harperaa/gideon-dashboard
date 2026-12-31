@@ -7,6 +7,7 @@ const d: Record<string, string> = {
   "测试不会写入任何内容，因此无法检查服务器的排除列表、必填字段，以及此用户看不到的条目。":
     "The test writes nothing, so it can't check the server's exclusion lists, its mandatory fields, or entries that this user isn't shown.",
   "只能共享到 7.261224.0 及之后的 7.x 版本；更早的版本未经测试": "Only versions 7.x from 7.261224.0 on can be shared to; older ones aren't tested",
+  "共享之前需要再次测试连接：上次测试没有把此版本视为受支持的版本": "The connection has to be tested again before anything can be shared: the last test didn't count this version as supported",
   "令牌缺少所需的权限：创建和更新知识（Create / Update knowledge）": "The token lacks a permission that is needed: Create / Update knowledge",
   "令牌的用户不能使用 TLP:AMBER 标记": "The token's user isn't allowed the marking TLP:AMBER",
   "令牌的用户没有设置最高置信度": "The token's user has no maximum confidence level",

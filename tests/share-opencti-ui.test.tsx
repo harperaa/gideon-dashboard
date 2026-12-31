@@ -239,3 +239,19 @@ it.each<[string, boolean, number]>([
   expect(text()).not.toContain("couldn't be read")
   expect((await on.list()).opencti.canDelete).toBe(rights ? !isNamed : null)
 })
+
+it("the card and the preview ask for a new test when the last one didn't support this version yet", async () => {
+  const again = "The connection has to be tested again before anything can be shared"
+  await start({ sharing: { user: null, blocks: ["version"], canDelete: false } })
+  await page()
+  await click("Preview")
+  await says(again)
+  expect(text()).not.toContain("can be shared to; older ones")
+  cleanup()
+  await show(async () => (await import("@/components/opencti-card")).OpenctiCard)
+  await says(again)
+  expect(text()).not.toContain("can be shared to; older ones")
+  await click(/^Test/)
+  await says("Sharing to OpenCTI: possible")
+  expect(text()).not.toContain(again)
+})
