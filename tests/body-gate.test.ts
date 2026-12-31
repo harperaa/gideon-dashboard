@@ -48,6 +48,15 @@ const post = (length: number, authorization?: string, url = UPLOAD) => [
   "Content-Type: application/octet-stream",
   ...(authorization ? [`Authorization: ${authorization}`] : []),
 ]
+const upgrade = (url: string, authorization?: string) => [
+  `GET ${url} HTTP/1.1`,
+  "Connection: Upgrade",
+  "Upgrade: websocket",
+  "Sec-WebSocket-Version: 13",
+  "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==",
+  ...(authorization ? [`Authorization: ${authorization}`] : []),
+]
+const raw = (head: string[]) => [...head, "Host: localhost", "", ""].join("\r\n")
 
 beforeEach(() => {
   vi.stubEnv("DASHBOARD_USER", "admin")
@@ -133,6 +142,83 @@ describe("installBodyGate", () => {
   })
 })
 
+describe("upgrade requests", () => {
+  let server: http.Server
+  let port: number
+  let passed: net.Socket[] // connections that got past the gate
+  let held: http.ServerResponse[] // requests to /held, which get no answer
+  beforeEach(async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    passed = []
+    held = []
+    server = http.createServer((req, res) => void (req.url === "/held" ? held.push(res) : res.end("passed")))
+    server.on("upgrade", (_, socket) => passed.push(socket as net.Socket))
+    installBodyGate(server)
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r))
+    port = (server.address() as AddressInfo).port
+  })
+  afterEach(() => {
+    passed.forEach((s) => s.destroy())
+    server.closeAllConnections()
+    server.close()
+  })
+  /** The server's side of the next connection. */
+  const accepted = () => new Promise<net.Socket>((r) => server.once("connection", r))
+
+  it("are answered and closed, with and without the login", async () => {
+    for (const login of [undefined, basic("admin", "no"), GOOD]) {
+      const a = await send(port, upgrade("/", login), 0)
+      expect(a).toMatchObject({ status: 400, body: "WebSocket is not supported" })
+      expect(a?.head).toContain("connection: close")
+    }
+    expect(passed).toHaveLength(0)
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe("passed")
+  })
+  it("are cut off when the client neither reads nor closes", async () => {
+    const socket = accepted()
+    const client = net.connect({ port, host: "127.0.0.1", allowHalfOpen: true }, () => client.write(raw(upgrade("/"))))
+    client.pause().on("error", () => {})
+    const s = await socket
+    await vi.waitFor(() => expect(s.destroyed).toBe(true), { timeout: 3000 })
+    client.destroy()
+  })
+  it("do no harm when the client resets the connection", async () => {
+    for (let i = 0; i < 5; i++) {
+      const socket = accepted()
+      const client = net.connect(port, "127.0.0.1", () => client.write(raw(upgrade("/")), () => client.resetAndDestroy()))
+      client.on("error", () => {})
+      const s = await socket
+      await vi.waitFor(() => expect(s.destroyed).toBe(true), { timeout: 3000 })
+    }
+    // The same without depending on when the reset arrives: an error nobody listens for would be thrown.
+    const socket = accepted()
+    expect((await send(port, upgrade("/"), 0))?.status).toBe(400)
+    expect((await socket).emit("error", new Error("reset"))).toBe(true)
+    expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200)
+  })
+  it("get their answer after an earlier one on the same connection, never in its place", async () => {
+    const answers = (first: string, wait: boolean) =>
+      new Promise<string>((resolve) => {
+        let text = ""
+        const head = raw([`GET ${first} HTTP/1.1`])
+        const client = net.connect(port, "127.0.0.1", () => client.write(wait ? head : head + raw(upgrade("/"))))
+        client.on("data", (d) => {
+          if (wait && !text) client.write(raw(upgrade("/")))
+          text += d
+        })
+        client.on("error", () => {}).on("close", () => resolve(text))
+      })
+    expect(await answers("/", true)).toMatch(/^HTTP\/1\.1 200 [^]*HTTP\/1\.1 400 /)
+    expect(await answers("/held", false)).toBe("")
+    expect(held).toHaveLength(1)
+  })
+  it("reach the development server, which needs them for hot reload", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    expect(await send(port, upgrade("/_next/hmr"), 0, 300)).toBeNull()
+    expect(passed).toHaveLength(1)
+  })
+})
+
 describe("DASHBOARD_ALLOW_NO_AUTH and the listen address", () => {
   const servers: http.Server[] = []
   afterEach(() => servers.splice(0).forEach((s) => (s.closeAllConnections(), s.close())))
@@ -208,6 +294,15 @@ describe.skipIf(!fs.existsSync(path.join(ROOT, ".next/BUILD_ID")))("the producti
     const url = `http://127.0.0.1:${withLogin.port}`
     const res = await fetch(url + UPLOAD, { method: "POST", headers: { authorization: GOOD, origin: url, "sec-fetch-site": "same-origin" }, body: new Uint8Array(BODY_BUFFER_BYTES) })
     expect([res.status, (await res.json()).code]).toEqual([404, "off"]) // the route itself: no upload API is set up
+  })
+  it.each([
+    ["an existing path, without the login", "/api/live", undefined],
+    ["an unknown path, without the login", "/none", undefined],
+    ["an existing path, with the login", "/api/live", GOOD],
+    ["an unknown path, with the login", "/none", GOOD],
+  ])("answers and closes an upgrade request to %s", async (_, url, login) => {
+    expect(await send(withLogin.port, upgrade(url, login), 0)).toMatchObject({ status: 400, body: "WebSocket is not supported" })
+    expect((await fetch(`http://127.0.0.1:${withLogin.port}/api/gideon/restart`, { headers: { authorization: GOOD } })).status).toBe(200)
   })
   it("fails closed without a complete login, and says so once", async () => {
     const url = `http://127.0.0.1:${without.port}`

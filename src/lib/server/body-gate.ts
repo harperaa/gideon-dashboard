@@ -10,7 +10,11 @@
 // It also refuses every request, with or without a body, when DASHBOARD_ALLOW_NO_AUTH would
 // open a server that listens beyond loopback despite its DASHBOARD_HOST: only here is the
 // server's real address known.
+//
+// And in production it closes upgrade requests (WebSocket), because the dashboard has no route
+// for them. `next dev` needs them for hot reload.
 import http, { type IncomingMessage, type ServerResponse } from "node:http"
+import type { Duplex } from "node:stream"
 import { buildCsp, SECURITY_HEADERS } from "@/lib/security-headers"
 import { BODY_BUFFER_BYTES, UPLOAD_ERRORS } from "@/lib/upload"
 import { st } from "./lang"
@@ -30,6 +34,13 @@ const json = (status: number, error: string): Refusal => ({
   headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   body: JSON.stringify({ error }),
 })
+
+/** The answer to every upgrade request, with or without the login. */
+const NO_UPGRADE: Refusal = {
+  status: 400,
+  headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+  body: "WebSocket is not supported",
+}
 
 /** Why a request's body must not be read, or null when Next.js may have the request. */
 export function bodyRefusal(req: Pick<IncomingMessage, "headers" | "url">): Refusal | null {
@@ -79,9 +90,22 @@ export function installBodyGate(target: http.Server = http.Server.prototype) {
   if (Object.hasOwn(target, INSTALLED)) return // `next dev` may run this again
   Object.defineProperty(target, INSTALLED, { value: true })
   const emit = target.emit
+  /** The latest answer on each connection. */
+  const latest = new WeakMap<Duplex, ServerResponse>()
   target.emit = function (this: http.Server, event: string | symbol, ...args: unknown[]) {
+    // Spelled out, so that `next build` fixes it to "production".
+    if (event === "upgrade" && process.env.NODE_ENV === "production") {
+      const [req, socket] = args as [IncomingMessage, Duplex]
+      socket.on("error", () => {}) // Node.js has taken its own listener off
+      const before = latest.get(socket)
+      // Sent before an earlier request was answered: as below, there is no place for this answer yet.
+      if (before && !before.writableFinished) socket.destroy()
+      else refuse(req, NO_UPGRADE)
+      return true
+    }
     if (event === "request") {
       const [req, res] = args as [IncomingMessage, ServerResponse]
+      latest.set(req.socket, res)
       // The address the server really listens on, however it was started.
       const bound = this.address()
       const exposed = noAuthExposed(typeof bound === "object" ? bound?.address : undefined)

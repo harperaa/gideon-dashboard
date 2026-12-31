@@ -219,6 +219,7 @@ Read the [security deployment guide](docs/SECURITY-DEPLOYMENT.md) before you dep
   - A request with a body but without the right login is refused (401) from its headers alone. Its body isn't read into memory.
   - After login, sample uploads may be up to 10 MiB and all other requests up to 4 MiB (413 above that). A body must declare its `Content-Length` (411 otherwise).
   - This runs in the Next.js server itself, before Next.js reads the body (`src/lib/server/body-gate.ts`). `node scripts/measure-body-gate.mjs` measures it on a production build.
+- The dashboard has no WebSocket route. A production server answers every upgrade request with a 400 and closes the connection.
 - Service file names must match `[A-Za-z0-9._-]+.yaml`, which blocks path traversal.
 - Every write goes to a temp file first and is then renamed into place, so gideon never reads a half-written file.
 - The web container needs no Docker access: restarts are handed to systemd on the host.
