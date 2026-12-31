@@ -60,11 +60,11 @@ async function renameAndCreate() {
 const ROTATIONS = [["copy and truncate", copyAndTruncate], ["rename and create", renameAndCreate]] as const
 
 /**
- * Runs `work` once while a file is purged: when the new version is written, but before the
- * purge checks that the old one is still there; between that check and the replacement; or
- * when the replacement is done.
+ * Runs `work` once while a file is purged: before it is opened; when a part of it was read; when
+ * the new version is written, but before the purge checks that the old one is still there;
+ * between that check and the replacement; or when the replacement is done.
  */
-function during(file: string, when: "written" | "checked" | "replaced", work: () => unknown) {
+function during(file: string, when: "listed" | "reading" | "written" | "checked" | "replaced", work: () => unknown) {
   const { chmod, open } = { chmod: fs.chmod.bind(fs), open: fs.open.bind(fs) }
   const isTemp = (p: unknown) => path.basename(String(p)).startsWith(`.${path.basename(file)}.purge-`)
   let renamed = false
@@ -85,7 +85,17 @@ function during(file: string, when: "written" | "checked" | "replaced", work: ()
   })
   vi.spyOn(fs, "open").mockImplementation(async (...args) => {
     if (renamed && args[0] === dir) await once("replaced") // to sync the directory
-    return open(...args)
+    if (args[0] !== file || args[1] === "r") return open(...args) // only compared
+    await once("listed")
+    const handle = await open(...args)
+    const read = handle.read.bind(handle) as (...a: unknown[]) => Promise<unknown>
+    return Object.assign(handle, {
+      read: async (...a: unknown[]) => {
+        const result = await read(...a)
+        await once("reading")
+        return result
+      },
+    })
   })
   return () => done
 }
@@ -109,9 +119,62 @@ async function state() {
 const CLEAN = { listed: [], others: OTHERS, temp: [] }
 const purge = (deps = {}) => processLogs(log, matcher, "apply", { ...FAST, ...deps })
 const FILES = ["", ".1", ".2.gz"]
+const STEPS = ["listed", "reading", "written", "replaced"] as const
+
+/** The older ones move up by one, and `.1` is compressed next to itself before it is deleted. */
+function compress() {
+  let packed: Buffer
+  return [
+    async () => {
+      await mv(`${log}.2.gz`, `${log}.3.gz`)
+      packed = gzipSync(await fs.readFile(`${log}.1`))
+      await fs.writeFile(`${log}.2.gz`, packed.subarray(0, 30))
+    },
+    () => fs.appendFile(`${log}.2.gz`, packed.subarray(30)),
+    () => fs.rm(`${log}.1`),
+  ]
+}
+/** Then the live file is copied in two pieces, and emptied in place. */
+function compressAndCopy() {
+  let live: Buffer
+  return [
+    ...compress(),
+    async () => {
+      live = await fs.readFile(log)
+      await fs.writeFile(`${log}.1`, live.subarray(0, 50))
+    },
+    () => fs.appendFile(`${log}.1`, live.subarray(50)),
+    async () => {
+      const { ino } = await fs.stat(log)
+      await fs.truncate(log, 0)
+      expect((await fs.stat(log)).ino).toBe(ino)
+    },
+  ]
+}
+
+describe.each([["compression of .1", compress], ["compression of .1 and a copy of the live file", compressAndCopy]])("a slow %s", (_, parts) => {
+  it.each(FILES.flatMap((file) => STEPS.map((step) => [file, step] as const)))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, step) => {
+    await seed()
+    let rest: Promise<void> | undefined
+    const happened = during(log + file, step, async () => {
+      const [first, ...others] = parts()
+      await first()
+      // The purge goes on meanwhile.
+      rest = (async () => {
+        for (const part of others) await later(20, async () => void (await part()))
+      })()
+    })
+    const report = await purge({ quietMs: 200 })
+    expect(happened()).toBe(true)
+    await rest
+    expect(await state()).toEqual(CLEAN)
+    expect(report.current.total + report.rotated.total).toBe(3)
+    expect(await purge()).toMatchObject({ current: { total: 0 }, rotated: { total: 0 } })
+  })
+})
 
 describe.each(ROTATIONS)("a rotation by %s", (_, rotate) => {
-  it.each(FILES.flatMap((file) => [[file, "written"], [file, "replaced"]] as const))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, when) => {
+  it.each(FILES.flatMap((file) => STEPS.map((step) => [file, step] as const)))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, when) => {
     await seed()
     const happened = during(log + file, when, rotate)
     const report = await purge()
