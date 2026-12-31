@@ -172,7 +172,7 @@ async function send(query: string, variables: () => object | null, sharing?: "re
         headers: {
           Host: server.host, Authorization: `Bearer ${token}`, Accept: "application/json", "User-Agent": "node", "Content-Type": "application/json", "Content-Length": body.length,
           "opencti-draft-id": "", // not in a draft that the token's user has open
-          // Without it, a marking that the server doesn't know or the user may not use is left out without a word.
+          // Without it, a marking that the server doesn't have is left out without a word. One that the user may not use is refused either way.
           ...(sharing === "add" && { "opencti-retry-number": "1" }),
         },
         // Not resolved again: a name can have another address the next time.
@@ -457,8 +457,10 @@ export async function readRights(): Promise<(SharingRights & { hasTrash: boolean
     return { user: me.id, blocks, canDelete: hasRight(capabilities, "KNOWLEDGE_KNUPDATE_KNDELETE"), hasTrash }
   })
   if (found === "down") return "down"
-  const { hasTrash, ...sharing } = typeof found === "string" ? { user: null, blocks: ["unknown" as const], canDelete: false, hasTrash: true } : found
   const settings = readSettings()
+  // An older version may not know the question, and then the version is what is wrong.
+  const unread: SharingBlock = settings?.version && !isTested(settings.version) ? "version" : "unknown"
+  const { hasTrash, ...sharing } = typeof found === "string" ? { user: null, blocks: [unread], canDelete: false, hasTrash: true } : found
   if (settings) writeSettings({ ...settings, sharing })
   return { blocks: sharing.blocks, canDelete: sharing.canDelete, hasTrash }
 }
@@ -496,6 +498,13 @@ export function isTested(version: string | null): boolean {
   const [major, minor, patch] = (version ?? "").split(/[.-]/).map(Number)
   return major === TESTED_FROM[0] && (minor > TESTED_FROM[1] || (minor === TESTED_FROM[1] && patch >= TESTED_FROM[2]))
 }
+
+/**
+ * What to say about sharing. An earlier version of the dashboard may have stored "version" for one
+ * that is supported by now. It stays blocked until a test, for the rest may not have been read.
+ */
+export const blocksOf = ({ version, sharing }: Pick<Settings, "version" | "sharing">): SharingBlock[] =>
+  (sharing?.blocks ?? ["unknown"]).map((b) => (b === "version" && isTested(version) ? "retest" : b))
 
 /** OpenCTI shows the last four characters of a token. With two that end the same, the date isn't known. */
 function expiryOf(tokens: unknown): number | null {
@@ -543,9 +552,9 @@ export async function testServer(): Promise<OpenctiResult> {
   // The question of a lookup, about nothing.
   const none = await ask(KNOWN, { types: ["IPv4-Addr"], value: filter("value", "none"), pattern: filter("pattern", "none") })
   if (typeof none === "string") return older(none)
-  // Lookups work, whatever comes of the next question. An older version may not know what is in it.
+  // Lookups work, whatever comes of the next question.
   const sharing = isTested(version) ? null : { user: null, blocks: ["version" as const], canDelete: false }
   setPaused(null, { version, expiresAt: expiryOf(me.api_tokens), sharing })
-  if (!sharing) await readRights()
+  await readRights()
   return "ok"
 }
