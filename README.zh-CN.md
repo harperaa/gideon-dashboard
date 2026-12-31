@@ -212,6 +212,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 带请求体但登录不正确的请求，只凭请求头就会被拒绝（401），请求体不会读入内存。
   - 登录后，样本上传最多 10 MiB，其他请求最多 4 MiB（超过则返回 413）。请求体必须声明 `Content-Length`（否则返回 411）。
   - 检查在 Next.js 服务进程内、Next.js 读取请求体之前进行（`src/lib/server/body-gate.ts`）。可用 `node scripts/measure-body-gate.mjs` 对生产构建进行测量。
+- 仪表盘没有 WebSocket 路由。`pnpm start` 和 Docker 镜像对所有升级（Upgrade）请求返回 400 并关闭连接，服务器启动过程中也是如此（`scripts/close-upgrades.mjs`）。
 - 服务文件名严格限制为 `[A-Za-z0-9._-]+.yaml`，防止路径穿越；所有写入都先写临时文件再重命名，gideon 不会读到写了一半的文件。
 - Web 容器不需要访问 Docker：重启通过触发文件交给宿主机的 systemd 完成。
 
