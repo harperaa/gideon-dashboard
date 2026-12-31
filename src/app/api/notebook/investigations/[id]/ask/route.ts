@@ -1,7 +1,7 @@
 import { byteLength, MAX_QUESTION_BYTES } from "@/lib/analyst"
-import { hasRef } from "@/lib/mask-ref"
+import { plainMasks } from "@/lib/mask-ref"
 import { askTarget, MAX_ASK_ITEMS, MAX_ENTRIES, type Answer } from "@/lib/notebook/types"
-import { cutText, resolveTree } from "@/lib/server/always-mask"
+import { areOwnMasks, cutText, resolveTree } from "@/lib/server/always-mask"
 import { askAnalyst, parseObject } from "@/lib/server/analyst"
 import { admitAsk, askFailure, clipAnswer, countAsk } from "@/lib/server/ask-gate"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
@@ -25,7 +25,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params
   const { question: q, items: keys } = resolveTree(parseObject(text)) ?? {}
   // The question is saved: not with a mask from before the key changed.
-  if (typeof q !== "string" || !q.trim() || hasRef(q)) return askFailure("invalid")
+  if (typeof q !== "string" || !q.trim() || !areOwnMasks(q)) return askFailure("invalid")
   const question = q.trim()
   if (byteLength(question) > MAX_QUESTION_BYTES) return askFailure("too_large")
   if (!Array.isArray(keys) || !keys.length || keys.length > MAX_ASK_ITEMS || new Set(keys).size !== keys.length) return askFailure("invalid")
@@ -53,7 +53,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         answers.push({ key: item.key, error: "rate_limited" })
         continue
       }
-      const r = await askAnalyst({ question, ...target }, { signal: req.signal })
+      const r = await askAnalyst({ question: plainMasks(question), ...target }, { signal: req.signal })
       if (!r.ok) answers.push({ key: item.key, error: r.code })
       // An empty one would be stored as a failure anyway.
       else if (!r.answer.answer.trim()) answers.push({ key: item.key, error: "model_bad_reply" })

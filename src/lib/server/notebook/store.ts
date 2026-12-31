@@ -1,7 +1,8 @@
 // The notebook file: DASHBOARD_DATA_DIR/ir-notebook.json, mode 0600, read and written only here.
 // It holds the real values, so it needs no other file to be read and a purge can match them.
 // What is always masked is masked in the answers (../response). References that got into the
-// file are resolved when it is read.
+// file are resolved when it is read. Only a mask whose value nothing would mask in its text stays
+// one in the file: a username of one or two letters in a title, which a purge doesn't look for either.
 //
 // Highlights and the places of comments are in a file of their own beside it (./marks), so that
 // the notebook file stays one that older versions read and write without losing anything. The two
@@ -15,7 +16,7 @@ import {
   canBookmark, isItemType, isTag, itemKey, MAX_FILE_BYTES, normalizeValue, readSnapshot,
   type Answer, type Bookmark, type Comment, type Entry, type Investigation, type Item, type Notebook, type NotebookErrorCode,
 } from "@/lib/notebook/types"
-import { cutText, resolveText, resolveTree } from "../always-mask"
+import { cutText, resolveAll, resolveTree } from "../always-mask"
 import { writing } from "../shutdown"
 import { marksText, newMarks, parseMarks, prune, withMarks, type Marks } from "./marks"
 
@@ -142,7 +143,7 @@ export const damagedFiles = () => filesLike(DAMAGED)
 /** They have no text in them, so a purge doesn't look at these. */
 export const damagedMarks = () => filesLike(DAMAGED_MARKS)
 /** `name` is one that damagedFiles returned. */
-export const readDamaged = async (name: string) => resolveText(await fs.readFile(inDir(name), "utf8"))
+export const readDamaged = async (name: string) => resolveAll(await fs.readFile(inDir(name), "utf8"))
 export const writeDamaged = (name: string, text: string) => replaceFile(name, text)
 
 // ---- Writing ----

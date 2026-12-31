@@ -1,11 +1,12 @@
 // Finds listed values for ./always-mask whose own letters and digits are encoded: as %31, \x31,
-// \u0031 or &#49;, or in base64. This is for masking only: a purge selects nothing by it.
+// \u0031 or &#49;, or in base64, or that have a character in them which shows as nothing and is
+// encoded, in these and a few more ways. This is for masking only: a purge selects nothing by it.
 //
 // The text is decoded, and searched with the finders for plain text. An attacker chooses the
 // text, so all of this takes time in proportion to its length: each part is decoded a fixed
 // number of times. Nearly every text has none of it, which is settled first.
 import type { AddressSpan } from "@/lib/purge/core"
-import { findAsciiForMasking, hasHidden, type Edge, type Find } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, hasForms, hasHidden, mayDiffer, showsNothing, type Edge, type Find, type findForMasking, type PlainForm } from "@/lib/purge/hidden-chars"
 
 /** Finds listed values in a text, in order. `ip` of a span is its mask. */
 export type Finder = Find<AddressSpan>
@@ -16,45 +17,98 @@ const NONE: AddressSpan[] = []
 
 const PERCENT = "%(?:25){0,3}"
 const BACKSLASH = `(?:\\\\|${PERCENT}5c)`
+/** The characters without a width that have names in HTML, by those in lower case. */
+const NAMED: Record<string, string> = {
+  shy: "\u00ad", zwj: "\u200d", zwnj: "\u200c", lrm: "\u200e", rlm: "\u200f", zerowidthspace: "\u200b", nobreak: "\u2060",
+  negativeverythinspace: "\u200b", negativethinspace: "\u200b", negativemediumspace: "\u200b", negativethickspace: "\u200b",
+  applyfunction: "\u2061", af: "\u2061", invisibletimes: "\u2062", it: "\u2062", invisiblecomma: "\u2063", ic: "\u2063",
+}
+const NAMES = Object.keys(NAMED).join("|")
+const AND = `(?:&(?:amp;)?|${PERCENT}26)`
+const SEMICOLON = `(?:;|${PERCENT}3b)`
 /** An encoded letter, digit, "-", "_" or control character. What is encoded otherwise, such as %2F, the finders for plain text know. */
-const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9ac-f]|7f)|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|u\\{)|&(?:amp;)?#`, "i")
-/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, and %31. */
-const TOKEN = new RegExp(
-  [
-    `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
-    `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u(?:([0-9a-f]{8}|[0-9a-f]{4})|\\{0{0,5}([0-9a-f]{1,6})\\}))`,
-    `(?:&(?:amp;)?|${PERCENT}26)(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))(?:;|${PERCENT}3b)`,
-    `${PERCENT}([0-7][0-9a-f])`,
-  ].join("|"),
-  "gi",
-)
-const BYTE = new RegExp(`(?:${PERCENT}|${BACKSLASH}{1,4}x)([89a-f][0-9a-f])`, "gi")
+const CODED = new RegExp(`${PERCENT}(?:3\\d|[46][1-9a-f]|[57][0-9a]|2d|5f|[c-f][0-9a-f]|23|0[0-8bcef]|1[0-9a-f]|7f|u[0-9a-f]{4})|(?:\\\\|5c)(?:[xu][0-9a-f]{2}|[xu]\\{)|&(?:amp;)?#|${AND}(?:${NAMES})${SEMICOLON}`, "i")
+/** In this order: UTF-8 bytes above 7F, \x31 or \u0031, \u{31} or \U00000031, &#49; or &#x31;, %31, %u0031, and &shy;. */
+const TOKENS = [
+  `((?:${PERCENT}[89a-f][0-9a-f])+|(?:${BACKSLASH}{1,4}x[89a-f][0-9a-f]){2,})`,
+  `${BACKSLASH}{1,4}(?:x([0-9a-f]{2})|u([0-9a-f]{8}|[0-9a-f]{4})|[xu]\\{0{0,5}([0-9a-f]{1,6})\\})`,
+  `${AND}(?:#|${PERCENT}23)(?:0{0,5}(\\d{1,7})|x0{0,4}([0-9a-f]{1,6}))${SEMICOLON}`,
+  `${PERCENT}(?:([0-7][0-9a-f])|u([0-9a-f]{4}))`,
+  `${AND}(${NAMES})${SEMICOLON}`,
+]
+const TOKEN = new RegExp(TOKENS.join("|"), "gi")
+
+// Some ways to write a character can as well be something else: \100.64.0.1 is an address behind
+// a backslash, or an "@" and the rest of it, and "=" is mostly just that. So these are read in
+// addition to the others and never instead of them.
+
+/** Octal bytes above 177, quoted-printable ones above 7F, \101, \0 or \e, a control character in quoted-printable or a line break that isn't one, &#8203 and &shy without the end. */
+const LOOSE_TOKENS = [
+  `(?<octal>(?:${BACKSLASH}{1,4}[23][0-7]{2})+|(?:${BACKSLASH}{1,4}0[23][0-7]{2}){2,})`,
+  "(?<quoted>(?:=[c-f][0-9a-f](?:=[89ab][0-9a-f]){1,3})+)",
+  `${BACKSLASH}{1,4}(?:(?<low>[01][0-7]{2})|(?<nul>0)(?![0-7]{2})|(?<esc>e)(?=\\[))`,
+  `=(?:(?<control>ad|0[0-8bcef]|1[a-f]|7f)|(?<soft>\\r?\\n|\\\\{1,4}(?:r\\\\{1,4})?n))`,
+  `${AND}(?:(?:#|${PERCENT}23)(?:0{0,5}(?<dec>\\d{1,7})|x0{0,4}(?<hex>[0-9a-f]{1,6}))|(?<shy>shy))`,
+]
+const LOOSE_TOKEN = new RegExp([...TOKENS, ...LOOSE_TOKENS].join("|"), "gi")
+const LOOSE = new RegExp(`(?:\\\\|5[cC])(?:[0-3][0-7]{2}|0|e\\[)|(?:&(?:amp;)?|26)(?:(?:#|%(?:25){0,3}23)[xX]?[0-9a-fA-F]+(?!;|[0-9a-fA-F]|%(?:25){0,3}3[bB])|[sS][hH][yY])|=(?:[c-fC-F][0-9a-fA-F]=[89abAB]|AD|0[0-8BCEF]|1[A-F]|7F|\\r?\\n|\\\\{1,4}[rn])|(?<!%(?:25){0,3}[89a-fA-F][0-9a-fA-F])%(?:25){0,3}[89abAB][0-9a-fA-F]`)
+const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || text.includes("&") || text.includes("%")) && LOOSE.test(text)
+/** \0 with two digits behind it that can be its own, or a part of what follows: \0113. Not \033[ and \000, which are always one. */
+const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
+
+const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
 
 const isCoded = (text: string) => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
 
-/** The decoded text, and where each character of it starts in `raw`. */
-function decodeOnce(raw: string): { text: string; from: number[] } {
+/** What one of the ways in LOOSE_TOKENS stands for, or null when it is most likely none. */
+function looseChar(all: string, { low, nul, esc, control, soft, dec, hex, shy }: Record<string, string | undefined>): string | null {
+  if (low) return String.fromCharCode(parseInt(low, 8))
+  if (nul) return "\0"
+  if (esc) return "\x1b"
+  // In quoted-printable the letters are capitals. In lower case it is something else: a=added.
+  if (control) return /[a-z]/.test(control) ? null : String.fromCharCode(parseInt(control, 16))
+  if (soft) return ""
+  if (shy) return NAMED.shy
+  const code = dec ? Number(dec) : parseInt(hex ?? "", 16)
+  return code <= 0x10ffff ? String.fromCodePoint(code) : null
+}
+
+interface Decoded {
+  text: string
+  /** Where each character of it starts in the text before. */
+  from: number[]
+  /** Whether bytes were left as they are, for they are no text. */
+  isBroken: boolean
+}
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. */
+function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
+  let isBroken = false
   const keep = (to: number) => {
     text += raw.slice(done, to)
     for (; done < to; done++) from.push(done)
   }
-  for (const m of raw.matchAll(TOKEN)) {
-    const [all, bytes, x, u, braced, decimal, hex, percent] = m
+  for (const m of raw.matchAll(loose ? LOOSE_TOKEN : TOKEN)) {
+    const [all, ofHex, x, u, braced, decimal, hex, percent, percentU, name] = m
+    const bytes = ofHex ?? m.groups?.octal ?? m.groups?.quoted
     let to = m.index + all.length
     if (bytes) {
       const parts = [...bytes.matchAll(BYTE)]
-      const values = Buffer.from(parts.map((p) => parseInt(p[1], 16)))
+      const values = Buffer.from(parts.map((p) => (p[1] ? parseInt(p[1], 16) : parseInt(p[2], 8))))
       let chars = values.toString("utf8")
       // U+FFFD can be in the text itself.
       const isText = !chars.includes("\ufffd") || Buffer.from(chars).equals(values)
-      if (!isText && all[0] === "%") continue
+      if (!isText && m.groups?.quoted) continue
+      if (!isText && all[0] === "%" && !loose) {
+        isBroken = true
+        continue
+      }
       // With a backslash, each can also be a character by itself.
-      if (!isText) chars = values.toString("latin1")
+      if (!isText) chars = all[0] === "%" || m.groups?.octal ? "\ufffd".repeat(values.length) : values.toString("latin1")
       keep(m.index)
       let at = 0
       for (const c of chars) {
@@ -66,50 +120,328 @@ function decodeOnce(raw: string): { text: string; from: number[] } {
       // \U has eight digits, and after the four of \u can be others.
       const isLong = u?.length === 8 && all[all.length - 9] === "U"
       if (u?.length === 8 && !isLong) to -= 4
-      const code = decimal ? Number(decimal) : parseInt(x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent, 16)
+      const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
+      const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
+      const isNul = nul && m.groups?.low?.[0] === "0"
+      if (isNul) to -= 2
+      const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
+      if (c === null) continue
       keep(m.index)
-      const c = String.fromCodePoint(code)
       text += c
       for (let i = 0; i < c.length; i++) from.push(m.index)
     }
     done = to
   }
   keep(raw.length)
-  return { text, from }
+  return { text, from, isBroken }
 }
 
-function decode(raw: string): { text: string; at: (i: number) => number } {
-  let { text, from } = decodeOnce(raw)
-  for (let n = 1; n < ROUNDS && isCoded(text); n++) {
-    const next = decodeOnce(text)
+function decode(raw: string, loose: boolean, nul = false): { text: string; at: (i: number) => number; isBroken: boolean } {
+  let { text, from, isBroken } = decodeOnce(raw, loose, nul)
+  for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
+    const next = decodeOnce(text, loose, nul)
     const outer = from
     from = next.from.map((i) => outer[i])
     text = next.text
+    isBroken ||= next.isBroken
   }
-  return { text, at: (i) => from[i] ?? raw.length }
+  return { text, at: (i) => from[i] ?? raw.length, isBroken }
 }
 
-/** Listed values with encoded letters or digits. The first finders go first where two find something. */
-export function findCoded(raw: string, finders: Finder[], edge?: Edge, level = 1): AddressSpan[] {
-  if (!isCoded(raw)) return NONE
-  const { text, at } = decode(raw)
-  let out: AddressSpan[] = []
-  // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
-  const within: Finder[] = level < ROUNDS && hasHidden(text) ? [(t, e) => findAsciiForMasking(t, (form, inner) => (form === t ? NONE : findCoded(form, finders, inner, level + 1)), e)] : []
-  for (const find of [...finders, ...within]) {
-    const more = find(text, edge && ((i, side) => edge(at(i), side)))
-    if (!more.length) continue
-    // Both are in order.
-    const both: AddressSpan[] = []
-    let next = 0
-    for (const { from, to, ip } of more) {
-      while (next < out.length && out[next].to <= at(from)) both.push(out[next++])
-      if (next >= out.length || out[next].from >= at(to)) both.push({ from: at(from), to: at(to), ip })
+/** `out` with `more` beside it, whose places `at` gives in the text that `out` is about. Both are in order. */
+export function beside(out: AddressSpan[], more: AddressSpan[], at = (i: number) => i): AddressSpan[] {
+  if (!more.length) return out
+  const both: AddressSpan[] = []
+  let next = 0
+  for (const span of more) {
+    const from = at(span.from)
+    const to = at(span.to)
+    while (next < out.length && out[next].to <= from) both.push(out[next++])
+    if (next >= out.length || out[next].from >= to) both.push({ from, to, ip: span.ip })
+    // Of one that is partly in another, the rest would stay. Then both have one mask.
+    else if (from < out[next].from || to > out[next].to) {
+      const s = { from: Math.min(from, out[next].from), to: Math.max(to, out[next].to), ip: to > out[next].to ? span.ip : out[next].ip }
+      while (next + 1 < out.length && out[next + 1].from < s.to) {
+        next++
+        if (out[next].to > s.to) [s.to, s.ip] = [out[next].to, out[next].ip]
+      }
+      out[next] = s
     }
-    out = both.concat(out.slice(next))
   }
-  return out
+  return both.concat(out.slice(next))
+}
+
+/** Every encoded character has one of these, or what looks like one. */
+const CODE_CHARS = /[%\\&=\uff05\ufe6a\uff3c\ufe68\uff06\ufe60\uff1d\ufe66\u207c\u208c]/g
+const endsWord = (c: string) => c === " " || c === "\t" || c === "\n" || c === "\r"
+/** What goes on behind a blank: "=" before a line break, and the sequence of a terminal that has no letter so far. */
+const GOES_OVER = /(?:=|(?:\x1b|1b|33|\\e|27;?)[^g-tvwyzG-TVWYZ\s]{0,60})$/
+const MAX_OVER = 64
+
+interface Words {
+  text: string
+  /** The places in the original for those from `from` to `to`: more than one where the same word is there again. */
+  places: (from: number, to: number) => [from: number, to: number][]
+  all: () => [from: number, to: number][]
+}
+/** The words with a code in them, each once and with a blank behind it: in most texts they are few, and one that is there again says nothing new. */
+function codedWords(raw: string): Words {
+  const starts: number[] = []
+  const from: number[][] = []
+  const known = new Map<string, number>()
+  let text = ""
+  let done = 0
+  for (;;) {
+    // Set each time, for there is only one of it.
+    CODE_CHARS.lastIndex = done
+    const hit = CODE_CHARS.exec(raw)?.index ?? -1
+    if (hit < 0) break
+    const goesOver = (at: number) => GOES_OVER.test(raw.slice(Math.max(done, at - MAX_OVER), at))
+    let a = hit
+    while (a > done) {
+      if (endsWord(raw[a - 1])) {
+        let b = a - 1
+        while (b > done && endsWord(raw[b - 1])) b--
+        if (!goesOver(b)) break
+        a = b
+      } else a--
+    }
+    let b = hit
+    while (b < raw.length) {
+      if (endsWord(raw[b])) {
+        if (!goesOver(b)) break
+        while (b < raw.length && endsWord(raw[b])) b++
+      } else b++
+    }
+    done = b
+    const word = raw.slice(a, b)
+    if (!hasForms(word) && !isCoded(word) && !isLoose(word)) continue
+    const n = known.get(word)
+    if (n !== undefined) from[n].push(a)
+    else {
+      known.set(word, starts.length)
+      starts.push(text.length)
+      from.push([a])
+      text += `${word} `
+    }
+  }
+  const lengthOf = (n: number) => (starts[n + 1] ?? text.length) - starts[n] - 1
+  /** The word with the character at `i`. */
+  const wordAt = (i: number) => {
+    let low = 0
+    let high = starts.length - 1
+    while (low < high) {
+      const mid = (low + high + 1) >> 1
+      if (starts[mid] <= i) low = mid
+      else high = mid - 1
+    }
+    return low
+  }
+  return {
+    text,
+    places: (a, b) => {
+      const out: [number, number][] = []
+      for (let n = wordAt(a); n < starts.length && starts[n] < b; n++) {
+        const [x, y] = [Math.max(0, a - starts[n]), Math.min(lengthOf(n), b - starts[n])]
+        if (x < y) for (const start of from[n]) out.push([start + x, start + y])
+      }
+      return out
+    },
+    all: () => from.flatMap((places, n) => places.map((a): [number, number] => [a, a + lengthOf(n)])).sort((a, b) => a[0] - b[0]),
+  }
+}
+
+/** A decoded text, and where each character of it starts in the text before. */
+interface Read {
+  text: string
+  at: (i: number) => number
+}
+/**
+ * The edges in a decoded text. A value can also start or end at a character that shows as nothing
+ * and is encoded: where that isn't decoded, there is something else.
+ */
+function edgesIn({ text, at }: Read, outer: Edge | undefined): Edge | undefined {
+  if (!hasHidden(text)) return outer && ((i, side) => outer(at(i), side))
+  const isCode = (i: number) => i >= 0 && i < text.length && at(i + 1) - at(i) > 1 && showsNothing(text.charCodeAt(i))
+  const isNul = (i: number) => i < 0 || i >= text.length || text[i] === "\0"
+  // In UTF-16 a NUL is behind every letter, and keeps none of them apart.
+  const isWide = (i: number, step: number) => text[i] === "\0" && isNul(i + step) && isNul(i + 2 * step)
+  return (i, side) => outer?.(at(i), side) || (side === "start" ? isCode(i - 1) && !isWide(i - 1, 2) : isCode(i) && !isWide(i, -2))
+}
+
+/** Whether an encoded character of the decoded text can be read in more ways than one, such as one that shows as nothing. */
+function hasFormInCode({ text, at }: Read): boolean {
+  if (!hasForms(text)) return false
+  for (let i = 0; i < text.length; ) {
+    const c = String.fromCodePoint(text.codePointAt(i)!)
+    if ((c > "\x7e" || c < " ") && at(i + c.length) - at(i) > c.length && mayDiffer(c.codePointAt(0)!)) return true
+    i += c.length
+  }
+  return false
+}
+
+/** Whether the form has a code that isn't in the text itself. */
+function hasNewCode(text: string, form: Pick<PlainForm, "text" | "start">): boolean {
+  if (!isCoded(form.text) && !isLoose(form.text)) return false
+  for (const m of form.text.matchAll(LOOSE_TOKEN)) {
+    const from = form.start(m.index)
+    if (text.slice(from, form.start(m.index + m[0].length - 1) + 1) !== m[0]) return true
+  }
+  return false
+}
+
+/** Something to look for. */
+export interface Listed {
+  find: Finder
+  /** `findForMasking`, or the one for what is written in ASCII. */
+  inForms: typeof findForMasking<AddressSpan>
+  /** A quick check whether it can be in the text at all. */
+  mayBeIn?: (text: string) => boolean
+  /** Whether a search in this form of a text takes time. For a name, `mayBeIn` says nearly all of it. */
+  isWork?: (form: string) => boolean
+}
+
+/**
+ * How many characters are searched or decoded at most for one text, whose codes can be read in
+ * many ways that go on from each other: for each of its own. Counted and not timed, so that it
+ * doesn't depend on how busy the computer is. Beyond this and the reserve, all words with a code are masked.
+ */
+const WORK = 28
+/** The same for any text, as if it had this many characters more. */
+const LEAST = 50
+/** What each search takes beside the length of its text, in characters: for short ones it is most of the time. */
+const EACH = 200
+/** How much more than its own a text can take, without EACH. */
+const MOST_MORE = 32_000
+/** For the few short texts that need more: for all texts of a record together, and of an answer. */
+const RECORD_WORK = 128_000
+const ANSWER_WORK = 12 * RECORD_WORK
+/** What is left for the texts of a record beyond their own. */
+export interface Reserve {
+  left: number
+  /** The same for all records of the answer. */
+  all: { left: number }
+}
+/** For another record of the same answer, or for one that is by itself. */
+export const newReserve = (all: Reserve["all"] = { left: ANSWER_WORK }): Reserve => ({ left: RECORD_WORK, all })
+/** Of a word that wasn't searched nothing is shown. */
+export const UNKNOWN_MASK = "***"
+
+/** Texts that were looked at, and at which level: without edges, and with some. A text that turns up again says the same. */
+type Seen = [plain: Map<string, number>, withEdges: Map<string, number>]
+const nothingSeen = (): Seen => [new Map(), new Map()]
+function isNew([plain, withEdges]: Seen, text: string, edge: Edge | undefined, level = 0): boolean {
+  if ((withEdges.get(text) ?? Infinity) <= level || (!edge && (plain.get(text) ?? Infinity) <= level)) return false
+  ;(edge ? withEdges : plain).set(text, level)
+  return true
+}
+
+/**
+ * Finds listed values with encoded letters or digits, or with an encoded character in them that
+ * shows as nothing. The first in the list go first where two find something. For one text of
+ * `length` characters and all that is in it, for the limit is for all of that together. What that
+ * leaves out comes from the `reserve`, which other texts can have used up: then more is masked. `isWhole`:
+ * something on the list has a blank in it, so no word can be looked at by itself. It gives null for
+ * a text without any code. `edge` has to say the same for every place, for each word is searched
+ * once. `also` puts what it finds in the words with a code to what was found there.
+ */
+export function codedFinder(listed: Listed[], length: number, isWhole = false, reserve = newReserve()): (raw: string, edge?: Edge, also?: (text: string, found: AddressSpan[]) => AddressSpan[]) => AddressSpan[] | null {
+  let left = WORK * (length + LEAST)
+  let most = WORK * length + MOST_MORE
+  const spend = (text: string) => {
+    most -= text.length
+    left -= text.length + EACH
+    if (left >= 0) return
+    reserve.left += left
+    reserve.all.left += left
+    left = 0
+  }
+  /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
+  let isOver = false
+  const isDone = () => (isOver ||= most <= 0 || (left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0)))
+  /** The texts with an encoded character that has forms itself. */
+  const withForms = new Set<string>()
+  /**
+   * At which level a form of `text` is decoded too, once the text itself was, or 0. Mostly that says
+   * nothing new, for what a code stands for is the same in the form. But a character that isn't encoded
+   * can be nothing while an encoded one keeps two values apart, which no form of the decoded text
+   * says. That needs one level less.
+   */
+  const levelOf = (text: string, form: PlainForm, level: number) => (hasNewCode(text, form) ? level : withForms.has(text) ? Math.max(level, 2) : 0)
+  /** What was found, without and with `edge`. In base64, the same texts are there more than once. */
+  const known = [new Map<string, AddressSpan[]>(), new Map<string, AddressSpan[]>()]
+
+  /** What is in `text`. All that turns up on the way has its places in it, so each is searched once. */
+  const search = (text: string, edge?: Edge): AddressSpan[] => {
+    const [codes, texts] = [nothingSeen(), nothingSeen()]
+    const finders = listed.map(({ find, inForms, mayBeIn, isWork }): Finder => {
+      const forms = nothingSeen()
+      const once: Finder = (form, inner) => {
+        if (isDone() || !isNew(forms, form, inner)) return NONE
+        if (isWork?.(form)) spend(form)
+        return find(form, inner)
+      }
+      return (t, e) => (mayBeIn && !mayBeIn(t) ? NONE : inForms(t, once, e))
+    })
+    const inCodes = (raw: string, e: Edge | undefined, level: number): AddressSpan[] => {
+      let out = NONE
+      let again = isLoose(raw)
+      const isStrict = isCoded(raw)
+      if (!level || (!isStrict && !again) || isDone() || !isNew(codes, raw, e, level)) return out
+      const read = (loose: boolean, nul = false) => {
+        spend(raw)
+        const decoded = decode(raw, loose, nul)
+        if (!withForms.has(raw) && hasFormInCode(decoded)) withForms.add(raw)
+        return decoded
+      }
+      const strict = isStrict ? read(false) : null
+      if (strict) again ||= strict.isBroken || isLoose(strict.text)
+      const loose = again ? [read(true)] : []
+      if (again && MAY_BE_NUL.test(raw)) loose.push(read(true, true))
+      if (strict) {
+        // What is loose in it is as it was.
+        if (withForms.has(raw)) withForms.add(strict.text)
+        out = inDecoded(strict, out, e, level)
+        // Read in one go, what is loose can take in what is only now a digit, or go on after it.
+        if (level < ROUNDS && hasNewCode(raw, { text: strict.text, start: strict.at })) out = beside(out, inCodes(strict.text, edgesIn(strict, e), level + 1), strict.at)
+      }
+      for (const decoded of loose) out = inDecoded(decoded, out, e, level)
+      return out
+    }
+    /** `out` with what is found in the decoded text beside it. */
+    const inDecoded = (decoded: Read, out: AddressSpan[], e: Edge | undefined, level: number): AddressSpan[] => {
+      const { text: t, at } = decoded
+      const inner = edgesIn(decoded, e)
+      if (isDone() || !isNew(texts, t, inner, level)) return out
+      spend(t)
+      for (const find of finders) out = beside(out, find(t, inner), at)
+      // A character that shows as nothing can have stood within an escape: %3<U+200B>1.
+      if (level >= ROUNDS || !hasForms(t)) return out
+      return beside(out, findAsciiForMasking(t, (formText, formEdge, form) => (form ? inCodes(formText, formEdge, levelOf(t, form, level + 1)) : NONE), inner), at)
+    }
+    return findAsciiForMasking(text, (formText, e, form) => inCodes(formText, e, form ? levelOf(text, form, 1) : 1), edge)
+  }
+
+  return (raw, edge, also) => {
+    let hasCode = isCoded(raw) || isLoose(raw)
+    if (!hasCode && hasForms(raw)) findAsciiForMasking(raw, (form) => {
+      hasCode ||= isCoded(form) || isLoose(form)
+      return NONE
+    })
+    if (!hasCode) return null
+    const before = also ? undefined : known[edge ? 1 : 0].get(raw)
+    if (before) return before
+    const words = isWhole ? null : codedWords(raw)
+    const text = words?.text ?? raw
+    let spans = isDone() ? NONE : search(text, edge)
+    if (also && !isDone()) spans = also(text, spans)
+    let out = spans
+    if (isOver) out = (words?.all() ?? [[0, raw.length]]).map(([from, to]) => ({ from, to, ip: UNKNOWN_MASK }))
+    else if (words) out = spans.flatMap(({ from, to, ip }) => words.places(from, to).map(([a, b]) => ({ from: a, to: b, ip }))).sort((a, b) => a.from - b.from)
+    if (!also) known[edge ? 1 : 0].set(raw, out)
+    return out
+  }
 }
 
 // ---- Base64 ----
@@ -171,12 +503,15 @@ const isShort = (s: string) => s.length < 12
 /** Whether `s` can be base64 of a text when it is read from character `phase` on. */
 const mayRead = (s: string, phase: number) => (phase === 0 && isShort(s) ? groupReadable(s, 0) : looksReadable(s, phase))
 
+/** Whether `b` can be the second byte of a character in UTF-8 that starts with `lead`. */
+const goesOn = (lead: number, b: number) => (b & 0xc0) === 0x80 && (lead === 0xe0 ? b >= 0xa0 : lead === 0xed ? b < 0xa0 : lead === 0xf0 ? b >= 0x90 : lead !== 0xf4 || b < 0x90)
 /** How many bytes the character at `i` has when it is well-formed UTF-8, or 0. */
 function sizeAt(bytes: Buffer, i: number): number {
   const b = bytes[i]
   if (b < 0x80) return READABLE[b]
   const size = b >= 0xc2 && b < 0xe0 ? 2 : b >= 0xe0 && b < 0xf0 ? 3 : b >= 0xf0 && b < 0xf5 ? 4 : 0
-  for (let k = 1; k < size; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return 0
+  if (size && !goesOn(b, bytes[i + 1])) return 0
+  for (let k = 2; k < size; k++) if ((bytes[i + k] & 0xc0) !== 0x80) return 0
   return size
 }
 
@@ -211,7 +546,8 @@ function readableParts(bytes: Buffer): [number, number][] {
 const isJoint = (c: string) => c === "/" || c === "-" || c === "_" || c === "+"
 
 /** Finds listed values in a decoded text, in any other form. In any order. */
-export type Locate = (text: string) => { from: number; to: number }[]
+export type Locate = (text: string, edge?: Edge) => { from: number; to: number }[]
+const ANYWHERE: Edge = () => true
 type Range = [from: number, to: number]
 const NOWHERE: Range[] = []
 
@@ -221,60 +557,140 @@ const CONTROL = 2
 const NUL = 3
 /** By each byte: one of these, 4 to 6 for the first of 2 to 4 bytes of UTF-8, or 0 for what no value goes on after. */
 const KIND = Uint8Array.from({ length: 256 }, (_, b) =>
-  b === 0 ? NUL : "\t\n\r\x1b".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
+  b === 0 ? NUL : "\t\n\r".includes(String.fromCharCode(b)) ? 0 : b < 0x20 || b === 0x7f ? CONTROL : b < 0x7f ? SHOWN : b < 0xc2 ? 0 : b < 0xe0 ? 4 : b < 0xf0 ? 5 : b < 0xf5 ? 6 : 0)
+
+// Every run of base64 is asked for parts as below, and most bytes of other data have none. A table
+// says so much sooner than a look at each byte: for each state of the part so far, and each byte
+// behind it, it has the next state.
+
+/** The state in which all bytes so far are in one part, of which fewer are enough. From here on, all are. */
+const ALL = 96
+/** The state with which it can be such a part. */
+const MIXED = 2 * ALL
+const PART_STEPS = (() => {
+  const steps = new Uint8Array((MIXED + 1) * 256).fill(MIXED)
+  const lengths = MIN_TEXT + 2
+  /** `length`: of the part, in bytes. `has`: 1 with a control character, 2 with one beyond ASCII. `more`: how many bytes of a character are still to come. */
+  const state = (length: number, has: number, more: number) => (Math.min(length, lengths - 1) * 3 + has) * 4 + more
+  for (let from = 0; from < MIXED; from++) {
+    const isAll = from >= ALL
+    const more = from % 4
+    const has = Math.floor(from / 4) % 3
+    const length = Math.floor((from % ALL) / 12)
+    for (let b = 0; b < 256; b++) {
+      const goes = more > 0 && (b & 0xc0) === 0x80
+      const kind = goes ? 0 : KIND[b]
+      // Another byte in a character that isn't complete ends the part, and can start the next.
+      const isSame = goes || (!more && kind > 0)
+      const n = (isSame ? length : 0) + (goes || kind ? 1 : 0)
+      const now = goes ? (more === 1 ? 2 : has) : Math.max(isSame ? has : 0, kind === CONTROL ? 1 : 0)
+      const least = isAll && isSame ? MIN_CHARS : MIN_TEXT
+      const isMixed = (now === 1 && n > least) || (now === 2 && n >= least)
+      const next = goes ? state(n, now, more - 1) : kind ? state(n, now, kind >= 4 ? kind - 3 : 0) : 0
+      steps[(from << 8) | b] = isMixed ? MIXED : (isAll && isSame ? ALL : 0) + next
+    }
+  }
+  return steps
+})()
+/** What the characters of the last run stand for: it is read from four of them on. */
+let sixBits = new Uint8Array(256)
+let sixBitsOf = ""
+/** False only when `mixedParts` has nothing for it, which has to be long enough for one. */
+function mayMix(s: string, phase: number): boolean {
+  if (s !== sixBitsOf) {
+    if (sixBits.length < s.length) sixBits = new Uint8Array(2 * s.length)
+    for (let i = 0; i < s.length; i++) sixBits[i] = VALUE[s.charCodeAt(i)]
+    sixBitsOf = s
+  }
+  let state = ALL
+  let i = phase
+  for (; i + 3 < s.length; i += 4) {
+    const four = (sixBits[i] << 18) | (sixBits[i + 1] << 12) | (sixBits[i + 2] << 6) | sixBits[i + 3]
+    state = PART_STEPS[(PART_STEPS[(PART_STEPS[(state << 8) | (four >> 16)] << 8) | ((four >> 8) & 0xff)] << 8) | (four & 0xff)]
+    if (state === MIXED) return true
+  }
+  // One or two bytes more.
+  if (i + 1 < s.length) state = PART_STEPS[(state << 8) | (sixBits[i] << 2) | (sixBits[i + 1] >> 4)]
+  if (i + 2 < s.length) state = PART_STEPS[(state << 8) | ((sixBits[i + 1] & 15) << 4) | (sixBits[i + 2] >> 2)]
+  return state === MIXED
+}
 
 /**
  * The parts of what `s` says from character `phase` on that are readable but for control
- * characters in them. Half of all bytes are one or the other, so this looks at every run of base64
- * without decoding it, and other bytes give few parts.
+ * characters in them, or, unless all readable parts are looked at anyway (`readable`), for
+ * characters beyond ASCII: with one of those after every letter it doesn't look like a text.
+ * Half of all bytes are one or the other, so this looks at every run of base64 without decoding
+ * it, and other bytes give few parts.
  */
-function mixedParts(s: string, phase: number): Range[] {
+function mixedParts(s: string, phase: number, readable: boolean): Range[] {
   let out = NOWHERE
-  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT.
-  if (s.length - phase < MIN_MIXED) return out
+  // Most runs are words: too short for such a part, which has a control character more than MIN_TEXT. But all of one can be a value.
+  const short = s.length - phase < MIN_MIXED
+  if (short ? phase : !mayMix(s, phase)) return out
   let start = 0
   let shown = 0
   let controls = 0
+  /** Characters of more than one byte. */
+  let wide = 0
   let more = 0
+  /** The first byte of one, when its second is next. */
+  let lead = 0
+  let leadAt = 0
   let at = 0
   let bits = 0
   let value = 0
-  // The last turn is for the end of the last part.
-  for (let i = phase; i <= s.length; i++) {
+  // The last turn is for the end of the last part. That end is in the loop and no function, for every word comes through here.
+  for (let i = phase; ; i++) {
+    const isLast = i >= s.length
+    let b = 0
     let kind = 0
-    if (i < s.length) {
+    let end = -1
+    if (isLast) end = more ? leadAt : at
+    else {
       value = ((value << 6) | VALUE[s.charCodeAt(i)]) & 0xffff
       bits += 6
       if (bits < 8) continue
       bits -= 8
-      const b = (value >> bits) & 0xff
-      if (!more) kind = KIND[b]
-      else if ((b & 0xc0) === 0x80) {
-        more--
-        at++
-        continue
+      b = (value >> bits) & 0xff
+      if (more) {
+        if (lead ? goesOn(lead, b) : (b & 0xc0) === 0x80) {
+          lead = 0
+          if (!--more) wide++
+          at++
+          continue
+        }
+        // What this byte is can start after the one that went nowhere.
+        end = leadAt
       }
+      kind = KIND[b]
+      if (!kind && end < 0) end = at
+      if (short && end >= 0) return out
+    }
+    if (end >= 0) {
+      const isAll = start === 0 && end === at && at >= MIN_CHARS
+      if ((controls && shown >= (isAll ? MIN_CHARS : MIN_TEXT)) || (wide && !readable && (isAll || end - start >= MIN_TEXT))) {
+        if (out === NOWHERE) out = []
+        out.push([start, end])
+      }
+      if (isLast) return out
+      shown = controls = wide = more = lead = 0
+      start = kind ? at : at + 1
     }
     if (kind === SHOWN) shown++
     else if (kind === CONTROL) controls++
-    else if (kind >= 4) more = kind - 3
-    else if (kind !== NUL) {
-      if (controls && shown >= MIN_TEXT) {
-        if (out === NOWHERE) out = []
-        out.push([start, at])
-      }
-      shown = controls = more = 0
-      start = at + 1
+    else if (kind >= 4) {
+      more = kind - 3
+      lead = b
+      leadAt = at
     }
     at++
   }
-  return out
 }
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]+/g
 
-/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing or can be half of one, 0 for all others. */
+/** By each unit of UTF-16:1 for a character with a NUL as its other byte, 2 for one that shows as nothing, looks like another or can be half of such a one, 0 for all others. */
 let units: Uint8Array | null = null
-const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasHidden(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
+const unitTable = () => (units ??= Uint8Array.from({ length: 0x10000 }, (_, u) => ((u >= 0xd800 && u < 0xe000) || hasForms(String.fromCharCode(u)) ? 2 : u >= 0x20 && u < 0x100 ? 1 : 0)))
 
 /**
  * The bytes of values in UTF-16 that have characters between them which show as nothing. Without
@@ -327,13 +743,15 @@ function valuesIn(bytes: Buffer, a: number, b: number, locate: Locate): Range[] 
 
 /**
  * Where the base64 with a listed value is in `s`, in order: of each line that has a part of
- * the value, all of it but for the words of a path before or after the base64.
+ * the value, all of it but for the words of a path before or after the base64. Nor what only a
+ * character that doesn't show keeps apart from it (`edge`, by the line and the place in `s`):
+ * that can be the end of another value, of which the rest would stay.
  */
-function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Range[] {
+function inRun(s: string, inLines: readonly Range[] | null, locate: Locate, edge?: (line: number, i: number, side: "start" | "end") => boolean): Range[] {
   let found: Map<number, Range[]> | null = null
   for (let phase = 0; phase < 4; phase++) {
     const readable = mayRead(s, phase)
-    const mixed = mixedParts(s, phase)
+    const mixed = mixedParts(s, phase, readable)
     if (!readable && !mixed.length) continue
     // Few runs come this far.
     const lines = inLines ?? [[0, s.length]]
@@ -350,7 +768,7 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
     }
     for (const [a, b] of mixed) {
       // First without them, which is one search instead of several.
-      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, "")).length) continue
+      if (!locate(bytes.toString("utf8", a, b).replace(CONTROL_CHARS, ""), ANYWHERE).length) continue
       const values = valuesIn(bytes, a, b, locate)
       if (values.length) parts.push([a, b, values])
     }
@@ -371,9 +789,13 @@ function inRun(s: string, inLines: readonly Range[] | null, locate: Locate): Ran
           if (!ranges) found.set(n, (ranges = []))
           const known = ranges[ranges.length - 1]
           if (known && known[0] <= Math.max(from, first) && known[1] >= Math.min(to, last + 1)) continue
-          const r: Range = [Math.max(from, start), Math.min(to, end)]
-          while (r[0] > from && !isJoint(s[r[0] - 1])) r[0]--
-          while (r[1] < to && !isJoint(s[r[1]])) r[1]++
+          const r: Range = [Math.max(from, first), Math.min(to, last + 1)]
+          // An edge counts where the base64 can start or end: it has groups of four, and is readable from there. Else it is within what is glued to it.
+          const isStart = (i: number) => edge !== undefined && i >= start && (i - phase) % 4 === 0 && edge(n, i, "start")
+          const isEnd = (i: number) => edge !== undefined && i <= end && edge(n, i, "end")
+          // Not again over what is masked: a run can have many values.
+          while (r[0] > from && (r[0] > start || !isJoint(s[r[0] - 1])) && !isStart(r[0])) r[0] = known && known[0] < r[0] && known[1] >= r[0] ? known[0] : r[0] - 1
+          while (r[1] < to && (r[1] < end || !isJoint(s[r[1]])) && !isEnd(r[1])) r[1]++
           if (single && r[0] === from && r[1] === to) return [r]
           ranges.push(r)
           done = r[1]
@@ -516,7 +938,16 @@ function* joinedRuns(raw: string): Generator<Joined> {
 /** Of two pieces: the last word of a line and the first of the next, as in nearly every output, are settled here. */
 function isNoText(raw: string, [a, b]: Range, [c, d]: Range): boolean {
   const text = raw.slice(a, b) + raw.slice(c, d)
-  return !text.includes("%") && !mayRead(text, 0) && !mayRead(text, 1) && !mayRead(text, 2) && !mayRead(text, 3)
+  if (text.includes("%")) return false
+  // Each piece was looked at by itself, so of the parts of other data only one that goes over from the first to the second says more.
+  // By itself the second is read in whole groups, for which up to three of its characters are left out: a part that starts there counts too.
+  // A short one was only looked at from its first character on (mixedParts), so there every part counts.
+  // And the letter of an escaped break is before the second one then, which only this keeps out of the mask.
+  const isAny = IN_PIECE[raw.charCodeAt(c - 1)] === 1 || [b - a, d - c].some((n) => n >= MIN_MIXED - 2 && n < MIN_MIXED + 3)
+  const goesOver = (phase: number) =>
+    mixedParts(text, phase, false).some(([from, to]) => isAny || (phase + Math.floor((from * 8) / 6) < b - a + 3 && phase + Math.ceil((to * 8) / 6) > b - a))
+  for (let phase = 0; phase < 4; phase++) if (mayRead(text, phase) || goesOver(phase)) return false
+  return true
 }
 
 /**
@@ -562,8 +993,8 @@ function merged(raw: string, out: AddressSpan[], more: AddressSpan[]): AddressSp
 }
 
 /** Where the lines with a part of a value are in the raw text. */
-function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask: string): AddressSpan[] {
-  const ranges = inRun(text, lines, locate)
+function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask: string, edge?: Edge): AddressSpan[] {
+  const ranges = inRun(text, lines, locate, edge && ((n, i, side) => edge(at(n, i), side)))
   if (!ranges.length) return NONE
   const out: AddressSpan[] = []
   let line = 0
@@ -581,22 +1012,22 @@ function spansOf(raw: string, { text, lines, at }: Joined, locate: Locate, mask:
 }
 
 /** Base64 that has a listed value in it: line by line, and as what the lines say together. */
-export function findBase64(raw: string, locate: Locate, mask: string, level = 1): AddressSpan[] {
+export function findBase64(raw: string, locate: Locate, mask: string, edge?: Edge, level = 1): AddressSpan[] {
   if (raw.length < MIN_RUN) return NONE
-  const inside: Locate = level < LEVELS ? (text) => {
-    const found = locate(text)
-    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, level + 1))
+  const inside: Locate = level < LEVELS ? (text, edge) => {
+    const found = locate(text, edge)
+    const deeper = findAsciiForMasking(text, (form) => findBase64(form, locate, mask, undefined, level + 1))
     return found.length && deeper.length ? [...found, ...deeper] : found.length ? found : deeper
   } : locate
-  const alone = inLines(raw, inside, mask)
+  const alone = inLines(raw, inside, mask, edge)
   if (!mayBreak(raw)) return alone
   const together: AddressSpan[] = []
   for (const joined of joinedRuns(raw)) {
-    let spans = spansOf(raw, joined, inside, mask)
+    let spans = spansOf(raw, joined, inside, mask, edge)
     // Merged once for all parts, or many parts with a value each would take too long.
     if (joined.lines.length > 2) for (const shorter of [false, true]) {
       const inParts: AddressSpan[] = []
-      for (const part of evenLines(joined, shorter)) for (const span of spansOf(raw, part, inside, mask)) inParts.push(span)
+      for (const part of evenLines(joined, shorter)) for (const span of spansOf(raw, part, inside, mask, edge)) inParts.push(span)
       spans = merged(raw, spans, inParts)
     }
     for (const span of spans) together.push(span)
@@ -604,8 +1035,11 @@ export function findBase64(raw: string, locate: Locate, mask: string, level = 1)
   return merged(raw, together, alone)
 }
 
+/** Every event has some, and as base64 they say nothing. */
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 /** Within runs of the characters, each on one line. */
-function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
+function inLines(raw: string, locate: Locate, mask: string, edge?: Edge): AddressSpan[] {
   let out = NONE
   const runs = raw.includes("%") ? RUN_ESCAPED : RUN
   let next = 0
@@ -639,8 +1073,8 @@ function inLines(raw: string, locate: Locate, mask: string): AddressSpan[] {
     }
     const head = raw[index - 1] === "%" ? (HEAD.exec(s)?.[0].length ?? 0) : 0
     if (head) s = s.slice(head)
-    if (s.length < MIN_RUN) continue
-    for (const [a, b] of inRun(s, null, locate)) {
+    if (s.length < MIN_RUN || (s.length === 36 && UUID.test(s))) continue
+    for (const [a, b] of inRun(s, null, locate, edge && ((_, i, side) => edge(at(head + i), side)))) {
       const from = at(head + a)
       let to = at(head + b)
       PADDING.lastIndex = to

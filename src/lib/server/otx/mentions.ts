@@ -7,8 +7,14 @@ import { formsForMasking, hasHidden } from "@/lib/purge/hidden-chars"
 import { findMaskedV4, findMaskedV6, type AddressList } from "../mask-addresses"
 import { bytesOf } from "./public-ip"
 
-/** The text, and all that it can be read as without the characters in it that don't show. */
-export const readings = (text: string): string[] => [text, ...formsForMasking(text).map((f) => f.text)]
+const ESC = "\x1b"
+/** Stands for it while the others are left out. */
+const ESC_KEPT = "\ue01b"
+/**
+ * The text, and all that it can be read as without the characters in it that don't show. Also with
+ * a terminal's escape characters left in it: a value can end at one, whatever is hidden in the value.
+ */
+export const readings = (text: string): string[] => [text, ...formsForMasking(text).map((f) => f.text), ...(text.includes(ESC) ? readings(text.replaceAll(ESC, ESC_KEPT)).map((t) => t.replaceAll(ESC_KEPT, ESC)) : [])]
 
 /** An accent goes with its letter. It only counts as hidden when it shows as nothing, as a variation selector does. */
 const ACCENT = /(?!\p{Default_Ignorable_Code_Point})\p{M}/u

@@ -87,7 +87,7 @@ export function textsOf(list: ListSources): Texts {
   if (lastTexts?.stamp === list.stamp) return lastTexts
   // With different characters that don't show, only the letters and digits alone are sure to have
   // the value. An entry of nothing but those has an empty reading, which is in every value.
-  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? [lettersOf(e, false)] : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
+  const read = (entries: string[]) => entries.flatMap((e) => [...readings(e), ...(hasHidden(e) ? lettersOf(e, false).split("\n") : [])]).filter((text) => text.trim()).map((text) => text.toLowerCase())
   const texts = read([...list.purge.strings, ...list.purge.userAgents])
   const names = read([list.env, list.file].flatMap((l) => [...l.hostnames, ...l.usernames]).concat(list.purge.usernames))
   const whole = [...texts, ...names].map(joinedOf)
