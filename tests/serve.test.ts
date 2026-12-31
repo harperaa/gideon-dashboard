@@ -22,6 +22,12 @@ describe("how the server is started", () => {
     expect(read("Dockerfile")).toMatch(/^ENV DASHBOARD_HOST=0\.0\.0\.0$/m)
     expect(read("Dockerfile")).toMatch(/^CMD \["node", "scripts\/serve\.mjs", "start"\]$/m)
   })
+  it("has every module of its own in the Docker image", () => {
+    const own = [...read("scripts/serve.mjs").matchAll(/from "\.\/([^"]+)"/g)].map((m) => m[1])
+    expect(own).toContain("close-upgrades.mjs")
+    const copied = read("Dockerfile").match(/^COPY --from=build .*\/serve\.mjs .*\.\/scripts\/$/m)?.[0]
+    for (const file of own) expect(copied).toContain(`/app/scripts/${file} `)
+  })
   it("refuses -H and unknown commands", () => {
     for (const args of [["start", "-H", "0.0.0.0"], ["start", "-H0.0.0.0"], ["dev", "--hostname", "0.0.0.0"], ["dev", "--hostname=0.0.0.0"], ["build"], []]) {
       const run = spawnSync(process.execPath, [SERVE, ...args], { cwd: ROOT, encoding: "utf8" })
