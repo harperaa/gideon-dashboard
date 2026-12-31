@@ -126,8 +126,8 @@ describe("a 60+ MB log", () => {
     expect(first.opens()).toBe(1)
     expect(first.reads.reduce((n, [, b]) => n + b, 0)).toBeLessThanOrEqual(WINDOW)
     expect(count).toBeGreaterThan(20_000)
-    // Only the appended bytes, plus the short check that the file is still the same one.
-    expect(readBytes).toBeLessThanOrEqual(appended + 10 * 256)
+    // Only the appended bytes, plus the check of its last 64 KiB that the file is still the same one.
+    expect(readBytes).toBeLessThanOrEqual(appended + 10 * 64 * 1024)
     expect(steady).toBeLessThan(loaded + 15)
     expect(loaded).toBeLessThan(200)
     expect(median).toBeLessThan(1000) // about 0.1 s on a laptop; CI runners are slower

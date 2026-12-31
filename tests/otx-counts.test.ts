@@ -507,6 +507,15 @@ describe("odd answers", () => {
       const texts = ["\u3164", "\uffa0", "\u0085", "\ufffd", "\u200b"].flatMap((c) => [[...listed].join(c), `lab${c}${listed}${c}x7`, `7${c}${listed}`, `x${c}${split}`, `${c} ${listed} ${c}`])
       for (const text of [...texts, `a${"\u200b".repeat(5000)}b\u3164${listed}\u3164c`]) expect(name(text), text).toEqual([])
     }
+    const wide = (text: string) => [...text].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xfee0)).join("")
+    for (const text of [wide(mine), wide("unlisted-lab.example"), `x ${wide(mine)} y`]) expect(name(text), text).toEqual([])
+    // With a colour too, which a terminal doesn't show and a browser shows in part.
+    for (const listed of [mine, "unlisted-lab.example"]) for (const colour of ["\u001b[0m", "\u001b[31m", "\u001b[1;32m"]) {
+      for (const text of [`\u26a0\ufe0f scan ${colour}${listed}`, `${colour}${listed}\u3164`, `\u3164${colour}${listed} x`, `scan \ufe0f${colour}${listed}\u001b[0m`, `\u200b ${colour}${wide(listed)}`]) expect(name(text), text).toEqual([])
+    }
+    expect(name("\u26a0\ufe0f scan of a botnet")).toHaveLength(1)
+    // Others stay as they are written.
+    for (const text of [`${wide("botnet")} ${wide("7")}`, "one \u2013 two\u2013three \u2122 \u2460"]) expect(name(text)).toEqual([text])
     expect(name(maskOut(mine)).join()).not.toMatch(/[\u{e0100}-\u{e01ef}]/u) // no reference
   })
 

@@ -32,7 +32,8 @@ export function linkForm(text: string): string {
   if (!hasRef(text)) return text
   return text.replace(REF, (all: string, _mask: string, run: string, at: number) => {
     const id = btoa(String.fromCharCode(...bytesOf(run))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-    return `m:${id}${/^[\w;-]/.test(text.slice(at + all.length)) ? ";" : ""}`
+    // Another mask starts with "m" there.
+    return `m:${id}${/^(?:[\w;-]|\u{e0110})/u.test(text.slice(at + all.length, at + all.length + 2)) ? ";" : ""}`
   })
 }
 

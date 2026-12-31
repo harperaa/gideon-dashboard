@@ -1,7 +1,7 @@
 import { hasRef } from "@/lib/mask-ref"
-import { MAX_REQUEST_BYTES } from "@/lib/notebook/types"
+import { MAX_REQUEST_BYTES, SNAPSHOT_TEXTS } from "@/lib/notebook/types"
 import { normalizeQuery } from "@/lib/search"
-import { queryOf, resolveTree } from "@/lib/server/always-mask"
+import { areOwnMasks, queryOf, resolveTree } from "@/lib/server/always-mask"
 import { clientLimiter, clientOf, parseObject, readBounded } from "@/lib/server/analyst"
 import { guardOrigin } from "@/lib/server/guard"
 import { st } from "@/lib/server/lang"
@@ -26,6 +26,16 @@ export async function GET(req: NextRequest) {
   }
 }
 
+const TEXTS = new Set<string>(["title", "summary", "note", "body", ...SNAPSHOT_TEXTS])
+/**
+ * Whether no mask is left but in a text, where one stays when its value would be readable. What
+ * names a record is its real value. And none from before the key changed: nobody could ever tell
+ * what it stood for.
+ */
+const canSave = (v: unknown, field = ""): boolean =>
+  typeof v === "string" ? !hasRef(v) || (TEXTS.has(field) && areOwnMasks(v))
+    : typeof v !== "object" || v === null || Object.entries(v).every(([k, x]) => !hasRef(k) && canSave(x, k))
+
 /** One change (see NotebookOp). Every write to the notebook but the analyst's answers comes through here. */
 export async function POST(req: Request) {
   const refused = guardOrigin(req)
@@ -38,8 +48,7 @@ export async function POST(req: Request) {
     const text = await readBounded(req.body, MAX_REQUEST_BYTES)
     if (text === null) throw new NotebookError("too_large")
     const op = resolveTree(parseObject(text))
-    // A mask from before the key changed: nobody could ever tell what it stood for.
-    if (hasRef(JSON.stringify(op))) throw new NotebookError("invalid")
+    if (!canSave(op)) throw new NotebookError("invalid")
     return NextResponse.json(await changeWith(op), { headers: NO_STORE })
   } catch (e) {
     return notebookFailure(e)

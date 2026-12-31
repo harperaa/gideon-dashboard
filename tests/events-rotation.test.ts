@@ -459,18 +459,12 @@ describe("a purge", () => {
     await expectFresh(s, ["a", "n", "b", "c", ...(more ? [more] : []), "d"])
   })
 
-  it.each([
-    ["live", "another"],
-    ["live", "no"],
-    ["rotated", "another"],
-    ["rotated", "no"],
-  ])("that gives the new %s file the number of the one before is noticed, with %s time of creation", async (which, born) => {
+  it.each(["live", "rotated"])("that gives the new %s file the number of the one before is noticed", async (which) => {
     const [file, other] = which === "live" ? [log, old] : [old, log]
     const [was, is] = beforeAndAfter()
     await fs.writeFile(file, was)
     await fs.writeFile(other, "")
-    let created = 1000
-    const fake = (stat: object, ino: number) => Object.assign(stat, { ino, birthtimeMs: born === "no" ? 0 : ino === 7 ? created : 500 })
+    const fake = (stat: object, ino: number) => Object.assign(stat, { ino, birthtimeMs: 0 }) // no time of creation, as on some file systems
     const inoOf = (p: unknown) => (p === file ? 7 : 8)
     const [open, stat, lstat] = [fs.open.bind(fs), fs.stat.bind(fs), fs.lstat.bind(fs)]
     vi.spyOn(fs, "stat").mockImplementation((async (p: string) => fake(await stat(p), inoOf(p))) as never)
@@ -487,10 +481,103 @@ describe("a purge", () => {
     expect(await s.ids()).toEqual(["a", "m", "b", "c", "d"])
     expect((await s.events()).at(-1)).toBe(first) // only new lines: nothing is read again
     expect(s.replaced()).toBe(0)
-    created = 2000
     const all = await fs.readFile(file, "utf8")
     await fs.writeFile(file, is + all.slice(was.length) + lines("e"))
     await expectFresh(s, ["a", "n", "b", "c", "d", "e"])
+  })
+
+  it("of the copy is noticed when the live file has grown past its old size meanwhile", async () => {
+    // The end of each line is the same, for more than a few hundred bytes.
+    const long = (id: string, over: Partial<GideonEvent> = {}) => line(id, { Command: "x".repeat(400), ...over })
+    const [a, m, c] = [long("a"), long("m", { SourceIp: MINE }), long("c", { SourceIp: "192.0.2.101" })]
+    await fs.writeFile(log, a + m + c)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["a", "m", "c"])
+    const { ino } = await fs.stat(log)
+    await fs.copyFile(log, old)
+    await fs.truncate(log, 0)
+    await purge()
+    await fs.appendFile(log, long("n") + long("o", { SourceIp: "192.0.2.101" }) + long("p", { SourceIp: "192.0.2.101" }) + long("q"))
+    expect((await fs.stat(log)).ino).toBe(ino)
+    await expectFresh(s, ["a", "c", "n", "o", "p", "q"])
+  })
+
+  it("is noticed when the lines are so long that their ends say nothing", async () => {
+    // Of the same second and the same length, and the ID is far from the end.
+    const second = { DateTime: new Date(T0).toISOString(), Command: "x".repeat(70_000) }
+    const [m, n, o] = ["m", "n", "o"].map((id) => line(id, second))
+    await fs.writeFile(log, m + n)
+    const s = await setup()
+    expect(await s.ids()).toEqual(["m", "n"])
+    await fs.truncate(log, 0)
+    await fs.appendFile(log, n + o + lines("p"))
+    await expectFresh(s, ["n", "o", "p"])
+  })
+})
+
+describe("what is compared when the log has grown", () => {
+  /** Reads of both files, in bytes, where the file system knows no time of creation. */
+  function countReads() {
+    let bytes = 0
+    const [open, stat] = [fs.open.bind(fs), fs.stat.bind(fs)]
+    vi.spyOn(fs, "stat").mockImplementation((async (p: string) => Object.assign(await stat(p), { birthtimeMs: 0 })) as never)
+    vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+      const handle = await open(...args)
+      const read = handle.read.bind(handle) as (...a: unknown[]) => Promise<{ bytesRead: number }>
+      const of = handle.stat.bind(handle)
+      return Object.assign(handle, {
+        stat: async () => Object.assign(await of(), { birthtimeMs: 0 }),
+        read: async (...a: unknown[]) => {
+          const r = await read(...a)
+          bytes += r.bytesRead
+          return r
+        },
+      })
+    })
+    return () => [bytes, (bytes = 0)][0]
+  }
+  const KNOWN = 1024 * 1024
+  const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => line(`e${from + i}`)).join("")
+
+  it("is the end only, and all of it after a long time", async () => {
+    const text = many(0, 4000)
+    expect(text.length).toBeGreaterThan(KNOWN)
+    await fs.writeFile(old, lines("a"))
+    await fs.writeFile(log, text)
+    const reads = countReads()
+    const s = await setup()
+    const count = (await s.ids()).length
+    reads()
+    for (let i = 0; i < 3; i++) {
+      const more = lines(`more-${i}`)
+      await fs.appendFile(log, more)
+      expect((await s.ids()).length).toBe(count + i + 1)
+      expect(reads()).toBe(64 * 1024 + more.length)
+    }
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 50_000)
+    await s.ids() // a look at files that are the same counts too
+    clock.mockReturnValue(now + 100_000)
+    await fs.appendFile(log, lines("x"))
+    await s.ids()
+    expect(reads()).toBeLessThan(100_000)
+    clock.mockReturnValue(now + 161_000)
+    await fs.appendFile(log, lines("y"))
+    expect((await s.ids()).length).toBe(count + 5)
+    expect(reads()).toBeGreaterThan(KNOWN)
+    expect(s.replaced()).toBe(0)
+  })
+
+  it("shows a change far from the end after a long time", async () => {
+    const text = many(0, 4000)
+    await fs.writeFile(log, text)
+    const s = await setup()
+    expect((await s.ids())[1]).toBe("e1")
+    const now = Date.now()
+    vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    await fs.writeFile(log, text.replace('"e1"', '"f1"') + lines("z"))
+    const ids = await s.ids()
+    expect([ids[1], ids.at(-1), ids.length]).toEqual(["f1", "z", 4001])
   })
 })
 
