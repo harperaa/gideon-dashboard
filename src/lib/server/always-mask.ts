@@ -41,6 +41,7 @@ interface Word {
   letters: string
   find: Finder
   mask: (match: string) => string
+  host?: boolean
 }
 interface Compiled {
   addresses: AddressList
@@ -59,6 +60,10 @@ interface Compiled {
   hasBlank: boolean
   /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
   next: { v6: Finder[]; v4: Finder[] }
+  /** Usernames and texts, for a host name that is joined to one of them (withNext). */
+  nextWords: Finder[]
+  /** Whether a listed username or text is under three characters, or has anything but letters, digits, _ or -. */
+  wholeCodes: boolean
   /** Whether a name or text on the list has fewer than three characters, or some that are not in ASCII. */
   hasOdd: boolean
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
@@ -112,6 +117,9 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const masked = (find: Finder, mask: (value: string) => string): Finder => (text, edge) => find(text, edge).map((s) => ({ ...s, ip: mask(s.ip) }))
   // Each text is given to all of them.
   const hasBlank = words.some((w) => /\s/.test(w.needle))
+  // Host names always have a dot. Usernames and texts with a sign, or of one or two letters, can be
+  // written with a code that codedWords does not take for a letter, or only as the whole value.
+  const wholeCodes = words.some((w) => !w.host && ([...w.text].length < 3 || !/^[\w-]+$/.test(w.text)))
   const wordsIn: Compiled["wordsIn"] = (text, hidden) => {
     const lower = text.toLowerCase()
     const letters = hidden ? lettersOf(text, accents, !hasBlank) : ""
@@ -134,7 +142,8 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const [last4] = inTexts(inAddresses.slice(1))
   const inOthers = inTexts(inWords(others))
   const listed = [...inWords(first), ...inAddresses, ...inWords(others)]
-  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
+  const nextWords = inTexts(inWords(others.filter((w) => !w.host)))
+  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -401,11 +410,19 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
   const maskWords = (words: Word[]) => {
     if (!words.length) return
     has ??= list.wordsIn(text, hidden)
-    for (const word of words) if (has(word)) mask(word.find, word.mask, findForMasking)
+    for (const word of words) if (has(word)) {
+      if (!word.host) mask(word.find, word.mask, findForMasking)
+      else {
+        // A look-alike dot can join a listed username or text to the host. The host is masked first,
+        // and without the other the rest of that value would stay.
+        const find = hidden ? (part: string, edge?: Parameters<Finder>[1]) => findForMasking(part, word.find, edge) : word.find
+        out = maskParts(out, (part) => withNext(part, find(part).map((s) => ({ ...s, ip: word.mask(s.ip) })), list.nextWords), itself)
+      }
+    }
   }
   // Few texts have an ID of a canary in them, and every string of an answer comes through here.
   if (hidden || BAIT.test(text)) mask(list.canaryIds, itself)
-  const inCodes = codedFinder(list.listed, text.length, list.hasBlank, reserve)
+  const inCodes = codedFinder(list.listed, text.length, list.hasBlank || list.wholeCodes, reserve)
   // With the names in any case: what is encoded is no word of the dashboard.
   const locate: Locate = (decoded, edge) => {
     const found: AddressSpan[] = []
