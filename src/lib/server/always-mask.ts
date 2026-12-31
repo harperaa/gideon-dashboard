@@ -13,16 +13,16 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf, type Edge } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type Identifiers, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
-import { addressList, findMaskedV4, findMaskedV6, mayHaveV6, type AddressList } from "./mask-addresses"
+import { addressList, arpaEnd, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { beside, codedFinder, findBase64, hasCode, IN_VALUE, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -63,6 +63,8 @@ interface Compiled {
   hasOdd: boolean
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
+  /** The same for names that a client chose, such as those of headers, which can be a listed name too. */
+  cleanNames: Set<string>
 }
 
 interface Sources {
@@ -90,12 +92,14 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   for (const h of each(lists.hostnames.filter((h) => !isIp(h)))) {
     const labels = h.toLowerCase().split(".")
     const last = labels[labels.length - 1]
+    // Of a name with one label, the last one is all of it: www.node7 is no "****.node7". One or two letters say little.
+    const showsLast = labels.length > 1 || [...h].length < 3
     words.push({
       text: h,
       host: true,
       needle: labels.reduce((a, b) => (b.length > a.length ? b : a)),
       find: nameFinder(h),
-      mask: (match) => (match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
+      mask: (match) => (showsLast && match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
     })
   }
   // One or two letters are in too many words, so those only count as a whole value.
@@ -121,6 +125,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const inWords = (list: Word[]) => list.map((word): Listed => ({
     find: masked(word.find, word.mask),
     inForms: findForMasking,
+    hasMore: /[^\p{L}\p{M}\p{N}.:_-]/u.test(word.needle),
     mayBeIn: (text) => {
       if (last.text !== text) last = { text, has: wordsIn(text, hasForms(text)) }
       return last.has(word)
@@ -134,7 +139,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const [last4] = inTexts(inAddresses.slice(1))
   const inOthers = inTexts(inWords(others))
   const listed = [...inWords(first), ...inAddresses, ...inWords(others)]
-  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set(), cleanNames: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -345,15 +350,17 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
 }
 
 const GLUED = /^[0-9a-z]*$/i
-const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
+const GOES_ON = /^\.?[0-9a-z]/i
 /**
  * The spans, each together with what `next` finds that starts or ends in it. Without a character
  * that shows as nothing, the end of an address and the start of what is behind it can look like
  * one address. Then both have one mask: of the other value the rest would stay, or be what the
- * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host.
+ * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host. And with
+ * a character that shows as nothing in front of it, its first digit can be the last one of another.
  */
 function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
-  const mayCut = ({ from, to }: AddressSpan) => (from > 0 && GLUED.test(text[from - 1])) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
+  const goesBefore = (from: number) => from > 0 && (GLUED.test(text[from - 1]) || hasForms(text.slice(Math.max(0, from - 2), from)))
+  const mayCut = ({ from, to }: AddressSpan) => goesBefore(from) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
   if (!spans.some(mayCut)) return spans
   const others = next.flatMap((find) => find(text))
   if (!others.length) return spans
@@ -378,6 +385,75 @@ function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSp
   return out
 }
 
+const anywhere: Edge = () => true
+/** Letters and digits, also encoded ones, and what doesn't show: none of this surely ends a value. */
+const NO_END = /^[^\s!"$'()*+,./:<>?@\]^_`{|}~-]*$/
+const standsAlone = (text: string, { from, to }: AddressSpan) => !/\S/.test((text[from - 1] ?? "") + (text[to] ?? ""))
+/**
+ * The base64 in `spans`, with every one of `values` that is in one chain with it: that overlaps it or the
+ * next one of the chain, or the in-addr.arpa behind it does, or has nothing but NO_END between them. Of a value directly
+ * beside base64, some characters were taken for base64, and of the one beside that, some for the
+ * first value, and so on. Where each starts and ends can't be told, and the rest would stay.
+ */
+function withChain(text: string, spans: AddressSpan[], values: AddressSpan[]): AddressSpan[] {
+  const isBase64 = new Set(spans)
+  const out: AddressSpan[] = []
+  let first = 0
+  let isOwn = false
+  for (const s of [...spans, ...values].sort((a, b) => a.from - b.from)) {
+    const last = out.at(-1)
+    if (last && s.from < last.to) {
+      // The mask shows the end of the last one.
+      if (s.to > last.to) out[out.length - 1] = { from: last.from, to: s.to, ip: s.ip }
+    } else {
+      if (last && !NO_END.test(text.slice(last.to, s.from)) && arpaEnd(text, last.to) <= s.from) {
+        // What has nothing to do with base64 is found when it is its turn.
+        if (!isOwn) out.length = first
+        first = out.length
+        isOwn = false
+      }
+      out.push(s)
+    }
+    isOwn ||= isBase64.has(s)
+  }
+  if (!isOwn) out.length = first
+  return out
+}
+
+/** Longer than any address, also with most of its separators encoded. */
+const SEAM = 80
+/**
+ * The spans, each together with every value that is partly in it: one reading of a text with codes
+ * can take the start of the next value for the end of the one before it. What is left of that is no
+ * value by itself, and would stay. So where a span has a letter, digit or separator beside it, all
+ * that can start before that place and end behind it is looked for, whatever is around it. Each
+ * part of the text is searched once more at most.
+ */
+function withSeams(text: string, spans: AddressSpan[], finders: Finder[]): AddressSpan[] {
+  const seams: number[] = []
+  for (const [i, { from, to }] of spans.entries()) {
+    // Not between two that touch: nothing of either is shown.
+    if (spans[i - 1]?.to !== from && IN_VALUE.test(text[from - 1] ?? "")) seams.push(from)
+    if (spans[i + 1]?.from !== to && IN_VALUE.test(text[to] ?? "")) seams.push(to)
+  }
+  if (!seams.length) return spans
+  const more = finders.map((): AddressSpan[] => [])
+  for (let first = 0, last = 0; first < seams.length; first = ++last) {
+    while (last + 1 < seams.length && seams[last + 1] - seams[last] <= 2 * SEAM) last++
+    const start = Math.max(0, seams[first] - SEAM)
+    const part = text.slice(start, seams[last] + SEAM)
+    for (const [i, find] of finders.entries()) {
+      let k = first
+      for (const s of find(part, anywhere)) {
+        const [from, to] = [start + s.from, start + s.to]
+        while (k <= last && seams[k] <= from) k++
+        if (k <= last && seams[k] < to) more[i].push({ from, to, ip: s.ip })
+      }
+    }
+  }
+  return more.reduce((all, found) => beside(all, found), spans)
+}
+
 /** A time as every record has one. Nothing listed fits in it. */
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
@@ -391,7 +467,9 @@ const THREE = /[ -~]{3}/
 /** `words`: also the names, not only the addresses. `reserve`: of the record that the text is in, or else it has one to itself. */
 function maskedParts(text: string, list: Compiled, words = true, reserve?: Reserve): Part[] {
   let out = partsOf(text)
-  if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
+  if (text.length < 2 || TIME.test(text)) return out
+  // Nothing listed is written so, but for an IPv6 address without its colons.
+  if (HASH.test(text)) return text.length === 32 ? maskParts(out, (part) => findV6Alone(part, list.addresses), v6Mask) : out
   // In the text as it is, and in its other forms. Nearly every text has none of those, which is settled once.
   const hidden = hasForms(text)
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
@@ -418,15 +496,43 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     for (const span of coded) found.push(span)
     return found
   }
-  mask((part, edge) => findBase64(part, locate, BASE64_MASK, edge), itself)
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
     const found = list.all.reduce((all, find) => beside(all, find(part)), spans)
     if (!found.length) return found
     // A name can end where one of these starts, and have its first letter in the one before it: 2001:db8::1\2bob192.0.2.1.
     const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
-    return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
+    return withSeams(part, list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found), list.all)
   }
+  out = maskParts(out, (part) => {
+    const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
+    // Nearly always. The rest takes about as long as all other searches together.
+    if (!spans.length) return spans
+    // Each finder looks through all forms by itself, so this is done once, with the base64 of all of them.
+    if (!hidden && !list.hasBlank && spans.every((s) => standsAlone(part, s))) return spans
+    const finders: Finder[] = [...list.all, (text, edge) => inCodes(text, edge) ?? []]
+    // No chain goes on in another word.
+    const words: [number, number][] = list.hasBlank ? [[0, part.length]] : wordsAround(part, spans)
+    const chain = withChain(part, spans, words.flatMap(([from, to]) => {
+      const word = part.slice(from, to)
+      return finders.flatMap((find) => find(word, anywhere).map((s) => ({ ...s, from: from + s.from, to: from + s.to })))
+    }))
+    // The rest of a word whose codes are all in the chain is still searched like one with a code (withOthers).
+    const rest: AddressSpan[] = []
+    let next = 0
+    for (const [from, to] of words) {
+      const isWithCode = hasCode(part.slice(from, to))
+      for (let done = from; done < to; next++) {
+        // Each is in one word.
+        const span = next < chain.length && chain[next].from < to ? chain[next] : null
+        const gap = isWithCode ? part.slice(done, span?.from ?? to) : ""
+        if (gap && !hasCode(gap)) for (const s of withOthers(gap, [])) rest.push({ ...s, from: done + s.from, to: done + s.to })
+        if (!span) break
+        done = span.to
+      }
+    }
+    return withSeams(part, beside(chain, rest), list.all)
+  }, itself)
   out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
   if (words) maskWords(list.first)
   const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
@@ -528,10 +634,16 @@ export function wholeWords(text: string, max: number): string {
 /**
  * Fields whose values are the dashboard's own words, such as {"source": "demo"}. A username
  * can be the same word, and must not change what the page is told. Only a single word is
- * one of those: gideon has fields by these names too, such as the URL in Artifact.Source.
+ * one of those: gideon has fields by these names too, such as Protocol. What a client chose
+ * is never one: see `isForeign`.
  */
 const OWN_WORDS = new Set("source kind type state status severity op view stage protocol code level field groupby window confidence canarytype canaryaction driver reasons".split(" "))
 const isOwnWord = (field: string, v: string) => (OWN_WORDS.has(field.toLowerCase()) && /^[\w-]+$/.test(v)) || (field === "id" && isDriverId(v))
+/**
+ * Whether all in `field` of a record comes from outside, names and values alike: the headers of a
+ * request, by name, and where a file came from. gideon chooses the names in Metadata itself.
+ */
+const isForeign = (parent: string, field: string) => field === "HeadersMap" || (parent === "Artifact" && field === "Source")
 const FIELD_NAME = /^[\w$]+$/
 /** How many names of fields are remembered as clean, and how long they are at most: a sender can choose some. */
 const MAX_CLEAN = 2000
@@ -558,29 +670,42 @@ function inPair(text: string, fn: (part: string) => string): string | null {
 }
 
 /**
- * A JSON value with everything on the list masked, in keys as well. Each object in a list is a
- * record with a reserve of its own for the search in encoded texts, so that one that somebody made
- * to take long has no effect on what is shown of the others. Only what all of them take together
- * has a limit too, and then more of the rest is masked, never less.
+ * A JSON value with everything on the list masked, in keys as well. Each object in an outermost list
+ * is a record, such as an event, with a reserve of its own for the search in encoded texts, for it
+ * and all that is in it. So one that somebody made to take long can't use up what the others have.
+ * What all records take together has a limit too. After many such records, or in another answer, the
+ * same text can therefore have more of it masked, but never less of what is on the list.
  */
-export function maskOut<T>(value: T): T {
+export const maskOut = <T>(value: T): T => maskWith(value, newReserve())
+/**
+ * The same for a part of a larger answer, or null when what is masked in it can depend on what
+ * else is in that answer: then something in it takes all of its own share of the search, or more.
+ */
+export function maskAlone<T>(value: T): T | null {
+  const reserve = newReserve()
+  const out = maskWith(value, reserve)
+  return reserve.all.isAsked ? null : out
+}
+/** `outside`: for what is in no record. */
+function maskWith<T>(value: T, outside: Reserve): T {
   const list = sources().compiled
   const maskValue = (text: string, words: boolean, reserve: Reserve) => maskText(inPair(text, (part) => maskText(part, list, true, reserve)) ?? text, list, words, reserve)
-  // A key that could be the name of a field is one: no record here is keyed by username.
-  const maskField = (k: string, reserve: Reserve) => {
-    if (list.clean.has(k)) return k
-    const out = maskValue(k, !FIELD_NAME.test(k), reserve)
-    if (out === k && k.length <= MAX_CLEAN_LENGTH && list.clean.size < MAX_CLEAN) list.clean.add(k)
+  // A key that could be the name of a field is one, unless a client chose it: no other record here is keyed by username.
+  const maskField = (k: string, foreign: boolean, reserve: Reserve) => {
+    const clean = foreign ? list.cleanNames : list.clean
+    if (clean.has(k)) return k
+    const out = maskValue(k, foreign || !FIELD_NAME.test(k), reserve)
+    if (out === k && k.length <= MAX_CLEAN_LENGTH && clean.size < MAX_CLEAN) clean.add(k)
     return out
   }
-  const walk = (v: unknown, field: string, reserve: Reserve): unknown => {
-    if (typeof v === "string") return maskValue(v, !isOwnWord(field, v), reserve)
-    if (Array.isArray(v)) return v.map((x) => walk(x, field, x && typeof x === "object" ? newReserve(reserve.all) : reserve))
+  const walk = (v: unknown, field: string, foreign: boolean, reserve: Reserve): unknown => {
+    if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v), reserve)
+    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign, reserve === outside && x && typeof x === "object" ? newReserve(outside.all) : reserve))
     if (!v || typeof v !== "object") return v
-    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, reserve)
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, reserve), walk(x, k, reserve)]))
+    if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, foreign, reserve)
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, foreign, reserve), walk(x, k, foreign || isForeign(field, k), reserve)]))
   }
-  return walk(value, "", newReserve()) as T
+  return walk(value, "", false, outside) as T
 }
 
 /** Where a text can still be read when it is shown, in order. */

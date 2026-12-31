@@ -4,11 +4,11 @@ import { byteLength } from "@/lib/analyst"
 import {
   canBookmark, isItemType, isTag, itemKey, MAX_BOOKMARKS, MAX_COMMENTS, MAX_ENTRIES, MAX_INVESTIGATIONS, MAX_ITEMS, MAX_NOTE_BYTES, MAX_REFS, MAX_SUMMARY, MAX_TAGS, MAX_TITLE,
   normalizeValue, readSnapshot,
-  type Answer, type Entry, type Investigation, type InvestigationRow, type Item, type Notebook, type NotebookIndex, type NotebookOp,
+  type Answer, type Entry, type Investigation, type Item, type Notebook, type NotebookIndex, type NotebookOp,
 } from "@/lib/notebook/types"
 import { isColor, MARK_FIELDS, MAX_HIGHLIGHTS, sameSpot, type MarkField, type Place, type TextRange } from "@/lib/notebook/marks"
 import { cutText } from "../always-mask"
-import { anchorOf, commentHash, newMarks, recordOf, withMarks, type Mark, type Marks } from "./marks"
+import { anchorOf, commentHash, listOf, newMarks, recordOf, withMarks, type Mark, type Marks } from "./marks"
 import { changeNotebook, damagedFiles, damagedMarks, NotebookError, readBoth, shownNotebook } from "./store"
 
 type Obj = Record<string, unknown>
@@ -103,18 +103,18 @@ function place(nb: Notebook, o: Obj): Place {
 }
 
 /** Where a selection is. Only its positions come from the request; the text is the one that is saved. */
-function anchor(marks: Marks, at: Place, v: unknown) {
+function anchor(marks: Marks, nb: Notebook, at: Place, v: unknown) {
   const o = (typeof v === "object" && v !== null ? v : {}) as Obj
   if (!MARK_FIELDS.includes(o.field as MarkField) || (o.n !== undefined && !Number.isSafeInteger(o.n))) throw invalid()
-  const found = anchorOf(marks, at, { field: o.field as MarkField, ...(o.n === undefined ? {} : { n: o.n as number }), from: o.from as number, to: o.to as number, check: o.check as number } satisfies TextRange)
+  const found = anchorOf(marks, nb, at, { field: o.field as MarkField, ...(o.n === undefined ? {} : { n: o.n as number }), from: o.from as number, to: o.to as number, check: o.check as number } satisfies TextRange)
   if (!found) throw invalid()
   if (found === "moved") throw new NotebookError("moved")
   return found
 }
 
-function highlight(marks: Marks, at: Place, o: Obj) {
+function highlight(marks: Marks, nb: Notebook, o: Obj) {
   if (!isColor(o.color)) throw invalid()
-  const mark: Mark = { id: randomUUID(), ...anchor(marks, at, o), color: o.color }
+  const mark: Mark = { id: randomUUID(), ...anchor(marks, nb, place(nb, o), o), color: o.color }
   // It takes in those it overlaps, so that no text has two colours.
   const over = marks.list.filter((m) => m.color !== undefined && m.record === mark.record && sameSpot(m, mark) && m.text === mark.text && m.start < mark.end && m.end > mark.start)
   mark.start = Math.min(mark.start, ...over.map((m) => m.start))
@@ -146,7 +146,7 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
   if (!marks && marksUse(o) !== "follow") throw new NotebookError("marks_unreadable")
   switch (o.op as NotebookOp["op"]) {
     case "highlight":
-      highlight(marks!, place(nb, o), o)
+      highlight(marks!, nb, o)
       return {}
     case "recolor":
       if (!isColor(o.color)) throw invalid()
@@ -194,7 +194,7 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
       const item = thread(nb, o, now)
       room(item.comments, MAX_COMMENTS)
       const comment = { id: randomUUID(), body: note(o.body), at: now }
-      if (o.on !== undefined) marks!.list.push({ id: randomUUID(), ...anchor(marks!, place(nb, o), o.on), comment: commentHash(marks!, comment.id) })
+      if (o.on !== undefined) marks!.list.push({ id: randomUUID(), ...anchor(marks!, nb, place(nb, o), o.on), comment: commentHash(marks!, comment.id) })
       item.comments.push(comment)
       return { id: comment.id }
     }
@@ -215,7 +215,7 @@ export function applyOp(nb: Notebook, input: unknown, now = new Date().toISOStri
       }
       // An answer or a summary has no comments of its own, so a note is the comment. An older version shows it as one.
       const { entry } = (o.on ?? {}) as Obj
-      const at = anchor(marks!, place(nb, { investigation: inv.id, entry }), o.on)
+      const at = anchor(marks!, nb, place(nb, { investigation: inv.id, entry }), o.on)
       const id = addEntry(inv, { body: note(o.body), refs: refs(inv, o.refs) }, now)
       marks!.list.push({ id: randomUUID(), ...at, comment: commentHash(marks!, id) })
       return { id }
@@ -296,6 +296,6 @@ export async function notebookIndex(): Promise<NotebookIndex> {
   nb.investigations.forEach((inv, n) => {
     for (const { key } of inv.items) (members[key] ??= []).push(n)
   })
-  const row = ({ items, entries, ...rest }: Investigation): InvestigationRow => ({ ...rest, items: items.length, entries: entries.length })
-  return { investigations: nb.investigations.map(row), bookmarks: nb.bookmarks, members, damaged, ...(aside.length ? { damagedMarks: aside } : {}) }
+  // The list first: the positions of the marks are for the texts as they are masked then.
+  return { ...listOf(nb), members, damaged, ...(aside.length ? { damagedMarks: aside } : {}) }
 }

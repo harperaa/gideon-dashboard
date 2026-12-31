@@ -236,7 +236,7 @@ function addressesIn(text: string, loose: boolean, found: Found) {
   }
   const hasNumber = (n: number) => add([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join("."))
   // A list that has none of them, and so is asked for all.
-  const every: AddressList = { has: add, hasExact: add, hasNumber, numbers: Object.assign(new Set<number>(), { has: hasNumber }), mayHaveGroups: () => true, heads: ALL_HEADS }
+  const every: AddressList = { has: add, hasExact: add, hasNumber, hasNarrow: hasNumber, numbers: Object.assign(new Set<number>(), { has: hasNumber }), hasNarrowGroups: () => false, mayHaveGroups: () => true, heads: ALL_HEADS }
   findMaskedV4(text, every)
   findMaskedV6(text, every)
   // An IPv6 address in a host name: 2001-db8-0-0-0-0-0-1, 2001-db8--1.

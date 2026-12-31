@@ -2,7 +2,10 @@
 // ./mask-addresses, this is for masking only: a purge selects nothing by host name.
 //
 // A letter or digit directly beside it makes it another, longer name, unless that character
-// belongs to an escape: %2Fexample.com, but not 2Fexample.com. "_" is in no registered name.
+// belongs to an escape: %2Fexample.com, but not 2Fexample.com. One of a script that isn't Latin
+// doesn't, beside a name in Latin letters: Chinese has no blanks between words, and Korean puts
+// endings on them. A username of eight or more characters counts within longer words too, for
+// few of those have it by chance. "_" is in no registered name.
 // "-" is: my-example.com belongs to somebody else. Below a name of three or more labels it is
 // most likely the same owner's, so my-host.example.com is masked for host.example.com.
 //
@@ -23,13 +26,38 @@ const LABEL_BEFORE = new RegExp(`[\\p{L}\\p{N}_-]{1,${MAX_LABEL + 1}}$`, "u")
 /** An escape that a label starts with, without its first character. A letter such as in \n could as well be the label's. */
 const ESCAPE_HEAD = /^(?:(?:\\|%(?:25){0,3}5c)(?:x[0-9a-f]{2}|u[0-9a-f]{4})|%(?:25){0,3}[0-9a-f]{2})/i
 
-/** Whether a letter or digit stands directly before `at`, and isn't the end of an escape. */
-function isGlued(text: string, at: number, edge?: Edge): boolean {
+/** A letter of a script that isn't Latin. */
+const OTHER_SCRIPT = /(?![\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}])[\p{L}\p{Nl}]|[\u30fc\uff70]/u
+/** A letter of a script that is written without blanks between words. */
+const NO_BLANKS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u30fc\uff70]/u
+const NEVER = /(?!)/
+const ALWAYS = /(?:)/
+/** From this length on, a username counts within longer words too. */
+const MIN_WITHIN = 8
+/** What can stand directly before a name, and behind it, though it is a letter. */
+interface Beside {
+  before: RegExp
+  after: RegExp
+}
+function besideOf(name: string, isUser: boolean): Beside {
+  const chars = [...name]
+  if (isUser && chars.length >= MIN_WITHIN) return { before: ALWAYS, after: ALWAYS }
+  // Of a host name in another script, a letter of that script makes a longer one.
+  const beside = (own: string) => (!OTHER_SCRIPT.test(own) ? OTHER_SCRIPT : isUser ? NO_BLANKS : NEVER)
+  return { before: beside(chars[0] ?? ""), after: beside(chars.at(-1) ?? "") }
+}
+
+/** Whether a letter or digit stands directly before `at` that isn't `free` to, and isn't the end of an escape. */
+function isGlued(text: string, at: number, free: RegExp, edge?: Edge): boolean {
   const before = (length: number) => text.slice(Math.max(0, at - length), at)
-  return LETTER_BEFORE.test(before(2)) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !SHORT_ESCAPE.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
+  const letter = LETTER_BEFORE.exec(before(2))
+  return letter !== null && !free.test(letter[0]) && !ESCAPE.test(before(MAX_ESCAPE)) && !OCTAL.test(before(MAX_ESCAPE)) && !SHORT_ESCAPE.test(before(MAX_ESCAPE)) && !TERMINAL.test(before(MAX_TERMINAL)) && !edge?.(at, "start")
 }
 const LETTER_AFTER = /^[\p{L}\p{N}]/u
-const endsAt = (text: string, at: number, edge?: Edge) => !LETTER_AFTER.test(text.slice(at, at + 2)) || edge?.(at, "end") === true
+function endsAt(text: string, at: number, free: RegExp, edge?: Edge): boolean {
+  const letter = LETTER_AFTER.exec(text.slice(at, at + 2))
+  return letter === null || free.test(letter[0]) || edge?.(at, "end") === true
+}
 /** Where to go on after a match at `at` that is none. In the middle of a character it would be found again. */
 const after = (text: string, at: number) => at + (text.codePointAt(at)! > 0xffff ? 2 : 1)
 
@@ -91,13 +119,13 @@ function expressions(source: (letters: (name: string) => string) => string) {
      * Where the name `m` ends, or -1 where it goes on as another one. With a letter behind its
      * last marks it is only a name when those are no part of it, for they end a word too.
      */
-    end(text: string, m: RegExpExecArray, edge?: Edge): number {
+    end(text: string, m: RegExpExecArray, free: RegExp, edge?: Edge): number {
       const to = m.index + m[0].length
-      if (endsAt(text, to, edge)) return to
+      if (endsAt(text, to, free, edge)) return to
       if (!hasHidden(text)) return -1
       here.lastIndex = m.index
       const length = here.exec(text)?.[0].length ?? 0
-      return length && m.index + length < to && endsAt(text, m.index + length, edge) ? m.index + length : -1
+      return length && m.index + length < to && endsAt(text, m.index + length, free, edge) ? m.index + length : -1
     },
   }
 }
@@ -120,15 +148,16 @@ export function textFinder(text: string, whole = false): Find<AddressSpan> {
   }
 }
 
-/** A function that finds the username `name` where no letter or digit is directly beside it. */
+/** A function that finds the username `name`, a short one only where no letter or digit is directly beside it (besideOf). */
 export function userFinder(name: string): Find<AddressSpan> {
   const expression = expressions((letters) => letters(name))
+  const beside = besideOf(name, true)
   return (text, edge) => {
     const out: AddressSpan[] = []
     const matches = expression.in(text)
     for (let m = matches.next(); m; m = matches.next()) {
-      const to = expression.end(text, m, edge)
-      if (to >= 0 && !isGlued(text, m.index, edge)) out.push({ from: m.index, to, ip: plain(text.slice(m.index, m.index + m[0].length)) })
+      const to = expression.end(text, m, beside.after, edge)
+      if (to >= 0 && !isGlued(text, m.index, beside.before, edge)) out.push({ from: m.index, to, ip: plain(text.slice(m.index, m.index + m[0].length)) })
       else matches.goOn(after(text, m.index))
     }
     return out
@@ -139,14 +168,15 @@ export function userFinder(name: string): Find<AddressSpan> {
 export function nameFinder(name: string): Find<AddressSpan> {
   const labels = name.split(".")
   const expression = expressions((letters) => labels.map(letters).join(DOT))
+  const beside = besideOf(name, false)
 
   /** Whether the name that starts at `from` is not the end of a longer one. */
   const startsAt = (text: string, from: number, edge?: Edge): boolean => {
-    if (text[from - 1] !== "-") return !isGlued(text, from, edge)
+    if (text[from - 1] !== "-") return !isGlued(text, from, beside.before, edge)
     if (labels.length > 2) return true
     let at = from
     for (; text[at - 1] === "-"; at--) if (edge?.(at, "start")) return true
-    return !isGlued(text, at, edge)
+    return !isGlued(text, at, beside.before, edge)
   }
 
   /** Where the names below the one at `from` start. */
@@ -171,7 +201,7 @@ export function nameFinder(name: string): Find<AddressSpan> {
     const out: AddressSpan[] = []
     const matches = expression.in(text)
     for (let m = matches.next(); m; m = matches.next()) {
-      const to = expression.end(text, m, edge)
+      const to = expression.end(text, m, beside.after, edge)
       if (to < 0 || !startsAt(text, m.index, edge)) {
         matches.goOn(after(text, m.index))
         continue

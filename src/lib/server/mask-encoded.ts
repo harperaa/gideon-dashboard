@@ -56,11 +56,24 @@ const isLoose = (text: string) => (text.includes("\\") || text.includes("=") || 
 /** \0 with two digits behind it that can be its own, or a part of what follows: \0113. Not \033[ and \000, which are always one. */
 const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
 
+/** What can be a character of an address or a name. */
+export const IN_VALUE = /[0-9a-z.:_-]/i
+
 const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])|${BACKSLASH}{1,4}0?([23][0-7]{2}))`, "gi")
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
 
 const isCoded = (text: string) => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
+
+/** Whether an encoded character is in the text, or in one of its forms. */
+export function hasCode(text: string): boolean {
+  let isAny = isCoded(text) || isLoose(text)
+  if (!isAny && hasForms(text)) findAsciiForMasking(text, (form) => {
+    isAny ||= isCoded(form) || isLoose(form)
+    return NONE
+  })
+  return isAny
+}
 
 /** What one of the ways in LOOSE_TOKENS stands for, or null when it is most likely none. */
 function looseChar(all: string, { low, nul, esc, control, soft, dec, hex, shy }: Record<string, string | undefined>): string | null {
@@ -82,8 +95,8 @@ interface Decoded {
   /** Whether bytes were left as they are, for they are no text. */
   isBroken: boolean
 }
-/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. */
-function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
+/** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. `short`: without the escapes that goesOnShort is about, which stay as they are. */
+function decodeOnce(raw: string, loose: boolean, nul: boolean, short: boolean): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
@@ -123,6 +136,8 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
       const digits = x ?? (isLong ? u : u?.slice(0, 4)) ?? braced ?? hex ?? percent ?? percentU
       const code = decimal ? Number(decimal) : digits ? parseInt(digits, 16) : -1
       if (code > 0x10ffff) continue
+      // The start of a colour in the value is always one: %1b[31m.
+      if (short && (x ?? percent) !== undefined && !IN_VALUE.test(String.fromCharCode(code)) && !(code === 0x1b && /^\[[\d;]*m/.test(raw.slice(to, to + 12)))) continue
       const isNul = nul && m.groups?.low?.[0] === "0"
       if (isNul) to -= 2
       const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
@@ -137,10 +152,10 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
   return { text, from, isBroken }
 }
 
-function decode(raw: string, loose: boolean, nul = false): { text: string; at: (i: number) => number; isBroken: boolean } {
-  let { text, from, isBroken } = decodeOnce(raw, loose, nul)
+function decode(raw: string, loose: boolean, nul = false, short = false): { text: string; at: (i: number) => number; isBroken: boolean } {
+  let { text, from, isBroken } = decodeOnce(raw, loose, nul, short)
   for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
-    const next = decodeOnce(text, loose, nul)
+    const next = decodeOnce(text, loose, nul, short)
     const outer = from
     from = next.from.map((i) => outer[i])
     text = next.text
@@ -179,6 +194,38 @@ const endsWord = (c: string) => c === " " || c === "\t" || c === "\n" || c === "
 const GOES_OVER = /(?:=|(?:\x1b|1b|33|\\e|27;?)[^g-tvwyzG-TVWYZ\s]{0,60})$/
 const MAX_OVER = 64
 
+/** From where to where the word goes that has the characters from `a` to `b` in it. It starts at `least` or later. */
+function wordAround(raw: string, a: number, b: number, least = 0): [from: number, to: number] {
+  const goesOver = (at: number) => GOES_OVER.test(raw.slice(Math.max(least, at - MAX_OVER), at))
+  while (a > least) {
+    if (endsWord(raw[a - 1])) {
+      let before = a - 1
+      while (before > least && endsWord(raw[before - 1])) before--
+      if (!goesOver(before)) break
+      a = before
+    } else a--
+  }
+  while (b < raw.length) {
+    if (endsWord(raw[b])) {
+      if (!goesOver(b)) break
+      while (b < raw.length && endsWord(raw[b])) b++
+    } else b++
+  }
+  return [a, b]
+}
+/** The words that these are in, which are in order. */
+export function wordsAround(raw: string, spans: AddressSpan[]): [from: number, to: number][] {
+  const out: [number, number][] = []
+  for (const { from, to } of spans) {
+    const last = out.at(-1)
+    if (last && to <= last[1]) continue
+    // One that starts in the last word goes on from there.
+    if (last && from < last[1]) last[1] = wordAround(raw, to, to, last[1])[1]
+    else out.push(wordAround(raw, from, to, last?.[1]))
+  }
+  return out
+}
+
 interface Words {
   text: string
   /** The places in the original for those from `from` to `to`: more than one where the same word is there again. */
@@ -197,23 +244,7 @@ function codedWords(raw: string): Words {
     CODE_CHARS.lastIndex = done
     const hit = CODE_CHARS.exec(raw)?.index ?? -1
     if (hit < 0) break
-    const goesOver = (at: number) => GOES_OVER.test(raw.slice(Math.max(done, at - MAX_OVER), at))
-    let a = hit
-    while (a > done) {
-      if (endsWord(raw[a - 1])) {
-        let b = a - 1
-        while (b > done && endsWord(raw[b - 1])) b--
-        if (!goesOver(b)) break
-        a = b
-      } else a--
-    }
-    let b = hit
-    while (b < raw.length) {
-      if (endsWord(raw[b])) {
-        if (!goesOver(b)) break
-        while (b < raw.length && endsWord(raw[b])) b++
-      } else b++
-    }
+    const [a, b] = wordAround(raw, hit, hit, done)
     done = b
     const word = raw.slice(a, b)
     if (!hasForms(word) && !isCoded(word) && !isLoose(word)) continue
@@ -281,6 +312,50 @@ function hasFormInCode({ text, at }: Read): boolean {
   return false
 }
 
+/** An escape that stays as it is in the shorter reading, unless it stands for a character in IN_VALUE. Its digits can be encoded too. */
+const KEPT = new RegExp(`^(?:${BACKSLASH}{1,4}x|${PERCENT}(?!25|u|(?:26|5c).))`, "i")
+const COLOUR = /\x1b\[[\d;]*[a-z]/iy
+/** A separator that isn't only one character: [.], \., [dot], &period; */
+const SEPARATOR = /[[({\\]{0,3}(?:(?<=[[({\\])(?:[.:_-]|dot)|&(?:amp;)?(?:period|colon);)[\])}]?/iy
+/** What an address can start with: 1.1, a::1, a--1, or more digits. */
+const ADDRESS = /^(?:[0-9a-fx]+[.:_-][0-9a-f.:-]|[0-9a-f]{7}|0x[0-9a-f]{6})/i
+/**
+ * Whether the last digit of an escape can be the first one of an address or a name (`isName`) with
+ * codes in it: in %0192.0.2.%310 it is %01, or %0 and 192.0.2.10. A name can start with both digits.
+ * Without a code in the value, the finders for plain text know all of these. In most texts, and in
+ * bytes that are no text, there is none, and to search all of it once more takes as long as the first time.
+ */
+function goesOnShort(raw: string, { text, at }: Read, isName: (run: string) => boolean): boolean {
+  const isKept = (i: number) => text.charCodeAt(i) < 0x100 && at(i + 1) - at(i) > 2 && KEPT.test(raw.slice(at(i), at(i + 1)))
+  for (let i = 0, next = 1; i < text.length; i = next++) {
+    if (IN_VALUE.test(text[i]) || !isKept(i)) continue
+    let run = text.charCodeAt(i).toString(16).padStart(2, "0")
+    let isCode = at(next) - at(i) > "\\x01".length
+    while (next < text.length) {
+      const code = text.codePointAt(next)!
+      const c = String.fromCodePoint(code)
+      let end = next + c.length
+      const size = at(end) - at(next)
+      COLOUR.lastIndex = SEPARATOR.lastIndex = next
+      if (IN_VALUE.test(c)) run += c
+      else if (COLOUR.test(text)) end = COLOUR.lastIndex
+      else if (SEPARATOR.test(text)) {
+        end = SEPARATOR.lastIndex
+        run += "."
+      } else if (isKept(next)) break
+      else if (!showsNothing(code)) {
+        // It can look like another one, or be a letter of a name. A single byte above 7F is none, but &#248 is.
+        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6 && raw[at(next)] !== "&"))) break
+        run += c
+      }
+      isCode ||= at(end) - at(next) > end - next
+      next = end
+    }
+    if (isCode && (ADDRESS.test(run.slice(1).replace(/[^\0-\x7f]/g, "1.")) || isName(run))) return true
+  }
+  return false
+}
+
 /** Whether the form has a code that isn't in the text itself. */
 function hasNewCode(text: string, form: Pick<PlainForm, "text" | "start">): boolean {
   if (!isCoded(form.text) && !isLoose(form.text)) return false
@@ -300,6 +375,8 @@ export interface Listed {
   mayBeIn?: (text: string) => boolean
   /** Whether a search in this form of a text takes time. For a name, `mayBeIn` says nearly all of it. */
   isWork?: (form: string) => boolean
+  /** Whether it has other characters than those of an address or a name. */
+  hasMore?: boolean
 }
 
 /**
@@ -320,8 +397,8 @@ const ANSWER_WORK = 12 * RECORD_WORK
 /** What is left for the texts of a record beyond their own. */
 export interface Reserve {
   left: number
-  /** The same for all records of the answer. */
-  all: { left: number }
+  /** The same for all records of the answer. `isAsked`: a text used up its own share, so that what is masked in it can depend on what is left here. */
+  all: { left: number; isAsked?: boolean }
 }
 /** For another record of the same answer, or for one that is by itself. */
 export const newReserve = (all: Reserve["all"] = { left: ANSWER_WORK }): Reserve => ({ left: RECORD_WORK, all })
@@ -352,14 +429,19 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   const spend = (text: string) => {
     most -= text.length
     left -= text.length + EACH
-    if (left >= 0) return
-    reserve.left += left
-    reserve.all.left += left
+    if (left > 0) return
+    // Also with nothing taken yet: whether the search goes on depends on the reserve from here on.
+    reserve.all.isAsked = true
+    // No more than the record has: the last search in each text goes a little beyond, and with very many texts that would be all of the answer's.
+    const more = Math.min(-left, reserve.left)
+    reserve.left -= more
+    reserve.all.left -= more
     left = 0
   }
   /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
   let isOver = false
   const isDone = () => (isOver ||= most <= 0 || (left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0)))
+  const isName = (run: string) => isWhole || listed.some((l) => l.hasMore || l.mayBeIn?.(run))
   /** The texts with an encoded character that has forms itself. */
   const withForms = new Set<string>()
   /**
@@ -389,9 +471,9 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       let again = isLoose(raw)
       const isStrict = isCoded(raw)
       if (!level || (!isStrict && !again) || isDone() || !isNew(codes, raw, e, level)) return out
-      const read = (loose: boolean, nul = false) => {
+      const read = (loose: boolean, nul = false, short = false) => {
         spend(raw)
-        const decoded = decode(raw, loose, nul)
+        const decoded = decode(raw, loose, nul, short)
         if (!withForms.has(raw) && hasFormInCode(decoded)) withForms.add(raw)
         return decoded
       }
@@ -399,6 +481,8 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       if (strict) again ||= strict.isBroken || isLoose(strict.text)
       const loose = again ? [read(true)] : []
       if (again && MAY_BE_NUL.test(raw)) loose.push(read(true, true))
+      // In both, for a loose one can take in the escape: =%0a is a line break that isn't one.
+      if (level === 1 && [strict, loose[0]].some((decoded) => decoded && goesOnShort(raw, decoded, isName))) loose.push(read(true, false, true))
       if (strict) {
         // What is loose in it is as it was.
         if (withForms.has(raw)) withForms.add(strict.text)
@@ -424,12 +508,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   }
 
   return (raw, edge, also) => {
-    let hasCode = isCoded(raw) || isLoose(raw)
-    if (!hasCode && hasForms(raw)) findAsciiForMasking(raw, (form) => {
-      hasCode ||= isCoded(form) || isLoose(form)
-      return NONE
-    })
-    if (!hasCode) return null
+    if (!hasCode(raw)) return null
     const before = also ? undefined : known[edge ? 1 : 0].get(raw)
     if (before) return before
     const words = isWhole ? null : codedWords(raw)

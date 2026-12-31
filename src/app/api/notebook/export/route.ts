@@ -4,6 +4,7 @@ import { exportJson, exportMarkdown } from "@/lib/notebook/export"
 import { maskOut } from "@/lib/server/always-mask"
 import { SERVER_LANG } from "@/lib/server/lang"
 import { NO_STORE, notebookFailure } from "@/lib/server/notebook/http"
+import { listOf } from "@/lib/server/notebook/marks"
 import { investigationOf } from "@/lib/server/notebook/ops"
 import { NotebookError, shownNotebook } from "@/lib/server/notebook/store"
 import { NextRequest, NextResponse } from "@/lib/server/response"
@@ -20,9 +21,10 @@ export async function GET(req: NextRequest) {
   const lang = sp.get("lang")
   try {
     if (format !== "md" && format !== "json") throw new NotebookError("invalid")
-    const nb = maskOut(await shownNotebook(id === null ? {} : { investigation: id }))
-    const investigations = id === null ? nb.investigations : [investigationOf(nb, id)]
-    const bookmarks = id === null ? nb.bookmarks : null
+    const nb = await shownNotebook(id === null ? {} : { investigation: id })
+    // Masked as the pages have them, for which the positions of the marks are.
+    const investigations = (id === null ? nb.investigations : [investigationOf(nb, id)]).map((inv) => maskOut(inv))
+    const bookmarks = id === null ? maskOut(listOf(nb)).bookmarks : null
     const now = new Date().toISOString()
     const options = { raw: sp.get("raw") === "1", now }
     const body = format === "json" ? exportJson(investigations, bookmarks, options) : exportMarkdown(investigations, bookmarks, translator(isLang(lang) ? lang : SERVER_LANG), options)

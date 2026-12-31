@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import YAML from "yaml"
 import { hasRef, linkForm, plainMasks, refParts, withRef } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
 import { ALL_CHARS, CHARS, FILLERS, HOST, LISTS, PLACES, readable, readAs, USER, V4, V6, VALUES, visible } from "./hidden-values"
@@ -136,8 +137,17 @@ describe("characters that show as nothing", () => {
       for (const c of ["", "\x01", "\u3164", "\u200b"]) expect(visible(seen(`a 198.51.100.7${c}198.51.100.7192.0.2.10 b`)), JSON.stringify(c)).not.toMatch(/\d\.\d/)
       expect(seen("a 198.51.100.7192.0.2.10 b")).toBe("a ***.***.***.10 b")
     })
+    it("two addresses with only punctuation between them, and such a character before the last digit of one", () => {
+      list({ ips: ["198.51.100.0/24", V4] })
+      for (const between of ["--", "::"]) for (const c of ["\u200b", "\u00ad", "\x01", "\u3164"]) {
+        const text = `a 192.0.2.1${c}0${between}198.51.100.7 b`
+        const out = lib.maskOut(text)
+        expect(visible(plainMasks(out)), JSON.stringify(text)).not.toMatch(/\d\.\d/)
+        expect(lib.resolveText(out)).toBe(text)
+      }
+    })
     it("another value stays", () => {
-      for (const text of ["192.0\u00ad.2.105", "x\u3164case\u00adyopsy", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopsy", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::101"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
+      for (const text of ["192.0\u00ad.2.105", "x\u3164case\u00adyopz", "192.0\u3164.2.100", Buffer.from("192.0.2.100 caseyopz", "utf16le").toString("latin1"), "x\u3164my-host\u00ad.example.org", "5\u3164192.0\u00ad.2.11\u31645", "2001:db8\u3164:1234:5678::101"]) expect(lib.maskOut(text), JSON.stringify(text)).toBe(text)
     })
     it("another value that starts with a listed one, up to a character that doesn't show, is masked up to there", () => {
       // The listed value may just as well be followed by another one: too much is masked, never too little.
@@ -150,7 +160,7 @@ describe("characters that show as nothing", () => {
 
   it("text without a listed value stays as it is", () => {
     for (const text of [
-      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopsy", "a\u{e0110}b\u{e0101}c", "\x16\x03\x01\0\ufffd\x01\0\x9f\x03", "192.0.\x012.100", "case\u3164yop", "\x1b[31mred\x1b[0m",
+      "👨‍👩‍👧 ❤️ 1️⃣", "نص عربي\u200f", "क्षत्रिय किताब", "葛\u{e0100}城", "Žluťoučký kůň", "Žluťoučký kůň".normalize("NFD"), "한국어".normalize("NFD"), "co\u00adoperate", "\ufeffid", "192.0.2.\u200b100", "x\u200bcaseyopz", "a\u{e0110}b\u{e0101}c", "\x16\x03\x01\0\ufffd\x01\0\x9f\x03", "192.0.\x012.100", "case\u3164yop", "\x1b[31mred\x1b[0m",
     ]) expect(lib.maskOut(text)).toBe(text)
   })
 
@@ -308,11 +318,11 @@ describe("a mask with something beside it", () => {
   })
 
   describe("when its value is masked only where it was", () => {
-    const SHORT = { ips: [V4], maskOnlyIps: ["198.51.100.0/24"], hostnames: ["a-rather-long-name.example.com"], usernames: ["al", USER] }
+    const SHORT = { ips: [V4], maskOnlyIps: ["172.16.0.0/12"], hostnames: ["a-rather-long-name.example.com"], usernames: ["al", USER] }
     const lines = b64(`export IP=${V4} HOST=${HOST} # and more`).match(/.{8}/g)!
     /** The text it was in, and the part that is masked there. */
     const CASES: [string, string, string][] = [
-      ["a reversed address of a range", "77.100.51.198.in-addr.arpa", "77.100.51.198"],
+      ["a reversed address of a large range", "77.0.16.172.in-addr.arpa", "77.0.16.172"],
       ["a cut name in the ID of a canary", "prompt-bait-ssh-a-rather-long-name-examp-0123456789", "a-rather-long-name-examp"],
       ["a name that can be cut before its listed part", "prompt-bait-ssh-www-a-rather-long-name-e-0123456789", "www-a-rather-long-name-e"],
       ["a short username", "al", "al"],
@@ -382,6 +392,30 @@ describe("a mask with something beside it", () => {
       const [user, ip] = [lib.maskOut("al"), lib.maskOut(V4)]
       expect(unmaskYaml(`user: ${user}\nhost: "${user}"\n# of ${ip}\nlist:\n  - ${user}\n  - x\n`)).toBe(`user: al\nhost: "al"\n# of ${V4}\nlist:\n  - al\n  - x\n`)
       for (const text of [`user: x ${user}\n`, `# ${user}\nuser: x\n`]) expect(() => unmaskYaml(text)).toThrow(StaleMask)
+    })
+
+    it("is resolved exactly or refused in YAML that another tool broke within it", async () => {
+      const { unmaskYaml, StaleMask } = await import("@/lib/server/mask")
+      const refused: string[] = []
+      for (const value of ["al", V4, "caseyops"]) {
+        const chars = [...lib.maskOut(value)]
+        for (let i = 1; i < chars.length; i++) {
+          const [a, b] = [chars.slice(0, i).join(""), chars.slice(i).join("")]
+          for (const text of [`user: "${a}\\\n  ${b}"\n`, `user: ${a}\n  ${b}\n`, `user: "${a}\r\n  ${b}"\r\n`, `user: "${a}\n\n  \\${b}"\n`, `user: >-\n  ${a}\n  ${b}\n`]) {
+            let out: string
+            try {
+              out = unmaskYaml(text)
+            } catch (e) {
+              expect(e).toBeInstanceOf(StaleMask)
+              refused.push(text)
+              continue
+            }
+            expect(out, JSON.stringify(text)).not.toMatch(/[\u{e0100}-\u{e01ef}]/u)
+            expect((YAML.parse(out) as { user: string }).user, JSON.stringify(text)).toBe(value)
+          }
+        }
+      }
+      expect(refused.length).toBeGreaterThan(0)
     })
 
     it("is sent to the analyst as it is seen", async () => {

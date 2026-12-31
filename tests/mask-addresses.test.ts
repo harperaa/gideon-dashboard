@@ -57,6 +57,14 @@ describe("an IPv4 address on the list", () => {
     "192.0.20.10", "\\x0a192.0.2.100", "word_192.0.2.100_80", "110.2.0.192", "192 0 2 10",
   ])("leaves %s, which is another one", (text) => expect(seen(text)).toBe(text))
 
+  it("as one number, directly beside another address and a dot", () => {
+    for (const number of ["0xc000020a", "3221225994"]) {
+      expect(seen(`x ${number}.198.51.100.7 y`)).toBe(`x [${IP}].[198.51.100.7] y`)
+      expect(seen(`x 198.51.100.7.${number} y`)).toBe(`x [198.51.100.7].[${IP}] y`)
+    }
+    for (const text of ["0xc000020b.203.0.113.9", "3221225995.203.0.113.9"]) expect(seen(text), text).toBe(text)
+  })
+
   it("is not taken for the end of another one, also behind an escape", () => {
     const short = addressList(["92.0.2.10", "2.0.2.10"])
     for (const text of [IP, `\\x31${IP}`, `%20${IP}`, `\\u0031${IP}`, `a${IP}`, `\\\\${IP}\\share`]) expect(seen(text, short), text).toBe(text)
@@ -76,8 +84,22 @@ describe("a range on the list", () => {
     ["7\\.100\\.51\\.198\\.in-addr\\.arpa", "[198.51.100.7]\\.in-addr\\.arpa"],
   ])("%s", (text, out) => expect(seen(text)).toBe(out))
 
-  it.each(["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet", "7.101.51.198.in-addr.arpa"])("leaves %s: reversed counts only before in-addr.arpa", (text) => {
-    expect(seen(text)).toBe(text)
+  it("reversed, up to 65,536 addresses", () => {
+    for (const range of ["198.51.100.0/24", "198.51.0.0/16"]) for (const [text, out] of [["7.100.51.198", "[198.51.100.7]"], ["host-7-100-51-198.example.net", "host-[198.51.100.7].example.net"], ["7.100.51.198.in-addr.arpanet", "[198.51.100.7].in-addr.arpanet"]]) {
+      expect(seen(text, addressList([range])), range).toBe(out)
+    }
+    for (const text of ["7.101.51.198", "7.101.51.198.in-addr.arpa", "7.100.51.1980"]) expect(seen(text), text).toBe(text)
+  })
+  it("reversed, of a larger one only before in-addr.arpa", () => {
+    const wide = addressList(["198.50.0.0/15"])
+    for (const text of ["7.100.51.198", "7-100-51-198.example.net", "7.100.51.198 in-addr.arpa", "7.100.51.198.in-addr.arpanet"]) expect(seen(text, wide), text).toBe(text)
+    expect(seen("7.100.51.198.in-addr.arpa", wide)).toBe("[198.51.100.7].in-addr.arpa")
+  })
+
+  it("a time in the name of a file is no address with underscores", () => {
+    const wide = addressList(["10.0.0.0/8", "100.64.0.0/10"])
+    for (const text of ["log_2022-10-07_09-14-10.txt", "2026-10-07_09-14-10", "2026_10_07-09_14_10", "10_07-09_14"]) expect(seen(text, wide), text).toBe(text)
+    for (const [text, out] of [["10_0_0_1", "[10.0.0.1]"], ["10-0-0-1", "[10.0.0.1]"], ["a_10-0-0-1_b", "a_[10.0.0.1]_b"], ["5_100-64-0-1", "5_[100.64.0.1]"], ["100-64.0-1", "[100.64.0.1]"]]) expect(seen(text, wide), text).toBe(out)
   })
 
   it("of one address counts as that address", () => {
@@ -100,18 +122,77 @@ describe("an IPv6 address on the list", () => {
     [`${IP6}\\x31`, `[${IP6}]\\x31`],
     ["2001:db8::10abcd", `[${IP6}]abcd`],
     ["dead2001:db8:5::7", "dead[2001:db8:5::7]"],
+    // No address has a second "::".
+    [`${IP6}::8080`, `[${IP6}]::8080`],
+    [`${IP6}::face.example.com`, `[${IP6}]::face.example.com`],
+    [`x ${IP6}::a::b y`, `x [${IP6}]::a::b y`],
+    ["2001:db8:5::7::1", "[2001:db8:5::7]::1"],
   ])("%s", (text, out) => expect(seen(text)).toBe(out))
 
-  it.each(["2001:db8::100", "2001:db8::1", "2001:db8::10a", "2001:db9::10", "12:30:45", "aa:bb:cc:dd:ee:ff", "std::vector", "::", ":::"])("leaves %s", (text) => {
+  it.each(["2001:db8::100", "2001:db8::1", "2001:db8::10a", "2001:db9::10", "2001:db8::11::10", "2001:db8::1::10", "12:30:45", "aa:bb:cc:dd:ee:ff", "std::vector", "::", ":::"])("leaves %s", (text) => {
     expect(seen(text)).toBe(text)
   })
 })
 
-it("takes no longer for a long text without an address", () => {
+describe("a listed range that starts with one group, directly before a listed address", () => {
+  const RANGES = ["fe80::/64", "fe80::/10", "fd00::/8"]
+  const VALUES = [IP6, "2001:db8:5:1::7", "2001:db8:5::7", "2001:db8:5:1:2:3:4:7", "2001:db8:5::192.0.2.10"]
+
+  it("both have one mask, which stands for the address behind", () => {
+    const of = addressList([IP6, "2001:db8:5::/48", "fe80::/64"])
+    expect(seen("fe80::2001:db8::10", of)).toBe(`[${IP6}]`)
+    expect(seen("fe80::2001:db8:5:1::7", of)).toBe("[2001:db8:5:1::7]")
+    expect(seen("x fe80::1::2001:db8::10::8080 y", of)).toMatch(/^x \[fe80::1\]::\[2001:db8::10\]::8080 y$/)
+  })
+
+  it.each(RANGES)("%s: nothing of the address stays, with one and several ::", (range) => {
+    const of = addressList([IP6, "2001:db8:5::/48", IP, range])
+    const first = range.slice(0, 4)
+    const left: string[] = []
+    for (const value of VALUES) for (const middle of ["::", ":", "::1::", "::1:", "::a::b::", "::1:2:3::", ":1::2:3:", "::1::2::3::"]) for (const [before, after] of [["", ""], ["x ", " y"], ["[", "]:80"], ["v=", "::80"], ["", "::face"], ["word_", "_8080"]]) {
+      const text = `${before}${first}${middle}${value}${after}`
+      const at = before.length + first.length + middle.length
+      // Both ways to find them: by the whole run, and by the edges that decoded text has.
+      for (const edge of [undefined, (i: number) => i === 0 || i === before.length || i === at || i === at + value.length || i === text.length]) {
+        const found = findMaskedV6(text, of, edge)
+        const open = [...value].filter((c, i) => c !== ":" && !found.some(({ from, to }) => from <= at + i && at + i < to))
+        if (open.length) left.push(`${text}${edge ? " (edges)" : ""}: ${open.join("")}`)
+        for (const [i, { from }] of found.entries()) if (i && from < found[i - 1].to) left.push(`${text}: overlap`)
+      }
+    }
+    expect(left).toEqual([])
+  })
+})
+
+it("takes no longer for a long text, also with a listed range in it over and over", () => {
+  const of = addressList([IP6, "fe80::/64"])
   const started = performance.now()
-  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "\\x31"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x")
+  // Only the search: to put each of what it finds into the text, as seen() does, takes much longer.
+  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "a::", "\\x31", "fe80::", "fe80::1::", "fe80:1:"]) {
+    const text = part.repeat(Math.ceil(200_000 / part.length)) + "x"
+    for (const find of [findMaskedV6, findMaskedV4]) find(text, of)
+  }
   expect(performance.now() - started).toBeLessThan(5_000)
 })
+
+it("nor where one can start and end at every place, and with many ranges on the list", () => {
+  const of = addressList([IP6, "fe80::/64", ...Array.from({ length: 300 }, (_, i) => `2001:db8:${(i + 16).toString(16)}::/48`)])
+  const time = (text: string) => {
+    let least = Infinity
+    for (let i = 0; i < 3; i++) {
+      const from = performance.now()
+      findMaskedV6(text, of, () => true)
+      least = Math.min(least, performance.now() - from)
+    }
+    return least
+  }
+  for (const part of ["a", ":", "a:", "::1", "a::", "1:2:3:", "fe80::", "fe80::1::", "fe80:1:", "2001:db8:", "2001:db8:20:", "2001:db8:20::", "2001:db8:20:1:2:3:4:7:"]) {
+    const text = (n: number) => `${part.repeat(Math.ceil(n / part.length))}x`
+    time(text(12_500))
+    // Eight times the length. A search that takes the square of it needs 64 times as long.
+    expect(time(text(100_000)), part).toBeLessThan(Math.max(time(text(12_500)), 2) * 24)
+  }
+}, 60_000)
 
 describe("a purge", () => {
   const ids: Identifiers = { ips: [IP, IP6, "198.51.100.0/24"], usernames: [], userAgents: [], strings: [] }

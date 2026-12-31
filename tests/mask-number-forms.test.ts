@@ -38,8 +38,15 @@ describe("a listed address", () => {
     expect(found("from 2002:cb00:7108::. Then")).toEqual([])
   })
   it("of a range, where the text is surely an address", () => {
-    for (const text of ["0xc6.0x33.0x64.7", "0306.063.0144.07", "198.51.100.0311", "00306.51.100.9", "198.51.0144.9", "2002:c633:6407::1", "64:ff9b::c633:6407"]) expect(found(text)).toEqual([text])
-    for (const text of ["3325256711", "0xc6336407", "198.51.25607", "198.3367943"]) expect(found(text)).toEqual([])
+    for (const text of ["0xc6.0x33.0x64.7", "0306.063.0144.07", "198.51.100.0311", "00306.51.100.9", "198.51.0144.9", "2002:c633:6407::1", "64:ff9b::c633:6407", "0xc6336407", "0XC6336407"]) expect(found(text)).toEqual([text])
+    for (const text of ["3325256711", "c6336407", "198.51.25607", "198.3367943", "0xc6336507", "0xc63364070"]) expect(found(text)).toEqual([])
+  })
+  it("of a range as one number with 0x, up to 65,536 addresses", () => {
+    for (const [range, isFound] of [["198.51.0.0/16", true], ["198.50.0.0/15", false]] as const) {
+      const wide = addressList([range])
+      expect(findMaskedV4("at 0xc6336407 now", wide).length > 0, range).toBe(isFound)
+      expect(findMaskedV4("at 0xc6.0x33.0x64.7 now", wide)).toHaveLength(1)
+    }
   })
 })
 

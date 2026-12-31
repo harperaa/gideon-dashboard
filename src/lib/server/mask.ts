@@ -313,8 +313,15 @@ function resolveScalars(raw: string): string {
   return out + raw.slice(done)
 }
 
+/**
+ * A line break within the reference of a mask, where another tool folded a long value. The end of
+ * a reference can be missing without its value (it is padded), and would be left in the file.
+ */
+const BROKEN_REF = /[\u{e0100}-\u{e010f}](?:\\?\r?\n[ \t]*)+\\?[\u{e0100}-\u{e010f}]/u
+
 /** YAML text with the real values. */
 export function unmaskYaml(input: string, used?: Map<string, string>): string {
+  if (BROKEN_REF.test(input)) throw new StaleMask()
   let raw = resolveText(input)
   if (hasRef(raw)) raw = resolveScalars(raw)
   if (hasRef(raw)) throw new StaleMask()

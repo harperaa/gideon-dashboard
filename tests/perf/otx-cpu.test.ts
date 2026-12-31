@@ -4,7 +4,7 @@ import fs from "node:fs"
 import { afterEach, expect, it } from "vitest"
 import { pause, pub, withOtx, type WithOtx } from "../otx-util"
 import { ev, iso } from "../thread-events"
-import { cpu, median } from "./timed"
+import { cpu } from "./timed"
 
 const ROWS = 50
 const LENGTH = 8000
@@ -53,14 +53,13 @@ it.each(PAGES)("adds little to %s", async (name, text) => {
   const off: number[] = []
   const withCounts: number[] = []
   await pause(5000) // the rest of the cache is compared in the background
-  for (let i = 0; i < 3; i++) {
-    off.push(await load(false))
-    withCounts.push(await load(true))
-  }
-  const added = median(withCounts) - median(off)
-  console.log(`${name}: ${median(off).toFixed(0)} ms without OTX, ${median(withCounts).toFixed(0)} ms with it (${added.toFixed(0)} ms more); the first time ${(first - plain).toFixed(0)} ms more`)
+  // A page of some seconds takes 10 % more or less each time, for what else the machine does. So the least of each counts, and they take turns at going first.
+  for (let i = 0; i < 5; i++) for (const isOn of i % 2 ? [true, false] : [false, true]) (isOn ? withCounts : off).push(await load(isOn))
+  const [without, withIt] = [Math.min(...off), Math.min(...withCounts)]
+  const added = withIt - without
+  console.log(`${name}: ${without.toFixed(0)} ms without OTX, ${withIt.toFixed(0)} ms with it (${added.toFixed(0)} ms more); the first time ${(first - plain).toFixed(0)} ms more`)
   expect(on.otx.seen).toEqual([])
-  expect(added).toBeLessThan(Math.max(50, 0.1 * median(off)))
+  expect(added).toBeLessThan(Math.max(50, 0.1 * without))
   // It also reads a file of 10,000 addresses, so this is more than for the pages after it.
-  expect(first - plain).toBeLessThan(Math.max(500, 0.5 * median(off)))
+  expect(first - plain).toBeLessThan(Math.max(500, 0.5 * without))
 }, 240_000)

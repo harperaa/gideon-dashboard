@@ -8,7 +8,7 @@ import { setup, type Own } from "../always-mask-fixture"
 import { HEADER, mixes, oddTexts, PIECES, repeated } from "../mixed-texts"
 import { pub } from "../otx-util"
 import { ev, http, iso } from "../thread-events"
-import { cpu } from "./timed"
+import { cpu, inReferences } from "./timed"
 
 const ROWS = 50
 const LENGTH = 8000
@@ -51,15 +51,19 @@ it.each<[string, () => string[], number]>([
 }, 120_000)
 
 const HEADERS = 133
+/** By the number of events. A small page is over before all of the code is compiled, so it needs more of them. */
+const ROUNDS: Record<number, number> = { 1: 25, 10: 6, [ROWS]: 3 }
+// The limits are in times of the reference. They are between the most that was measured, on a laptop and
+// in CI, with and without other work beside it, and twice the least: a page that takes twice as long fails.
 it.each<[string, number, (count: number) => string[], number]>([
-  ["the same one", 1, (count) => Array<string>(count).fill(HEADER), 1000],
-  ["the same one", 10, (count) => Array<string>(count).fill(HEADER), 3000],
-  ["the same one", ROWS, (count) => Array<string>(count).fill(HEADER), 12_000],
-  ["the same one with a number", ROWS, (count) => Array.from({ length: count }, (_, i) => HEADER + i), 12_000],
-  ["mixes of 60", ROWS, (count) => mixes(60, count, 60), 12_000],
-  ["mixes of 120", ROWS, (count) => mixes(120, count, 120), 15_000],
-  ["one piece, cut at other places", ROWS, (count) => Array.from({ length: count }, (_, i) => `${repeated(PIECES[i % 2], 100).slice(i % 40)}${i}`.slice(0, 60)), 12_000],
-  ["values with something odd between them", ROWS, (count) => oddTexts(7, count), 12_000],
+  ["the same one", 1, (count) => Array<string>(count).fill(HEADER), 1.5],
+  ["the same one", 10, (count) => Array<string>(count).fill(HEADER), 12],
+  ["the same one", ROWS, (count) => Array<string>(count).fill(HEADER), 55],
+  ["the same one with a number", ROWS, (count) => Array.from({ length: count }, (_, i) => HEADER + i), 60],
+  ["mixes of 60", ROWS, (count) => mixes(60, count, 60), 60],
+  ["mixes of 120", ROWS, (count) => mixes(120, count, 120), 135],
+  ["one piece, cut at other places", ROWS, (count) => Array.from({ length: count }, (_, i) => `${repeated(PIECES[i % 2], 100).slice(i % 40)}${i}`.slice(0, 60)), 50],
+  ["values with something odd between them", ROWS, (count) => oddTexts(7, count), 46],
 ])("133 short headers in each event: %s, %i events", async (name, rows, textsOf, most) => {
   const at = Date.now() - 60_000
   const texts = textsOf(rows * HEADERS)
@@ -70,12 +74,11 @@ it.each<[string, number, (count: number) => string[], number]>([
   }))
   fs.writeFileSync(path.join(own.dir, "events.log"), events.map((e) => `${JSON.stringify({ msg: "New Event", event: e })}\n`).join(""))
   let items: { HeadersMap?: Record<string, string[]> }[] = []
-  const ms = await cpu(async () => void ({ items } = await own.get<{ items: typeof items }>("/api/events?range=1h")))
-  console.log(`133 headers, ${name}, ${rows} events: ${ms.toFixed(0)} ms for a page`)
+  const { ms, unit, times } = await inReferences(async () => void ({ items } = await own.get<{ items: typeof items }>("/api/events?range=1h")), ROUNDS[rows])
+  console.log(`133 headers, ${name}, ${rows} events: ${ms.toFixed(0)} ms for a page, ${times.toFixed(1)} times the reference of ${unit.toFixed(0)} ms`)
   expect(items).toHaveLength(rows)
   expect(Object.keys(items[0].HeadersMap ?? {})).toHaveLength(HEADERS)
-  // For a machine that is busy or slow, as above.
-  expect(ms).toBeLessThan(most)
+  expect(times).toBeLessThan(most)
 }, 120_000)
 
 it.each([60, 125, 250, 500, 1000, 2000])("100,000 characters of mixes in texts of %i", async (length) => {

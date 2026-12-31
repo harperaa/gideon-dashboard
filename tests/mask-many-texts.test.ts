@@ -72,6 +72,27 @@ describe("a record with more such texts than are searched", () => {
   })
 })
 
+it("a text is only masked by itself when no other one can change it, also when it takes exactly its own share", () => {
+  let atLimit = 0
+  for (const text of [...mixes(5, 60, 60), ...oddTexts(5, 60)].map((text) => text + END)) {
+    // More characters without a code give it a larger share and nothing more to search.
+    const padded = (n: number) => text + " .".repeat(n)
+    let [low, high] = [0, 4_000]
+    if (lib.maskAlone(padded(low)) !== null || lib.maskAlone(padded(high)) === null) continue
+    while (high - low > 1) {
+      const mid = (low + high) >> 1
+      if (lib.maskAlone(padded(mid)) === null) low = mid
+      else high = mid
+    }
+    for (const n of [high - 1, high, high + 1]) {
+      const alone = lib.maskAlone(padded(n))
+      if (alone !== null) expect(alone, JSON.stringify(text)).toBe(lib.maskedPart(padded(n), newReserve({ left: 0 })))
+    }
+    atLimit++
+  }
+  expect(atLimit).toBeGreaterThan(30)
+}, 60_000)
+
 it("one record of an answer that takes too long changes nothing in the others", () => {
   const texts = hostile(2, 250)
   const others = oddTexts(3, 20).map((text) => text + END)
@@ -79,6 +100,17 @@ it("one record of an answer that takes too long changes nothing in the others", 
   const count = items[0].texts.filter((text) => NOT_SEARCHED.test(plainMasks(text))).length
   expect(count).toBeGreaterThan(10)
   expect(items[1].texts.map(plainMasks)).toEqual(others.map(alone))
+}, 120_000)
+
+it("nor does one with many lists of such texts in it, which has one share for all of them", () => {
+  const texts = hostile(2, 250)
+  const others = oddTexts(3, 20).map((text) => text + END)
+  const { items } = lib.maskOut({ items: [{ parts: Array.from({ length: 16 }, () => ({ steps: [{ texts }] })) }, { texts: others }] })
+  const [first, ...rest] = items[0].parts!.map(({ steps: [{ texts }] }) => texts.filter((text) => NOT_SEARCHED.test(plainMasks(text))).length)
+  expect(first).toBeGreaterThan(10)
+  // The first of them used it up.
+  for (const count of rest) expect(count).toBeGreaterThan(first)
+  expect(items[1].texts!.map(plainMasks)).toEqual(others.map(alone))
 }, 120_000)
 
 describe("ordinary requests with many short texts", () => {
