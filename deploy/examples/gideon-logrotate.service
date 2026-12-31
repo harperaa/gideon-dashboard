@@ -1,0 +1,24 @@
+# EXAMPLE ONLY: adapt paths and names to your host before installing.
+# Rotates gideon's raw log under the same lock as gideon-purge.service, so that the two
+# never run at the same time. During a purge or while one starts, this rotation is
+# skipped (status 75, which is no failure), and the timer tries again an hour later.
+#
+#   sudo mkdir -p /etc/gideon
+#   sudo cp gideon-logrotate.conf /etc/gideon/logrotate.conf
+#   sudo cp gideon-logrotate.service gideon-logrotate.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now gideon-logrotate.timer
+#
+# Don't put the configuration into /etc/logrotate.d as well: the system's own logrotate
+# would then rotate the log too, without the lock.
+#
+# No time limit: a rotation that is stopped between copying and emptying the log leaves
+# the copied lines in both files. UMask is for the lock file, see gideon-purge.service.
+[Unit]
+Description=Rotate gideon's log, but never during a purge
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=infinity
+SuccessExitStatus=75
+ExecStart=/usr/bin/flock -n -E 75 /run/gideon-log.lock /usr/sbin/logrotate --state /var/lib/logrotate/gideon.status /etc/gideon/logrotate.conf

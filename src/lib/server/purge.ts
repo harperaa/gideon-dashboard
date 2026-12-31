@@ -204,7 +204,7 @@ export async function purgePreview(): Promise<PurgePreview> {
     more: tally.idents.length - idents.length,
     hostnames,
     waiting: await purgeWaiting().catch(() => false), // confirming tells what is wrong
-    failed: await purgeFailed(),
+    failed: await purgeFailed(tally),
     log: { read: tally.log.read, skipped: tally.log.skipped, error: tally.log.failed ? st("无法读取日志文件") : null },
   }
 }

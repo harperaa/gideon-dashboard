@@ -153,13 +153,15 @@ describe("log filtering", () => {
   const mine = ev({ SourceIp: "203.0.113.4", RemoteAddr: "203.0.113.4:1" })
   const mine2 = ev({ User: "example-user" })
   const other = ev({ SourceIp: "192.0.2.9" })
+  // Two logs that begin with the same event are a log and its copy.
+  const older = ev({ SourceIp: "192.0.2.9", ID: "older" })
 
   async function setup(name: string) {
     const d = await fs.mkdtemp(path.join(dir, `${name}-`))
     const log = path.join(d, "gideon.log")
     const live = [line(other), line(mine), "not json", line(mine, "Event published"), line(mine2), line(other)].join("\n") + "\n"
     await fs.writeFile(log, live, { mode: 0o640 })
-    await fs.writeFile(log + ".1", [line(mine), line(other)].join("\n") + "\n")
+    await fs.writeFile(log + ".1", [line(mine), line(older)].join("\n") + "\n")
     await fs.writeFile(log + ".2.gz", gzipSync([line(other), line(mine2), line(mine)].join("\n") + "\n"))
     await fs.writeFile(log + ".3.bz2", "unsupported")
     await fs.writeFile(path.join(d, "unrelated.log"), line(mine) + "\n")
@@ -196,7 +198,7 @@ describe("log filtering", () => {
     const live = (await fs.readFile(log, "utf8")).split("\n")
     expect(live).toEqual([line(other), "not json", line(other), ""])
     expect((await fs.stat(log)).mode & 0o777).toBe(0o640)
-    expect(await fs.readFile(log + ".1", "utf8")).toBe(line(other) + "\n")
+    expect(await fs.readFile(log + ".1", "utf8")).toBe(line(older) + "\n")
     expect(gunzipSync(await fs.readFile(log + ".2.gz")).toString()).toBe(line(other) + "\n")
     expect(await fs.readFile(log + ".3.bz2", "utf8")).toBe("unsupported")
     expect(await fs.readFile(path.join(d, "unrelated.log"), "utf8")).toBe(line(mine) + "\n")
@@ -372,7 +374,39 @@ describe("CLI", () => {
 
     it("is started with --confirmed by the example unit", async () => {
       const unit = await fs.readFile("deploy/examples/gideon-purge.service", "utf8")
-      expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped$/)
+      expect(/^ExecStart=.*$/m.exec(unit)![0]).toMatch(/ --apply --confirmed --writer-stopped'$/)
+    })
+
+    it("never runs together with the rotation in the example units", async () => {
+      const unit = async (name: string) => {
+        const text = await fs.readFile(`deploy/examples/${name}`, "utf8")
+        const start = [...text.matchAll(/^ExecStart(?:Pre)?=(.*)$/gm)].map((m) => m[1])
+        expect(start, name).toHaveLength(1)
+        // What systemd would replace.
+        expect(start[0]).not.toMatch(/[$%\\"]/)
+        const [, options, lock, command] = /^\/usr\/bin\/flock ((?:-\w \d+ |-\w )+)(\/\S+) (\/.*)$/.exec(start[0])!
+        return { text, options, lock, command }
+      }
+      const purge = await unit("gideon-purge.service")
+      const rotation = await unit("gideon-logrotate.service")
+      expect(purge.lock).toBe("/run/gideon-log.lock")
+      expect(rotation.lock).toBe(purge.lock)
+      // Whoever can open the file can hold the lock.
+      for (const { text } of [purge, rotation]) expect(text).toMatch(/^UMask=0077$/m)
+
+      // With the lock first, gideon runs on while the purge waits.
+      const [, stop, exec] = /^\/bin\/sh -c '([^']*) && ([^']*)'$/.exec(purge.command)!
+      expect(stop).toMatch(/ stop gideon$/)
+      const [, kill, limit] = /^\/usr\/bin\/docker exec gideon-dashboard timeout -k (\d+) (\d+) node /.exec(exec)!.map(Number)
+      const wait = Number(/^-w (\d+) $/.exec(purge.options)![1])
+      const total = Number(/^TimeoutStartSec=(\d+)min$/m.exec(purge.text)![1]) * 60
+      // The unit never ends before the CLI in the container does. Two minutes to stop gideon.
+      expect(total).toBeGreaterThanOrEqual(wait + 120 + limit + kill)
+
+      // A rotation that is skipped is no failure, and one that runs is never cut off.
+      const skipped = /^-n -E (\d+) $/.exec(rotation.options)![1]
+      expect(rotation.text).toMatch(new RegExp(`^SuccessExitStatus=${skipped}$`, "m"))
+      expect(rotation.text).toMatch(/^TimeoutStartSec=infinity$/m)
     })
 
     it("keeps the confirmation when the purge fails", async () => {
