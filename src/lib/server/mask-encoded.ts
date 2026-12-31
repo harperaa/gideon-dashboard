@@ -353,8 +353,10 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
     most -= text.length
     left -= text.length + EACH
     if (left >= 0) return
-    reserve.left += left
-    reserve.all.left += left
+    // No more than the record has: the last search in each text goes a little beyond, and with very many texts that would be all of the answer's.
+    const more = Math.min(-left, reserve.left)
+    reserve.left -= more
+    reserve.all.left -= more
     left = 0
   }
   /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */

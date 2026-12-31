@@ -579,10 +579,11 @@ function inPair(text: string, fn: (part: string) => string): string | null {
 }
 
 /**
- * A JSON value with everything on the list masked, in keys as well. Each object in a list is a
- * record with a reserve of its own for the search in encoded texts, so that one that somebody made
- * to take long has no effect on what is shown of the others. Only what all of them take together
- * has a limit too, and then more of the rest is masked, never less.
+ * A JSON value with everything on the list masked, in keys as well. Each object in an outermost list
+ * is a record, such as an event, with a reserve of its own for the search in encoded texts, for it
+ * and all that is in it. So one that somebody made to take long can't use up what the others have.
+ * What all records take together has a limit too. After many such records, or in another answer, the
+ * same text can therefore have more of it masked, but never less of what is on the list.
  */
 export function maskOut<T>(value: T): T {
   const list = sources().compiled
@@ -595,14 +596,16 @@ export function maskOut<T>(value: T): T {
     if (out === k && k.length <= MAX_CLEAN_LENGTH && clean.size < MAX_CLEAN) clean.add(k)
     return out
   }
+  /** For what is in no record. */
+  const outside = newReserve()
   const walk = (v: unknown, field: string, foreign: boolean, reserve: Reserve): unknown => {
     if (typeof v === "string") return maskValue(v, foreign || !isOwnWord(field, v), reserve)
-    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign, x && typeof x === "object" ? newReserve(reserve.all) : reserve))
+    if (Array.isArray(v)) return v.map((x) => walk(x, field, foreign, reserve === outside && x && typeof x === "object" ? newReserve(outside.all) : reserve))
     if (!v || typeof v !== "object") return v
     if ("toJSON" in v && typeof v.toJSON === "function") return walk(v.toJSON(), field, foreign, reserve)
     return Object.fromEntries(Object.entries(v).map(([k, x]) => [maskField(k, foreign, reserve), walk(x, k, foreign || isForeign(field, k), reserve)]))
   }
-  return walk(value, "", false, newReserve()) as T
+  return walk(value, "", false, outside) as T
 }
 
 /** Where a text can still be read when it is shown, in order. */

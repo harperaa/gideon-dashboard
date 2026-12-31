@@ -11,7 +11,7 @@
 import { createHmac, randomBytes } from "node:crypto"
 import { hasRef, refParts } from "@/lib/mask-ref"
 import { isColor, MARK_FIELDS, sameSpot, textAt, textCheck, type MarkField, type Place, type TextMark, type TextRange, type TextSpot } from "@/lib/notebook/marks"
-import { MAX_SNAPSHOT, SNAPSHOT_TEXTS, type Item, type Notebook } from "@/lib/notebook/types"
+import { MAX_SNAPSHOT, SNAPSHOT_TEXTS, type Bookmark, type Investigation, type InvestigationRow, type Item, type Notebook } from "@/lib/notebook/types"
 import { maskOut, resolveText, wholeWords } from "../always-mask"
 
 /** A highlight has a colour, and what a comment is about has the hash of the comment's ID. */
@@ -137,12 +137,30 @@ export function shownItem<I extends Item>(item: I): I {
   return { ...item, snapshot }
 }
 const shownPlace = (p: Place): Place => (p.item ? { ...p, item: shownItem(p.item) } : p)
+/** The list of the investigations, without their content, and the bookmarks. */
+export const listOf = ({ investigations, bookmarks }: Notebook): { investigations: InvestigationRow[]; bookmarks: Bookmark[] } => ({
+  investigations: investigations.map(({ items, entries, ...rest }) => ({ ...rest, items: items.length, entries: entries.length })), bookmarks,
+})
 
-/** The text as the answer has it. It is masked field by field, before the browser puts a name together from them. */
-function maskedAt({ inv, item, entry }: Place, spot: TextSpot): string | undefined {
-  if (item) return textAt({ item: maskOut({ type: item.type, value: item.value, snapshot: item.snapshot }) }, spot)
-  if (entry) return textAt({ entry: maskOut({ body: entry.body, answers: entry.answers }) }, spot)
-  return textAt({ inv: maskOut({ summary: inv!.summary }) }, spot)
+/**
+ * Gives the texts of a place in `inv`, or without it among the bookmarks, as the browser has them.
+ * What is masked in a text can depend on what else is in the answer (see maskOut), so all of it is
+ * masked, and in the same order: one investigation, or listOf. Once, when the first text is asked for.
+ */
+function maskedTexts(nb: Notebook, inv?: Pick<Investigation, "id">): (place: Place, spot: TextSpot) => string | undefined {
+  const all = inv && nb.investigations.find((i) => i.id === inv.id)
+  let masked: Investigation | undefined
+  let bookmarks: Bookmark[] | undefined
+  return ({ item, entry }, spot) => {
+    if (!inv) {
+      bookmarks ??= maskOut(listOf({ ...nb, bookmarks: nb.bookmarks.map(shownItem) })).bookmarks
+      return textAt({ item: bookmarks[nb.bookmarks.findIndex((b) => b.key === item?.key)] }, spot)
+    }
+    if (!all) return undefined
+    masked ??= maskOut({ ...all, items: all.items.map(shownItem) })
+    if (item) return textAt({ item: masked.items[all.items.findIndex((i) => i.key === item.key)] }, spot)
+    return textAt(entry ? { entry: masked.entries[all.entries.findIndex((e) => e.id === entry.id)] } : { inv: masked }, spot)
+  }
 }
 
 /** A part of the masked text, and the part of the real one that it stands for. */
@@ -210,11 +228,12 @@ export function toMasked(segments: Segment[], start: number, end: number): { fro
  * Where a selection is in the text that is saved. "moved" when the browser had another text:
  * it was changed, or the list of what is masked was.
  */
-export function anchorOf(marks: Marks, place: Place, r: TextRange): Pick<Mark, "record" | "field" | "n" | "text" | "start" | "end"> | "moved" | null {
+export function anchorOf(marks: Marks, nb: Notebook, place: Place, r: TextRange): Pick<Mark, "record" | "field" | "n" | "text" | "start" | "end"> | "moved" | null {
   const saved = textAt(place, r)
   const real = textAt(shownPlace(place), r)
   if (saved === undefined || !real) return null
-  const masked = maskedAt(shownPlace(place), r)!
+  const masked = maskedTexts(nb, place.inv)(place, r)
+  if (masked === undefined) return null
   if (textCheck(masked) !== r.check) return "moved"
   if (!isCount(r.from) || !isCount(r.to) || r.to <= r.from || r.to > masked.length) return null
   const segments = saved.startsWith(real) ? segmentsOf(real, masked) : null
@@ -224,7 +243,7 @@ export function anchorOf(marks: Marks, place: Place, r: TextRange): Pick<Mark, "
 }
 
 /** The marks of a record for an answer, in the order of the text. */
-export function marksAt(marks: Marks, place: Place, of: Map<string, Mark[]>): TextMark[] {
+function marksAt(marks: Marks, place: Place, of: Map<string, Mark[]>, maskedAt: ReturnType<typeof maskedTexts>): TextMark[] {
   const here = of.get(recordOf(marks, place))
   if (!here) return []
   const shown = shownPlace(place)
@@ -237,7 +256,7 @@ export function marksAt(marks: Marks, place: Place, of: Map<string, Mark[]>): Te
     let text = texts.find((x) => sameSpot(x.spot, m))
     if (!text) {
       const [saved = "", real = ""] = [textAt(place, m), textAt(shown, m)]
-      texts.push((text = { spot: m, saved: textHash(marks, saved), segments: saved.startsWith(real) ? segmentsOf(real, maskedAt(shown, m) ?? "") : null }))
+      texts.push((text = { spot: m, saved: textHash(marks, saved), segments: saved.startsWith(real) ? segmentsOf(real, maskedAt(place, m) ?? "") : null }))
     }
     const spot = { field: m.field, ...(m.n === undefined ? {} : { n: m.n }) }
     const found = text.saved === m.text && text.segments ? toMasked(text.segments, m.start, m.end) : null
@@ -250,16 +269,21 @@ export function marksAt(marks: Marks, place: Place, of: Map<string, Mark[]>): Te
 /** `nb` as it is shown, with the marks in the investigations and bookmarks that are asked for. */
 export function withMarks(nb: Notebook, marks: Marks | null, only: { investigation?: string; bookmarks?: boolean } = {}): Notebook {
   const of = byRecord(marks?.list ?? [])
-  const at = <R extends object>(place: Place, record: R): R => {
-    const list = of.size ? marksAt(marks!, place, of) : []
-    return list.length ? { ...record, marks: list } : record
+  const marker = (inv?: Investigation) => {
+    const maskedAt = maskedTexts(nb, inv)
+    return <R extends object>(place: Place, record: R): R => {
+      const list = of.size ? marksAt(marks!, place, of, maskedAt) : []
+      return list.length ? { ...record, marks: list } : record
+    }
   }
+  const atBookmark = marker()
   return {
     ...nb,
-    bookmarks: nb.bookmarks.map((item) => at({ item }, shownItem(item))),
+    bookmarks: nb.bookmarks.map((item) => (only.investigation === undefined ? atBookmark({ item }, shownItem(item)) : shownItem(item))),
     investigations: nb.investigations.map((inv) => {
       const items = inv.items.map(shownItem)
       if (only.bookmarks || (only.investigation !== undefined && only.investigation !== inv.id)) return { ...inv, items }
+      const at = marker(inv)
       return at({ inv }, { ...inv, items: items.map((shown, i) => at({ inv, item: inv.items[i] }, shown)), entries: inv.entries.map((entry) => at({ inv, entry }, entry)) })
     }),
   }

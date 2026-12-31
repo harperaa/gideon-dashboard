@@ -81,6 +81,17 @@ it("one record of an answer that takes too long changes nothing in the others", 
   expect(items[1].texts.map(plainMasks)).toEqual(others.map(alone))
 }, 120_000)
 
+it("nor does one with many lists of such texts in it, which has one share for all of them", () => {
+  const texts = hostile(2, 250)
+  const others = oddTexts(3, 20).map((text) => text + END)
+  const { items } = lib.maskOut({ items: [{ parts: Array.from({ length: 16 }, () => ({ steps: [{ texts }] })) }, { texts: others }] })
+  const [first, ...rest] = items[0].parts!.map(({ steps: [{ texts }] }) => texts.filter((text) => NOT_SEARCHED.test(plainMasks(text))).length)
+  expect(first).toBeGreaterThan(10)
+  // The first of them used it up.
+  for (const count of rest) expect(count).toBeGreaterThan(first)
+  expect(items[1].texts!.map(plainMasks)).toEqual(others.map(alone))
+}, 120_000)
+
 describe("ordinary requests with many short texts", () => {
   const AGENTS = ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36", "curl/8.5.0", "python-requests/2.32.3", "Mozilla/5.0 (compatible; ExampleBot/2.1; +https://example.com/bot%2Finfo)"]
   const TARGETS = [
