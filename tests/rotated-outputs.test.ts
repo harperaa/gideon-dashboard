@@ -162,14 +162,18 @@ describe("a purge by the host while the dashboard runs", () => {
     expect(await count()).toMatchObject({ events: 0 })
   })
 
-  it.each(["before", "after"])("leaves nothing when the log was copied, but only emptied %s it", async (when) => {
+  it.each(["before", "during"])("leaves nothing when the log was copied, but only emptied %s it", async (when) => {
     write("events.log", [LISTED, OTHER, ...LIVE])
     expect(await look()).toContain("s-purged")
     copy()
     expect(await count()).toMatchObject({ events: 1 })
     if (when === "before") empty()
-    await purge()
-    if (when === "after") empty()
+    const purged = purge()
+    if (when === "during") {
+      await new Promise((r) => setTimeout(r, 300))
+      empty()
+    }
+    await purged
     await expectGone()
     expect(await count()).toMatchObject({ events: 0 })
   })
