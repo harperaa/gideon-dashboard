@@ -19,10 +19,10 @@ import {
   type AddressSpan, type Identifiers, type MaskLists,
 } from "@/lib/purge/core"
 import { isDriverId } from "@/lib/threads/automation-report"
-import { addressList, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
+import { addressList, arpaEnd, findMaskedV4, findMaskedV6, findV6Alone, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { beside, codedFinder, findBase64, hasCode, isLineGap, newReserve, UNKNOWN_MASK, wordsAround, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -125,6 +125,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const inWords = (list: Word[]) => list.map((word): Listed => ({
     find: masked(word.find, word.mask),
     inForms: findForMasking,
+    hasMore: /[^\p{L}\p{M}\p{N}.:_-]/u.test(word.needle),
     mayBeIn: (text) => {
       if (last.text !== text) last = { text, has: wordsIn(text, hasForms(text)) }
       return last.has(word)
@@ -390,7 +391,7 @@ const NO_END = /^[^\s!"$'()*+,./:<>?@\]^_`{|}~-]*$/
 const standsAlone = (text: string, { from, to }: AddressSpan) => !/\S/.test((text[from - 1] ?? "") + (text[to] ?? ""))
 /**
  * The base64 in `spans`, with every one of `values` that is in one chain with it: that overlaps it or the
- * next one of the chain, or has nothing but NO_END between them. Of a value directly
+ * next one of the chain, or the in-addr.arpa behind it does, or has nothing but NO_END between them. Of a value directly
  * beside base64, some characters were taken for base64, and of the one beside that, some for the
  * first value, and so on. Where each starts and ends can't be told, and the rest would stay.
  */
@@ -405,7 +406,7 @@ function withChain(text: string, spans: AddressSpan[], values: AddressSpan[]): A
       // The mask shows the end of the last one.
       if (s.to > last.to) out[out.length - 1] = { from: last.from, to: s.to, ip: s.ip }
     } else {
-      if (last && !NO_END.test(text.slice(last.to, s.from))) {
+      if (last && !NO_END.test(text.slice(last.to, s.from)) && arpaEnd(text, last.to) <= s.from) {
         // What has nothing to do with base64 is found when it is its turn.
         if (!isOwn) out.length = first
         first = out.length
@@ -461,19 +462,6 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     for (const span of coded) found.push(span)
     return found
   }
-  out = maskParts(out, (part) => {
-    const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
-    // Nearly always. The rest takes about as long as all other searches together.
-    if (!spans.length) return spans
-    // Each finder looks through all forms by itself, so this is done once, with the base64 of all of them.
-    if (!hidden && !list.hasBlank && spans.every((s) => standsAlone(part, s))) return spans
-    const finders: Finder[] = [...list.all, (text, edge) => inCodes(text, edge) ?? []]
-    // No chain goes on in another word.
-    return withChain(part, spans, (list.hasBlank ? [[0, part.length]] : wordsAround(part, spans)).flatMap(([from, to]) => {
-      const word = part.slice(from, to)
-      return finders.flatMap((find) => find(word, anywhere).map((s) => ({ ...s, from: from + s.from, to: from + s.to })))
-    }))
-  }, itself)
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
     const found = list.all.reduce((all, find) => beside(all, find(part)), spans)
@@ -482,6 +470,35 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
     return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
   }
+  out = maskParts(out, (part) => {
+    const spans = findAsciiForMasking(part, (form, edge) => findBase64(form, locate, BASE64_MASK, edge))
+    // Nearly always. The rest takes about as long as all other searches together.
+    if (!spans.length) return spans
+    // Each finder looks through all forms by itself, so this is done once, with the base64 of all of them.
+    if (!hidden && !list.hasBlank && spans.every((s) => standsAlone(part, s))) return spans
+    const finders: Finder[] = [...list.all, (text, edge) => inCodes(text, edge) ?? []]
+    // No chain goes on in another word.
+    const words: [number, number][] = list.hasBlank ? [[0, part.length]] : wordsAround(part, spans)
+    const chain = withChain(part, spans, words.flatMap(([from, to]) => {
+      const word = part.slice(from, to)
+      return finders.flatMap((find) => find(word, anywhere).map((s) => ({ ...s, from: from + s.from, to: from + s.to })))
+    }))
+    // The rest of a word whose codes are all in the chain is still searched like one with a code (withOthers).
+    const rest: AddressSpan[] = []
+    let next = 0
+    for (const [from, to] of words) {
+      const isWithCode = hasCode(part.slice(from, to))
+      for (let done = from; done < to; next++) {
+        // Each is in one word.
+        const span = next < chain.length && chain[next].from < to ? chain[next] : null
+        const gap = isWithCode ? part.slice(done, span?.from ?? to) : ""
+        if (gap && !hasCode(gap)) for (const s of withOthers(gap, [])) rest.push({ ...s, from: done + s.from, to: done + s.to })
+        if (!span) break
+        done = span.to
+      }
+    }
+    return beside(chain, rest)
+  }, itself)
   out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
   if (words) maskWords(list.first)
   const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
@@ -628,13 +645,12 @@ function inPair(text: string, fn: (part: string) => string): string | null {
 export const maskOut = <T>(value: T): T => maskWith(value, newReserve())
 /**
  * The same for a part of a larger answer, or null when what is masked in it can depend on what
- * else is in that answer: then something in it takes more than its own share of the search.
+ * else is in that answer: then something in it takes all of its own share of the search, or more.
  */
 export function maskAlone<T>(value: T): T | null {
   const reserve = newReserve()
-  const { left } = reserve.all
   const out = maskWith(value, reserve)
-  return reserve.all.left === left ? out : null
+  return reserve.all.isAsked ? null : out
 }
 /** `outside`: for what is in no record. */
 function maskWith<T>(value: T, outside: Reserve): T {

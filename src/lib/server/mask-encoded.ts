@@ -62,8 +62,8 @@ const MAY_BE_NUL = /(?:\\|5c)0(?!00|33(?:\[|%(?:25){0,3}5b))[0-7]{2}/i
  * Letters only count before an encoded letter, digit or dot, for every address of a page has %2Fname%3A.
  */
 const MAY_BE_SHORT = new RegExp(
-  `(?:${PERCENT}|${BACKSLASH}x)(?:[0-2]\\d[\\d.:a-f\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff]{0,40}(?:${PERCENT}(?:3[\\da]|2[de]|[46][1-6]|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?#)|` +
-  `[0-7][a-f][a-z\\d._\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3\\d|2[de]|[46][1-9a-f]|[57][0-9a]|5f)|${BACKSLASH}[xu0-3e]|&(?:amp;)?#))`, "i",
+  `(?:${PERCENT}|${BACKSLASH}x)(?:[0-2]\\d[\\d.:a-f_()[\\]{}\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3[\\da]|2[de]|[46][1-6]|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?(?:#|(?:${NAMES});?))|` +
+  `[0-7][a-f][a-z\\d._\\x01-\\x08\\x0e-\\x1f\\x7f-\\uffff-]{0,40}(?:${PERCENT}(?:3\\d|2[de]|[46][1-9a-f]|[57][0-9a]|5f|[c-f][0-9a-f])|${BACKSLASH}[xu0-3e]|&(?:amp;)?(?:#|(?:${NAMES});?)))`, "i",
 )
 /** What can be a character of an address or a name. */
 const IN_VALUE = /[0-9a-z.:_-]/i
@@ -73,6 +73,16 @@ const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])
 const ROUNDS = 3
 
 const isCoded = (text: string) => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
+
+/** Whether an encoded character is in the text, or in one of its forms. */
+export function hasCode(text: string): boolean {
+  let isAny = isCoded(text) || isLoose(text)
+  if (!isAny && hasForms(text)) findAsciiForMasking(text, (form) => {
+    isAny ||= isCoded(form) || isLoose(form)
+    return NONE
+  })
+  return isAny
+}
 
 /** What one of the ways in LOOSE_TOKENS stands for, or null when it is most likely none. */
 function looseChar(all: string, { low, nul, esc, control, soft, dec, hex, shy }: Record<string, string | undefined>): string | null {
@@ -310,6 +320,57 @@ function hasFormInCode({ text, at }: Read): boolean {
   return false
 }
 
+/** An escape that stays as it is in the shorter reading, unless it stands for a character in IN_VALUE. */
+const KEPT = new RegExp(`(?:${PERCENT}|${BACKSLASH}x)[0-7][0-9a-f]$`, "i")
+/** What an address can start with: 1.1, 1[.]1, a::1, or more digits. */
+const ADDRESS = /^(?:[0-9a-fx]+(?:[.:_-][0-9a-f.:]|[[({\\])|[0-9a-f]{7}|0x[0-9a-f]{6})/i
+/** Whether the text starts with what can be an address, also with characters that look like those of one. */
+function isAddress(text: string): boolean {
+  if (!/[^\0-\x7f]/.test(text)) return ADDRESS.test(text)
+  let hasPoint = false
+  let length = 0
+  for (const c of text) {
+    if (!/[0-9a-fx.:_-]/i.test(c) && !mayDiffer(c.codePointAt(0)!)) break
+    hasPoint ||= c === "." || c === ":" || c === "\xb7" || c > "\xff"
+    if (++length > 6 || (length > 2 && hasPoint)) return true
+  }
+  return false
+}
+/**
+ * Whether the last digit of an escape, with what goes on behind it, can be an address, or `isName`.
+ * In bytes that are no text, most of what MAY_BE_SHORT finds is neither, and to search all of it
+ * once more would take as long as the first time.
+ */
+function goesOnShort(raw: string, decoded: Read | null, isName: (run: string) => boolean): boolean {
+  if (!decoded) return false
+  const { text, at } = decoded
+  const isKept = (i: number, code: number) => code < 0x80 && at(i + 1) - at(i) > 2 && KEPT.test(raw.slice(at(i), at(i + 1)))
+  for (let i = 0; i < text.length; i++) {
+    if (IN_VALUE.test(text[i]) || !isKept(i, text.charCodeAt(i))) continue
+    let run = raw[at(i + 1) - 1]
+    let next = i + 1
+    while (next < text.length) {
+      const code = text.codePointAt(next)!
+      const c = String.fromCodePoint(code)
+      if (!IN_VALUE.test(c)) {
+        if (isKept(next, code)) break
+        // A letter of a name can be another one. A single byte above 7F is none.
+        const size = at(next + c.length) - at(next)
+        if (!mayDiffer(code) && (code < 0x80 || (size > c.length && size < 6))) {
+          // 192[.]0[.]2[.]10
+          if ("[({\\".includes(c)) run += c
+          break
+        }
+      }
+      if (!showsNothing(code)) run += c
+      next += c.length
+    }
+    if (isAddress(run) || (run.length > 1 && isName(run))) return true
+    i = next - 1
+  }
+  return false
+}
+
 /** Whether the form has a code that isn't in the text itself. */
 function hasNewCode(text: string, form: Pick<PlainForm, "text" | "start">): boolean {
   if (!isCoded(form.text) && !isLoose(form.text)) return false
@@ -329,6 +390,8 @@ export interface Listed {
   mayBeIn?: (text: string) => boolean
   /** Whether a search in this form of a text takes time. For a name, `mayBeIn` says nearly all of it. */
   isWork?: (form: string) => boolean
+  /** Whether it has other characters than those of an address or a name. */
+  hasMore?: boolean
 }
 
 /**
@@ -349,8 +412,8 @@ const ANSWER_WORK = 12 * RECORD_WORK
 /** What is left for the texts of a record beyond their own. */
 export interface Reserve {
   left: number
-  /** The same for all records of the answer. */
-  all: { left: number }
+  /** The same for all records of the answer. `isAsked`: a text used up its own share, so that what is masked in it can depend on what is left here. */
+  all: { left: number; isAsked?: boolean }
 }
 /** For another record of the same answer, or for one that is by itself. */
 export const newReserve = (all: Reserve["all"] = { left: ANSWER_WORK }): Reserve => ({ left: RECORD_WORK, all })
@@ -381,7 +444,9 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   const spend = (text: string) => {
     most -= text.length
     left -= text.length + EACH
-    if (left >= 0) return
+    if (left > 0) return
+    // Also with nothing taken yet: whether the search goes on depends on the reserve from here on.
+    reserve.all.isAsked = true
     // No more than the record has: the last search in each text goes a little beyond, and with very many texts that would be all of the answer's.
     const more = Math.min(-left, reserve.left)
     reserve.left -= more
@@ -391,6 +456,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   /** Said once for the text: what comes later can't be searched either, when a part before it wasn't. */
   let isOver = false
   const isDone = () => (isOver ||= most <= 0 || (left <= 0 && (reserve.left <= 0 || reserve.all.left <= 0)))
+  const mayGoOnShort = (raw: string, decoded: Read | null) => isWhole || listed.some((l) => l.hasMore) || goesOnShort(raw, decoded, (run) => listed.some((l) => l.mayBeIn?.(run)))
   /** The texts with an encoded character that has forms itself. */
   const withForms = new Set<string>()
   /**
@@ -430,7 +496,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       if (strict) again ||= strict.isBroken || isLoose(strict.text)
       const loose = again ? [read(true)] : []
       if (again && MAY_BE_NUL.test(raw)) loose.push(read(true, true))
-      if (level === 1 && MAY_BE_SHORT.test(raw)) loose.push(read(true, false, true))
+      if (level === 1 && MAY_BE_SHORT.test(raw) && mayGoOnShort(raw, loose[0] ?? strict)) loose.push(read(true, false, true))
       if (strict) {
         // What is loose in it is as it was.
         if (withForms.has(raw)) withForms.add(strict.text)
@@ -456,12 +522,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
   }
 
   return (raw, edge, also) => {
-    let hasCode = isCoded(raw) || isLoose(raw)
-    if (!hasCode && hasForms(raw)) findAsciiForMasking(raw, (form) => {
-      hasCode ||= isCoded(form) || isLoose(form)
-      return NONE
-    })
-    if (!hasCode) return null
+    if (!hasCode(raw)) return null
     const before = also ? undefined : known[edge ? 1 : 0].get(raw)
     if (before) return before
     const words = isWhole ? null : codedWords(raw)

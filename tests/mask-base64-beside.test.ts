@@ -57,6 +57,31 @@ it("leaves nothing readable of several values in a row beside it, whichever digi
   ]) expect(seen(`before ${text} after`).slice(7, -6), text).toMatch(/^(?:\*{3}\.\*{3}\.\*{3}\.(?:9|10|1)|\*{4}:…:10|\*{4}|…(?:yops|nder)|\*{3}|\\x31|[=01])+$/)
 })
 
+it("masks what comes later in a word with a code beside the base64", () => {
+  const base64 = Buffer.from("caseyops").toString("base64")
+  const bad: string[] = []
+  // The code is a part of the value next to the base64.
+  for (const first of ["%3192.0.2.10", "nasbo%78"]) for (const glue of ["", ":", ".", "::"]) for (const b of ["192.0.2.10", "203.0.113.9"]) for (const c of ["::203.0.113.9", "::host.example.com", ".caseyops", "::nasbox"]) {
+    const text = `x ${base64}${first},2001:db8::10${glue}${b}${c} y`
+    const out = seen(text)
+    if (/db8|192|203|example|casey|nas/.test(out)) bad.push(`${text}: ${out}`)
+  }
+  expect(bad).toEqual([])
+})
+
+it("masks a reversed address of a wide range whose in-addr.arpa is masked with the name behind it", () => {
+  const file = path.join(own.dir, "owner-identifiers.json")
+  const lists = JSON.parse(fs.readFileSync(file, "utf8"))
+  fs.writeFileSync(file, JSON.stringify({ ...lists, ips: [...lists.ips, "100.64.0.0/10"] }))
+  const base64 = Buffer.from("ssh caseyops").toString("base64")
+  const arpa = "7.0.64.100.in-addr.arpa"
+  try {
+    for (const text of [`${arpa}.${arpa}.nasbox${base64}`, `${arpa}.${arpa}.host.example.com%31${base64}`, `${arpa}${arpa} x`, `${base64}%312001:db8:5::7.${arpa}${arpa}`]) expect(seen(text), text).not.toMatch(/64\.100/)
+  } finally {
+    fs.writeFileSync(file, JSON.stringify(lists))
+  }
+})
+
 it("masks a host name of which an address in front of it takes the first letters", () => {
   expect(seen("2001:db8:5::7:face.example.com x")).not.toContain("example")
 })

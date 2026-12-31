@@ -122,16 +122,21 @@ describe("an IPv6 address on the list", () => {
     [`${IP6}\\x31`, `[${IP6}]\\x31`],
     ["2001:db8::10abcd", `[${IP6}]abcd`],
     ["dead2001:db8:5::7", "dead[2001:db8:5::7]"],
+    // No address has a second "::".
+    [`${IP6}::8080`, `[${IP6}]::8080`],
+    [`${IP6}::face.example.com`, `[${IP6}]::face.example.com`],
+    [`x ${IP6}::a::b y`, `x [${IP6}]::a::b y`],
+    ["2001:db8:5::7::1", "[2001:db8:5::7]::1"],
   ])("%s", (text, out) => expect(seen(text)).toBe(out))
 
-  it.each(["2001:db8::100", "2001:db8::1", "2001:db8::10a", "2001:db9::10", "12:30:45", "aa:bb:cc:dd:ee:ff", "std::vector", "::", ":::"])("leaves %s", (text) => {
+  it.each(["2001:db8::100", "2001:db8::1", "2001:db8::10a", "2001:db9::10", "2001:db8::11::10", "2001:db8::1::10", "12:30:45", "aa:bb:cc:dd:ee:ff", "std::vector", "::", ":::"])("leaves %s", (text) => {
     expect(seen(text)).toBe(text)
   })
 })
 
 it("takes no longer for a long text without an address", () => {
   const started = performance.now()
-  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "\\x31"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x")
+  for (const part of ["1", "a", ":", ".", "1.", "1-1", "a:", "::1", "a::", "\\x31"]) seen(part.repeat(Math.ceil(200_000 / part.length)) + "x")
   expect(performance.now() - started).toBeLessThan(5_000)
 })
 

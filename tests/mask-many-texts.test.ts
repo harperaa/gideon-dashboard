@@ -72,6 +72,27 @@ describe("a record with more such texts than are searched", () => {
   })
 })
 
+it("a text is only masked by itself when no other one can change it, also when it takes exactly its own share", () => {
+  let atLimit = 0
+  for (const text of [...mixes(5, 60, 60), ...oddTexts(5, 60)].map((text) => text + END)) {
+    // More characters without a code give it a larger share and nothing more to search.
+    const padded = (n: number) => text + " .".repeat(n)
+    let [low, high] = [0, 4_000]
+    if (lib.maskAlone(padded(low)) !== null || lib.maskAlone(padded(high)) === null) continue
+    while (high - low > 1) {
+      const mid = (low + high) >> 1
+      if (lib.maskAlone(padded(mid)) === null) low = mid
+      else high = mid
+    }
+    for (const n of [high - 1, high, high + 1]) {
+      const alone = lib.maskAlone(padded(n))
+      if (alone !== null) expect(alone, JSON.stringify(text)).toBe(lib.maskedPart(padded(n), newReserve({ left: 0 })))
+    }
+    atLimit++
+  }
+  expect(atLimit).toBeGreaterThan(30)
+}, 60_000)
+
 it("one record of an answer that takes too long changes nothing in the others", () => {
   const texts = hostile(2, 250)
   const others = oddTexts(3, 20).map((text) => text + END)

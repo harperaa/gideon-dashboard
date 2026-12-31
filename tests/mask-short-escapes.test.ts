@@ -77,6 +77,32 @@ it("a value with an encoded part, directly behind a short escape", () => {
   for (const text of ["%0192.0.2.%311", "%2203.0.11&#51;.8", "%0bo%63", "/a%2Fb%3A1", "%2Fface%2Fexample"]) expect(seen(text), text).toBe(text)
 })
 
+it("whichever character of the value is encoded, and however", () => {
+  const hex = (c: string) => c.charCodeAt(0).toString(16)
+  const WAYS: ((c: string) => string)[] = [
+    (c) => `%${hex(c)}`, (c) => `%25${hex(c)}`, (c) => `\\x${hex(c)}`, (c) => `\\u00${hex(c)}`, (c) => `&#${c.charCodeAt(0)};`, (c) => `&#x${hex(c)};`, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`,
+    (c) => `%E2%80%8B${c}`, (c) => `\\u200b${c}`, (c) => `&shy;${c}`,
+    // A character that looks like it.
+    (c) => `${String.fromCharCode(c.charCodeAt(0) + 0xfee0)}`,
+  ]
+  const bad: string[] = []
+  for (const [escape, values] of [["%0", ["192.0.2.10", "203.0.113.9", "face.example.com", "casey", "bob", "2001:db8::10"]], ["%2", ["192.0.2.10", "casey", "bob", "2001:db8:5::7"]], ["\\x0", ["198.51.100.2", "caseyops", "bob", "face.example.com"]]] as const) for (const value of values) {
+    for (const way of WAYS) for (let at = 1; at < value.length; at++) {
+      const text = `a=${escape}${value.slice(0, at)}${way(value[at])}${value.slice(at + 1)} x`
+      // The first characters are plain when a later one is encoded, and else those behind it.
+      const out = seen(text)
+      if (value.length < 6 ? out === text : out.replace("…yops", "").includes(at > 3 ? value.slice(0, 4) : value.slice(at + 1, -2))) bad.push(`${text}: ${out}`)
+    }
+    // Several of them, and all.
+    for (const way of WAYS.slice(0, 7)) for (const from of [1, 2]) {
+      const text = `a=${escape}${value.slice(0, from)}${[...value.slice(from)].map(way).join("")} x`
+      if (seen(text) === text) bad.push(text)
+    }
+  }
+  for (const text of ["%0192[.]0[.]2[.]%31%30", "%01%392[.]0[.]2[.]10", "%01%392(.)0(.)2(.)10", "%01%392\\.0\\.2\\.10", "%0192-0-2-%310"]) if (seen(text) === text) bad.push(text)
+  expect(bad).toEqual([])
+})
+
 it("three texts of values and codes in a row, of which one value stayed readable", () => {
   for (const [text, values] of [
     [String.raw`Y2FzZXlvcHM=100.64.0.1aG9zdC5leGFtcGxlLmNvbQ10%30.6\u0034.0.1%5Cx0100.64.\060.1`, ["100.64", "10%30"]],

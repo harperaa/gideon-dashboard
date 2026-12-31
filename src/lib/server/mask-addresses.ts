@@ -203,8 +203,11 @@ function v4(separator: string, flags = "") {
 }
 const V4 = v4(`(?:${SIMPLE_DOT}|[_-]|${ENCODED}2[Dd])`)
 const RARE_V4 = v4(`(?:${DOT}|${DASH}|_)`, "i")
-const ARPA = new RegExp(`^${DOT}in-addr${DOT}arpa(?![\\w-])`, "i")
+/** Another address can be glued to it. */
+const ARPA = new RegExp(`^${DOT}in-addr${DOT}arpa(?!(?!\\d{1,3}${DOT}\\d)[\\w-])`, "i")
 const ARPA_LENGTH = 2 * MAX_DOT + 12
+/** Where the in-addr.arpa ends that starts at `at`, or `at` when there is none. Without it, an address before it may no longer count. */
+export const arpaEnd = (text: string, at: number): number => at + (ARPA.exec(text.slice(at, at + ARPA_LENGTH + MAX_DOT + 4))?.[0].length ?? 0)
 
 /** One to four numbers, by themselves or right behind an escape or a colour: in %203405803785 the number starts after the space. */
 function numbers(separator: string) {
@@ -484,7 +487,7 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
         if (list.has(ip)) return { ...span, ip }
         const reversed = octets.reverse().join(".")
         if (list.hasExact(reversed)) return { ...span, ip: reversed }
-        if (n === last.length && (list.hasNarrow(numberOf(reversed)) || (list.has(reversed) && ARPA.test(text.slice(span.to, span.to + ARPA_LENGTH))))) {
+        if (n === last.length && (list.hasNarrow(numberOf(reversed)) || (list.has(reversed) && arpaEnd(text, span.to) > span.to))) {
           inRange = { ...span, ip: reversed }
           break
         }
@@ -760,6 +763,8 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
     const [group] = body.slice(colon).split(".")
     for (const n of ends(group, isGroup, 4)) tos.add(colon + n)
     tos.add(run.slice(0, end).lastIndexOf(":"))
+    // No address has a second "::", so that and what is behind it are something else: 2001:db8::10::face.
+    for (let i = run.indexOf("::", run.indexOf("::") + 2); i > 0; i = run.indexOf("::", i + 2)) tos.add(i)
     search: for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
       const next = run.indexOf(":", from)
       const first = next < 0 ? "" : run.slice(from, next)
