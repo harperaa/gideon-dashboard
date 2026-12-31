@@ -401,8 +401,27 @@ export function findMaskedV4(text: string, list: AddressList, edge?: Edge): Addr
 
 /** 20261230 */
 const DATE = /^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/
-const HEX_8 = /[0-9a-f]{8,}/gi
-const HEX_32 = /[0-9a-f]{32,}/gi
+/** `chars` as a table, by their codes. */
+const tableOf = (chars: string) => Uint8Array.from({ length: 128 }, (_, code) => Number(chars.includes(String.fromCharCode(code))))
+const HEX = tableOf("0123456789abcdefABCDEF")
+const isIn = (table: Uint8Array, text: string, i: number) => {
+  const code = text.charCodeAt(i)
+  return code < 128 && table[code] === 1
+}
+/**
+ * Where the next `size` characters in a row start that are all in `table`, from `at` on, or -1. The
+ * last one of them is looked at first, so that most of a text is skipped: this takes a small part of
+ * the time of a regular expression, and nearly every text has none.
+ */
+function nextRun(text: string, table: Uint8Array, size: number, at: number): number {
+  while (at + size <= text.length) {
+    let i = at + size - 1
+    while (i >= at && isIn(table, text, i)) i--
+    if (i < at) return at
+    at = i + 1
+  }
+  return -1
+}
 const ID_BEHIND = /^-[0-9a-f]{4}-[0-9a-f]{4}-/i
 /**
  * Addresses written as `size` hex digits and nothing else, which stand alone: not within longer
@@ -410,7 +429,10 @@ const ID_BEHIND = /^-[0-9a-f]{4}-[0-9a-f]{4}-/i
  */
 function findHexDigits(text: string, size: 8 | 32, addressOf: (digits: string) => string | null, edge?: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
-  for (const { 0: run, index } of text.matchAll(size === 8 ? HEX_8 : HEX_32)) {
+  for (let index = nextRun(text, HEX, size, 0), end = 0; index >= 0; index = nextRun(text, HEX, size, end)) {
+    end = index + size
+    while (isIn(HEX, text, end)) end++
+    const run = text.slice(index, end)
     const read = (at: number) => {
       const ip = addressOf(run.slice(at, at + size))
       if (ip === null) return false
@@ -618,10 +640,14 @@ function findV6WithDashes(text: string, list: AddressList, edge?: Edge): Address
 /** What can be between two digits. */
 const BETWEEN = `(?:${SIMPLE_DOT}|[_-])`
 const DIGITS = new RegExp(`[0-9a-f](?:${BETWEEN}[0-9a-f]){31,}`, "gi")
+/** All characters that DIGITS can have, and how many it has at least. */
+const IN_DIGITS = tableOf("0123456789abcdefABCDEF.\\[](){}oOtTxXuU%_-")
+const MIN_DIGITS = 63
 const DIGIT = new RegExp(`([0-9a-f])(?:${BETWEEN}|$)`, "gi")
 /** 0.1.0.0. and so on up to .1.0.0.2.ip6.arpa, also the other way round. */
 function findV6Digits(text: string, list: AddressList): AddressSpan[] {
   const out: AddressSpan[] = []
+  if (nextRun(text, IN_DIGITS, MIN_DIGITS, 0) < 0) return out
   for (const { 0: run, index } of text.matchAll(DIGITS)) {
     const digits = [...run.matchAll(DIGIT)].map((m) => ({ at: index + m.index, value: parseInt(m[1], 16) }))
     // From each on, 32 of them. Most are settled by their first group.
