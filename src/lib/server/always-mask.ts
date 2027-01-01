@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf, showsNothing } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf, showsNothing, type Edge } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type Identifiers, type MaskLists,
@@ -395,19 +395,31 @@ function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSp
 
 const DIGITS_BEFORE = /[0-9a-f]{1,4}$/i
 const DIGITS_BEHIND = /^[0-9a-f]{1,4}/i
+const ZONE_BEHIND = /^\w{1,16}/
+/** For what is left of a zone when the host behind it took its name: only the %. */
+const ADDRESS_BEFORE = /[0-9a-f:.]+$/i
+const MAX_ADDRESS = 45
+const GOES_ON_BEFORE = /[0-9a-f:.]$/i
+const GOES_ON_BEHIND = /^[0-9a-f:.]/i
 /**
  * The parts with a mask for each value that only the digits of a mask beside it tell from another
- * one: 2001:db8::90 is none, but 2001:db8::9 is, when the 0 goes on in the value behind it.
+ * one: 2001:db8::90 is none, but 2001:db8::9 is, when the 0 goes on in the value behind it. Or that
+ * has its own first or last digits in that mask, for a host behind it took them for a label: then any
+ * number of them can be its own, as the 9 in 2001:db8::9192.0.2.1.host.example.
  */
 function maskGlued(parts: Part[], finders: Finder[]): Part[] {
   return parts.flatMap((part, i) => {
     if (part.value !== undefined || !part.text) return [part]
-    const head = DIGITS_BEHIND.test(part.text) ? (DIGITS_BEFORE.exec(parts[i - 1]?.value ?? "")?.[0] ?? "") : ""
-    const end = DIGITS_BEFORE.test(part.text) ? (DIGITS_BEHIND.exec(parts[i + 1]?.value ?? "")?.[0] ?? "") : ""
+    const before = GOES_ON_BEHIND.test(part.text) ? DIGITS_BEFORE : part.text === "%" ? ADDRESS_BEFORE : null
+    const head = before?.exec((parts[i - 1]?.value ?? "").slice(-MAX_ADDRESS))?.[0] ?? ""
+    const behind = GOES_ON_BEFORE.test(part.text) ? DIGITS_BEHIND : part.text.endsWith("%") ? ZONE_BEHIND : null
+    const end = behind?.exec(parts[i + 1]?.value ?? "")?.[0] ?? ""
     if (!head && !end) return [part]
     const text = head + part.text + end
+    const endAt = head.length + part.text.length
     const clip = (at: number) => Math.min(part.text.length, Math.max(0, at - head.length))
-    const spans = finders.reduce<AddressSpan[]>((all, find) => beside(all, find(text)), [])
+    const edge: Edge = (at, side) => (side === "start" ? at < head.length : at > endAt)
+    const spans = finders.reduce<AddressSpan[]>((all, find) => beside(all, find(text, edge)), [])
     return maskParts([part], () => spans.map((s) => ({ ...s, from: clip(s.from), to: clip(s.to) })).filter((s) => s.from < s.to), itself)
   })
 }

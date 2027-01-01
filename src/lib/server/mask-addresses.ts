@@ -414,7 +414,31 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
 }
 
 /** With a zone, such as %eth0, behind what can be an address. What reads as an escape (%20) is not one: another address can follow it. */
-const V6_RUN = /(?<![0-9A-Fa-f:.])[0-9A-Fa-f:.]+(?:(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\w{1,16})?/g
+const V6_CHARS = "[0-9A-Fa-f:.]+(?:(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\\w{1,16})?"
+const V6_RUN = new RegExp(`(?<![0-9A-Fa-f:.])${V6_CHARS}`, "g")
+const V6_RUN_HERE = new RegExp(V6_CHARS, "y")
+/**
+ * The runs in which an IPv6 address can be. Another one can start right behind a zone, which can end
+ * in a hex digit: %eth0:2001:db8::1. Found only once the first is a mask, it would be too late: a host
+ * behind it can have taken its last group for a label by then. The zone can have its first digits too,
+ * as in %eth0_2001:db8::1, so such a run starts with those, and overlaps the one before it.
+ */
+function* runsOf(text: string): Generator<{ 0: string; index: number }> {
+  let at = 0
+  let isBehindZone = false
+  for (;;) {
+    // Set each time, for there is only one of each.
+    const re: RegExp = isBehindZone ? V6_RUN_HERE : V6_RUN
+    re.lastIndex = at
+    if (isBehindZone && (text[at] === ":" || text[at] === ".")) while (digitOf(text.charCodeAt(re.lastIndex - 1)) < 16) re.lastIndex--
+    const m = re.exec(text)
+    if (m) {
+      at = m.index + m[0].length
+      yield m
+    } else if (!isBehindZone) return
+    isBehindZone = m !== null && m[0].includes("%")
+  }
+}
 const V6_ENCODED = new RegExp(`${ENCODED}(?:(3a)|2e)`, "gi")
 const RARE_V6_ENCODED = new RegExp(`(${COLON})|${DOT}`, "gi")
 /** The text with its escaped colons and dots as such, and where each character of it was. */
@@ -549,7 +573,7 @@ function endsOfV6(run: string, at: number, list: AddressList, ends: number[]) {
 function findV6AtEdges(text: string, origin: (i: number) => number, list: AddressList, edge: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
   const ends: number[] = []
-  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of runsOf(text)) {
     if (run.indexOf(":", run.indexOf(":") + 1) <= 0) continue
     // Where a group can start or end as the text is, and where it can with a blank.
     const isPlace = (i: number) => i === 0 || i === run.length || run[i - 1] === ":" || run[i] === ":" || run[i] === "%" || run[i] === "."
@@ -576,7 +600,7 @@ function findV6AtEdges(text: string, origin: (i: number) => number, list: Addres
 
 /** The parts of a run that a dot joins, which are two addresses. A run that is one address as it stands, with an IPv4 address at its end, has none. */
 function* dotParts(text: string): Generator<{ 0: string; index: number }> {
-  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of runsOf(text)) {
     if (!run.includes(".") || run.indexOf(":", run.indexOf(":") + 1) < 0 || net.isIPv6(run.slice(0, trimmed(run, false)))) continue
     for (const m of run.matchAll(/[^.]+/g)) yield { 0: m[0], index: index + m.index }
   }
@@ -586,7 +610,7 @@ function* dotParts(text: string): Generator<{ 0: string; index: number }> {
 function findInRuns(text: string, origin: (i: number) => number, list: AddressList, apart = false): AddressSpan[] {
   const out: AddressSpan[] = []
   const listed: number[] = []
-  for (const { 0: run, index } of apart ? dotParts(text) : text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of apart ? dotParts(text) : runsOf(text)) {
     const second = run.indexOf(":", run.indexOf(":") + 1)
     if (second <= 0) continue
     /** Where an address on the list can end that starts at `at`. */
@@ -624,7 +648,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
           if (to <= start || to - start > MAX_V6 || !listed.includes(to)) continue
           const ip = readV6(run.slice(start, to), list)
           if (ip === null) continue
-          out.push({ from: origin(index + start), to: origin(index + to), ip })
+          add(out, { from: origin(index + start), to: origin(index + to), ip })
           break search
         }
       }
