@@ -66,6 +66,8 @@ interface Compiled {
   wholeCodes: boolean
   /** Whether a name or text on the list has fewer than three characters, or some that are not in ASCII. */
   hasOdd: boolean
+  /** How far from where base64 starts or ends a value is looked for that is partly in it (withCut). */
+  reach: number
   /** Names of fields that have nothing of the list in them: every record has the same ones. */
   clean: Set<string>
 }
@@ -147,7 +149,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords) } : item
   const listedHosts = (list: Word[]) => inWords(list).map((item, i) => joinHost(list[i], item))
   const listed = [...listedHosts(first), ...inAddresses, ...listedHosts(others)]
-  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), reach: words.reduce((most, w) => Math.max(most, 2 * w.text.length), MIN_REACH), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -410,12 +412,33 @@ function maskGlued(parts: Part[], finders: Finder[]): Part[] {
   })
 }
 
-/** The spans of base64, each together with a value that is partly in it: a word before it can be read as its start, and the rest of the value would stay. */
-function withCut(text: string, spans: AddressSpan[], finders: Finder[]): AddressSpan[] {
+/** The least of `reach`: much more than an address has. */
+const MIN_REACH = 128
+/** The places around each start and end, in order and none twice: `reach` characters to each side, without those that show as nothing. */
+function aroundEnds(text: string, spans: AddressSpan[], reach: number): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = []
+  for (const at of spans.flatMap((s) => [s.from, s.to])) {
+    let [from, to] = [at, at]
+    for (let n = 0; from > 0 && n < reach; from--) if (!showsNothing(text.charCodeAt(from - 1))) n++
+    for (let n = 0; to < text.length && n < reach; to++) if (!showsNothing(text.charCodeAt(to))) n++
+    const last = out.at(-1)
+    if (last && from <= last.to) last.to = Math.max(last.to, to)
+    else out.push({ from, to })
+  }
+  return out
+}
+/**
+ * The spans of base64, each together with a value that is partly in it: a word before it can be read
+ * as its start, and the rest of the value would stay. Only looked for around the ends, for the whole
+ * text with all its forms takes several times as long as all else.
+ */
+function withCut(text: string, spans: AddressSpan[], finders: Finder[], reach: number): AddressSpan[] {
   if (!spans.length) return spans
+  const places = aroundEnds(text, spans, reach).map(({ from, to }) => ({ from, text: text.slice(from, to) }))
   return finders.reduce((all, find) => {
     let next = 0
-    return beside(all, find(text).filter((s) => {
+    const found = places.flatMap((p) => find(p.text).map((s) => ({ ...s, from: p.from + s.from, to: p.from + s.to })))
+    return beside(all, found.filter((s) => {
       while (next < spans.length && spans[next].to <= s.from) next++
       for (let k = next; k < spans.length && spans[k].from < s.to; k++) if (s.from < spans[k].from || s.to > spans[k].to) return true
       return false
@@ -512,7 +535,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
   const earlier = out
   out = maskParts(out, (part) => {
     const inBase64: Finder = (form, edge) => findBase64(form, locate, BASE64_MASK, edge)
-    return withCut(part, hidden ? findAsciiForMasking(part, inBase64) : inBase64(part), list.all)
+    return withCut(part, hidden ? findAsciiForMasking(part, inBase64) : inBase64(part), list.all, list.reach)
   }, itself)
   const known = hidden && out !== earlier ? new Set(earlier) : null
   const base64 = known && new Set(out.filter((p) => p.value !== undefined && !known.has(p)))
