@@ -71,6 +71,9 @@ function compareGroups(a: ArrayLike<number>, b: ArrayLike<number>): number {
   return 0
 }
 
+/** Of so many addresses a list remembers whether they are on it. */
+const MAX_CHECKED = 2000
+
 export function addressList(entries: string[]): AddressList {
   const all = new net.BlockList()
   const exact = new net.BlockList()
@@ -102,9 +105,19 @@ export function addressList(entries: string[]): AddressList {
       heads.fill(1, first[0], last[0] + 1)
     }
   }
-  const check = (list: net.BlockList) => (raw: string) => {
-    const ip = normalizeIp(raw)
-    return ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
+  const check = (list: net.BlockList) => {
+    // A text mostly has the same ones again, and they are read in several ways.
+    const known = new Map<string, boolean>()
+    return (raw: string) => {
+      let is = known.get(raw)
+      if (is === undefined) {
+        const ip = normalizeIp(raw)
+        is = ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
+        if (known.size >= MAX_CHECKED) known.clear()
+        known.set(raw, is)
+      }
+      return is
+    }
   }
   const hasNumber = ranges(v4, (a, b) => a - b)
   const hasGroups = ranges(v6, compareGroups)

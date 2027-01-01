@@ -45,6 +45,9 @@ interface Word {
 }
 interface Compiled {
   addresses: AddressList
+  /** findMaskedV6 and findMaskedV4 for these. `ip` is the address. */
+  findV6: Finder
+  findV4: Finder
   /** In the IDs of canaries, where a value has dashes only and can be cut. `ip` is the mask. */
   canaryIds: Finder
   /** Names with a listed address in them, such as a provider's reverse name. They go before the addresses, or the rest of the name would stay. */
@@ -103,6 +106,20 @@ function remembered(addresses: Finder[], names: Finder[]): (text: string) => Add
   }
 }
 
+/** The same, with what it found in the last texts without edges: a part of a text is searched again for each kind of value that can be joined to an address. */
+function keeping(find: Finder): Finder {
+  const found = new Map<string, AddressSpan[]>()
+  return (text, edge) => {
+    if (edge || text.length > MAX_REMEMBERED_LENGTH) return find(text, edge)
+    let spans = found.get(text)
+    if (!spans) {
+      if (found.size >= MAX_REMEMBERED) found.clear()
+      found.set(text, (spans = find(text)))
+    }
+    return spans
+  }
+}
+
 function compile(lists: MaskLists, texts: string[]): Compiled {
   // An address among the host names is matched as an address. It is on that list so that no
   // purge selects it (see loadPurgeList), which is what `maskOnlyIps` is for as well.
@@ -155,9 +172,11 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
       return last.has(word)
     },
   }))
+  const findV6 = keeping((text, edge) => findMaskedV6(text, addresses, edge))
+  const findV4 = keeping((text, edge) => findMaskedV4(text, addresses, edge))
   const inAddresses: Listed[] = [
-    { find: masked((text, edge) => findMaskedV6(text, addresses, edge), v6Mask), inForms: findAsciiForMasking, isWork: mayHaveV6 },
-    { find: masked((text, edge) => findMaskedV4(text, addresses, edge), v4Mask), inForms: findAsciiForMasking, isWork: () => true },
+    { find: masked(findV6, v6Mask), inForms: findAsciiForMasking, isWork: mayHaveV6 },
+    { find: masked(findV4, v4Mask), inForms: findAsciiForMasking, isWork: () => true },
   ]
   const inTexts = (list: Listed[]) => list.map(({ find, inForms, mayBeIn }): Finder => (text, edge) => (mayBeIn && !mayBeIn(text) ? [] : inForms(text, find, edge)))
   const [last4] = inTexts(inAddresses.slice(1))
@@ -169,7 +188,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
     word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords, signs) } : item
   const listedHosts = (list: Word[]) => inWords(list).map((item, i) => joinHost(list[i], item))
   const listed = [...listedHosts(first), ...inAddresses, ...listedHosts(others)]
-  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, signs, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), reach: words.reduce((most, w) => Math.max(most, 2 * w.text.length), MIN_REACH), clean: new Set() }
+  return { addresses, findV6, findV4, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, signs, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), reach: words.reduce((most, w) => Math.max(most, 2 * w.text.length), MIN_REACH), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -638,8 +657,8 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
       out = maskGlued(out, [...list.all, ...coded], knownBy(maskGlued))
     }
     if (words) maskWords(list.first)
-    maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
-    maskAddresses((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask, words ? list.next.v4 : [])
+    maskAddresses(list.findV6, v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
+    maskAddresses(list.findV4, v4Mask, words ? list.next.v4 : [])
     if (words) maskWords(list.words)
   }
   return base64 ? withBeside(out, base64) : out
