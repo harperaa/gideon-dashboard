@@ -297,6 +297,10 @@ interface Known {
   sequence?: boolean
   glued?: boolean
   words?: PlainForm | null
+  /** What both of the next two are made of. */
+  readings?: PlainForm[]
+  /** Those without marks on ASCII characters. */
+  bare?: PlainForm[]
   ascii?: PlainForm[]
   all?: PlainForm[]
 }
@@ -450,16 +454,18 @@ function readingsOf(text: string, kinds: number): PlainForm[] {
   const folded = inAscii(text)
   return [...shownOf(text, kinds), ...shownOf(folded.text, kinds).map((f) => within(folded, f))]
 }
+/** The readings without marks on ASCII characters. `kinds`: of the characters of the text, which has marks or not. */
+const withoutMarks = (readings: PlainForm[], kinds: number): PlainForm[] =>
+  kinds & MARK ? readings.map((f) => within(f, replaced(f.text, ON_ASCII, nothing))) : readings
 /** The forms for what is written in ASCII. */
 function asciiForms(text: string): PlainForm[] {
   const known = knownOf(text)
   if (known.ascii) return known.ascii
   const words = asciiWordsOf(text, "addresses")
-  const part = words?.text ?? text
   // Those of the words are among them. With more kinds than there are, a form is there twice, and then left out.
   const kinds = (known.kinds ??= kindsIn(text))
-  const forms = distinct(part, readingsOf(part, kinds).map((f) => (kinds & MARK ? within(f, replaced(f.text, ON_ASCII, nothing)) : f)))
-  return (known.ascii = words ? forms.map((f) => within(words, f)) : forms)
+  if (!words) return (known.ascii = distinct(text, (known.bare ??= withoutMarks((known.readings ??= readingsOf(text, kinds)), kinds))))
+  return (known.ascii = distinct(words.text, withoutMarks(readingsOf(words.text, kinds), kinds)).map((f) => within(words, f)))
 }
 
 /** The text without what shows as nothing, in one to four ways. `kinds`: of its characters. */
@@ -493,10 +499,13 @@ export function formsForMasking(text: string): readonly PlainForm[] {
   if (!hasForms(text)) return NONE
   const known = knownOf(text)
   const kinds = known.kinds!
-  return (known.all ??= distinct(text, readingsOf(text, kinds).flatMap((f) => {
+  if (known.all) return known.all
+  const readings = (known.readings ??= readingsOf(text, kinds))
+  const bare = (known.bare ??= withoutMarks(readings, kinds))
+  return (known.all = distinct(text, readings.flatMap((f, i) => {
     if (!(kinds & MARK)) return [f]
     const same = composed(f)
-    return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing)), f, within(f, replaced(f.text, ON_ASCII, nothing))]
+    return [same, within(same, replaced(same.text, GENERAL_MARKS, nothing)), f, bare[i]]
   })))
 }
 

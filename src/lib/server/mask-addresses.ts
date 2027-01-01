@@ -22,6 +22,8 @@ export interface AddressList {
   hasExact: (ip: string) => boolean
   /** The IPv4 addresses on the list by themselves, as numbers. */
   numbers: Set<number>
+  /** No number below this one is in `numbers`. Of the numbers in a text, nearly all are. */
+  lowest: number
   /** `has` for an IPv4 address as a number, which takes much less time. */
   hasNumber: (n: number) => boolean
   /** The same for the eight groups of an IPv6 address, also when it is made from an IPv4 address. */
@@ -69,6 +71,9 @@ function compareGroups(a: ArrayLike<number>, b: ArrayLike<number>): number {
   return 0
 }
 
+/** Of so many addresses a list remembers whether they are on it. */
+const MAX_CHECKED = 2000
+
 export function addressList(entries: string[]): AddressList {
   const all = new net.BlockList()
   const exact = new net.BlockList()
@@ -100,9 +105,19 @@ export function addressList(entries: string[]): AddressList {
       heads.fill(1, first[0], last[0] + 1)
     }
   }
-  const check = (list: net.BlockList) => (raw: string) => {
-    const ip = normalizeIp(raw)
-    return ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
+  const check = (list: net.BlockList) => {
+    // A text mostly has the same ones again, and they are read in several ways.
+    const known = new Map<string, boolean>()
+    return (raw: string) => {
+      let is = known.get(raw)
+      if (is === undefined) {
+        const ip = normalizeIp(raw)
+        is = ip !== null && list.check(ip.addr, ip.family === 4 ? "ipv4" : "ipv6")
+        if (known.size >= MAX_CHECKED) known.clear()
+        known.set(raw, is)
+      }
+      return is
+    }
   }
   const hasNumber = ranges(v4, (a, b) => a - b)
   const hasGroups = ranges(v6, compareGroups)
@@ -112,7 +127,7 @@ export function addressList(entries: string[]): AddressList {
     const at = isMapped ? 6 : embeddedAt(g)
     return at > 0 && hasNumber(g[at] * 65536 + g[at + 1])
   }
-  return { has: check(all), hasExact: check(exact), numbers, hasNumber, mayHaveGroups, heads }
+  return { has: check(all), hasExact: check(exact), numbers, lowest: [...numbers].reduce((a, b) => Math.min(a, b), Infinity), hasNumber, mayHaveGroups, heads }
 }
 
 /** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n, and the same with the backslash as %5C. */
@@ -278,6 +293,9 @@ function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, ed
   /** The ends of the separators, by where they start: every number is read from each of its digits. */
   const separators = new Map<number, number>()
   const behindSeparator = (at: number) => {
+    // Every one starts with one of these.
+    const code = text.charCodeAt(at)
+    if (code !== 46 && code !== 92 && code !== 37 && code !== 91 && code !== 38) return -1
     let to = separators.get(at)
     if (to === undefined) {
       separator.lastIndex = at
@@ -290,7 +308,7 @@ function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, ed
   let last: { from: number; sum: number; ends: number[] } = { from: -1, sum: 0, ends: [] }
   /** Puts into `ends` where the last number can end, if number `i` starts at `from` and those before it are `sum`. */
   const read = (from: number, i: number, sum: number, ends: number[]) => {
-    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : list.numbers.has(n))
+    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : n >= list.lowest && list.numbers.has(n))
     const isZero = text.charCodeAt(from) === 48
     const isHex = isZero && (text.charCodeAt(from + 1) | 32) === X && digitOf(text.charCodeAt(from + 2)) < 16
     const base = isHex ? 16 : isZero ? 8 : 10
@@ -414,7 +432,56 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
 }
 
 /** With a zone, such as %eth0, behind what can be an address. What reads as an escape (%20) is not one: another address can follow it. */
-const V6_RUN = /(?<![0-9A-Fa-f:.])[0-9A-Fa-f:.]+(?:(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\w{1,16})?/g
+const ZONE_HERE = /(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\w{1,16}/y
+const isV6Char = (code: number) => digitOf(code) < 16 || code === COLON_CODE || code === 46
+interface Run {
+  0: string
+  index: number
+}
+/**
+ * The runs in which an IPv6 address can be: all hex digits, colons and dots that are there, when two of
+ * them are colons, with a zone behind them. Another one can start right behind a zone, which can end
+ * in a hex digit: %eth0:2001:db8::1. Found only once the first is a mask, it would be too late: a host
+ * behind it can have taken its last group for a label by then. The zone can have its first digits too,
+ * as in %eth0_2001:db8::1, so such a run starts with those, and overlaps the one before it.
+ */
+function runsOf(text: string): readonly Run[] {
+  if (lastRuns.text !== text) lastRuns = { text, runs: findRuns(text) }
+  return lastRuns.runs
+}
+/** Those of the last text, which is searched for them in up to three ways. */
+let lastRuns: { text: string; runs: readonly Run[] } = { text: "", runs: [] }
+function findRuns(text: string): Run[] {
+  const out: Run[] = []
+  let isBehindZone = false
+  for (let at = 0; at < text.length; ) {
+    let index = at
+    if (isBehindZone && (text[at] === ":" || text[at] === ".")) while (digitOf(text.charCodeAt(index - 1)) < 16) index--
+    isBehindZone = false
+    let colons = 0
+    let to = index
+    for (; to < text.length; to++) {
+      const code = text.charCodeAt(to)
+      if (code === COLON_CODE) colons++
+      else if (!isV6Char(code)) break
+    }
+    if (to === index) {
+      at++
+      continue
+    }
+    at = to
+    if (colons < 2) continue
+    if (text[to] === "%") {
+      ZONE_HERE.lastIndex = to
+      if (ZONE_HERE.test(text)) {
+        at = ZONE_HERE.lastIndex
+        isBehindZone = true
+      }
+    }
+    out.push({ 0: text.slice(index, at), index })
+  }
+  return out
+}
 const V6_ENCODED = new RegExp(`${ENCODED}(?:(3a)|2e)`, "gi")
 const RARE_V6_ENCODED = new RegExp(`(${COLON})|${DOT}`, "gi")
 /** The text with its escaped colons and dots as such, and where each character of it was. */
@@ -468,7 +535,7 @@ export const mayHaveV6 = (raw: string): boolean =>
 export function findMaskedV6(raw: string, list: AddressList, edge?: Edge): AddressSpan[] {
   if (!mayHaveV6(raw)) return []
   const { text, at: origin } = decoded(raw)
-  const found = findInRuns(text, origin, list)
+  const found = both(findInRuns(text, origin, list, false, edge), text.includes(".") ? findInRuns(text, origin, list, true, edge) : [])
   return edge ? both(found, findV6AtEdges(text, origin, list, edge)) : found
 }
 
@@ -549,7 +616,7 @@ function endsOfV6(run: string, at: number, list: AddressList, ends: number[]) {
 function findV6AtEdges(text: string, origin: (i: number) => number, list: AddressList, edge: Edge): AddressSpan[] {
   const out: AddressSpan[] = []
   const ends: number[] = []
-  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of runsOf(text)) {
     if (run.indexOf(":", run.indexOf(":") + 1) <= 0) continue
     // Where a group can start or end as the text is, and where it can with a blank.
     const isPlace = (i: number) => i === 0 || i === run.length || run[i - 1] === ":" || run[i] === ":" || run[i] === "%" || run[i] === "."
@@ -574,10 +641,20 @@ function findV6AtEdges(text: string, origin: (i: number) => number, list: Addres
   return out
 }
 
-function findInRuns(text: string, origin: (i: number) => number, list: AddressList): AddressSpan[] {
+/** The parts of a run that a dot joins, which are two addresses. A run that is one address as it stands, with an IPv4 address at its end, has none. */
+function* dotParts(text: string): Generator<{ 0: string; index: number }> {
+  for (const { 0: run, index } of runsOf(text)) {
+    if (!run.includes(".") || run.indexOf(":", run.indexOf(":") + 1) < 0 || net.isIPv6(run.slice(0, trimmed(run, false)))) continue
+    for (const m of run.matchAll(/[^.]+/g)) yield { 0: m[0], index: index + m.index }
+  }
+}
+
+/** `apart`: in each part between dots by itself. `edge`: also for one that has only one end at such a place, and letters or digits beside the other. */
+function findInRuns(text: string, origin: (i: number) => number, list: AddressList, apart = false, edge?: Edge): AddressSpan[] {
+  const edgeFrom = (at: number): Edge | undefined => edge && ((i, side) => edge(origin(at + i), side))
   const out: AddressSpan[] = []
   const listed: number[] = []
-  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of apart ? dotParts(text) : runsOf(text)) {
     const second = run.indexOf(":", run.indexOf(":") + 1)
     if (second <= 0) continue
     /** Where an address on the list can end that starts at `at`. */
@@ -595,7 +672,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
     const body = bare.slice(0, trimmed(bare))
     const colon = body.lastIndexOf(":") + 1
     const [group] = body.slice(colon).split(".")
-    for (const n of ends(group, isGroup, 4)) tos.add(colon + n)
+    for (const n of ends(group, isGroup, 4, edgeFrom(index + colon))) tos.add(colon + n)
     tos.add(run.slice(0, end).lastIndexOf(":"))
     search: for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
       const next = run.indexOf(":", from)
@@ -604,7 +681,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
       let isAny = false
       for (let start = from + Math.max(0, first.length - 4); !isAny && start <= from + first.length; start++) isAny = endsAt(start).length > 0
       if (!isAny) continue
-      const offsets = first ? starts(first, text.slice(Math.max(0, index + from - MAX_ESCAPE), index + from), isGroup, 4) : [0]
+      const offsets = first ? starts(first, text.slice(Math.max(0, index + from - MAX_ESCAPE), index + from), isGroup, 4, edgeFrom(index + from)) : [0]
       // One that starts with "::" can have an escape in front of it that looks like a group: \x0a::1.
       if (first && run[next + 1] === ":" && ESCAPE.test(text.slice(Math.max(0, index + next - MAX_ESCAPE), index + next))) offsets.push(first.length)
       for (const at of offsets) {
@@ -615,7 +692,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
           if (to <= start || to - start > MAX_V6 || !listed.includes(to)) continue
           const ip = readV6(run.slice(start, to), list)
           if (ip === null) continue
-          out.push({ from: origin(index + start), to: origin(index + to), ip })
+          add(out, { from: origin(index + start), to: origin(index + to), ip })
           break search
         }
       }
