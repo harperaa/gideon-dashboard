@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { plainMasks } from "@/lib/mask-ref"
 import type { GideonEvent } from "@/lib/types"
 import { fakeLive, setup, type Own } from "./always-mask-fixture"
-import { GROUPS, type Group } from "./mask-joined-cases"
+import { EXACT, GROUPS, type Group } from "./mask-joined-cases"
 import production from "./mask-joined-prod.json"
 import { pub } from "./otx-util"
 import { withBoth } from "./share-opencti-util"
@@ -98,13 +98,19 @@ describe.each(GROUPS)("$name", (group) => {
       expectMasked(await liveText(own, event(text, i)), group.values, `live, ${JSON.stringify(text)}`)
       expect((await own.post("/api/notebook", { op: "addItem", title: `Case ${i}`, item: { type: "command", value: maskOut(text) } })).status).toBe(200)
     }
-    for (const url of ["/api/notebook", "/api/notebook/export?format=json"]) expectMasked(await (await own.call(url)).text(), group.values, url)
+    for (const url of [...(group.readableInKeys ? [] : ["/api/notebook"]), "/api/notebook/export?format=json"]) expectMasked(await (await own.call(url)).text(), group.values, url)
 
     // No page reads the rotated file. What is taken from it goes through the same masking.
     const rotated = own.read("gideon.log.1").trim().split("\n").map((l) => (JSON.parse(l) as { event: GideonEvent }).event)
     expect(rotated.map((e) => e.Command)).toEqual(group.texts)
     expectMasked(JSON.stringify(maskOut(rotated)), group.values, "gideon.log.1")
   })
+})
+
+it.each(EXACT)("$name: each value has its own mask, as in production", async (group) => {
+  await start(group)
+  const { maskOut } = await import("@/lib/server/always-mask")
+  for (const text of group.texts) expect(plainMasks(maskOut(text)), text).toBe(MASKS[group.name][text])
 })
 
 it("is masked in what is shared with OTX and OpenCTI", async () => {

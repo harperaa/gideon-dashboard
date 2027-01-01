@@ -1,6 +1,18 @@
 {
   "production": "c7f0a6f5dabc3e560d588db2023f3733a70a5a45",
   "masks": {
+    "C2: two short IPv6 addresses with nothing between them": {
+      "1477::91551::9 %68ello": "****:…:9****:…:9 %68ello"
+    },
+    "C4: a short IPv6 address three times, behind a look-alike dot and with nothing between": {
+      "555e::9｡555e::9555e::9 %68ello": "****:…:9｡****:…:9****:…:9 %68ello"
+    },
+    "C7: a text and a host with a dash between them": {
+      "zqaaac-zqaaad.net %68ello": "…aac-****.net %68ello"
+    },
+    "C8: a text and a host with nothing between them": {
+      "zqaaaczqaaad.net %68ello": "…aac****.net %68ello"
+    },
     "a host of one label behind a look-alike dot": {
       "hello．zqabcd": "hello．****",
       "hello%ef%bc%8ezqabcd": "hello%ef%bc%8e****",

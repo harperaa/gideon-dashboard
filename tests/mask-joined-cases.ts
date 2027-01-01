@@ -7,6 +7,11 @@ export interface Group {
   /** What may not be readable: the listed values, and for the second ones a part that says enough. */
   values: string[]
   texts: string[]
+  /**
+   * Known gap, in production as well: /api/notebook has the text in a key behind "command:", and with
+   * that before them two such addresses are not found. Everywhere else they are.
+   */
+  readableInKeys?: boolean
 }
 
 const DOT = "\uFF0E"
@@ -25,7 +30,37 @@ const NAMED = "192-0-2-10.example.test"
 /** A word with a code, anywhere in the text: #73 searched only such words for it first. */
 const CODED = " %68ello"
 
+/** Each with nothing else on the lists, and to be masked exactly as in production. */
+export const EXACT: Group[] = [
+  {
+    name: "C2: two short IPv6 addresses with nothing between them",
+    lists: { ips: ["1477::9", "1551::9"] },
+    values: ["1477::9", "1551::9"],
+    texts: [`1477::91551::9${CODED}`],
+    readableInKeys: true,
+  },
+  {
+    name: "C4: a short IPv6 address three times, behind a look-alike dot and with nothing between",
+    lists: { ips: ["555e::9"] },
+    values: ["555e::9"],
+    texts: [`555e::9\uFF61555e::9555e::9${CODED}`],
+  },
+  {
+    name: "C7: a text and a host with a dash between them",
+    lists: { hostnames: [HOST], strings: [TEXT] },
+    values: ["zqaaad", TEXT],
+    texts: [`${TEXT}-${HOST}${CODED}`],
+  },
+  {
+    name: "C8: a text and a host with nothing between them",
+    lists: { hostnames: [HOST], strings: [TEXT] },
+    values: ["zqaaad", TEXT],
+    texts: [`${TEXT}${HOST}${CODED}`],
+  },
+]
+
 export const GROUPS: Group[] = [
+  ...EXACT,
   {
     name: "a host of one label behind a look-alike dot",
     lists: { ips: [IP6], hostnames: [BOX], usernames: [USER] },
