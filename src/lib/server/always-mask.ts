@@ -84,6 +84,23 @@ interface Sources {
   problems: { file?: unknown; purge?: unknown }
 }
 
+/** A text has up to some 16 forms. Longer texts are not kept. */
+const MAX_REMEMBERED = 32
+const MAX_REMEMBERED_LENGTH = 64_000
+/** All of them as one, for a text without edges. It keeps what it found in the last texts: each listed host asks for the same ones. */
+function remembered(finders: Finder[]): Finder {
+  const found = new Map<string, AddressSpan[]>()
+  return (text, edge) => {
+    const known = edge ? undefined : found.get(text)
+    if (known) return known
+    const spans = finders.flatMap((find) => find(text, edge))
+    if (edge || text.length > MAX_REMEMBERED_LENGTH) return spans
+    if (found.size >= MAX_REMEMBERED) found.clear()
+    found.set(text, spans)
+    return spans
+  }
+}
+
 function compile(lists: MaskLists, texts: string[]): Compiled {
   // An address among the host names is matched as an address. It is on that list so that no
   // purge selects it (see loadPurgeList), which is what `maskOnlyIps` is for as well.
@@ -144,7 +161,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const [last4] = inTexts(inAddresses.slice(1))
   const inOthers = inTexts(inWords(others))
   // Addresses too: a look-alike or ordinary dot can join a listed IPv6 address to a host that is masked first.
-  const nextWords = [...inTexts(inAddresses), ...inTexts(inWords(others.filter((w) => !w.host)))]
+  const nextWords = [remembered([...inTexts(inAddresses), ...inTexts(inWords(others.filter((w) => !w.host)))])]
   const joinHost = (word: Word, item: Listed): Listed =>
     word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords) } : item
   const listedHosts = (list: Word[]) => inWords(list).map((item, i) => joinHost(list[i], item))
@@ -407,7 +424,7 @@ const GOES_ON_BEHIND = /^[0-9a-f:.]/i
  * has its own first or last digits in that mask, for a host behind it took them for a label: then any
  * number of them can be its own, as the 9 in 2001:db8::9192.0.2.1.host.example.
  */
-function maskGlued(parts: Part[], finders: Finder[]): Part[] {
+function maskGlued(parts: Part[], finders: Finder[], known: Map<string, AddressSpan[]>): Part[] {
   return parts.flatMap((part, i) => {
     if (part.value !== undefined || !part.text) return [part]
     const before = GOES_ON_BEHIND.test(part.text) ? DIGITS_BEFORE : part.text === "%" ? ADDRESS_BEFORE : null
@@ -419,8 +436,12 @@ function maskGlued(parts: Part[], finders: Finder[]): Part[] {
     const endAt = head.length + part.text.length
     const clip = (at: number) => Math.min(part.text.length, Math.max(0, at - head.length))
     const edge: Edge = (at, side) => (side === "start" ? at < head.length : at > endAt)
-    const spans = finders.reduce<AddressSpan[]>((all, find) => beside(all, find(text, edge)), [])
-    return maskParts([part], () => spans.map((s) => ({ ...s, from: clip(s.from), to: clip(s.to) })).filter((s) => s.from < s.to), itself)
+    // What is found depends on nothing else. Neither of the two has a blank in it.
+    const key = `${head} ${end} ${part.text}`
+    let spans = known.get(key)
+    if (!spans) known.set(key, (spans = finders.reduce<AddressSpan[]>((all, find) => beside(all, find(text, edge)), [])))
+    const found = spans
+    return maskParts([part], () => found.map((s) => ({ ...s, from: clip(s.from), to: clip(s.to) })).filter((s) => s.from < s.to), itself)
   })
 }
 
@@ -446,10 +467,14 @@ function aroundEnds(text: string, spans: AddressSpan[], reach: number): { from: 
  */
 function withCut(text: string, spans: AddressSpan[], finders: Finder[], reach: number): AddressSpan[] {
   if (!spans.length) return spans
-  const places = aroundEnds(text, spans, reach).map(({ from, to }) => ({ from, text: text.slice(from, to) }))
-  return finders.reduce((all, find) => {
+  // All searches in one place before the next one: what is known of a text is kept for the last few only.
+  const foundBy: AddressSpan[][] = finders.map(() => [])
+  for (const { from, to } of aroundEnds(text, spans, reach)) {
+    const place = text.slice(from, to)
+    for (const [i, find] of finders.entries()) for (const s of find(place)) foundBy[i].push({ ...s, from: from + s.from, to: from + s.to })
+  }
+  return foundBy.reduce((all, found) => {
     let next = 0
-    const found = places.flatMap((p) => find(p.text).map((s) => ({ ...s, from: p.from + s.from, to: p.from + s.to })))
     return beside(all, found.filter((s) => {
       while (next < spans.length && spans[next].to <= s.from) next++
       for (let k = next; k < spans.length && spans[k].from < s.to; k++) if (s.from < spans[k].from || s.to > spans[k].to) return true
@@ -512,8 +537,24 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
   if (text.length < 2 || TIME.test(text) || HASH.test(text)) return out
   // In the text as it is, and in its other forms. Nearly every text has none of those, which is settled once.
   const hidden = hasForms(text)
+  // What each search found in each part. The next round has most of them again, and what is found depends on the part alone.
+  const searched = new Map<object, Map<string, AddressSpan[]>>()
+  const knownBy = (search: object) => {
+    let found = searched.get(search)
+    if (!found) searched.set(search, (found = new Map()))
+    return found
+  }
+  /** The same as `find`, for a part that was searched by `search` before without searching it again. */
+  const once = (search: object, find: (part: string) => AddressSpan[]): ((part: string) => AddressSpan[]) => {
+    const found = knownBy(search)
+    return (part) => {
+      let spans = found.get(part)
+      if (!spans) found.set(part, (spans = find(part)))
+      return spans
+    }
+  }
   const mask = (find: Finder, by: (ip: string) => string, inForms = findAsciiForMasking<AddressSpan>) => {
-    out = maskParts(out, hidden ? (part) => inForms(part, find) : find, by)
+    out = maskParts(out, once(find, hidden ? (part) => inForms(part, find) : find), by)
   }
   let has: ((word: Word) => boolean) | undefined
   const maskWords = (words: Word[]) => {
@@ -525,7 +566,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
         // A look-alike dot can join a listed username or text to the host. The host is masked first,
         // and without the other the rest of that value would stay.
         const find = hidden ? (part: string, edge?: Parameters<Finder>[1]) => findForMasking(part, word.find, edge) : word.find
-        out = maskParts(out, (part) => withNext(part, find(part).map((s) => ({ ...s, ip: word.mask(s.ip) })), list.nextWords), itself)
+        out = maskParts(out, once(word, (part) => withNext(part, find(part).map((s) => ({ ...s, ip: word.mask(s.ip) })), list.nextWords)), itself)
       }
     }
   }
@@ -560,7 +601,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
   }
   const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
-    out = maskParts(out, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next), itself)
+    out = maskParts(out, once(by, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next)), itself)
   }
   // Again when something was found: a value joined to another one can be told only once that is a mask, as in 2001:db8::1.2001:db8::2 or a.example-a.example.
   for (let round = 0, before = 0; round < MAX_ROUNDS && out.length !== before; round++) {
@@ -569,8 +610,8 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     // The only word with a code can be in a mask by now.
     if (round || out !== earlier) {
       const coded: Finder[] = isCoded(text) ? [(part) => findAsciiForMasking(part, (form, edge) => findCodedOnce(form, list.all, edge))] : []
-      for (const find of coded) out = maskParts(out, find, itself)
-      out = maskGlued(out, [...list.all, ...coded])
+      for (const find of coded) out = maskParts(out, once(findCodedOnce, find), itself)
+      out = maskGlued(out, [...list.all, ...coded], knownBy(maskGlued))
     }
     if (words) maskWords(list.first)
     maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))

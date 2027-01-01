@@ -22,6 +22,8 @@ export interface AddressList {
   hasExact: (ip: string) => boolean
   /** The IPv4 addresses on the list by themselves, as numbers. */
   numbers: Set<number>
+  /** No number below this one is in `numbers`. Of the numbers in a text, nearly all are. */
+  lowest: number
   /** `has` for an IPv4 address as a number, which takes much less time. */
   hasNumber: (n: number) => boolean
   /** The same for the eight groups of an IPv6 address, also when it is made from an IPv4 address. */
@@ -112,7 +114,7 @@ export function addressList(entries: string[]): AddressList {
     const at = isMapped ? 6 : embeddedAt(g)
     return at > 0 && hasNumber(g[at] * 65536 + g[at + 1])
   }
-  return { has: check(all), hasExact: check(exact), numbers, hasNumber, mayHaveGroups, heads }
+  return { has: check(all), hasExact: check(exact), numbers, lowest: [...numbers].reduce((a, b) => Math.min(a, b), Infinity), hasNumber, mayHaveGroups, heads }
 }
 
 /** An escaped character at the end of a text: \x0a, %20, %252F, \u0031, \n, and the same with the backslash as %5C. */
@@ -278,6 +280,9 @@ function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, ed
   /** The ends of the separators, by where they start: every number is read from each of its digits. */
   const separators = new Map<number, number>()
   const behindSeparator = (at: number) => {
+    // Every one starts with one of these.
+    const code = text.charCodeAt(at)
+    if (code !== 46 && code !== 92 && code !== 37 && code !== 91 && code !== 38) return -1
     let to = separators.get(at)
     if (to === undefined) {
       separator.lastIndex = at
@@ -290,7 +295,7 @@ function findNumbersAtEdges(text: string, isRare: boolean, list: AddressList, ed
   let last: { from: number; sum: number; ends: number[] } = { from: -1, sum: 0, ends: [] }
   /** Puts into `ends` where the last number can end, if number `i` starts at `from` and those before it are `sum`. */
   const read = (from: number, i: number, sum: number, ends: number[]) => {
-    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : list.numbers.has(n))
+    const isListed = (n: number) => (i === 3 ? list.hasNumber(n) : n >= list.lowest && list.numbers.has(n))
     const isZero = text.charCodeAt(from) === 48
     const isHex = isZero && (text.charCodeAt(from + 1) | 32) === X && digitOf(text.charCodeAt(from + 2)) < 16
     const base = isHex ? 16 : isZero ? 8 : 10
@@ -414,30 +419,55 @@ function findDotted(text: string, isRare: boolean, list: AddressList, edge?: Edg
 }
 
 /** With a zone, such as %eth0, behind what can be an address. What reads as an escape (%20) is not one: another address can follow it. */
-const V6_CHARS = "[0-9A-Fa-f:.]+(?:(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\\w{1,16})?"
-const V6_RUN = new RegExp(`(?<![0-9A-Fa-f:.])${V6_CHARS}`, "g")
-const V6_RUN_HERE = new RegExp(V6_CHARS, "y")
+const ZONE_HERE = /(?<=:[0-9A-Fa-f]{0,4}:[0-9A-Fa-f.]{0,15})%(?![0-9A-Fa-f]{2})\w{1,16}/y
+const isV6Char = (code: number) => digitOf(code) < 16 || code === COLON_CODE || code === 46
+interface Run {
+  0: string
+  index: number
+}
 /**
- * The runs in which an IPv6 address can be. Another one can start right behind a zone, which can end
+ * The runs in which an IPv6 address can be: all hex digits, colons and dots that are there, when two of
+ * them are colons, with a zone behind them. Another one can start right behind a zone, which can end
  * in a hex digit: %eth0:2001:db8::1. Found only once the first is a mask, it would be too late: a host
  * behind it can have taken its last group for a label by then. The zone can have its first digits too,
  * as in %eth0_2001:db8::1, so such a run starts with those, and overlaps the one before it.
  */
-function* runsOf(text: string): Generator<{ 0: string; index: number }> {
-  let at = 0
+function runsOf(text: string): readonly Run[] {
+  if (lastRuns.text !== text) lastRuns = { text, runs: findRuns(text) }
+  return lastRuns.runs
+}
+/** Those of the last text, which is searched for them in up to three ways. */
+let lastRuns: { text: string; runs: readonly Run[] } = { text: "", runs: [] }
+function findRuns(text: string): Run[] {
+  const out: Run[] = []
   let isBehindZone = false
-  for (;;) {
-    // Set each time, for there is only one of each.
-    const re: RegExp = isBehindZone ? V6_RUN_HERE : V6_RUN
-    re.lastIndex = at
-    if (isBehindZone && (text[at] === ":" || text[at] === ".")) while (digitOf(text.charCodeAt(re.lastIndex - 1)) < 16) re.lastIndex--
-    const m = re.exec(text)
-    if (m) {
-      at = m.index + m[0].length
-      yield m
-    } else if (!isBehindZone) return
-    isBehindZone = m !== null && m[0].includes("%")
+  for (let at = 0; at < text.length; ) {
+    let index = at
+    if (isBehindZone && (text[at] === ":" || text[at] === ".")) while (digitOf(text.charCodeAt(index - 1)) < 16) index--
+    isBehindZone = false
+    let colons = 0
+    let to = index
+    for (; to < text.length; to++) {
+      const code = text.charCodeAt(to)
+      if (code === COLON_CODE) colons++
+      else if (!isV6Char(code)) break
+    }
+    if (to === index) {
+      at++
+      continue
+    }
+    at = to
+    if (colons < 2) continue
+    if (text[to] === "%") {
+      ZONE_HERE.lastIndex = to
+      if (ZONE_HERE.test(text)) {
+        at = ZONE_HERE.lastIndex
+        isBehindZone = true
+      }
+    }
+    out.push({ 0: text.slice(index, at), index })
   }
+  return out
 }
 const V6_ENCODED = new RegExp(`${ENCODED}(?:(3a)|2e)`, "gi")
 const RARE_V6_ENCODED = new RegExp(`(${COLON})|${DOT}`, "gi")
