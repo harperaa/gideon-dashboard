@@ -492,7 +492,7 @@ export const mayHaveV6 = (raw: string): boolean =>
 export function findMaskedV6(raw: string, list: AddressList, edge?: Edge): AddressSpan[] {
   if (!mayHaveV6(raw)) return []
   const { text, at: origin } = decoded(raw)
-  const found = both(findInRuns(text, origin, list), text.includes(".") ? findInRuns(text, origin, list, true) : [])
+  const found = both(findInRuns(text, origin, list, false, edge), text.includes(".") ? findInRuns(text, origin, list, true, edge) : [])
   return edge ? both(found, findV6AtEdges(text, origin, list, edge)) : found
 }
 
@@ -606,8 +606,9 @@ function* dotParts(text: string): Generator<{ 0: string; index: number }> {
   }
 }
 
-/** `apart`: in each part between dots by itself. */
-function findInRuns(text: string, origin: (i: number) => number, list: AddressList, apart = false): AddressSpan[] {
+/** `apart`: in each part between dots by itself. `edge`: also for one that has only one end at such a place, and letters or digits beside the other. */
+function findInRuns(text: string, origin: (i: number) => number, list: AddressList, apart = false, edge?: Edge): AddressSpan[] {
+  const edgeFrom = (at: number): Edge | undefined => edge && ((i, side) => edge(origin(at + i), side))
   const out: AddressSpan[] = []
   const listed: number[] = []
   for (const { 0: run, index } of apart ? dotParts(text) : runsOf(text)) {
@@ -628,7 +629,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
     const body = bare.slice(0, trimmed(bare))
     const colon = body.lastIndexOf(":") + 1
     const [group] = body.slice(colon).split(".")
-    for (const n of ends(group, isGroup, 4)) tos.add(colon + n)
+    for (const n of ends(group, isGroup, 4, edgeFrom(index + colon))) tos.add(colon + n)
     tos.add(run.slice(0, end).lastIndexOf(":"))
     search: for (let from = 0, tries = 0; from >= 0 && from < run.length && tries < 3; from = run.indexOf(":", from) + 1 || -1, tries++) {
       const next = run.indexOf(":", from)
@@ -637,7 +638,7 @@ function findInRuns(text: string, origin: (i: number) => number, list: AddressLi
       let isAny = false
       for (let start = from + Math.max(0, first.length - 4); !isAny && start <= from + first.length; start++) isAny = endsAt(start).length > 0
       if (!isAny) continue
-      const offsets = first ? starts(first, text.slice(Math.max(0, index + from - MAX_ESCAPE), index + from), isGroup, 4) : [0]
+      const offsets = first ? starts(first, text.slice(Math.max(0, index + from - MAX_ESCAPE), index + from), isGroup, 4, edgeFrom(index + from)) : [0]
       // One that starts with "::" can have an escape in front of it that looks like a group: \x0a::1.
       if (first && run[next + 1] === ":" && ESCAPE.test(text.slice(Math.max(0, index + next - MAX_ESCAPE), index + next))) offsets.push(first.length)
       for (const at of offsets) {

@@ -101,6 +101,11 @@ it("finds an address whose first digits are in the zone of one that is not liste
   expect(plainMasks(maskOut(`${IP6}%eth0.fe80::1%eth0${LOCAL6}%eth0${CODED}`))).toBe("****:…:9.fe80::1%eth0****:…:9 %68ello")
 })
 
+it("finds an address with a digit before it and its own last one in the mask behind it", () => {
+  const out = plainMasks(maskOut(`hello%ef%bd%a59${IP6}${IP4}%00x-%2e${HOST}`))
+  for (const part of ["2001", "3d4f", "192.0"]) expect(out).not.toContain(part)
+})
+
 it("leaves no sign of a zone whose name a host took for a label", () => {
   expect(plainMasks(maskOut(`${IP6}%en0_${IP6}%en0%25ef%25b9%2592${HOST}`))).not.toMatch(/%(?!en0_)/)
 })
