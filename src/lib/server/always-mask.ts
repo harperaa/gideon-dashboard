@@ -61,7 +61,9 @@ interface Compiled {
   /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
   next: { v6: Finder[]; v4: Finder[] }
   /** Addresses, usernames and texts, for a host name that is joined to one of them (withNext). */
-  nextWords: Finder[]
+  nextWords: (text: string) => AddressSpan[]
+  /** All characters of the other names and texts but for letters and digits: with one of them before a host, it can have cut a name. */
+  signs: string
   /** Whether a listed username or text is under three characters, or has anything but letters, digits, _ or -. */
   wholeCodes: boolean
   /** Whether a name or text on the list has fewer than three characters, or some that are not in ASCII. */
@@ -87,14 +89,14 @@ interface Sources {
 /** A text has up to some 16 forms. Longer texts are not kept. */
 const MAX_REMEMBERED = 32
 const MAX_REMEMBERED_LENGTH = 64_000
-/** All of them as one, for a text without edges. It keeps what it found in the last texts: each listed host asks for the same ones. */
-function remembered(finders: Finder[]): Finder {
+/** All of them as one (besideEachOther). It keeps what it found in the last texts: each listed host asks for the same ones. */
+function remembered(addresses: Finder[], names: Finder[]): (text: string) => AddressSpan[] {
   const found = new Map<string, AddressSpan[]>()
-  return (text, edge) => {
-    const known = edge ? undefined : found.get(text)
+  return (text) => {
+    const known = found.get(text)
     if (known) return known
-    const spans = finders.flatMap((find) => find(text, edge))
-    if (edge || text.length > MAX_REMEMBERED_LENGTH) return spans
+    const spans = besideEachOther(text, addresses, names)
+    if (text.length > MAX_REMEMBERED_LENGTH) return spans
     if (found.size >= MAX_REMEMBERED) found.clear()
     found.set(text, spans)
     return spans
@@ -161,12 +163,13 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const [last4] = inTexts(inAddresses.slice(1))
   const inOthers = inTexts(inWords(others))
   // Addresses too: a look-alike or ordinary dot can join a listed IPv6 address to a host that is masked first.
-  const nextWords = [remembered([...inTexts(inAddresses), ...inTexts(inWords(others.filter((w) => !w.host)))])]
+  const nextWords = remembered(inTexts(inAddresses), inTexts(inWords(others.filter((w) => !w.host))))
+  const signs = [...new Set(others.filter((w) => !w.host).flatMap((w) => [...w.text.replace(/[\p{L}\p{N}\s]/gu, "")]))].join("")
   const joinHost = (word: Word, item: Listed): Listed =>
-    word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords) } : item
+    word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords, signs) } : item
   const listedHosts = (list: Word[]) => inWords(list).map((item, i) => joinHost(list[i], item))
   const listed = [...listedHosts(first), ...inAddresses, ...listedHosts(others)]
-  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), reach: words.reduce((most, w) => Math.max(most, 2 * w.text.length), MIN_REACH), clean: new Set() }
+  return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, signs, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), reach: words.reduce((most, w) => Math.max(most, 2 * w.text.length), MIN_REACH), clean: new Set() }
 }
 
 /** What identifies the content of a file, without reading it. */
@@ -378,16 +381,37 @@ function maskParts(parts: Part[], find: Finder, mask: (ip: string) => string): P
 
 const GLUED = /^[0-9a-z]*$/i
 const GOES_ON = /^(?:[0-9a-z]|\.\d)/i
+/** How many values in a row are found that only each other tell where they end. */
+const MAX_IN_A_ROW = 3
+/**
+ * What the finders find, also a name that starts or ends only because another value does: a username
+ * with a listed text right behind it. Alone it would be another name, and a host behind both can
+ * take the end of it for a label: then the rest would stay. Addresses need none of this.
+ */
+function besideEachOther(text: string, addresses: Finder[], names: Finder[]): AddressSpan[] {
+  let found = [...addresses, ...names].flatMap((find) => find(text))
+  for (let n = 0; n < MAX_IN_A_ROW; n++) {
+    const isGlued = ({ from, to }: AddressSpan) => (from > 0 && GLUED.test(text[from - 1])) || (to < text.length && GLUED.test(text[to]))
+    if (!found.some(isGlued)) break
+    const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
+    const more = names.flatMap((find) => find(text, (at, side) => (side === "end" ? starts : ends).has(at)))
+    const known = new Set(found.map((s) => `${s.from} ${s.to}`))
+    const added = more.filter((s) => !known.has(`${s.from} ${s.to}`))
+    if (!added.length) break
+    found = [...found, ...added]
+  }
+  return found
+}
 /**
  * The spans, each together with what `next` finds that starts or ends in it. Without a character
  * that shows as nothing, the end of an address and the start of what is behind it can look like
  * one address. Then both have one mask: of the other value the rest would stay, or be what the
  * mask shows. The zone of an IPv6 address can take the start of what follows too: %0host.
  */
-function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSpan[] {
-  const mayCut = ({ from, to }: AddressSpan) => (from > 0 && GLUED.test(text[from - 1])) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
+function withNext(text: string, spans: AddressSpan[], next: Finder[] | Compiled["nextWords"], signs = ""): AddressSpan[] {
+  const mayCut = ({ from, to }: AddressSpan) => (from > 0 && (GLUED.test(text[from - 1]) || signs.includes(text[from - 1]))) || GOES_ON.test(text.slice(to, to + 2)) || text.slice(from, to).includes("%") || hasForms(text.slice(from, to))
   if (!spans.some(mayCut)) return spans
-  const others = next.flatMap((find) => find(text))
+  const others = typeof next === "function" ? next(text) : next.flatMap((find) => find(text))
   if (!others.length) return spans
   const out: AddressSpan[] = []
   let isOwn = false
@@ -566,7 +590,7 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
         // A look-alike dot can join a listed username or text to the host. The host is masked first,
         // and without the other the rest of that value would stay.
         const find = hidden ? (part: string, edge?: Parameters<Finder>[1]) => findForMasking(part, word.find, edge) : word.find
-        out = maskParts(out, once(word, (part) => withNext(part, find(part).map((s) => ({ ...s, ip: word.mask(s.ip) })), list.nextWords)), itself)
+        out = maskParts(out, once(word, (part) => withNext(part, find(part).map((s) => ({ ...s, ip: word.mask(s.ip) })), list.nextWords, list.signs)), itself)
       }
     }
   }

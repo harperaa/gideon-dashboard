@@ -82,8 +82,10 @@ interface Decoded {
   /** Whether bytes were left as they are, for they are no text. */
   isBroken: boolean
 }
+/** Whether what the code at `from` to `to` stands for, with this number, is left as it is. */
+type Stays = (from: number, to: number, code: number) => boolean
 /** The decoded text. `loose`: also what LOOSE_TOKENS has, and with U+FFFD for bytes that are no text, as programs show them. `nul`: with \0 as that, whatever digits are behind it. */
-function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
+function decodeOnce(raw: string, loose: boolean, nul: boolean, stays?: Stays): Decoded {
   const from: number[] = []
   let text = ""
   let done = 0
@@ -109,6 +111,7 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
       }
       // With a backslash, each can also be a character by itself.
       if (!isText) chars = all[0] === "%" || m.groups?.octal ? "\ufffd".repeat(values.length) : values.toString("latin1")
+      if (stays?.(m.index, to, 0xff)) continue
       keep(m.index)
       let at = 0
       for (const c of chars) {
@@ -126,7 +129,7 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
       const isNul = nul && m.groups?.low?.[0] === "0"
       if (isNul) to -= 2
       const c = isNul ? "\0" : code >= 0 ? String.fromCodePoint(code) : name ? NAMED[name.toLowerCase()] : looseChar(all, m.groups ?? {})
-      if (c === null) continue
+      if (c === null || (digits && !decimal && stays?.(to - digits.length, to, code))) continue
       keep(m.index)
       text += c
       for (let i = 0; i < c.length; i++) from.push(m.index)
@@ -137,17 +140,36 @@ function decodeOnce(raw: string, loose: boolean, nul: boolean): Decoded {
   return { text, from, isBroken }
 }
 
-function decode(raw: string, loose: boolean, nul = false): { text: string; at: (i: number) => number; isBroken: boolean } {
+interface Reading extends Read {
+  isBroken: boolean
+  /** Whether a code has digits that were encoded themselves, as %1b in %%31%62. */
+  isMixed: boolean
+}
+/**
+ * `apart`: a code whose digits were encoded themselves stays as it is. They can as well be the first
+ * ones of a value behind a percent sign: %%31%62%34%64::9 is % and 1b4d::9, or ESC and 4d::9. Each of
+ * these codes, or only those of what is no letter, digit or sign of ASCII.
+ */
+function decode(raw: string, loose: boolean, nul = false, apart?: "all" | "odd"): Reading {
   let { text, from, isBroken } = decodeOnce(raw, loose, nul)
+  let isMixed = false
   for (let n = 1; n < ROUNDS && (isCoded(text) || (loose && isLoose(text))); n++) {
-    const next = decodeOnce(text, loose, nul)
     const outer = from
+    const isMix: Stays = (a, b, code) => {
+      let isIt = false
+      for (let i = a; i < b && !isIt; i++) isIt = (outer[i + 1] ?? raw.length) - outer[i] > 1
+      isMixed ||= isIt
+      return isIt && (apart === "all" || (apart === "odd" && (code < 32 || code > 126)))
+    }
+    const next = decodeOnce(text, loose, nul, isMix)
     from = next.from.map((i) => outer[i])
     text = next.text
     isBroken ||= next.isBroken
   }
-  return { text, at: (i) => from[i] ?? raw.length, isBroken }
+  return { text, at: (i) => from[i] ?? raw.length, isBroken, isMixed }
 }
+/** The other readings of a text that `isMixed`. */
+const APART = ["odd", "all"] as const
 
 /** `out` with `more` beside it, whose places `at` gives in the text that `out` is about. Both are in order. */
 export function beside(out: AddressSpan[], more: AddressSpan[], at = (i: number) => i): AddressSpan[] {
@@ -389,9 +411,9 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
       let again = isLoose(raw)
       const isStrict = isCoded(raw)
       if (!level || (!isStrict && !again) || isDone() || !isNew(codes, raw, e, level)) return out
-      const read = (loose: boolean, nul = false) => {
+      const read = (loose: boolean, nul = false, apart?: (typeof APART)[number]) => {
         spend(raw)
-        const decoded = decode(raw, loose, nul)
+        const decoded = decode(raw, loose, nul, apart)
         if (!withForms.has(raw) && hasFormInCode(decoded)) withForms.add(raw)
         return decoded
       }
@@ -403,6 +425,7 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
         // What is loose in it is as it was.
         if (withForms.has(raw)) withForms.add(strict.text)
         out = inDecoded(strict, out, e, level)
+        if (strict.isMixed) for (const apart of APART) out = inDecoded(read(false, false, apart), out, e, level)
         // Read in one go, what is loose can take in what is only now a digit, or go on after it.
         if (level < ROUNDS && hasNewCode(raw, { text: strict.text, start: strict.at })) out = beside(out, inCodes(strict.text, edgesIn(strict, e), level + 1), strict.at)
       }
@@ -449,9 +472,12 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
  * way, so it takes little and needs no limit. For a text that `isCoded`, also where the part itself isn't.
  */
 export function findCodedOnce(raw: string, finders: Finder[], edge?: Edge): AddressSpan[] {
-  const decoded = decode(raw, false)
-  const inner = edgesIn(decoded, edge)
-  return finders.reduce((out, find) => beside(out, find(decoded.text, inner), decoded.at), NONE)
+  const first = decode(raw, false)
+  const readings = first.isMixed ? [first, ...APART.map((apart) => decode(raw, false, false, apart))] : [first]
+  return readings.reduce((all, decoded) => {
+    const inner = edgesIn(decoded, edge)
+    return finders.reduce((out, find) => beside(out, find(decoded.text, inner), decoded.at), all)
+  }, NONE)
 }
 
 // ---- Base64 ----
