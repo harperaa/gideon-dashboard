@@ -40,12 +40,14 @@ const ROTATED = [
 
 const NEEDLES = [EMAIL, "casey@example", SHORT, USER, PHRASE, "night", "watch", "caseyops", HOST, "example.test", "node7"]
 
+const TMP = path.join(process.cwd(), ".tmp")
 let own: Own
 beforeEach(async () => {
   for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
+  fs.mkdirSync(TMP, { recursive: true })
   own = await setup({
     events: LIVE,
-    root: path.join(process.cwd(), ".tmp"),
+    root: TMP,
     env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" },
   })
   fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, ips: [], hostnames: [HOST], usernames: [USER, SHORT] }))
@@ -179,5 +181,124 @@ describe("the three cases of the #73 regression", () => {
     expectMasked(maskOut(CASE3_TEXT), "rotated case 3", [PHRASE, HOST, "node7"])
     const events = await (await own.call("/api/events?range=all")).text()
     expectMasked(events, "live log", [EMAIL, USER, PHRASE, HOST])
+  })
+})
+
+describe("cases 1 and 2 with no blank in any listed entry", () => {
+  beforeEach(async () => {
+    own.cleanup()
+    fs.mkdirSync(TMP, { recursive: true })
+    own = await setup({
+      events: LIVE.slice(0, 2),
+      root: TMP,
+      env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" },
+    })
+    fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, ips: [], hostnames: [HOST], usernames: [USER, SHORT] }))
+    fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), `strings:\n  - ${JSON.stringify(EMAIL)}\n`)
+    vi.resetModules()
+  })
+
+  it("masks a listed text written with %40 when another word has a coded letter", async () => {
+    const started = Date.now()
+    for (const url of ROUTES) {
+      const res = await own.call(url)
+      expect(res.status, url).toBe(200)
+      expectMasked(await res.text(), url, [EMAIL, "casey@example"])
+    }
+    expectMasked(JSON.stringify((await own.post("/api/alerts/test-rule", { ...RULE, conditions: [{ field: "Command", op: "contains", value: "other" }] })).body), "test-rule", [EMAIL, "casey@example"])
+    expectMasked(await liveText(LIVE[0]), "live", [EMAIL, "casey@example"])
+    const nb = await notebookExport(CASE1)
+    expectMasked(nb.page, "notebook", [EMAIL, "casey@example"])
+    expectMasked(nb.json, "export", [EMAIL, "casey@example"])
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+
+  it("masks a listed username of two letters written fully in codes", async () => {
+    const started = Date.now()
+    for (const url of ROUTES) {
+      const res = await own.call(url)
+      expect(res.status, url).toBe(200)
+      const text = await res.text()
+      expect(plainMasks(text), url).not.toContain(CASE2)
+      expect(JSON.parse(text).items?.some((e: GideonEvent) => e.User === SHORT || e.Password === SHORT || e.Command === SHORT) ?? false).toBe(false)
+    }
+    expect(plainMasks(JSON.stringify((await own.post("/api/alerts/test-rule", { ...RULE, conditions: [{ field: "Command", op: "contains", value: CASE2 }] })).body))).not.toContain(CASE2)
+    expect(plainMasks(await liveText(LIVE[1]))).not.toContain(CASE2)
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+})
+
+describe("a listed host name with no dot", () => {
+  const BOX = "nasbox"
+  const WRITES = [`foo${LOOKALIKE}${BOX}`, `foo。${BOX}`, `foo%EF%BC%8E${BOX}`, `foo.${BOX}`]
+  const BOX_LIVE = WRITES.map((Command, i) => event(`h${i}`, { Command, CommandOutput: Command }))
+
+  beforeEach(async () => {
+    own.cleanup()
+    fs.mkdirSync(TMP, { recursive: true })
+    own = await setup({
+      events: BOX_LIVE,
+      root: TMP,
+      env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" },
+    })
+    fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, ips: [], hostnames: [BOX], usernames: [] }))
+    fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), "strings: []\n")
+    vi.resetModules()
+  })
+
+  it("masks the host after a look-alike or ordinary dot", async () => {
+    const started = Date.now()
+    for (const url of ROUTES) {
+      const res = await own.call(url)
+      expect(res.status, url).toBe(200)
+      expectMasked(await res.text(), url, [BOX])
+    }
+    expectMasked(JSON.stringify((await own.post("/api/alerts/test-rule", { ...RULE, conditions: [{ field: "Command", op: "contains", value: "foo" }] })).body), "test-rule", [BOX])
+    expectMasked(await liveText(BOX_LIVE[0]), "live", [BOX])
+    for (const value of WRITES) {
+      const nb = await notebookExport(value)
+      expectMasked(nb.page, "notebook", [BOX])
+      expectMasked(nb.json, "export", [BOX])
+    }
+    expect(Date.now() - started).toBeLessThan(5000)
+  })
+})
+
+describe("a listed IPv6 address joined to a listed reverse host name", () => {
+  const IP6 = "fd77:12ab::9c3e"
+  const REV = "10-2-0-192.dyn.example.org"
+  const JOINED = `${IP6}${LOOKALIKE}${REV}`
+  const MIXED = `${IP6.replaceAll(":", "%3A")}${LOOKALIKE}${REV}`
+  const JOIN_LIVE = [event("j1", { Command: JOINED, CommandOutput: JOINED }), event("j2", { Command: MIXED, CommandOutput: MIXED })]
+  const ADDR = [IP6, "fd77", "12ab", "9c3e", REV, "example.org"]
+
+  beforeEach(async () => {
+    own.cleanup()
+    fs.mkdirSync(TMP, { recursive: true })
+    own = await setup({
+      events: JOIN_LIVE,
+      root: TMP,
+      env: { DASHBOARD_OWNER_IDENTIFIERS: "", DASHBOARD_OWNER_DEFAULTS: "false" },
+    })
+    fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify({ version: 1, ips: [IP6, "192.0.2.10"], hostnames: [REV], usernames: [] }))
+    fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), "strings: []\n")
+    vi.resetModules()
+  })
+
+  it("masks both values on the events route, live view, notebook and export", async () => {
+    const started = Date.now()
+    for (const url of ROUTES) {
+      const res = await own.call(url)
+      expect(res.status, url).toBe(200)
+      expectMasked(await res.text(), url, ADDR)
+    }
+    expectMasked(await liveText(JOIN_LIVE[0]), "live", ADDR)
+    expectMasked(await liveText(JOIN_LIVE[1]), "live mixed", ADDR)
+    for (const value of [JOINED, MIXED]) {
+      const nb = await notebookExport(value)
+      expectMasked(nb.page, "notebook", ADDR)
+      expectMasked(nb.json, "export", ADDR)
+    }
+    expect(Date.now() - started).toBeLessThan(5000)
   })
 })

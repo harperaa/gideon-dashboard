@@ -60,7 +60,7 @@ interface Compiled {
   hasBlank: boolean
   /** Those of them that are looked for later than IPv6 and IPv4 addresses (withNext). */
   next: { v6: Finder[]; v4: Finder[] }
-  /** Usernames and texts, for a host name that is joined to one of them (withNext). */
+  /** Addresses, usernames and texts, for a host name that is joined to one of them (withNext). */
   nextWords: Finder[]
   /** Whether a listed username or text is under three characters, or has anything but letters, digits, _ or -. */
   wholeCodes: boolean
@@ -100,7 +100,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
       host: true,
       needle: labels.reduce((a, b) => (b.length > a.length ? b : a)),
       find: nameFinder(h),
-      mask: (match) => (match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
+      mask: (match) => (labels.length > 1 && match.length > last.length ? `****.${match.slice(-last.length)}` : "****"),
     })
   }
   // One or two letters are in too many words, so those only count as a whole value.
@@ -117,7 +117,7 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const masked = (find: Finder, mask: (value: string) => string): Finder => (text, edge) => find(text, edge).map((s) => ({ ...s, ip: mask(s.ip) }))
   // Each text is given to all of them.
   const hasBlank = words.some((w) => /\s/.test(w.needle))
-  // Host names always have a dot. Usernames and texts with a sign, or of one or two letters, can be
+  // A listed host name can be one label. Usernames and texts with a sign, or of one or two letters, can be
   // written with a code that codedWords does not take for a letter, or only as the whole value.
   const wholeCodes = words.some((w) => !w.host && ([...w.text].length < 3 || !/^[\w-]+$/.test(w.text)))
   const wordsIn: Compiled["wordsIn"] = (text, hidden) => {
@@ -141,8 +141,12 @@ function compile(lists: MaskLists, texts: string[]): Compiled {
   const inTexts = (list: Listed[]) => list.map(({ find, inForms, mayBeIn }): Finder => (text, edge) => (mayBeIn && !mayBeIn(text) ? [] : inForms(text, find, edge)))
   const [last4] = inTexts(inAddresses.slice(1))
   const inOthers = inTexts(inWords(others))
-  const listed = [...inWords(first), ...inAddresses, ...inWords(others)]
-  const nextWords = inTexts(inWords(others.filter((w) => !w.host)))
+  // Addresses too: a look-alike or ordinary dot can join a listed IPv6 address to a host that is masked first.
+  const nextWords = [...inTexts(inAddresses), ...inTexts(inWords(others.filter((w) => !w.host)))]
+  const joinHost = (word: Word, item: Listed): Listed =>
+    word.host ? { ...item, find: (text, edge) => withNext(text, item.find(text, edge), nextWords) } : item
+  const listedHosts = (list: Word[]) => inWords(list).map((item, i) => joinHost(list[i], item))
+  const listed = [...listedHosts(first), ...inAddresses, ...listedHosts(others)]
   return { addresses, canaryIds, first, words: others, wordsIn, all: inTexts(listed), listed, hasBlank, next: { v6: [last4, ...inOthers], v4: inOthers }, nextWords, wholeCodes, hasOdd: words.some((w) => !/^[ -~]{3,}$/.test(w.text)), clean: new Set() }
 }
 

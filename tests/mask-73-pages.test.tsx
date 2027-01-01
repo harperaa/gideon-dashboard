@@ -22,6 +22,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 let own: Own
 beforeEach(async () => {
   for (const m of ["log", "warn", "error"] as const) vi.spyOn(console, m).mockImplementation(() => {})
+  fs.mkdirSync(path.join(process.cwd(), ".tmp"), { recursive: true })
   own = await setup({
     events: LIVE_EVENTS,
     root: path.join(process.cwd(), ".tmp"),

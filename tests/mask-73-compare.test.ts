@@ -109,6 +109,7 @@ describe("at least as masked as production", () => {
   it("in the writings production already masks", async () => {
     let own: Own | undefined
     try {
+      fs.mkdirSync(path.join(process.cwd(), ".tmp"), { recursive: true })
       own = await setup({ events: [], env: { DASHBOARD_OWNER_IDENTIFIERS: "" }, root: path.join(process.cwd(), ".tmp") })
       fs.writeFileSync(path.join(own.dir, "owner-identifiers.json"), JSON.stringify(LISTS))
       fs.writeFileSync(path.join(own.dir, "own.purge.yaml"), `strings:\n${STRINGS.map((s) => `  - ${JSON.stringify(s)}`).join("\n")}\n`)
