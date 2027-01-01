@@ -230,7 +230,7 @@ Files, relative to `GIDEON_DIR` unless noted:
 
 | Path | Access |
 | --- | --- |
-| The event log (`core.logging.logsPath` or `GIDEON_LOG_FILE`) | **Read only.** Only the separate purge command rewrites it |
+| The event log (`core.logging.logsPath` or `GIDEON_LOG_FILE`) and `<log>.1`, its newest rotated file, unless that is a link or compressed | **Read only.** Only the separate purge command rewrites it |
 | `configurations/gideon.yaml` | Read. Written by Core config and the persona picker |
 | `configurations/services/` | Read. Files are created, changed, renamed and deleted by the Services, Decoy Content and LLM pages |
 | Static analysis reports: `GIDEON_ANALYSIS_REPORTS_DIRECTORY`, else `core.analyst.reportsDirectory`, else `reports/` | **Read only**, one `<sha256>.json` at a time |
@@ -269,7 +269,7 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 - **Never mount the quarantine**, not even read-only: the dashboard never reads stored samples. This matters most when it runs with gideon's UID, which can read them. Mount single directories instead of all of `GIDEON_DIR`, which may contain the quarantine. To examine a sample, take it from gideon's host straight to an isolated analysis machine.
 - [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) follows these rules. From gideon it mounts only `configurations/` and `logs/`, both read-only; only the dashboard's own data directory is writable. Saving from the browser, the Infrastructure builder's `specs/`, LLM API keys, restarts and purges are therefore off. The file has a commented-out line for each, so turn on only what you use.
 - **Mount the configuration read-only if you only monitor.** Everything can still be viewed, and saving fails with an error. To edit from the browser, make only `configurations/` writable.
-- Mount directories, not single files: configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable, so move gideon's `.env` out of `GIDEON_DIR` into a directory of its own first. Leave it unset unless you manage the LLM key from the dashboard.
+- Mount directories, not single files. That goes for the log too: with its directory, the dashboard also finds the newest rotated file, and a log that was renamed or replaced. Configuration files are replaced by renaming, which fails on a single-file mount. For `GIDEON_ENV_FILE` this means its whole directory must be writable, so move gideon's `.env` out of `GIDEON_DIR` into a directory of its own first. Leave it unset unless you manage the LLM key from the dashboard.
 
 ## 4. Container hardening
 
@@ -282,10 +282,10 @@ gideon makes the report files readable by its own user only. If the dashboard ru
 
   | Variable | Default | Limits |
   | --- | --- | --- |
-  | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log |
-  | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept, oldest dropped first |
+  | `GIDEON_LOG_MAX_BYTES` | `67108864` (64 MiB) | Bytes read from the end of the log, and the rest from the end of `<log>.1` |
+  | `GIDEON_LOG_MAX_EVENTS` | `100000` | Events kept of both files together, oldest dropped first |
 
-  They don't apply to Loki. Parsed events take more memory than their size in the log.
+  A rotated file doesn't add to them: before a new log is read, older events are dropped as far as its size leaves no room for them. The limits are for what is kept. While many new lines are read at once, more events than that can be in memory for a moment, with or without a rotated file. They don't apply to Loki. Parsed events take more memory than their size in the log.
 - There is no health check endpoint. Without the login, every page answers 401, or 503 when no login is configured.
 
 ### What you should configure
@@ -389,7 +389,8 @@ Limits per minute:
 | Core config, services, persona, decoys, specs, alerts and test messages, restart | **No limit** | **No limit** |
 
 - Counts are kept in memory and start again with the process. A client is told apart by the first address in `X-Forwarded-For`. Someone who reaches the port directly can fake that, but not get past the limit for all clients.
-- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes. It deletes only the rows that were confirmed, and nothing is ever purged without a confirmation. The purge command follows the same selection and refuses one that is damaged or more than an hour old. With `--confirmed`, it also deletes nothing when `purge-run.json` is missing; without that flag, it then purges the whole list. The dashboard writes the trigger only with `GIDEON_PURGE_TRIGGER_ENABLED=true`, always after that file, and refuses another confirmation while one is waiting.
+- A purge needs a preview first. Its confirmation token works once and expires after 5 minutes. It deletes only the rows that were confirmed, and nothing is ever purged without a confirmation. The purge command follows the same selection and refuses one that is damaged or more than an hour old. With `--confirmed`, it also deletes nothing when `purge-run.json` is missing; without that flag, it then purges the whole list. The dashboard writes the trigger only with `GIDEON_PURGE_TRIGGER_ENABLED=true`, always after that file, and refuses another confirmation while one is waiting. If the purge command fails, it says that the purge is not complete, and so does the popup, which then accepts another confirmation. It also fails when the directory of the log can't be read, or when the log is rotated and the files don't settle within about a minute (30 seconds for a log that was copied but not emptied yet).
+- **Run the purge and the rotation of the log under the same lock**, so that they never run at the same time. The units in [`deploy/examples`](../deploy/examples) do so with `flock`. The purge command's own checks are a safety net, not a replacement for the lock. Without it, a listed line can stay in the log until the next purge, lines can be there twice, and in rare cases lines are lost, also when the command reports success. After a purge that failed during a rotation, the next one can be refused for up to ten minutes.
 - **The Documentation page's chat** uses the same analyst API, token and rate limit. It sends the question with matching parts of the documentation, and no session or file data.
 - **Re-running an analysis** asks gideon to analyse a stored file again, after the operator confirms it in a dialog. It uses the analyst API and its token, and can cost a request to the model. gideon only queues the file, and its model gets the static report, not the file. It needs a gideon version with this endpoint and a running `gideon analyze`; otherwise the dashboard says so.
 - **The dashboard can't start a detonation.** It edits gideon's detonation settings and shows results found in the log.

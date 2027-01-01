@@ -283,6 +283,8 @@ export interface ServiceActivity {
   lastSeen: string
   spark: number[]
 }
+/** `unknown`: so many values at the start of `spark` are from before the loaded events. */
+export type ServiceFileActivity = ServiceActivity & { unknown: number }
 
 /** `driver` and `sophistication`: absent with Loki. */
 export interface IpSession extends Partial<Estimates> {

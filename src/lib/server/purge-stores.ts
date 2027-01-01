@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import {
-  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, identKey, isRunWaiting, LIST_FILE, listLogFiles, loadPurgeList, RUN_FILE, RunWaitingError,
+  buildMatcher, buildTextMatcher, confirmRun, dataDir, distinct, filterHistory, hasRunFailed, identKey, isRunWaiting, LIST_FILE, listLogFiles, loadPurgeList, RUN_FILE, RunWaitingError,
   TRIGGER_TOKEN, withdrawRun, type Ident, type Identifiers, type Matcher, type OwnText,
 } from "@/lib/purge/core"
 import { totalOf, type Kind, type KindCounts, type PurgePreview, type PurgeResult } from "@/lib/purge/kinds"
@@ -39,6 +39,8 @@ export interface LogState {
   skipped: number
   /** The log could not be read. */
   failed: boolean
+  /** All of the log was read, so what was not found isn't there. Not so without any file. */
+  whole: boolean
 }
 
 interface Store {
@@ -114,7 +116,7 @@ const STORES: Store[] = [
         for (const { idents, n } of found.events) hit("events", idents, n)
         for (const idents of found.sessions) hit("sessions", idents)
         for (const idents of found.files) hit("files", idents)
-        Object.assign(log, { read: found.read, skipped: found.skipped })
+        Object.assign(log, { read: found.read, skipped: found.skipped, whole: found.read > 0 && !found.unfinished })
       } catch (e) {
         console.error("purge: reading the log:", (e as NodeJS.ErrnoException).code ?? "error")
         log.failed = true
@@ -169,7 +171,7 @@ export interface Tally {
 
 async function tally(own: Own): Promise<Tally> {
   const groups = new Map<string, { idents: Ident[]; n: Partial<KindCounts> }>()
-  const log: LogState = { read: 0, skipped: 0, failed: false }
+  const log: LogState = { read: 0, skipped: 0, failed: false, whole: false }
   const hit: Hit = (kind, idents, n = 1) => {
     if (!idents.length) return
     const key = idents.map(identKey).sort().join("\u0001")
@@ -253,6 +255,16 @@ async function handingOver<T>(work: () => Promise<T>): Promise<T> {
 export async function purgeWaiting(): Promise<boolean> {
   const file = gideonEnv("PURGE_FILE")
   return !!file && handingOver(() => isRunWaiting(file))
+}
+
+/**
+ * Whether the host tried the last confirmation and did not finish, and the log can still have
+ * something to purge. It can be confirmed again.
+ */
+export async function purgeFailed({ log, groups }: Tally): Promise<boolean> {
+  const file = gideonEnv("PURGE_FILE")
+  if (!file || (log.whole && !groups.some((g) => g.n.events))) return false
+  return hasRunFailed(file).catch(() => false)
 }
 
 /**

@@ -14,6 +14,8 @@ const d: Record<string, string> = {
     "Nothing was deleted: the last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
   "上一次确认仍在等待宿主机清除日志。完成后或一小时后可再次确认。":
     "The last confirmed purge is still waiting for the host. You can confirm again when it is done, or after an hour.",
+  "上一次清除日志未完成：日志中可能仍有匹配的记录。请再次确认以重新清除。":
+    "The last purge of the log was not completed: it can still have matching records. Confirm again to run it once more.",
   "请至少选择一项": "Select at least one row of the preview",
   "告警历史记录": "Alert history",
   "{n} 个事件（{sessions} 个会话）": "{n} event(s) in {sessions} session(s)",

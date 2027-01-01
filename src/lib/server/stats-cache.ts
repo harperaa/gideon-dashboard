@@ -4,7 +4,7 @@ import { loadEvents, whenLogReplaced } from "./events"
 import { loadGeo } from "./geo"
 import { LOKI_URL, lokiStats } from "./loki"
 import { searchGeoIps } from "./query"
-import { computeStats, oldestTime, RANGES, type RangeKey } from "./stats"
+import { computeStats, RANGES, type RangeKey } from "./stats"
 
 /**
  * Stale-while-revalidate cache for overview stats. A Loki round for one range is
@@ -35,8 +35,8 @@ async function computeNow(range: RangeKey, q: string): Promise<Stats> {
   // Whether a geo file with at least one entry is loaded (the map shows its attribution then).
   const geoLoaded = !!geo && geo.size > 0
   if (LOKI_URL) return { ...(await lokiStats(range, q, qIps)), geoLoaded }
-  const { events, source, file } = await loadEvents()
-  return { ...computeStats(q ? events.filter(searchMatcher(q, qIps)) : events, range, { source, logFile: file }, geo, oldestTime(events)), geoLoaded }
+  const { events, source, file, dataFrom } = await loadEvents()
+  return { ...computeStats(q ? events.filter(searchMatcher(q, qIps)) : events, range, { source, logFile: file }, geo, dataFrom), geoLoaded }
 }
 
 // The cache and warmer live on globalThis (they survive dev hot reloads); always call the

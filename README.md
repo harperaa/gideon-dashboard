@@ -549,7 +549,7 @@ Event analytics can come from either of two sources:
 
 - **Log file** (the default):
   - Parses the JSON lines gideon writes (`msg: "New Event"`).
-  - Reads only the last 64 MB of the file.
+  - Reads only the last 64 MB: of the log, and with what that leaves, of the newest rotated file next to it, `<log>.1`. Older and compressed ones aren't read.
   - Best for low-traffic honeypots.
 - **Loki** (recommended):
   - Turned on by setting `GIDEON_LOKI_URL`.
@@ -650,7 +650,7 @@ Start it with `docker compose up -d --build dashboard`.
   - Uses Loki as the data source.
   - Mounts only gideon's `configurations/` and `logs/`, both read-only. Only the dashboard's own data directory is writable.
   - So it only monitors: saving the configuration, services, decoys, LLM settings, API keys and specs fails or is unavailable, and so are **Apply & restart** and purging. The file has a commented-out line for each, to turn on what you need.
-  - Expects the log to be a file in `logs/`, such as `logsPath: ./logs/gideon.log`.
+  - Expects the log to be a file in `logs/`, such as `logsPath: ./logs/gideon.log`. Mount the directory and not only the file: otherwise the dashboard finds no rotated file, and may lose the log when it is replaced.
 - `gideon-restart.path` and `gideon-restart.service`: systemd units that watch the trigger file and recreate the gideon container, so changes to `.env` and the configs take effect.
 
 To use **Apply & restart**, turn on the trigger in `docker-compose.yml` and install the systemd units:
@@ -732,9 +732,22 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 
 `--apply --all` purges everything on the list in each of these cases. Whatever starts the CLI by a trigger must pass `--confirmed`, so that a late trigger never purges the whole list.
 
-`--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that changes during the rewrite is left alone and the run fails. `--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
+`--apply` is refused without `--writer-stopped`. Each file is filtered into a temp file in the same directory, fsynced, given the original mode and owner, and renamed over the original. A file that gideon writes to during the rewrite is left alone and the run fails.
 
-[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they stop gideon, run the CLI inside the dashboard container and start gideon again. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. Set `GIDEON_PURGE_TRIGGER_ENABLED=true` last, once the installed unit runs the CLI with `--confirmed`. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only.
+**A purge and a rotation of the log must never run at the same time.** Run both under the same lock. The [example units](deploy/examples) do so with `flock`: the purge waits until the rotation is done, and a rotation that comes during a purge is skipped and made up for at the next run. If you run the CLI by hand, put the lock in front of the whole command, on the host and as root: `flock /run/gideon-log.lock …`. Anything else that rotates the log needs the same lock. The kernel releases it when the command ends, however it ends, so a lock file that is still there blocks nothing.
+
+The CLI also has checks of its own. They are a safety net, **not a replacement for the lock**:
+
+- It lists the files again until each one that is there was filtered. Before it replaces a file, it checks that the name still stands for the file it read.
+- It waits while a rotated file changed in the last two seconds or a `.gz` isn't complete yet, for about a minute at most. While a rotated file looks like an unfinished copy of the live one, it replaces no further files and waits about 30 seconds. If the files don't settle by then, or if the directory of the log can't be read, the run **fails**. Files that it had replaced before stay purged.
+- Without the lock, a rotation can still get past these checks: when copying stalls while the copy is empty or has only the lines that gideon writes at its start, when a file is rotated or compressed in the milliseconds in which it is replaced, or when a purge is repeated after one that failed during a rotation. Then a listed line can stay until the next purge, lines can be there twice, and in rare cases lines are lost. The run doesn't always notice, so it can report success.
+- After a purge that failed during a rotation, or a rotation that was broken off, two files can begin alike. The next purge can take that for an unfinished copy and refuse for up to ten minutes. It fails without replacing those files; run it again later.
+
+After a run that failed or was stopped, matching entries can be left. The CLI prints that the purge is not complete, exits with 1, and marks its audit line with `incomplete` if it had removed anything. What was confirmed stays in `purge-run.json` for another run within the hour, and the popup says that the last purge was not completed and lets you confirm again. It stops saying so after a run that succeeds, also one with `--apply --all`, or once it could read the whole log and found nothing listed in it. Where gideon's events are only in Loki and there is no log directory, the dashboard asks for no purge of the log, and the CLI fails and says why. Temporary files are removed, also when the run is stopped with a signal; those of a run that was killed are removed by the next one.
+
+`--file` and `--log` override `GIDEON_PURGE_FILE` and the log location (default: `GIDEON_LOG_FILE`, else `logsPath` from `gideon.yaml`). The CLI needs Node.js 22 or later and no extra packages; the Docker image includes it.
+
+[`deploy/examples/gideon-purge.path`](deploy/examples) and `gideon-purge.service` are **example** systemd units modelled on the restart trigger: when the dashboard writes the trigger file, they take the lock, stop gideon, run the CLI inside the dashboard container for 10 minutes at most and start gideon again. Keep that limit inside the container: when only `docker exec` ends, the CLI goes on without the lock. Mount the trigger directory into the dashboard container, set `GIDEON_PURGE_TRIGGER` and `GIDEON_PURGE_FILE`, and adapt the paths before installing them. Set `GIDEON_PURGE_TRIGGER_ENABLED=true` last, once the installed unit runs the CLI with `--confirmed`. The directory of `GIDEON_PURGE_FILE` must be writable by the dashboard and the same one that the CLI reads. The CLI must also be able to write to gideon's log directory, which `deploy/docker-compose.yml` mounts read-only. `gideon-logrotate.service`, its timer and `gideon-logrotate.conf` are an example of a rotation under the same lock. Take the log out of any other rotation first, such as `/etc/logrotate.d`.
 
 **Audit.** Every confirm (`ui`) and CLI `--apply` (`cli`) appends one JSON line to `GIDEON_PURGE_AUDIT` (default `<DASHBOARD_DATA_DIR>/purge-audit.log`) with the time, source and counts. So does every share, removal and STIX file. Identifier values are never written. Purging is idempotent: a second run finds nothing.
 
@@ -751,8 +764,8 @@ What `--apply` deletes depends on `purge-run.json` next to the identifiers file:
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon root directory (contains `configurations/`) | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | Override individual paths | derived from `GIDEON_DIR` |
-| `GIDEON_LOG_MAX_BYTES` | How many bytes from the end of the log file to read and keep in memory. New lines are read as they are appended; events that leave this window are dropped. Rotated files aren't shown | `67108864` |
-| `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory; the oldest are dropped first. Lower it to use less memory. Time ranges and the activity heatmap cover only the events kept, and the overview says since when that is | `100000` |
+| `GIDEON_LOG_MAX_BYTES` | How many bytes of the log to read and keep in memory: from the end of the log file, and the rest from the end of the newest rotated one, `<log>.1`, if it is a regular, uncompressed file. New lines are read as they are appended; events that leave this window are dropped. Other rotated files aren't shown | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | Most log-file events kept in memory, of both files together; the oldest are dropped first. Lower it to use less memory. Time ranges and the activity heatmap cover only the events kept, and the overview says since when that is | `100000` |
 | `DASHBOARD_GEO_FILE` | JSON file for the attack map: an object from IP address to `country`, `countryName`, `city`, `lat`, `lon`, `asn` and `org`. Nothing is looked up over the network | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | Sessions page: an HTTP or MCP session ends when no request came for this many minutes (1 to 1440) | `30` |
 | `GIDEON_DEMO` | Set to `false` to never show demo data | `true` |

@@ -18,7 +18,7 @@ import { sumOf, totalOf, type PurgeCount, type PurgePreview, type PurgeResult, t
 import { st } from "./lang"
 import { LOKI_URL } from "./loki"
 import { gideonEnv } from "./paths"
-import { countAll, hashOf, logPurge, purgeAll, purgeWaiting } from "./purge-stores"
+import { countAll, hashOf, logPurge, purgeAll, purgeFailed, purgeWaiting } from "./purge-stores"
 import { removePurgedOpencti } from "./share/opencti"
 import { removePurged } from "./share/remove"
 import { writing } from "./shutdown"
@@ -204,6 +204,7 @@ export async function purgePreview(): Promise<PurgePreview> {
     more: tally.idents.length - idents.length,
     hostnames,
     waiting: await purgeWaiting().catch(() => false), // confirming tells what is wrong
+    failed: await purgeFailed(tally),
     log: { read: tally.log.read, skipped: tally.log.skipped, error: tally.log.failed ? st("无法读取日志文件") : null },
   }
 }
