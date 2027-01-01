@@ -511,7 +511,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
 
 事件统计有两种数据源：
 
-- **日志文件**（默认）：解析 gideon 写出的 JSON 日志行（`msg: "New Event"`），只读取文件末尾的 64 MB，适合流量较小的蜜罐。
+- **日志文件**（默认）：解析 gideon 写出的 JSON 日志行（`msg: "New Event"`），只读取末尾的 64 MB：先读日志文件，剩余额度用于旁边最新的轮转文件 `<日志>.1`；更旧的和已压缩的文件不会读取。适合流量较小的蜜罐。
 - **Loki**（推荐）：设置 `GIDEON_LOKI_URL` 后，统计、事件搜索和告警都改为 LogQL 查询，可以覆盖 Loki 的完整保留期。gideon 的 stdout 需要由 Alloy / Promtail 等采集器送入 Loki。
 
 两种数据源都找不到事件时，页面显示**演示数据**，右上角有标记。
@@ -563,7 +563,7 @@ docker run -d --name gideon-dashboard --restart unless-stopped \
   - 使用 Loki 数据源。
   - 只挂载 gideon 的 `configurations/` 和 `logs/`，均为只读。只有仪表盘自己的数据目录可写。
   - 因此默认只能监控：保存配置、服务、诱饵、LLM 设置、API Key 和 specs 会失败或不可用，**应用并重启** 和清除数据也不可用。文件中为每项功能准备了注释掉的配置行，按需启用。
-  - 日志应为 `logs/` 中的文件，例如 `logsPath: ./logs/gideon.log`。
+  - 日志应为 `logs/` 中的文件，例如 `logsPath: ./logs/gideon.log`。请挂载整个目录，而不只是该文件：否则仪表盘找不到轮转文件，日志文件被替换后也可能读不到新内容。
 - `gideon-restart.path` / `gideon-restart.service`：systemd 单元，监听触发文件并重建 gideon 容器，让 `.env` 和配置的改动生效。
 
 要使用 **应用并重启**，请在 `docker-compose.yml` 中启用触发文件，并安装 systemd 单元：
@@ -670,8 +670,8 @@ node --no-warnings --experimental-strip-types scripts/purge-own-data.mjs --apply
 | --- | --- | --- |
 | `GIDEON_DIR` | gideon 根目录（包含 `configurations/`） | `./gideon` |
 | `GIDEON_CORE_CONFIG` / `GIDEON_SERVICES_DIR` / `GIDEON_LOG_FILE` | 单独覆盖各路径 | 从 `GIDEON_DIR` 推导 |
-| `GIDEON_LOG_MAX_BYTES` | 日志文件最多读取并保留在内存中的末尾字节数。新增的行会增量读取，移出该窗口的事件会被丢弃。已轮转的文件不会显示 | `67108864` |
-| `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数，最旧的先丢弃。调低可减少内存占用。时间范围和活动热力图只覆盖保留的事件，概览页面会说明从何时开始 | `100000` |
+| `GIDEON_LOG_MAX_BYTES` | 最多读取并保留在内存中的日志字节数：从日志文件末尾读取，剩余额度用于最新轮转文件 `<日志>.1` 的末尾（须为未压缩的普通文件）。新增的行会增量读取，移出该窗口的事件会被丢弃。其他轮转文件不会显示 | `67108864` |
+| `GIDEON_LOG_MAX_EVENTS` | 内存中最多保留的日志文件事件数（两个文件合计），最旧的先丢弃。调低可减少内存占用。时间范围和活动热力图只覆盖保留的事件，概览页面会说明从何时开始 | `100000` |
 | `DASHBOARD_GEO_FILE` | 攻击来源地图使用的 JSON 文件：以 IP 地址为键，值包含 `country`、`countryName`、`city`、`lat`、`lon`、`asn` 和 `org`。不会联网查询 | — |
 | `DASHBOARD_SESSION_GAP_MINUTES` | 「攻击会话」页面：HTTP 或 MCP 会话在多少分钟内没有请求即结束（1–1440） | `30` |
 | `GIDEON_DEMO` | 设为 `false` 时不显示演示数据 | `true` |

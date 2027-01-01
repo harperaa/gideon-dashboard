@@ -42,6 +42,7 @@ export function TimelineChart({ stats }: { stats: Stats }) {
   const bucket = stats.timeline.length > 1 ? Number(stats.timeline[1].t) - Number(stats.timeline[0].t) : 3600_000
   const dataFrom = stats.extra?.dataFrom
   const isUnknown = (at: number) => loadedPart(at, at + bucket, dataFrom) === "none"
+  const label = (at: number) => (loadedPart(at, at + bucket, dataFrom) === "part" ? t("{n}（仅部分加载）", { n: format(at) }) : format(at))
   // Their time alone: the axis keeps the whole range, and nothing is drawn where nothing is known.
   const rows = stats.timeline.map((r) => (isUnknown(Number(r.t)) ? { t: r.t } : r))
   return (
@@ -87,7 +88,7 @@ export function TimelineChart({ stats }: { stats: Stats }) {
             <YAxis tickLine={false} axisLine={false} allowDecimals={false} width={48} tickFormatter={(v: number) => compact.format(v)} />
             <ChartTooltip
               cursor={{ strokeDasharray: "3 3" }}
-              content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => format(p?.[0]?.payload?.t)} />}
+              content={<ChartTooltipContent indicator="line" labelFormatter={(_, p) => label(Number(p?.[0]?.payload?.t))} />}
             />
             {present.map((p) => (
               <Area
