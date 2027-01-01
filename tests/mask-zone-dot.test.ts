@@ -3,6 +3,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { plainMasks } from "@/lib/mask-ref"
 import { setup, type Own } from "./always-mask-fixture"
+import production from "./mask-zone-dot-prod.json"
 
 // A listed IPv6 address behind one with a zone, and a listed host behind that with a look-alike
 // dot, in a text with a coded word. Production (c7f0a6f) masks all three. The second address was
@@ -50,12 +51,32 @@ describe.each(Object.entries(BEHIND_ZONE))("a zone with %s behind it", (_, sign)
     it.each(ALIKE_DOTS.map((c) => [escaped(c), c]))("%s", (_, c) => expectMasked(`${LOCAL6}%eth0${sign}${IP6}${write(c)}${HOST}${CODED}`))
   })
 
-  it("is masked before an ordinary dot, two dots in one, a listed username and another word", () => {
-    for (const rest of [`.${HOST}`, `\u2025${HOST}`, `\uff0e${USER}`, `%ef%bc%8e${USER}`, "\uff0ehello", "\\uff0ehello"]) expectMasked(`${LOCAL6}%eth0${sign}${IP6}${rest}${CODED}`)
+  // Production leaves the start of the second address here too, unless the colon is a full-width one.
+  it("is masked before an ordinary dot", () => expectMasked(`${LOCAL6}%eth0${sign}${IP6}.${HOST}${CODED}`))
+
+  it("is masked before two dots in one, a listed username and another word", () => {
+    for (const rest of [`\u2025${HOST}`, `\uff0e${USER}`, `%ef%bc%8e${USER}`, "\uff0ehello", "\\uff0ehello"]) expectMasked(`${LOCAL6}%eth0${sign}${IP6}${rest}${CODED}`)
   })
 
   it("is masked without a coded word", () => {
     for (const dot of [".", "\uff0e", "%ef%bc%8e", "\\uff0e"]) expectMasked(`${LOCAL6}%eth0${sign}${IP6}${dot}${HOST}`)
+  })
+})
+
+// ./mask-zone-dot-prod.json is what production (c7f0a6f) makes of each.
+describe("at least as masked as in production", () => {
+  /** What can be read, without the masks. */
+  const shown = (text: string) => text.replaceAll("****:…:9", "").replaceAll("****.net", "")
+  /** Whether all of `part` is in `whole`, in that order. */
+  const isWithin = (part: string, whole: string) => {
+    let at = 0
+    for (const c of whole) if (c === part[at]) at++
+    return at === part.length
+  }
+  it.each(Object.entries(production))("%s", (text, was) => {
+    const out = plainMasks(maskOut(text))
+    expect(isWithin(shown(out), shown(was)), `${out}, and in production ${was}`).toBe(true)
+    expect(out).not.toMatch(/2001|db8|3d4f/)
   })
 })
 
