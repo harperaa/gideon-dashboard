@@ -468,7 +468,7 @@ export const mayHaveV6 = (raw: string): boolean =>
 export function findMaskedV6(raw: string, list: AddressList, edge?: Edge): AddressSpan[] {
   if (!mayHaveV6(raw)) return []
   const { text, at: origin } = decoded(raw)
-  const found = findInRuns(text, origin, list)
+  const found = both(findInRuns(text, origin, list), text.includes(".") ? findInRuns(text, origin, list, true) : [])
   return edge ? both(found, findV6AtEdges(text, origin, list, edge)) : found
 }
 
@@ -574,10 +574,19 @@ function findV6AtEdges(text: string, origin: (i: number) => number, list: Addres
   return out
 }
 
-function findInRuns(text: string, origin: (i: number) => number, list: AddressList): AddressSpan[] {
+/** The parts of a run that a dot joins, which are two addresses. A run that is one address as it stands, with an IPv4 address at its end, has none. */
+function* dotParts(text: string): Generator<{ 0: string; index: number }> {
+  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+    if (!run.includes(".") || run.indexOf(":", run.indexOf(":") + 1) < 0 || net.isIPv6(run.slice(0, trimmed(run, false)))) continue
+    for (const m of run.matchAll(/[^.]+/g)) yield { 0: m[0], index: index + m.index }
+  }
+}
+
+/** `apart`: in each part between dots by itself. */
+function findInRuns(text: string, origin: (i: number) => number, list: AddressList, apart = false): AddressSpan[] {
   const out: AddressSpan[] = []
   const listed: number[] = []
-  for (const { 0: run, index } of text.matchAll(V6_RUN)) {
+  for (const { 0: run, index } of apart ? dotParts(text) : text.matchAll(V6_RUN)) {
     const second = run.indexOf(":", run.indexOf(":") + 1)
     if (second <= 0) continue
     /** Where an address on the list can end that starts at `at`. */

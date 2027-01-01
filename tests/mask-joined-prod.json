@@ -1,0 +1,77 @@
+{
+  "production": "c7f0a6f5dabc3e560d588db2023f3733a70a5a45",
+  "masks": {
+    "a host of one label behind a look-alike dot": {
+      "hello．zqabcd": "hello．****",
+      "hello%ef%bc%8ezqabcd": "hello%ef%bc%8e****",
+      "hello。zqabcd": "hello。****",
+      "zqaaab．zqabcd": "…aab．****",
+      "zqaaab%ef%bc%8ezqabcd": "…aab%ef%bc%8e****",
+      "2001:db8:3d4f:7::9．zqabcd": "****:…:9．****",
+      "2001:db8:3d4f:7::9%ef%bc%8ezqabcd": "****:…:9%ef%bc%8e****",
+      "hello．zqabcd %68ello": "hello．**** %68ello",
+      "zqaaab．zqabcd %68ello": "…aab．**** %68ello",
+      "2001:db8:3d4f:7::9．zqabcd %68ello": "****:…:9．**** %68ello"
+    },
+    "an IPv6 address behind one with a zone": {
+      "fe80::3d50:7:9%eth0:2001:db8:3d4f:7::9‥hello %68ello": "****:…:9:****:…:9‥hello %68ello",
+      "fe80::3d50:7:9%eth0:2001:db8:3d4f:7::9 %68ello": "****:…:9:****:…:9 %68ello",
+      "fe80::3d50:7:9%eth0.fe80::3d50:7:9%eth0 %68ello": "****:…:9.****:…:9 %68ello",
+      "2001:db8:3d4f:7::9．zqcnfb.example.net %68ello": "****:…:9．****.net %68ello",
+      "fe80::3d50:7:9[.]2001:db8:3d4f:7::9 &#104;ello": "****:…:9[.]****:…:9 &#104;ello"
+    },
+    "two IPv6 addresses with codes of their own": {
+      "192.0.2.10%eth02001%3adb8%3a%3a1%eth0.2%3001:db8::1 \\x68ello": "***.***.***.10%eth0****:…:1.****:…:1 \\x68ello"
+    },
+    "an IPv6 and an IPv4 address": {
+      "2001:db8:3d4f:7::9192.0.2.181 %68ello": "****:…:9***.***.***.181 %68ello",
+      "192.0.2.1812001:db8:3d4f:7::9 %68ello": "***.***.***.181****:…:9 %68ello",
+      "2001:db8:3d4f:7::9-192.0.2.181 %68ello": "****:…:9-***.***.***.181 %68ello"
+    },
+    "two short IPv6 addresses": {
+      "1477::9.1551::9 %68ello": "****:…:9.****:…:9 %68ello"
+    },
+    "host names, usernames and texts": {
+      "zqaaad.net-zqaaad.net %68ello": "****.net-****.net %68ello",
+      "zqaaab-zqaaad.net %68ello": "…aab-****.net %68ello",
+      "zqaaad.netzqaaac %68ello": "****.net…aac %68ello",
+      "zqaaab-zqaaab %68ello": "…aab-…aab %68ello",
+      "zqaaab-zqaaae %68ello": "…aab-…aae %68ello"
+    },
+    "a username and a text with nothing between them": {
+      "zqaaabzqaaac %68ello": "…aab…aac %68ello",
+      "zqaaaczqaaab %68ello": "…aac…aab %68ello"
+    },
+    "the same joins in the other order": {
+      "2001:db8:3d4f:7::9%eth0:fe80::3d50:7:9 %68ello": "****:…:9:****:…:9 %68ello",
+      "1551::9.1477::9 %68ello": "****:…:9.****:…:9 %68ello",
+      "zqaaad.net-zqaaab %68ello": "****.net-…aab %68ello",
+      "zqaaaczqaaad.net %68ello": "…aac****.net %68ello"
+    },
+    "a host of one label twice, behind another look-alike dot": {
+      "․zqabac-zqabac %68ello": "․****-**** %68ello",
+      "zqabac-․zqabac %68ello": "****-․**** %68ello"
+    },
+    "a full IPv6 address and a name with an address in it": {
+      "2001:db8:1:2:3:4:5:10．192-0-2-10.example.test": "****:…:10．****.test",
+      "2001:db8:1:2:3:4:5:10．192-0-2-10.example.test %68ello": "****:…:10．****.test %68ello"
+    },
+    "the same when the address in the name is listed too": {
+      "2001:db8:1:2:3:4:5:10．192-0-2-10.example.test": "****:…:10．****.test"
+    },
+    "an IPv6 address and a reverse name": {
+      "2001:db8:12ab::9c3e．10-2-0-192.dyn.example.org": "****:…:9c3e．****.org",
+      "2001%3Adb8%3A12ab%3A%3A9c3e．10-2-0-192.dyn.example.org": "****:…:9c3e．****.org",
+      "2001:db8:12ab::9c3e．10-2-0-192.dyn.example.org %68ello": "****:…:9c3e．****.org %68ello"
+    },
+    "an address with a digit of the next one behind it": {
+      "1477::901477::9%2e10-2-0-192.dyn.example.org %00": "****:…:901477::****.org %00"
+    },
+    "a text with a coded dot, when the only other code goes into the mask of base64": {
+      "zq@example%2eorg \\x68ello–aGVsbG8gMTkyLjAuMi4xODEgaGVsbG8=": "….org \\x68ello–***"
+    },
+    "a host in a longer word before base64": {
+      "x-zqabcd­aGVsbG8gMTkyLjAuMi4xODEgaGVsbG8=": "x-***"
+    }
+  }
+}

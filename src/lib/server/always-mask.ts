@@ -13,7 +13,7 @@ import path from "node:path"
 import { tail, v4Mask, v6Mask } from "@/lib/mask"
 import { hasRef, linkForm, mapStrings, refParts, valueParts, withRef } from "@/lib/mask-ref"
 import { isPageChoice } from "@/lib/page-choices"
-import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf } from "@/lib/purge/hidden-chars"
+import { findAsciiForMasking, findForMasking, formsForMasking, hasForms, lettersOf, showsNothing } from "@/lib/purge/hidden-chars"
 import {
   checkLists, dataDir, DEFAULT_IPS, HOSTNAME, isIp, isIpOrRange, LIST_FILE, LISTS, noIdentifiers, noLists, parseIdentifiers, parseListVar, PurgeFileError,
   type AddressSpan, type Identifiers, type MaskLists,
@@ -22,7 +22,7 @@ import { isDriverId } from "@/lib/threads/automation-report"
 import { addressList, findMaskedV4, findMaskedV6, mayHaveV6, type AddressList } from "./mask-addresses"
 import { canaryIdFinder } from "./mask-canary-ids"
 import { wordEnd } from "./mask-cut"
-import { beside, codedFinder, findBase64, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
+import { beside, codedFinder, findBase64, findCodedOnce, isCoded, isLineGap, newReserve, UNKNOWN_MASK, type Finder, type Listed, type Locate, type Reserve } from "./mask-encoded"
 import { nameFinder, textFinder, userFinder } from "./mask-names"
 import { gideonEnv } from "./paths"
 import { writePrivate } from "./private-file"
@@ -391,6 +391,74 @@ function withNext(text: string, spans: AddressSpan[], next: Finder[]): AddressSp
   return out
 }
 
+const DIGITS_BEFORE = /[0-9a-f]{1,4}$/i
+const DIGITS_BEHIND = /^[0-9a-f]{1,4}/i
+/**
+ * The parts with a mask for each value that only the digits of a mask beside it tell from another
+ * one: 2001:db8::90 is none, but 2001:db8::9 is, when the 0 goes on in the value behind it.
+ */
+function maskGlued(parts: Part[], finders: Finder[]): Part[] {
+  return parts.flatMap((part, i) => {
+    if (part.value !== undefined || !part.text) return [part]
+    const head = DIGITS_BEHIND.test(part.text) ? (DIGITS_BEFORE.exec(parts[i - 1]?.value ?? "")?.[0] ?? "") : ""
+    const end = DIGITS_BEFORE.test(part.text) ? (DIGITS_BEHIND.exec(parts[i + 1]?.value ?? "")?.[0] ?? "") : ""
+    if (!head && !end) return [part]
+    const text = head + part.text + end
+    const clip = (at: number) => Math.min(part.text.length, Math.max(0, at - head.length))
+    const spans = finders.reduce<AddressSpan[]>((all, find) => beside(all, find(text)), [])
+    return maskParts([part], () => spans.map((s) => ({ ...s, from: clip(s.from), to: clip(s.to) })).filter((s) => s.from < s.to), itself)
+  })
+}
+
+/** The spans of base64, each together with a value that is partly in it: a word before it can be read as its start, and the rest of the value would stay. */
+function withCut(text: string, spans: AddressSpan[], finders: Finder[]): AddressSpan[] {
+  if (!spans.length) return spans
+  return finders.reduce((all, find) => {
+    let next = 0
+    return beside(all, find(text).filter((s) => {
+      while (next < spans.length && spans[next].to <= s.from) next++
+      for (let k = next; k < spans.length && spans[k].from < s.to; k++) if (s.from < spans[k].from || s.to > spans[k].to) return true
+      return false
+    }))
+  }, spans)
+}
+
+const WORD_CHAR = /[0-9a-z]/i
+/** How long the word at the start of `chars` is when it starts with a character that shows as nothing, and else 0. */
+function wordLength(chars: string[]): number {
+  const hides = (c: string) => showsNothing(c.codePointAt(0)!)
+  if (!chars.length || !hides(chars[0])) return 0
+  let length = 0
+  for (const c of chars) {
+    if (!hides(c) && !WORD_CHAR.test(c)) break
+    length += c.length
+  }
+  return length
+}
+/** The longest word that is looked at beside base64. */
+const MAX_BESIDE = 512
+/**
+ * The parts with the word beside each base64 in its mask, when only characters that show as nothing
+ * are between them: to a reader, both are one. After all else, for the word can be the end of another value.
+ */
+function withBeside(parts: Part[], base64: Set<Part>): Part[] {
+  const out = parts.map((p) => ({ ...p }))
+  for (const [i, part] of parts.entries()) {
+    if (!base64.has(part)) continue
+    const [before, behind] = [out[i - 1], out[i + 1]]
+    const head = before && before.value === undefined ? wordLength([...before.text.slice(-MAX_BESIDE)].reverse()) : 0
+    let end = behind && behind.value === undefined ? wordLength([...behind.text.slice(0, MAX_BESIDE)]) : 0
+    // As in maskParts.
+    while (end && behind.text[end - 1] === "\0") end--
+    if (!head && !end) continue
+    const value = (head ? before.text.slice(-head) : "") + part.value + (end ? behind.text.slice(0, end) : "")
+    out[i] = { text: reference(value, BASE64_MASK), value }
+    if (head) before.text = before.text.slice(0, -head)
+    if (end) behind.text = behind.text.slice(end)
+  }
+  return out
+}
+
 /** A time as every record has one. Nothing listed fits in it. */
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/
 const HASH = /^[0-9a-f]{32,128}$/i
@@ -401,6 +469,8 @@ const BASE64_MASK = "***"
 const itself = (mask: string) => mask
 /** Every address has these, and every name and text but for `hasOdd`. */
 const THREE = /[ -~]{3}/
+/** How often a text is searched at most. Each time takes as long as the text is, and a sender chooses how many values are joined. */
+const MAX_ROUNDS = 4
 /** `words`: also the names, not only the addresses. `reserve`: of the record that the text is in, or else it has one to itself. */
 function maskedParts(text: string, list: Compiled, words = true, reserve?: Reserve): Part[] {
   let out = partsOf(text)
@@ -439,7 +509,13 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     for (const span of coded) found.push(span)
     return found
   }
-  mask((part, edge) => findBase64(part, locate, BASE64_MASK, edge), itself)
+  const earlier = out
+  out = maskParts(out, (part) => {
+    const inBase64: Finder = (form, edge) => findBase64(form, locate, BASE64_MASK, edge)
+    return withCut(part, hidden ? findAsciiForMasking(part, inBase64) : inBase64(part), list.all)
+  }, itself)
+  const known = hidden && out !== earlier ? new Set(earlier) : null
+  const base64 = known && new Set(out.filter((p) => p.value !== undefined && !known.has(p)))
   // With all that isn't encoded: \0203 can be \020 and 3, or \0 and 203, and a value that only letters or digits keep apart from a mask would be another one behind it.
   const withOthers = (part: string, spans: AddressSpan[]) => {
     const found = list.all.reduce((all, find) => beside(all, find(part)), spans)
@@ -448,15 +524,25 @@ function maskedParts(text: string, list: Compiled, words = true, reserve?: Reser
     const [starts, ends] = [new Set(found.map((s) => s.from)), new Set(found.map((s) => s.to))]
     return list.next.v4.reduce((all, find) => beside(all, find(part, (at, side) => (side === "end" ? starts : ends).has(at))), found)
   }
-  out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
-  if (words) maskWords(list.first)
   const maskAddresses = (find: Finder, by: (ip: string) => string, next: Finder[]) => {
     out = maskParts(out, (part) => withNext(part, findAsciiForMasking(part, find).map((s) => ({ ...s, ip: by(s.ip) })), next), itself)
   }
-  maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
-  maskAddresses((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask, words ? list.next.v4 : [])
-  if (words) maskWords(list.words)
-  return out
+  // Again when something was found: a value joined to another one can be told only once that is a mask, as in 2001:db8::1.2001:db8::2 or a.example-a.example.
+  for (let round = 0, before = 0; round < MAX_ROUNDS && out.length !== before; round++) {
+    before = out.length
+    if (!round) out = maskParts(out, (part) => inCodes(part, undefined, withOthers) ?? [], itself)
+    // The only word with a code can be in a mask by now.
+    if (round || out !== earlier) {
+      const coded: Finder[] = isCoded(text) ? [(part) => findAsciiForMasking(part, (form, edge) => findCodedOnce(form, list.all, edge))] : []
+      for (const find of coded) out = maskParts(out, find, itself)
+      out = maskGlued(out, [...list.all, ...coded])
+    }
+    if (words) maskWords(list.first)
+    maskAddresses((part, edge) => findMaskedV6(part, list.addresses, edge), v6Mask, words ? list.next.v6 : list.next.v6.slice(0, 1))
+    maskAddresses((part, edge) => findMaskedV4(part, list.addresses, edge), v4Mask, words ? list.next.v4 : [])
+    if (words) maskWords(list.words)
+  }
+  return base64 ? withBeside(out, base64) : out
 }
 function maskText(text: string, list: Compiled, words: boolean, reserve: Reserve): string {
   const parts = maskedParts(text, list, words, reserve)

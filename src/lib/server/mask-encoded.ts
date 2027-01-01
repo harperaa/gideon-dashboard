@@ -60,7 +60,7 @@ const BYTE = new RegExp(`(?:(?:${PERCENT}|${BACKSLASH}{1,4}x|=)([89a-f][0-9a-f])
 /** Encodings within each other that are more than %25 before a percent sign, such as %5C%78%33%31. */
 const ROUNDS = 3
 
-const isCoded = (text: string) => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
+export const isCoded = (text: string): boolean => (text.includes("%") || text.includes("\\") || text.includes("&")) && CODED.test(text)
 
 /** What one of the ways in LOOSE_TOKENS stands for, or null when it is most likely none. */
 function looseChar(all: string, { low, nul, esc, control, soft, dec, hex, shy }: Record<string, string | undefined>): string | null {
@@ -442,6 +442,16 @@ export function codedFinder(listed: Listed[], length: number, isWhole = false, r
     if (!also) known[edge ? 1 : 0].set(raw, out)
     return out
   }
+}
+
+/**
+ * The same for what is left of a text beside the masks of a first search: decoded once and in one
+ * way, so it takes little and needs no limit. For a text that `isCoded`, also where the part itself isn't.
+ */
+export function findCodedOnce(raw: string, finders: Finder[], edge?: Edge): AddressSpan[] {
+  const decoded = decode(raw, false)
+  const inner = edgesIn(decoded, edge)
+  return finders.reduce((out, find) => beside(out, find(decoded.text, inner), decoded.at), NONE)
 }
 
 // ---- Base64 ----
