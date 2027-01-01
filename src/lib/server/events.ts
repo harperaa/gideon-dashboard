@@ -77,10 +77,10 @@ interface Tail extends Omit<FileId, "size"> {
   gone: number | null
 }
 
-/** What is loaded: never changed, but replaced by the next. */
+/** What is loaded: replaced by the next, and never changed but for `lookedAt` and `kindSig`. */
 interface Loaded {
   file: string
-  /** When the files were last looked at, also when nothing was new. The one thing here that changes. */
+  /** When the files were last looked at, also when nothing was new. Of `performance.now()`: setting the clock doesn't change it. */
   lookedAt: number
   live: Tail | null
   old: Tail | null
@@ -282,14 +282,16 @@ async function readExactly(handle: fs.FileHandle, from: number, length: number):
  * Whether the file with the same name is the one that `tail` was read from, with nothing but new
  * lines at its end. It can also have been emptied or purged, and have grown again. A purge takes
  * out whole lines, and all that comes after them moves up: when the last event, with its time and
- * its ID, is where it was, nothing before it is gone. `isLongAgo`: be sure, whatever it takes.
+ * its ID, is where it was, nothing before it is gone, unless more than 64 KiB of the same line
+ * follow. Without an event, or when the last line is longer than what is kept of the end, all of
+ * it is compared. `isLongAgo`: be sure, whatever it takes.
  */
 async function isContinued(handle: fs.FileHandle, stat: FileId, tail: Tail, isLongAgo: boolean): Promise<boolean> {
   if (!isSameFile(tail, stat)) return false
   if (stat.size === tail.end) return stat.mtimeMs === tail.mtimeMs
   if (stat.size < tail.end || stat.size - tail.end > MAX_BYTES) return false // or all of the window is new
   // The start of the last line, which has the ID, can be further back than what is kept of the end.
-  const isLineLong = tail.end - (tail.offsets.at(-1) ?? tail.end) > ANCHOR || tail.partial.bytes.length > ANCHOR
+  const isLineLong = tail.end - (tail.offsets.at(-1) ?? tail.from) > ANCHOR || tail.partial.bytes.length > ANCHOR
   if (isLongAgo || isLineLong) return isCopyOf(handle, stat, tail)
   return (await readExactly(handle, tail.end - tail.anchor.length, tail.anchor.length)).equals(tail.anchor)
 }
@@ -412,7 +414,7 @@ async function readLog(file: string, prev: Loaded | null, epoch: number): Promis
     const seen = old ? old.stat : isUnreadable ? await statRotated(file) : null
 
     // What was parsed before and is still there, in the same file or in the one it was moved to.
-    const isLongAgo = !!prev && Math.abs(Date.now() - prev.lookedAt) > LONG_AGO_MS
+    const isLongAgo = !!prev && performance.now() - prev.lookedAt > LONG_AGO_MS
     const knownLive = live && prev?.live && (await isContinued(live.handle, live.stat, prev.live, isLongAgo)) ? prev.live : null
     let ignored = false
     let knownOld: Tail | null = null
@@ -457,7 +459,7 @@ async function readLog(file: string, prev: Loaded | null, epoch: number): Promis
     const isSame = !!before && hasSameLines(before, oldTail, liveTail)
     const events = isSame ? before.events : merge(oldTail, liveTail)
     return {
-      file, lookedAt: Date.now(), live: liveTail, old: oldTail, oldRoom: room, seen, ignored, retryAt: isUnreadable ? Date.now() + RETRY_OLD_MS : null, events,
+      file, lookedAt: performance.now(), live: liveTail, old: oldTail, oldRoom: room, seen, ignored, retryAt: isUnreadable ? Date.now() + RETRY_OLD_MS : null, events,
       dataFrom: startOf(events, oldTail, liveTail),
       kindSig: isSame ? before.kindSig : undefined,
       maxBytes: MAX_BYTES, maxEvents: MAX_EVENTS,
@@ -495,7 +497,7 @@ async function load(epoch: number): Promise<LogEvents> {
       }
       if (cache.epoch === epoch) cache.loaded = loaded
     }
-    loaded.lookedAt = Date.now()
+    loaded.lookedAt = performance.now()
     await ensureKinds(loaded.events, loaded)
     return { events: loaded.events, source: "log", file, dataFrom: loaded.dataFrom }
   }

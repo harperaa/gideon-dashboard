@@ -34,6 +34,7 @@ async function seed() {
 }
 const OTHERS = ["a", "b", "c"]
 
+const later = (ms: number, work: () => Promise<void>) => new Promise((r) => setTimeout(r, ms)).then(work)
 const exists = (file: string) => fs.access(file).then(() => true, () => false)
 /** `mv` is not the function that the purge uses, which the tests watch. */
 const mv = fs.rename.bind(fs)
@@ -59,11 +60,11 @@ async function renameAndCreate() {
 const ROTATIONS = [["copy and truncate", copyAndTruncate], ["rename and create", renameAndCreate]] as const
 
 /**
- * Runs `work` once while a file is purged: when the new version is written, but before the
- * purge checks that the old one is still there; between that check and the replacement; or
- * when the replacement is done.
+ * Runs `work` once while a file is purged: before it is opened; when a part of it was read; when
+ * the new version is written, but before the purge checks that the old one is still there;
+ * between that check and the replacement; or when the replacement is done.
  */
-function during(file: string, when: "written" | "checked" | "replaced", work: () => unknown) {
+function during(file: string, when: "listed" | "reading" | "written" | "checked" | "replaced", work: () => unknown) {
   const { chmod, open } = { chmod: fs.chmod.bind(fs), open: fs.open.bind(fs) }
   const isTemp = (p: unknown) => path.basename(String(p)).startsWith(`.${path.basename(file)}.purge-`)
   let renamed = false
@@ -84,7 +85,17 @@ function during(file: string, when: "written" | "checked" | "replaced", work: ()
   })
   vi.spyOn(fs, "open").mockImplementation(async (...args) => {
     if (renamed && args[0] === dir) await once("replaced") // to sync the directory
-    return open(...args)
+    if (args[0] !== file || args[1] === "r") return open(...args) // only compared
+    await once("listed")
+    const handle = await open(...args)
+    const read = handle.read.bind(handle) as (...a: unknown[]) => Promise<unknown>
+    return Object.assign(handle, {
+      read: async (...a: unknown[]) => {
+        const result = await read(...a)
+        await once("reading")
+        return result
+      },
+    })
   })
   return () => done
 }
@@ -108,9 +119,62 @@ async function state() {
 const CLEAN = { listed: [], others: OTHERS, temp: [] }
 const purge = (deps = {}) => processLogs(log, matcher, "apply", { ...FAST, ...deps })
 const FILES = ["", ".1", ".2.gz"]
+const STEPS = ["listed", "reading", "written", "replaced"] as const
+
+/** The older ones move up by one, and `.1` is compressed next to itself before it is deleted. */
+function compress() {
+  let packed: Buffer
+  return [
+    async () => {
+      await mv(`${log}.2.gz`, `${log}.3.gz`)
+      packed = gzipSync(await fs.readFile(`${log}.1`))
+      await fs.writeFile(`${log}.2.gz`, packed.subarray(0, 30))
+    },
+    () => fs.appendFile(`${log}.2.gz`, packed.subarray(30)),
+    () => fs.rm(`${log}.1`),
+  ]
+}
+/** Then the live file is copied in two pieces, and emptied in place. */
+function compressAndCopy() {
+  let live: Buffer
+  return [
+    ...compress(),
+    async () => {
+      live = await fs.readFile(log)
+      await fs.writeFile(`${log}.1`, live.subarray(0, 50))
+    },
+    () => fs.appendFile(`${log}.1`, live.subarray(50)),
+    async () => {
+      const { ino } = await fs.stat(log)
+      await fs.truncate(log, 0)
+      expect((await fs.stat(log)).ino).toBe(ino)
+    },
+  ]
+}
+
+describe.each([["compression of .1", compress], ["compression of .1 and a copy of the live file", compressAndCopy]])("a slow %s", (_, parts) => {
+  it.each(FILES.flatMap((file) => STEPS.map((step) => [file, step] as const)))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, step) => {
+    await seed()
+    let rest: Promise<void> | undefined
+    const happened = during(log + file, step, async () => {
+      const [first, ...others] = parts()
+      await first()
+      // The purge goes on meanwhile.
+      rest = (async () => {
+        for (const part of others) await later(20, async () => void (await part()))
+      })()
+    })
+    const report = await purge({ quietMs: 200 })
+    expect(happened()).toBe(true)
+    await rest
+    expect(await state()).toEqual(CLEAN)
+    expect(report.current.total + report.rotated.total).toBe(3)
+    expect(await purge()).toMatchObject({ current: { total: 0 }, rotated: { total: 0 } })
+  })
+})
 
 describe.each(ROTATIONS)("a rotation by %s", (_, rotate) => {
-  it.each(FILES.flatMap((file) => [[file, "written"], [file, "replaced"]] as const))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, when) => {
+  it.each(FILES.flatMap((file) => STEPS.map((step) => [file, step] as const)))("while gideon.log%s is purged (%s) leaves nothing listed and loses nothing", async (file, when) => {
     await seed()
     const happened = during(log + file, when, rotate)
     const report = await purge()
@@ -213,18 +277,100 @@ describe("a copy that is not finished", () => {
   it("counts once an event that is in the live file and in a new copy of it", async () => {
     // The same line twice in one file are two events.
     await fs.writeFile(log, line("a") + mine("live") + mine("live"))
-    during(log, "written", () => fs.copyFile(log, `${log}.1`))
-    expect(await purge()).toMatchObject({ current: { total: 2 }, rotated: { total: 0 }, files: 2 })
+    let emptied: Promise<void> | undefined
+    during(log, "written", async () => {
+      await fs.copyFile(log, `${log}.1`)
+      emptied = later(150, () => fs.truncate(log, 0))
+    })
+    const { current, rotated, files } = await purge()
+    await emptied
+    expect([current.total + rotated.total, files]).toEqual([2, 2])
+    expect(await state()).toEqual({ ...CLEAN, others: ["a"] })
+  })
+
+  it.each(["before", "during"])("is waited for when it stalls, begun %s the purge, and loses nothing", async (when) => {
+    const [first, rest] = [line("a") + mine("m1") + line("b"), line("c") + mine("m2") + line("d")]
+    await fs.writeFile(log, first + rest)
+    let copied: Promise<void> | undefined
+    // Quiet for much longer than a file that changes all the time, and in the middle of a line.
+    const at = first.length + 20
+    const copy = async () => {
+      const to = await fs.open(`${log}.1`, "w")
+      await to.write((first + rest).slice(0, at))
+      await to.utimes(new Date(0), new Date(0))
+      copied = later(400, async () => {
+        await to.write((first + rest).slice(at))
+        await to.close()
+        await fs.truncate(log, 0)
+      })
+    }
+    if (when === "before") await copy()
+    else during(log, "written", copy)
+    const { current, rotated } = await purge()
+    await copied
+    expect(await state()).toEqual({ ...CLEAN, others: ["a", "b", "c", "d"] })
+    expect(current.total + rotated.total).toBe(2)
+  })
+
+  it("fails the purge when the live file isn't emptied, and changes nothing", async () => {
+    await seed()
+    await fs.copyFile(log, `${log}.1`)
+    const failed = await purge({ copyMs: 200 }).catch((e) => e)
+    expect(failed).toBeInstanceOf(PurgeIncompleteError)
+    expect(failed.message).toMatch(/not finished in time/)
+    expect(failed.report).toMatchObject({ current: { total: 0 }, rotated: { total: 0 } })
+    for (const f of [log, `${log}.1`]) expect(await fs.readFile(f, "utf8")).toBe(line("a") + mine("live"))
+    expect((await state()).temp).toEqual([])
+    await fs.truncate(log, 0)
+    await purge()
     expect((await state()).listed).toEqual([])
+  })
+
+  it("doesn't block a purge for good when the rotation was broken off", async () => {
+    await fs.writeFile(log, line("a") + mine("live") + line("b"))
+    await fs.writeFile(`${log}.1`, line("a") + mine("live"))
+    await expect(purge({ copyMs: 0 })).rejects.toThrow(/not finished in time/)
+    const now = Date.now()
+    vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000)
+    await purge({ copyMs: 0 })
+    expect(await state()).toEqual({ ...CLEAN, others: ["a", "a", "b"] })
+  })
+
+  it("isn't seen in a log that has only what gideon writes when it starts", async () => {
+    const banner = "gideon\n" + JSON.stringify({ level: "info", msg: "Listening" }) + "\n"
+    await fs.writeFile(log, banner + mine("live") + line("a"))
+    await fs.writeFile(`${log}.1`, banner)
+    await purge({ copyMs: 0 })
+    expect(await fs.readFile(log, "utf8")).toBe(banner + line("a"))
+  })
+
+  it("counts what is only in it, though it begins like the live file", async () => {
+    const same = Array.from({ length: 800 }, (_, i) => line(`same-${i}`)).join("")
+    expect(same.length).toBeGreaterThan(64 * 1024)
+    await fs.writeFile(log, same + line("a") + line("b"))
+    await fs.writeFile(`${log}.1`, same + mine("m"))
+    expect(await processLogs(log, matcher, "scan", FAST)).toMatchObject({ rotated: { total: 1 }, files: 2 })
+    await fs.writeFile(`${log}.1`, same + line("a"))
+    expect(await processLogs(log, matcher, "scan", FAST)).toMatchObject({ rotated: { total: 0 }, files: 1 })
   })
 
   it("made as the live file is replaced doesn't count as a success", async () => {
     await fs.writeFile(log, line("a") + mine("live"))
     during(log, "checked", () => fs.copyFile(log, `${log}.1`))
-    await expect(purge()).rejects.toThrow(PurgeIncompleteError)
+    const failed = await purge().catch((e) => e)
+    expect(failed).toBeInstanceOf(PurgeIncompleteError)
+    // It was replaced all the same, and what was removed is reported.
+    expect(failed.report).toMatchObject({ current: { total: 1 } })
     await purge()
     expect((await state()).listed).toEqual([])
   })
+})
+
+it("fails without the directory of the log, for then nothing was looked at", async () => {
+  const gone = path.join(dir, "gone", "gideon.log")
+  await expect(processLogs(gone, matcher, "apply", FAST)).rejects.toThrow(PurgeIncompleteError)
+  // The dashboard, which can have no log yet, only counts.
+  expect(await processLogs(gone, matcher, "scan", FAST)).toMatchObject({ files: 0 })
 })
 
 it("still refuses to replace the live file when gideon writes to it", async () => {
@@ -290,15 +436,35 @@ describe("the command line tool", () => {
     expect((await audit())[1].incomplete).toBeUndefined()
   })
 
+  it("fails when the directory of the log is missing, and the dashboard goes on saying so", async () => {
+    const { list, env } = await setup()
+    const said: string[] = []
+    const io = { out: (s: string) => said.push(s), err: (s: string) => said.push(s), deps: FAST }
+    expect(await runCli(ARGS, { ...env, GIDEON_LOG_FILE: path.join(dir, "gone", "gideon.log") }, io)).toBe(1)
+    expect(said.join("")).toMatch(/NOT complete/)
+    expect(await hasRunFailed(list)).toBe(true)
+    // Also when it is too old to be tried again.
+    const run = path.join(dir, RUN_FILE)
+    const old = { ...JSON.parse(await fs.readFile(run, "utf8")), at: new Date(Date.now() - 5 * 3600_000).toISOString() }
+    await fs.writeFile(run, JSON.stringify(old))
+    expect([await hasRunFailed(list), await isRunWaiting(list)]).toEqual([true, false])
+    await fs.writeFile(run, JSON.stringify({ ...old, failed: undefined }))
+    expect(await hasRunFailed(list)).toBe(false)
+  })
+
   it("cleans up when it is told to stop", async () => {
     const { list, env } = await setup()
     // Not finished, so that it waits.
     await fs.writeFile(`${log}.2.gz`, gzipSync(line("c")).subarray(0, -12))
     const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", "scripts/purge-own-data.mjs", ...ARGS], { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] })
-    const ended = new Promise<number | null>((r) => child.on("exit", (code) => r(code)))
+    let said = ""
+    child.stderr.on("data", (d) => (said += d))
+    const ended = new Promise<number | null>((r) => child.on("close", (code) => r(code)))
     await vi.waitFor(async () => expect(await fs.readFile(log, "utf8")).toBe(line("a")), { timeout: 20_000, interval: 50 })
     child.kill("SIGTERM")
+    // As `timeout` does in the example unit.
     expect(await ended).toBe(1)
+    expect(said).toMatch(/NOT complete/)
     expect(await hasRunFailed(list)).toBe(true)
     expect((await fs.readdir(dir)).filter((n) => n.endsWith(".tmp"))).toEqual([])
   }, 30_000)

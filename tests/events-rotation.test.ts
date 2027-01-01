@@ -426,7 +426,8 @@ describe("a purge", () => {
   it.each([
     ["before", async () => { await purge(); await fs.copyFile(log, old); await fs.truncate(log, 0) }],
     ["after", async () => { await fs.copyFile(log, old); await fs.truncate(log, 0); await purge() }],
-    ["between the two steps of", async () => { await fs.copyFile(log, old); await purge(); await fs.truncate(log, 0) }],
+    // It waits for the second step.
+    ["between the two steps of", async () => { await fs.copyFile(log, old); await Promise.all([purge(), new Promise((r) => setTimeout(r, 150)).then(() => fs.truncate(log, 0))]) }],
   ])("%s a rotation leaves none of it in the files or in memory", async (_, work) => {
     // A listed event between two of the same length: what is left moves up by one line.
     await fs.writeFile(log, lines("a") + mine("m") + lines("b", "c"))
@@ -553,8 +554,10 @@ describe("what is compared when the log has grown", () => {
       expect((await s.ids()).length).toBe(count + i + 1)
       expect(reads()).toBe(64 * 1024 + more.length)
     }
-    const now = Date.now()
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 50_000)
+    // The time of day stands still, as when it is set back again and again: that hides no pause.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now())
+    const now = performance.now()
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now + 50_000)
     await s.ids() // a look at files that are the same counts too
     clock.mockReturnValue(now + 100_000)
     await fs.appendFile(log, lines("x"))
@@ -572,11 +575,23 @@ describe("what is compared when the log has grown", () => {
     await fs.writeFile(log, text)
     const s = await setup()
     expect((await s.ids())[1]).toBe("e1")
-    const now = Date.now()
-    vi.spyOn(Date, "now").mockReturnValue(now + 61_000)
+    const now = performance.now()
+    vi.spyOn(performance, "now").mockReturnValue(now + 61_000)
     await fs.writeFile(log, text.replace('"e1"', '"f1"') + lines("z"))
     const ids = await s.ids()
     expect([ids[1], ids.at(-1), ids.length]).toEqual(["f1", "z", 4001])
+  })
+
+  it("is all of it while there is no event to go by", async () => {
+    const event = lines("a")
+    const rest = "Listening on port 22\n".repeat(4000)
+    expect(rest.length).toBeGreaterThan(64 * 1024)
+    await fs.writeFile(log, event.replace("New Event", "Old Event") + rest)
+    const s = await setup()
+    expect(await s.ids()).toEqual([])
+    // As long as before and with the same end, but now it begins with an event.
+    await fs.writeFile(log, event + rest + lines("b"))
+    await expectFresh(s, ["a", "b"])
   })
 })
 
